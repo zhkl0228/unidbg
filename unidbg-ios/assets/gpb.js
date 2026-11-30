@@ -172,14 +172,28 @@ const buildDefaultValue = function (name, field, dataType) {
 
 const GPBFieldTypeMap = 2;
 
+// The field's name in the .proto: GPB's Objective-C names add an "Array" suffix to a repeated field and a "_p" one to a
+// name that clashes with Objective-C or NSObject (data, hash, description...).
+const protoFieldName = function (field, fieldType) {
+    let fieldName = field.name().toString();
+    if (fieldType === 1 && fieldName.endsWith("Array")) { // GPBFieldTypeRepeated
+        fieldName = fieldName.substring(0, fieldName.length - "Array".length);
+    }
+    if (fieldName.endsWith("_p")) {
+        fieldName = fieldName.substring(0, fieldName.length - "_p".length);
+    }
+    return fieldName;
+};
+
 const buildMsgField = function (name, field, enumDescriptors, oneof) {
     let buffer = "";
-    const fieldName = field.name();
+    const fieldType = field.fieldType();
+    const fieldName = protoFieldName(field, fieldType);
     const number = field.number();
     const dataType = field.dataType();
     const required = field.isRequired();
-    const optional = field.isOptional() && !oneof;
-    const fieldType = field.fieldType();
+    // newer GPB runtimes have no -[GPBFieldDescriptor isOptional]: a field that is not required is optional
+    const optional = (typeof field.isOptional === "function" ? field.isOptional() : !required) && !oneof;
     if (oneof) {
         buffer += "  ";
     }
@@ -187,7 +201,7 @@ const buildMsgField = function (name, field, enumDescriptors, oneof) {
 
     switch (fieldType) {
         case 0: { // GPBFieldTypeSingle
-            if (required === optional) {
+            if (!oneof && required === optional) {
                 console.log("fieldName=" + fieldName + ", required=" + required);
             }
             if (optional) {
