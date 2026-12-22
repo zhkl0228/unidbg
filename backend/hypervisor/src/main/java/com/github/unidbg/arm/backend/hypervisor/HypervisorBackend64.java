@@ -337,12 +337,8 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 begin = escaper.begin;
                 end = escaper.end + 1;
             } else if (escaper.lastPage >= 0) {
-                begin = escaper.lastPage;
-                end = escaper.lastPage + escaper.pageSize;
-                if (escaper.begin <= escaper.end) {
-                    begin = Math.max(begin, escaper.begin);
-                    end = Math.min(end, escaper.end + 1);
-                }
+                begin = Math.max(escaper.lastPage, escaper.begin);
+                end = Math.min(escaper.lastPage + escaper.pageSize, escaper.end + 1);
             }
         }
         long skip = until - INS_SIZE;
@@ -488,14 +484,11 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 wp.install(hypervisor);
                 watchpoints[slot] = wp;
                 updateWatchRing();
-                callback.onAttach(new UnHook() {
-                    @Override
-                    public void unhook() {
-                        if (watchpoints[slot] == wp) {
-                            watchpoints[slot] = null;
-                            hypervisor.uninstall_watchpoint(slot);
-                            updateWatchRing();
-                        }
+                callback.onAttach(() -> {
+                    if (watchpoints[slot] == wp) {
+                        watchpoints[slot] = null;
+                        hypervisor.uninstall_watchpoint(slot);
+                        updateWatchRing();
                     }
                 });
                 return;
