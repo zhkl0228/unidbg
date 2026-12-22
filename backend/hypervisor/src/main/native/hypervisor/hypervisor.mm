@@ -51,6 +51,8 @@ typedef struct hypervisor {
   // The guest takes the watchpoints, records the accesses and steps over them; set while every read / write hook is
   // replayable
   bool watch_ring_on = false;
+  // iOS code reads the comm page, which the guest cannot map: answered by comm_page_read
+  bool comm_page = false;
   std::atomic<bool> stop_request{false};
   uint64_t sp = 0ULL;
   uint64_t cpacr = 0ULL;
@@ -599,6 +601,60 @@ static bool exclusive_step(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
   return true;
 }
 
+/*
+ * The comm page iOS code reads at _COMM_PAGE64_BASE_ADDRESS. With its MMU off the guest cannot map it: the address is
+ * past the IPA space, so a load from it faults with an address size fault at level 0.
+ */
+#define DARWIN_COMM_PAGE64_BASE 0xffffff80001fc000ULL
+// The fields read so far, by offset, and the value each load gets
+static const struct {
+  uint16_t offset;
+  uint8_t value;
+} kCommPageFields[] = {
+    {0x22, 1}, // uint8_t number of configured CPUs
+    {0x34, 1}, // uint8_t number of active CPUs (hw.activecpu)
+    {0x35, 1}, // uint8_t number of physical CPUs (hw.physicalcpu_max)
+    {0x36, 1}, // uint8_t number of logical CPUs (hw.logicalcpu_max)
+    {0x38, 0}, // uint64_t max memory size
+    {0x40, 0},
+    {0x48, 0},
+    {0x4c, 0},
+    {0x50, 0},
+    {0x58, 0},
+    {0x60, 0},
+    {0x64, 0},
+    {0x90, 0},
+};
+
+/*
+ * A load from the comm page: gives its register the field's value and goes on after it. False with an exception
+ * thrown for an instruction or a field not known yet.
+ */
+static bool comm_page_read(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t elr, uint64_t far) {
+  uint32_t insn = *(uint32_t *) get_memory(hypervisor, elr);
+  char msg[192];
+  // LDRB, LDRH or LDR of a general register, unsigned offset: size 111 0 01 01 imm12 Rn Rt
+  if((insn & 0x3fc00000) != 0x39400000) {
+    snprintf(msg, sizeof(msg), "Comm page read by an instruction not decoded yet: pc=0x%llx, address=0x%llx, insn=0x%08x", elr, far, insn);
+    env->ThrowNew(cHypervisorException, msg);
+    return false;
+  }
+  uint64_t offset = far - DARWIN_COMM_PAGE64_BASE;
+  for(auto &field : kCommPageFields) {
+    if(field.offset == offset) {
+      int rt = (int) (insn & 0x1f);
+      if(rt != 31) { // the zero register keeps nothing
+        HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, (hv_reg_t) (HV_REG_X0 + rt), field.value));
+      }
+      HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, elr + 4));
+      return true;
+    }
+  }
+  snprintf(msg, sizeof(msg), "Comm page field not known yet: offset=0x%llx, pc=0x%llx, insn=0x%08x", offset, elr, insn);
+  env->ThrowNew(cHypervisorException, msg);
+  return false;
+}
+
 static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
   uint64_t syndrome = cpu->vcpu_exit->exception.syndrome;
   uint32_t ec = syn_get_ec(syndrome);
@@ -632,6 +688,11 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
       uint64_t far = 0;
       if (!step) { // FAR is UNKNOWN after a software step
         HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_FAR_EL1, &far));
+      }
+      // An address size fault at level 0 in the comm page
+      if(guest_ec == EC_DATAABORT && hypervisor->comm_page && (esr & 0x3f) == 0 &&
+         far >= DARWIN_COMM_PAGE64_BASE && far - DARWIN_COMM_PAGE64_BASE < HVF_PAGE_SIZE) {
+        return comm_page_read(env, hypervisor, cpu, elr, far);
       }
       uint64_t cpsr = 0;
       HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, &cpsr));
@@ -1680,6 +1741,11 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     hypervisor->step_ring = control;
   }
   hypervisor->step_ring_on = on;
+}
+
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_enable_1comm_1page
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  ((t_hypervisor) handle)->comm_page = true;
 }
 
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1watch_1ring

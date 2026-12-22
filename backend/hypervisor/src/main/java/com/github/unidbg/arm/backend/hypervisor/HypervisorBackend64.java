@@ -1,12 +1,5 @@
 package com.github.unidbg.arm.backend.hypervisor;
 
-import capstone.api.Disassembler;
-import capstone.api.DisassemblerFactory;
-import capstone.api.Instruction;
-import capstone.api.arm64.OpInfo;
-import capstone.api.arm64.OpValue;
-import capstone.api.arm64.Operand;
-import com.alibaba.fastjson.util.IOUtils;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Family;
 import com.github.unidbg.arm.ARMEmulator;
@@ -15,7 +8,6 @@ import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.BreakPointCallback;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.sun.jna.Pointer;
 import keystone.Keystone;
 import keystone.KeystoneArchitecture;
 import keystone.KeystoneEncoded;
@@ -38,18 +30,12 @@ public class HypervisorBackend64 extends HypervisorBackend {
 
         breakpoints = new HypervisorBreakPoint[hypervisor.getBRPs()];
         watchpoints = new HypervisorWatchpoint[hypervisor.getWRPs()];
-    }
-
-    private Disassembler disassembler;
-    private Keystone keystone;
-
-    private synchronized Disassembler createDisassembler() {
-        if (disassembler == null) {
-            this.disassembler = DisassemblerFactory.createArm64Disassembler();
-            this.disassembler.setDetail(true);
+        if (emulator.getFamily() == Family.iOS) {
+            hypervisor.enable_comm_page();
         }
-        return disassembler;
     }
+
+    private Keystone keystone;
 
     private synchronized Keystone getKeystone() {
         if (keystone == null) {
@@ -59,7 +45,6 @@ public class HypervisorBackend64 extends HypervisorBackend {
     }
 
     private static final long DARWIN_KERNEL_BASE = 0xffffff80001f0000L;
-    private static final long _COMM_PAGE64_BASE_ADDRESS = DARWIN_KERNEL_BASE + 0xc000 /* In TTBR0 */;
 
     @Override
     public void mem_map(long address, long size, int perms) throws BackendException {
@@ -431,9 +416,6 @@ public class HypervisorBackend64 extends HypervisorBackend {
             int len = 1 << sas;
             int srt = (int) ((esr >> 16) & 0x1f);
             log.debug("handle EC_DATAABORT ec=0x{}, isv={}, isWrite={}, s1ptw={}, len={}, srt={}, dfsc=0x{}, vaddr=0x{}, elr=0x{}", Integer.toHexString(ec), isv, isWrite, s1ptw, len, srt, Integer.toHexString(dfsc), Long.toHexString(far), Long.toHexString(elr));
-        }
-        if (dfsc == 0x00 && emulator.getFamily() == Family.iOS) {
-            return handleCommRead(far, elr, accessSize);
         }
         if (eventMemHookNotifier != null) {
             eventMemHookNotifier.notifyDataAbort(isWrite, accessSize, far);
@@ -972,50 +954,6 @@ public class HypervisorBackend64 extends HypervisorBackend {
         }
     }
 
-    private boolean handleCommRead(long vaddr, long elr, int accessSize) {
-        Pointer pc = Objects.requireNonNull(UnidbgPointer.pointer(emulator, elr));
-        byte[] code = pc.getByteArray(0, 4);
-        Instruction insn = createDisassembler().disasm(code, elr, 1)[0];
-        if (log.isDebugEnabled()) {
-            log.debug("handleCommRead vaddr=0x{}, elr=0x{}, asm={}", Long.toHexString(vaddr), Long.toHexString(elr), insn);
-        }
-        OpInfo opInfo = (OpInfo) insn.getOperands();
-        if (opInfo.isUpdateFlags() || opInfo.isWriteBack() || !insn.getMnemonic().startsWith("ldr") || vaddr < _COMM_PAGE64_BASE_ADDRESS) {
-            if (eventMemHookNotifier != null) {
-                eventMemHookNotifier.notifyDataAbort(false, accessSize, vaddr);
-            }
-            return false;
-        }
-        Operand[] op = opInfo.getOperands();
-        int offset = (int) (vaddr - _COMM_PAGE64_BASE_ADDRESS);
-        switch (offset) {
-            case 0x38: // uint64_t max memory size
-            case 0x40:
-            case 0x48:
-            case 0x4c:
-            case 0x50:
-            case 0x58:
-            case 0x60:
-            case 0x64:
-            case 0x90:
-                return emulateCommPageLdr(insn, op, elr, 0);
-            case 0x22: // uint8_t number of configured CPUs
-            case 0x34: // uint8_t number of active CPUs (hw.activecpu)
-            case 0x35: // uint8_t number of physical CPUs (hw.physicalcpu_max)
-            case 0x36: // uint8_t number of logical CPUs (hw.logicalcpu_max)
-                return emulateCommPageLdr(insn, op, elr, 1);
-            default:
-                throw new UnsupportedOperationException("vaddr=0x" + Long.toHexString(vaddr) + ", offset=0x" + Long.toHexString(offset));
-        }
-    }
-
-    private boolean emulateCommPageLdr(Instruction insn, Operand[] op, long elr, Number val) {
-        OpValue value = op[0].getValue();
-        reg_write(insn.mapToUnicornReg(value.getReg()), val);
-        hypervisor.reg_set_elr_el1(elr + 4);
-        return true;
-    }
-
     @Override
     public void enableVFP() {
         enableVFP(true);
@@ -1175,9 +1113,6 @@ public class HypervisorBackend64 extends HypervisorBackend {
     @Override
     public synchronized void destroy() throws BackendException {
         super.destroy();
-
-        IOUtils.close(disassembler);
-        disassembler = null;
 
         if (keystone != null) {
             keystone.close();

@@ -43,6 +43,7 @@ public class Hypervisor implements Closeable {
     private static native void set_step_window(long handle, long begin, long end, long skip);
     private static native void set_step_ring(long handle, boolean on);
     private static native void set_watch_ring(long handle, boolean on);
+    private static native void enable_comm_page(long handle);
     private static native ByteBuffer step_ring_buffer(long handle);
     private static native long reg_read_sp64(long handle);
     private static native long reg_read_pc64(long handle);
@@ -359,6 +360,14 @@ public class Hypervisor implements Closeable {
      */
     public void set_step_ring(boolean on) {
         set_step_ring(nativeHandle, on);
+    }
+
+    /**
+     * Answers the loads of iOS code from its comm page in the native code: the guest cannot map the page, so each load
+     * faults.
+     */
+    public void enable_comm_page() {
+        enable_comm_page(nativeHandle);
     }
 
     /**
