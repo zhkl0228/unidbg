@@ -57,6 +57,7 @@ static JavaVM* cachedJVM = NULL;
 static jmethodID callSVC = NULL;
 static jmethodID handleInterpreterFallback = NULL;
 static jmethodID handleExceptionRaised = NULL;
+static jmethodID breakPointStepped = NULL;
 static jmethodID handleMemoryReadFailed = NULL;
 static jmethodID handleMemoryWriteFailed = NULL;
 static jclass cDynarmicException = NULL;
@@ -77,6 +78,9 @@ static inline void *get_memory(u64 vaddr, size_t num_page_table_entries, void **
     char *page = get_memory_page(vaddr, num_page_table_entries, page_table, far_pages);
     return page ? &page[vaddr & DYN_PAGE_MASK] : NULL;
 }
+
+// The halt to step the instruction under a soft breakpoint, after its hit: see run_loop
+static const Dynarmic::HaltReason STEP_OVER = Dynarmic::HaltReason::UserDefined2;
 
 class DynarmicCallbacks32 final : public Dynarmic::A32::UserCallbacks {
 private:
@@ -284,12 +288,26 @@ public:
                 printf("ExceptionRaised[%s->%s:%d]: pc=0x%x, exception=%d, code=0x%08X\n", __FILE__, __func__, __LINE__, pc, exception, *code);
             }
         }
+        // The PC is after the BKPT: the hooks see it at the BKPT, as on A64
+        u32 next = cpu->Regs()[15];
+        if(isBkpt) {
+            cpu->Regs()[15] = pc;
+        }
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
-        env->CallVoidMethod(callback, handleExceptionRaised, pc, exception);
+        bool breakpoint = env->CallBooleanMethod(callback, handleExceptionRaised, pc, exception) == JNI_TRUE;
+        if (env->ExceptionCheck()) {
+            cpu->HaltExecution();
+        }
         cachedJVM->DetachCurrentThread();
         if(!isBkpt) {
             abort();
+        }
+        if(breakpoint) { // The PC is at the instruction under the breakpoint, which run_loop steps
+            step_over = true;
+            cpu->HaltExecution(STEP_OVER);
+        } else if(cpu->Regs()[15] == pc) { // A BKPT of the guest's own: on after it, unless the hooks moved the PC
+            cpu->Regs()[15] = next;
         }
     }
 
@@ -315,6 +333,7 @@ public:
     far_page_map *far_pages = NULL;
     jobject callback = NULL;
     Dynarmic::A32::Jit *cpu;
+    bool step_over = false;
     std::shared_ptr<DynarmicCP15> cp15;
 };
 
@@ -545,10 +564,17 @@ public:
         }
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
-        env->CallVoidMethod(callback, handleExceptionRaised, pc, exception);
+        bool breakpoint = env->CallBooleanMethod(callback, handleExceptionRaised, pc, exception) == JNI_TRUE;
+        if (env->ExceptionCheck()) {
+            cpu->HaltExecution();
+        }
         cachedJVM->DetachCurrentThread();
         if(!isBrk) {
             abort();
+        }
+        if(breakpoint) { // The PC is at the instruction under the breakpoint, which run_loop steps
+            step_over = true;
+            cpu->HaltExecution(STEP_OVER);
         }
     }
 
@@ -580,6 +606,7 @@ public:
     far_page_map *far_pages = NULL;
     jobject callback = NULL;
     Dynarmic::A64::Jit *cpu;
+    bool step_over = false;
 };
 
 typedef struct dynarmic {
@@ -629,6 +656,35 @@ static void append_guest_context(std::string &msg) {
 }
 
 #ifdef __cplusplus
+/*
+ * Runs until a halt other than the two the run goes on after: a cache invalidation, which Run has done by its return,
+ * and the step over a soft breakpoint. That runs the instruction under the breakpoint alone, by a step, then has Java
+ * put the breakpoint back: when the run stops first, the breakpoint goes back before the instruction.
+ */
+template <typename Jit, typename Callbacks>
+static void run_loop(JNIEnv *env, Jit *jit, Callbacks *cb) {
+  const Dynarmic::HaltReason resume = Dynarmic::HaltReason::CacheInvalidation | STEP_OVER | Dynarmic::HaltReason::Step;
+  for(;;) {
+    Dynarmic::HaltReason hr = jit->Run();
+    if(cb->step_over) {
+      cb->step_over = false;
+      if(!Dynarmic::Has(hr, ~resume)) {
+        hr = jit->Step();
+      }
+      // Java code is not run with an exception pending: one from the step is thrown again after
+      jthrowable pending = env->ExceptionOccurred();
+      env->ExceptionClear();
+      env->CallVoidMethod(cb->callback, breakPointStepped);
+      if(pending) {
+        env->Throw(pending);
+      }
+    }
+    if(!Dynarmic::Has(hr, resume) || Dynarmic::Has(hr, ~resume)) {
+      return;
+    }
+  }
+}
+
 extern "C" {
 #endif
 
@@ -971,6 +1027,21 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
   }
   env->ReleaseByteArrayElements(bytes, data, JNI_ABORT);
   return 0;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    invalidate_cache_range
+ * Signature: (JJI)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_invalidate_1cache_1range
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jint size) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(dynarmic->is64Bit) {
+    dynarmic->jit64->InvalidateCacheRange((u64) address, (size_t) size);
+  } else {
+    dynarmic->jit32->InvalidateCacheRange((u32) address, (size_t) size);
+  }
 }
 
 /*
@@ -1354,7 +1425,7 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_emu_
     Dynarmic::A64::Jit *jit = dynarmic->jit64;
     if(jit) {
       jit->SetPC(pc);
-      jit->Run();
+      run_loop(env, jit, dynarmic->cb64);
     } else {
       t_jmp_set = false;
       return 1;
@@ -1368,7 +1439,7 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_emu_
         jit->SetCpsr(0x000001d0); // Arm user mode
       }
       jit->Regs()[15] = (u32) (pc & ~1);
-      jit->Run();
+      run_loop(env, jit, dynarmic->cb32);
     } else {
       t_jmp_set = false;
       return 1;
@@ -1567,7 +1638,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   }
   callSVC = env->GetMethodID(cDynarmicCallback, "callSVC", "(JI)V");
   handleInterpreterFallback = env->GetMethodID(cDynarmicCallback, "handleInterpreterFallback", "(JI)Z");
-  handleExceptionRaised = env->GetMethodID(cDynarmicCallback, "handleExceptionRaised", "(JI)V");
+  handleExceptionRaised = env->GetMethodID(cDynarmicCallback, "handleExceptionRaised", "(JI)Z");
+  breakPointStepped = env->GetMethodID(cDynarmicCallback, "breakPointStepped", "()V");
   handleMemoryReadFailed = env->GetMethodID(cDynarmicCallback, "handleMemoryReadFailed", "(JI)V");
   handleMemoryWriteFailed = env->GetMethodID(cDynarmicCallback, "handleMemoryWriteFailed", "(JI)V");
   cachedJVM = vm;

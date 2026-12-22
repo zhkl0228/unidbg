@@ -1316,10 +1316,13 @@ public abstract class AbstractARMDebugger implements Debugger {
 
     @Override
     public final void brk(UnidbgPointer pc, int svcNumber) {
-        if (pc != null) {
-            removeBreakPoint(pc.peer);
+        if (pc != null && breakMap.containsKey(pc.peer)) { // A soft breakpoint: a hit as the code hook of unicorn makes
+            Backend backend = emulator.getBackend();
+            int size = ARM.isThumb(backend) && !ARM.isThumb32(pc.getShort(0)) ? 2 : 4;
+            onBreak(backend, pc.peer, size, null);
+        } else {
+            debug();
         }
-        debug();
     }
 
     @Override

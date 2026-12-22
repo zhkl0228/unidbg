@@ -35,16 +35,33 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     private static final int EXCEPTION_BREAKPOINT = 8;
 
     @Override
-    public void handleExceptionRaised(long pc, int exception) {
+    public boolean handleExceptionRaised(long pc, int exception) {
         if (exception == EXCEPTION_BREAKPOINT) {
+            boolean breakPoint = liftBreakPoint(pc);
             interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_BKPT, 0);
-            return;
+            return breakPoint;
         }
         try {
             emulator.attach().debug("Dynarmic exception=" + exception);
         } catch (Exception e) {
             e.printStackTrace(System.err);
         }
+        return false;
+    }
+
+    @Override
+    public void breakPointStepped() {
+        rearmBreakPoint();
+    }
+
+    @Override
+    protected boolean keepsBreakPoints() {
+        return true;
+    }
+
+    @Override
+    protected void invalidateCode(long address, int size) {
+        dynarmic.invalidate_cache_range(address, size);
     }
 
     @Override

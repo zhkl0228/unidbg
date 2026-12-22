@@ -271,6 +271,10 @@ Instruction traces (`traceCode`, `traceKtr`) and memory traces (`traceRead`, `tr
 
 On the same Mac, a KTR trace of 560,000 instructions of Telegram's aes and pbkdf2 takes 0.11 s on hypervisor and 0.23 s on unicorn2. A `traceRead` of 300,000 stack reads in pbkdf2 takes 0.32 s on hypervisor and 0.35 s on unicorn2, most of it printing; with a listener, 0.99 s on hypervisor. `traceCode` takes a VM exit per instruction on hypervisor, so when most of the run is traced with it, trace on unicorn2.
 
+## Breakpoints by Backend
+
+A breakpoint stays until it is removed and its callback is called at every hit, except on kvm, where the first hit removes it. hypervisor sets breakpoints in the few hardware breakpoint registers and throws `UnsupportedOperationException` past them. dynarmic and kvm write a `BRK` (`BKPT` in 32-bit code) over the instruction, which code and memory reads see until the breakpoint is removed.
+
 ## KernelTrace Export
 
 `emulator.traceKtr(module, file)` records every instruction executed in the module's executable segments to a [KernelTrace](https://github.com/SoyBeanMilkx/KernelTrace) `.ktr` file. Its Cortex CLI and GUI open the file for call trees, control flow, memory and taint analysis. ARM64 only; [Trace Limits by Backend](#trace-limits-by-backend) lists what each backend misses.

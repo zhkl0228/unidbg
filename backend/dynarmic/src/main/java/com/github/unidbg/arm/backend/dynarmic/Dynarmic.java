@@ -19,6 +19,7 @@ public class Dynarmic implements Closeable {
     private static native int mem_protect(long handle, long address, long size, int perms);
 
     private static native int mem_write(long handle, long address, byte[] bytes);
+    private static native void invalidate_cache_range(long handle, long address, int size);
     private static native byte[] mem_read(long handle, long address, int size);
 
     private static native long reg_read_pc64(long handle);
@@ -290,6 +291,13 @@ public class Dynarmic implements Closeable {
         if (ret != 0) {
             throw new DynarmicException("ret=" + ret);
         }
+    }
+
+    /**
+     * Drops the code the JIT translated from the range, written since: before the next block it runs.
+     */
+    public void invalidate_cache_range(long address, int size) {
+        invalidate_cache_range(nativeHandle, address, size);
     }
 
     public byte[] mem_read(long address, int size) {
