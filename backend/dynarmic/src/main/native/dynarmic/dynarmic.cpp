@@ -61,22 +61,20 @@ static jmethodID handleMemoryReadFailed = NULL;
 static jmethodID handleMemoryWriteFailed = NULL;
 static jclass cDynarmicException = NULL;
 
-static char *get_memory_page(khash_t(memory) *memory, u64 vaddr, size_t num_page_table_entries, void **page_table) {
+/*
+ * The host memory of the page holding the address, null when it is not mapped.
+ */
+static char *get_memory_page(u64 vaddr, size_t num_page_table_entries, void **page_table, far_page_map *far_pages) {
     u64 idx = vaddr >> DYN_PAGE_BITS;
-    if(page_table && idx < num_page_table_entries) {
+    if(idx < num_page_table_entries) {
       return (char *)page_table[idx];
     }
-    u64 base = vaddr & ~DYN_PAGE_MASK;
-    khiter_t k = kh_get(memory, memory, base);
-    if(k == kh_end(memory)) {
-      return NULL;
-    }
-    t_memory_page page = kh_value(memory, k);
-    return (char *)page->addr;
+    auto it = far_pages->find(idx);
+    return it == far_pages->end() ? NULL : (char *)it->second;
 }
 
-static inline void *get_memory(khash_t(memory) *memory, u64 vaddr, size_t num_page_table_entries, void **page_table) {
-    char *page = get_memory_page(memory, vaddr, num_page_table_entries, page_table);
+static inline void *get_memory(u64 vaddr, size_t num_page_table_entries, void **page_table, far_page_map *far_pages) {
+    char *page = get_memory_page(vaddr, num_page_table_entries, page_table, far_pages);
     return page ? &page[vaddr & DYN_PAGE_MASK] : NULL;
 }
 
@@ -90,8 +88,8 @@ public:
         delete this;
     }
 
-    DynarmicCallbacks32(khash_t(memory) *memory)
-        : memory{memory}, cp15(std::make_shared<DynarmicCP15>()) {}
+    DynarmicCallbacks32()
+        : cp15(std::make_shared<DynarmicCP15>()) {}
 
     bool IsReadOnlyMemory(u32 vaddr) override {
 //        u32 idx;
@@ -108,7 +106,7 @@ public:
 #endif
 
     u8 MemoryRead8(u32 vaddr) override {
-        u8 *dest = (u8 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u8 *dest = (u8 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             return dest[0];
         } else {
@@ -127,7 +125,7 @@ public:
             const u8 b{MemoryRead8(vaddr + sizeof(u8))};
             return (static_cast<u16>(b) << 8) | a;
         }
-        u16 *dest = (u16 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u16 *dest = (u16 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             return dest[0];
         } else {
@@ -146,7 +144,7 @@ public:
             const u16 b{MemoryRead16(vaddr + sizeof(u16))};
             return (static_cast<u32>(b) << 16) | a;
         }
-        u32 *dest = (u32 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u32 *dest = (u32 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
 //            printf("MemoryRead32[%s->%s:%d]: vaddr=0x%x, value=0x%x\n", __FILE__, __func__, __LINE__, vaddr, dest[0]);
             return dest[0];
@@ -166,7 +164,7 @@ public:
             const u32 b{MemoryRead32(vaddr + sizeof(u32))};
             return (static_cast<u64>(b) << 32) | a;
         }
-        u64 *dest = (u64 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u64 *dest = (u64 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             return dest[0];
         } else {
@@ -181,7 +179,7 @@ public:
     }
 
     void MemoryWrite8(u32 vaddr, u8 value) override {
-        u8 *dest = (u8 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u8 *dest = (u8 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             dest[0] = value;
         } else {
@@ -199,7 +197,7 @@ public:
             MemoryWrite8(vaddr + sizeof(u8), static_cast<u8>(value >> 8));
             return;
         }
-        u16 *dest = (u16 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u16 *dest = (u16 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             dest[0] = value;
         } else {
@@ -217,7 +215,7 @@ public:
             MemoryWrite16(vaddr + sizeof(u16), static_cast<u16>(value >> 16));
             return;
         }
-        u32 *dest = (u32 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u32 *dest = (u32 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             dest[0] = value;
         } else {
@@ -235,7 +233,7 @@ public:
             MemoryWrite32(vaddr + sizeof(u32), static_cast<u32>(value >> 32));
             return;
         }
-        u64 *dest = (u64 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u64 *dest = (u64 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             dest[0] = value;
         } else {
@@ -312,9 +310,9 @@ public:
         return 0x10000000000ULL;
     }
 
-    khash_t(memory) *memory = NULL;
     size_t num_page_table_entries;
     void **page_table = NULL;
+    far_page_map *far_pages = NULL;
     jobject callback = NULL;
     Dynarmic::A32::Jit *cpu;
     std::shared_ptr<DynarmicCP15> cp15;
@@ -329,8 +327,7 @@ public:
         delete this;
     }
 
-    DynarmicCallbacks64(khash_t(memory) *memory)
-        : memory{memory} {}
+    DynarmicCallbacks64() {}
 
     bool IsReadOnlyMemory(u64 vaddr) override {
 //        u64 idx;
@@ -345,7 +342,7 @@ public:
     }
 
     u8 MemoryRead8(u64 vaddr) override {
-        u8 *dest = (u8 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u8 *dest = (u8 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             return dest[0];
         } else {
@@ -364,7 +361,7 @@ public:
             const u8 b{MemoryRead8(vaddr + sizeof(u8))};
             return (static_cast<u16>(b) << 8) | a;
         }
-        u16 *dest = (u16 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u16 *dest = (u16 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             return dest[0];
         } else {
@@ -383,7 +380,7 @@ public:
             const u16 b{MemoryRead16(vaddr + sizeof(u16))};
             return (static_cast<u32>(b) << 16) | a;
         }
-        u32 *dest = (u32 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u32 *dest = (u32 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             return dest[0];
         } else {
@@ -402,7 +399,7 @@ public:
             const u32 b{MemoryRead32(vaddr + sizeof(u32))};
             return (static_cast<u64>(b) << 32) | a;
         }
-        u64 *dest = (u64 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u64 *dest = (u64 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             return dest[0];
         } else {
@@ -420,7 +417,7 @@ public:
     }
 
     void MemoryWrite8(u64 vaddr, u8 value) override {
-        u8 *dest = (u8 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u8 *dest = (u8 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             dest[0] = value;
         } else {
@@ -438,7 +435,7 @@ public:
             MemoryWrite8(vaddr + sizeof(u8), static_cast<u8>(value >> 8));
             return;
         }
-        u16 *dest = (u16 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u16 *dest = (u16 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             dest[0] = value;
         } else {
@@ -456,7 +453,7 @@ public:
             MemoryWrite16(vaddr + sizeof(u16), static_cast<u16>(value >> 16));
             return;
         }
-        u32 *dest = (u32 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u32 *dest = (u32 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             dest[0] = value;
         } else {
@@ -474,7 +471,7 @@ public:
             MemoryWrite32(vaddr + sizeof(u32), static_cast<u32>(value >> 32));
             return;
         }
-        u64 *dest = (u64 *) get_memory(memory, vaddr, num_page_table_entries, page_table);
+        u64 *dest = (u64 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
         if(dest) {
             dest[0] = value;
         } else {
@@ -578,18 +575,20 @@ public:
 
     u64 tpidrro_el0 = 0;
     u64 tpidr_el0 = 0;
-    khash_t(memory) *memory = NULL;
     size_t num_page_table_entries;
     void **page_table = NULL;
+    far_page_map *far_pages = NULL;
     jobject callback = NULL;
     Dynarmic::A64::Jit *cpu;
 };
 
 typedef struct dynarmic {
   bool is64Bit;
-  khash_t(memory) *memory;
+  // By page number: the host memory of each page mapped, null when not
   size_t num_page_table_entries;
   void **page_table;
+  far_page_map *far_pages;
+  u64 mapped_pages;
   DynarmicCallbacks64 *cb64;
   Dynarmic::A64::Jit *jit64;
   DynarmicCallbacks32 *cb32;
@@ -597,12 +596,12 @@ typedef struct dynarmic {
   Dynarmic::ExclusiveMonitor *monitor;
 } *t_dynarmic;
 
-static void dump_block_instructions(std::string &msg, khash_t(memory) *memory, u64 pc,
-                                    size_t num_page_table_entries, void **page_table) {
+static void dump_block_instructions(std::string &msg, u64 pc,
+                                    size_t num_page_table_entries, void **page_table, far_page_map *far_pages) {
     msg += fmt::format("\nGuest block PC: 0x{:x}", pc);
     for (int i = -10; i <= 20; i++) {
         u64 addr = pc + (u64)((int64_t)i * 4);
-        void *p = get_memory(memory, addr, num_page_table_entries, page_table);
+        void *p = get_memory(addr, num_page_table_entries, page_table, far_pages);
         if (!p) continue;
         u32 inst = *(u32 *)p;
         u32 top8 = (inst >> 24) & 0xFF;
@@ -622,10 +621,10 @@ static void append_guest_context(std::string &msg) {
 
     if (d->is64Bit && d->jit64) {
         u64 pc = d->jit64->GetPC();
-        dump_block_instructions(msg, d->memory, pc, d->num_page_table_entries, d->page_table);
+        dump_block_instructions(msg, pc, d->num_page_table_entries, d->page_table, d->far_pages);
     } else if (!d->is64Bit && d->jit32) {
         u32 pc = d->jit32->Regs()[15];
-        dump_block_instructions(msg, d->memory, (u64)pc, d->num_page_table_entries, d->page_table);
+        dump_block_instructions(msg, (u64)pc, d->num_page_table_entries, d->page_table, d->far_pages);
     }
 }
 
@@ -665,6 +664,51 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_setD
   return 0;
 }
 
+static void *page_at(t_dynarmic dynarmic, u64 idx) {
+  return get_memory_page(idx << DYN_PAGE_BITS, dynarmic->num_page_table_entries, dynarmic->page_table, dynarmic->far_pages);
+}
+
+/*
+ * Puts the host memory of a page, or with null takes the page out.
+ */
+static void set_page(t_dynarmic dynarmic, u64 idx, void *addr) {
+  if(idx < dynarmic->num_page_table_entries) {
+    dynarmic->page_table[idx] = addr;
+  } else if(addr) {
+    (*dynarmic->far_pages)[idx] = addr;
+  } else {
+    dynarmic->far_pages->erase(idx);
+  }
+}
+
+/*
+ * Whether pages [first, first + count) are all mapped, or with mapped false none is.
+ */
+static bool pages_mapped(t_dynarmic dynarmic, u64 first, u64 count, bool mapped) {
+  for(u64 idx = first; idx < first + count; idx++) {
+    if((page_at(dynarmic, idx) != NULL) != mapped) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/*
+ * Frees the host memory of mapped pages [first, first + count) and takes them out of the page table. Each page has its
+ * own host mapping: a page can be unmapped alone, which a mapping of many could not on Windows, where munmap frees a
+ * whole mapping, nor on 16K page hosts, where munmap cannot free a 4K page.
+ */
+static void unmap_pages(t_dynarmic dynarmic, u64 first, u64 count) {
+  for(u64 idx = first; idx < first + count; idx++) {
+    void *addr = page_at(dynarmic, idx);
+    if(munmap(addr, DYN_PAGE_SIZE) != 0) {
+      fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, errno=%d\n", __FILE__, __func__, __LINE__, addr, errno);
+    }
+    set_page(dynarmic, idx, NULL);
+  }
+  dynarmic->mapped_pages -= count;
+}
+
 /*
  * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
  * Method:    nativeInitialize
@@ -679,21 +723,10 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     return 0;
   }
   dynarmic->is64Bit = is64Bit == JNI_TRUE;
-  dynarmic->memory = kh_init(memory);
-  if(dynarmic->memory == NULL) {
-    fprintf(stderr, "kh_init memory failed\n");
-    abort();
-    return 0;
-  }
-  int ret = kh_resize(memory, dynarmic->memory, 0x1000);
-  if(ret == -1) {
-    fprintf(stderr, "kh_resize memory failed\n");
-    abort();
-    return 0;
-  }
+  dynarmic->far_pages = new far_page_map();
   dynarmic->monitor = new Dynarmic::ExclusiveMonitor(1);
   if(dynarmic->is64Bit) {
-    DynarmicCallbacks64 *callbacks = new DynarmicCallbacks64(dynarmic->memory);
+    DynarmicCallbacks64 *callbacks = new DynarmicCallbacks64();
 
     Dynarmic::A64::UserConfig config;
     config.callbacks = callbacks;
@@ -713,28 +746,29 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     dynarmic->page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
     if(dynarmic->page_table == MAP_FAILED) {
       fprintf(stderr, "nativeInitialize mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, size, errno, strerror(errno));
-      dynarmic->page_table = NULL;
-    } else {
-      callbacks->num_page_table_entries = dynarmic->num_page_table_entries;
-      callbacks->page_table = dynarmic->page_table;
-
-      // Unpredictable instructions
-      config.define_unpredictable_behaviour = true;
-
-      // Memory
-      config.page_table = dynarmic->page_table;
-      config.page_table_address_space_bits = PAGE_TABLE_ADDRESS_SPACE_BITS;
-      config.silently_mirror_page_table = false;
-      config.absolute_offset_page_table = false;
-      config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
-      config.only_detect_misalignment_via_page_table_on_page_boundary = true;
+      abort();
+      return 0;
     }
+    callbacks->num_page_table_entries = dynarmic->num_page_table_entries;
+    callbacks->page_table = dynarmic->page_table;
+    callbacks->far_pages = dynarmic->far_pages;
+
+    // Unpredictable instructions
+    config.define_unpredictable_behaviour = true;
+
+    // Memory
+    config.page_table = dynarmic->page_table;
+    config.page_table_address_space_bits = PAGE_TABLE_ADDRESS_SPACE_BITS;
+    config.silently_mirror_page_table = false;
+    config.absolute_offset_page_table = false;
+    config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
+    config.only_detect_misalignment_via_page_table_on_page_boundary = true;
 
     dynarmic->cb64 = callbacks;
     dynarmic->jit64 = new Dynarmic::A64::Jit(config);
     callbacks->cpu = dynarmic->jit64;
   } else {
-    DynarmicCallbacks32 *callbacks = new DynarmicCallbacks32(dynarmic->memory);
+    DynarmicCallbacks32 *callbacks = new DynarmicCallbacks32();
 
     Dynarmic::A32::UserConfig config;
     config.callbacks = callbacks;
@@ -754,20 +788,21 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     dynarmic->page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
     if(dynarmic->page_table == MAP_FAILED) {
       fprintf(stderr, "nativeInitialize mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, size, errno, strerror(errno));
-      dynarmic->page_table = NULL;
-    } else {
-      callbacks->num_page_table_entries = dynarmic->num_page_table_entries;
-      callbacks->page_table = dynarmic->page_table;
-
-      // Unpredictable instructions
-      config.define_unpredictable_behaviour = true;
-
-      // Memory
-      config.page_table = reinterpret_cast<std::array<std::uint8_t*, Dynarmic::A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>*>(dynarmic->page_table);
-      config.absolute_offset_page_table = false;
-      config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
-      config.only_detect_misalignment_via_page_table_on_page_boundary = true;
+      abort();
+      return 0;
     }
+    callbacks->num_page_table_entries = dynarmic->num_page_table_entries;
+    callbacks->page_table = dynarmic->page_table;
+    callbacks->far_pages = dynarmic->far_pages;
+
+    // Unpredictable instructions
+    config.define_unpredictable_behaviour = true;
+
+    // Memory
+    config.page_table = reinterpret_cast<std::array<std::uint8_t*, Dynarmic::A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>*>(dynarmic->page_table);
+    config.absolute_offset_page_table = false;
+    config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
+    config.only_detect_misalignment_via_page_table_on_page_boundary = true;
 
     dynarmic->cb32 = callbacks;
     dynarmic->jit32 = new Dynarmic::A32::Jit(config);
@@ -784,18 +819,18 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nativeDestroy
   (JNIEnv *env, jclass clazz, jlong handle) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  khash_t(memory) *memory = dynarmic->memory;
-  for (khiter_t k = kh_begin(memory); k < kh_end(memory); k++) {
-    if(kh_exist(memory, k)) {
-      t_memory_page page = kh_value(memory, k);
-      int ret = munmap(page->addr, DYN_PAGE_SIZE);
-      if(ret != 0) {
-        fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, ret=%d\n", __FILE__, __func__, __LINE__, page->addr, ret);
-      }
-      free(page);
+  std::vector<u64> far;
+  for(auto &entry : *dynarmic->far_pages) {
+    far.push_back(entry.first);
+  }
+  for(u64 idx : far) {
+    unmap_pages(dynarmic, idx, 1);
+  }
+  for(u64 idx = 0; dynarmic->mapped_pages > 0 && idx < dynarmic->num_page_table_entries; idx++) {
+    if(dynarmic->page_table[idx] != NULL) {
+      unmap_pages(dynarmic, idx, 1);
     }
   }
-  kh_destroy(memory, memory);
   Dynarmic::A64::Jit *jit64 = dynarmic->jit64;
   if(jit64) {
     jit64->ClearCache();
@@ -818,12 +853,10 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nati
     env->DeleteGlobalRef(cb32->callback);
     cb32->destroy();
   }
-  if(dynarmic->page_table) {
-    int ret = munmap(dynarmic->page_table, dynarmic->num_page_table_entries * sizeof(void*));
-    if(ret != 0) {
-      fprintf(stderr, "munmap failed[%s->%s:%d]: page_table=%p, ret=%d\n", __FILE__, __func__, __LINE__, dynarmic->page_table, ret);
-    }
+  if(munmap(dynarmic->page_table, dynarmic->num_page_table_entries * sizeof(void*)) != 0) {
+    fprintf(stderr, "munmap failed[%s->%s:%d]: page_table=%p, errno=%d\n", __FILE__, __func__, __LINE__, dynarmic->page_table, errno);
   }
+  delete dynarmic->far_pages;
   delete dynarmic->monitor;
   free(dynarmic);
 }
@@ -842,31 +875,13 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
     return 2;
   }
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  khash_t(memory) *memory = dynarmic->memory;
-
-  // Pre-check: ensure all pages exist in the hash table before modifying anything
-  for(u64 vaddr = address; vaddr < address + size; vaddr += DYN_PAGE_SIZE) {
-    khiter_t k = kh_get(memory, memory, vaddr);
-    if(k == kh_end(memory)) {
-      fprintf(stderr, "mem_unmap failed[%s->%s:%d]: vaddr=%p not found\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-      return 3;
-    }
+  u64 first = (u64) address >> DYN_PAGE_BITS;
+  u64 count = (u64) size >> DYN_PAGE_BITS;
+  if(!pages_mapped(dynarmic, first, count, true)) {
+    fprintf(stderr, "mem_unmap failed[%s->%s:%d]: address=%p, size=0x%llx, a page is not mapped\n", __FILE__, __func__, __LINE__, (void*)address, (unsigned long long) size);
+    return 3;
   }
-
-  for(u64 vaddr = address; vaddr < address + size; vaddr += DYN_PAGE_SIZE) {
-    u64 idx = vaddr >> DYN_PAGE_BITS;
-    khiter_t k = kh_get(memory, memory, vaddr);
-    if(dynarmic->page_table && idx < dynarmic->num_page_table_entries) {
-      dynarmic->page_table[idx] = NULL;
-    }
-    t_memory_page page = kh_value(memory, k);
-    int ret = munmap(page->addr, DYN_PAGE_SIZE);
-    if(ret != 0) {
-      fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, ret=%d\n", __FILE__, __func__, __LINE__, page->addr, ret);
-    }
-    free(page);
-    kh_del(memory, memory, k);
-  }
+  unmap_pages(dynarmic, first, count);
   return 0;
 }
 
@@ -884,45 +899,21 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
     return 2;
   }
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  khash_t(memory) *memory = dynarmic->memory;
-
-  // Pre-check: ensure no page in the range is already mapped
-  for(u64 vaddr = address; vaddr < address + size; vaddr += DYN_PAGE_SIZE) {
-    if(kh_get(memory, memory, vaddr) != kh_end(memory)) {
-      fprintf(stderr, "mem_map failed[%s->%s:%d]: vaddr=%p already mapped\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-      return 3;
-    }
+  u64 first = (u64) address >> DYN_PAGE_BITS;
+  u64 count = (u64) size >> DYN_PAGE_BITS;
+  if(!pages_mapped(dynarmic, first, count, false)) {
+    fprintf(stderr, "mem_map failed[%s->%s:%d]: address=%p, size=0x%llx, a page is mapped\n", __FILE__, __func__, __LINE__, (void*)address, (unsigned long long) size);
+    return 3;
   }
-
-  int ret;
-  for(u64 vaddr = address; vaddr < address + size; vaddr += DYN_PAGE_SIZE) {
-    u64 idx = vaddr >> DYN_PAGE_BITS;
-
+  for(u64 i = 0; i < count; i++) {
     void *addr = mmap(NULL, DYN_PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if(addr == MAP_FAILED) {
-      fprintf(stderr, "mmap failed[%s->%s:%d]: addr=%p\n", __FILE__, __func__, __LINE__, (void*)addr);
+      fprintf(stderr, "mmap failed[%s->%s:%d]: errno=%d\n", __FILE__, __func__, __LINE__, errno);
+      unmap_pages(dynarmic, first, i);
       return 4;
     }
-    if(dynarmic->page_table && idx < dynarmic->num_page_table_entries) {
-      dynarmic->page_table[idx] = addr;
-    } else {
-      // 0xffffff80001f0000ULL: 0x10000
-    }
-    khiter_t k = kh_put(memory, memory, vaddr, &ret);
-    if(ret < 0) {
-      fprintf(stderr, "kh_put failed: vaddr=%p\n", (void*)vaddr);
-      abort();
-      return 0;
-    }
-    t_memory_page page = (t_memory_page) calloc(1, sizeof(struct memory_page));
-    if(page == NULL) {
-      fprintf(stderr, "calloc page failed: size=%lu\n", sizeof(struct memory_page));
-      abort();
-      return 0;
-    }
-    page->addr = addr;
-    page->perms = perms;
-    kh_value(memory, k) = page;
+    set_page(dynarmic, first + i, addr);
+    dynarmic->mapped_pages++;
   }
   return 0;
 }
@@ -941,15 +932,10 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
     return 2;
   }
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  khash_t(memory) *memory = dynarmic->memory;
-  for(u64 vaddr = address; vaddr < address + size; vaddr += DYN_PAGE_SIZE) {
-    khiter_t k = kh_get(memory, memory, vaddr);
-    if(k == kh_end(memory)) {
-      fprintf(stderr, "mem_protect failed[%s->%s:%d]: vaddr=%p\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-      return 3;
-    }
-    t_memory_page page = kh_value(memory, k);
-    page->perms = perms;
+  // The JIT does not check permissions: only that the pages are mapped
+  if(!pages_mapped(dynarmic, (u64) address >> DYN_PAGE_BITS, (u64) size >> DYN_PAGE_BITS, true)) {
+    fprintf(stderr, "mem_protect failed[%s->%s:%d]: address=%p, size=0x%llx, a page is not mapped\n", __FILE__, __func__, __LINE__, (void*)address, (unsigned long long) size);
+    return 3;
   }
   return 0;
 }
@@ -964,14 +950,13 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
   jsize size = env->GetArrayLength(bytes);
   jbyte *data = env->GetByteArrayElements(bytes, NULL);
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  khash_t(memory) *memory = dynarmic->memory;
   char *src = (char *)data;
   u64 vaddr_end = address + size;
   for(u64 vaddr = address & ~DYN_PAGE_MASK; vaddr < vaddr_end; vaddr += DYN_PAGE_SIZE) {
     u64 start = vaddr < address ? address - vaddr : 0;
     u64 end = vaddr + DYN_PAGE_SIZE <= vaddr_end ? DYN_PAGE_SIZE : (vaddr_end - vaddr);
     u64 len = end - start;
-    char *addr = get_memory_page(memory, vaddr, dynarmic->num_page_table_entries, dynarmic->page_table);
+    char *addr = get_memory_page(vaddr, dynarmic->num_page_table_entries, dynarmic->page_table, dynarmic->far_pages);
     if(addr == NULL) {
       char msg[256];
       snprintf(msg, sizeof(msg), "mem_write failed[%s->%s:%d]: vaddr=%p, address=%p, size=%d", __FILE__, __func__, __LINE__, (void*)vaddr, (void*)address, size);
@@ -996,7 +981,6 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
 JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_1read
   (JNIEnv *env, jclass clazz, jlong handle, jlong address, jint size) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  khash_t(memory) *memory = dynarmic->memory;
   jbyteArray bytes = env->NewByteArray(size);
   u64 dest = 0;
   u64 vaddr_end = address + size;
@@ -1004,7 +988,7 @@ JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmi
     u64 start = vaddr < address ? address - vaddr : 0;
     u64 end = vaddr + DYN_PAGE_SIZE <= vaddr_end ? DYN_PAGE_SIZE : (vaddr_end - vaddr);
     u64 len = end - start;
-    char *addr = get_memory_page(memory, vaddr, dynarmic->num_page_table_entries, dynarmic->page_table);
+    char *addr = get_memory_page(vaddr, dynarmic->num_page_table_entries, dynarmic->page_table, dynarmic->far_pages);
     if(addr == NULL) {
       char msg[256];
       snprintf(msg, sizeof(msg), "mem_read failed[%s->%s:%d]: vaddr=%p, address=%p, size=%d", __FILE__, __func__, __LINE__, (void*)vaddr, (void*)address, size);
@@ -1527,8 +1511,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_free
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_1allocated_1size
   (JNIEnv *env, jclass clazz, jlong handle) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  khash_t(memory) *memory = dynarmic->memory;
-  return (jlong)(kh_size(memory) * DYN_PAGE_SIZE);
+  return (jlong) (dynarmic->mapped_pages * DYN_PAGE_SIZE);
 }
 
 /*
@@ -1539,27 +1522,32 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_1resident_1size
   (JNIEnv *env, jclass clazz, jlong handle) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  khash_t(memory) *memory = dynarmic->memory;
 #if defined(_WIN32) || defined(_WIN64)
-  return (jlong)(kh_size(memory) * DYN_PAGE_SIZE);
+  return (jlong) (dynarmic->mapped_pages * DYN_PAGE_SIZE);
 #else
   long sys_page_size = sysconf(_SC_PAGESIZE);
   size_t pages_per_dyn = DYN_PAGE_SIZE / sys_page_size;
   if(pages_per_dyn == 0) pages_per_dyn = 1;
   uint64_t resident = 0;
   unsigned char vec[16];
-  for (khint_t k = kh_begin(memory); k < kh_end(memory); k++) {
-    if(kh_exist(memory, k)) {
-      t_memory_page page = kh_value(memory, k);
+  std::vector<void *> pages;
+  for(auto &entry : *dynarmic->far_pages) {
+    pages.push_back(entry.second);
+  }
+  for(u64 idx = 0; pages.size() < dynarmic->mapped_pages && idx < dynarmic->num_page_table_entries; idx++) {
+    if(dynarmic->page_table[idx] != NULL) {
+      pages.push_back(dynarmic->page_table[idx]);
+    }
+  }
+  for(void *page : pages) {
 #ifdef __APPLE__
-      if(mincore(page->addr, DYN_PAGE_SIZE, reinterpret_cast<char *>(vec)) == 0) {
+    if(mincore(page, DYN_PAGE_SIZE, reinterpret_cast<char *>(vec)) == 0) {
 #else
-      if(mincore(page->addr, DYN_PAGE_SIZE, vec) == 0) {
+    if(mincore(page, DYN_PAGE_SIZE, vec) == 0) {
 #endif
-        for(size_t i = 0; i < pages_per_dyn; i++) {
-          if(vec[i] & 1) {
-            resident += sys_page_size;
-          }
+      for(size_t i = 0; i < pages_per_dyn; i++) {
+        if(vec[i] & 1) {
+          resident += sys_page_size;
         }
       }
     }

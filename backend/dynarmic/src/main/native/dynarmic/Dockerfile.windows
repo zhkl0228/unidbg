@@ -46,7 +46,7 @@ RUN mkdir build && cd build && \
 
 WORKDIR /build/jni
 COPY dynarmic.cpp arm_dynarmic_cp15.cpp mman.c \
-     dynarmic.h arm_dynarmic_cp15.h mman.h khash.h \
+     dynarmic.h arm_dynarmic_cp15.h mman.h \
      com_github_unidbg_arm_backend_dynarmic_Dynarmic.h ./
 
 RUN JNI_INC="$(find /usr/lib/jvm -path '*/include/jni.h' -printf '%h\n' | head -1)" && \
