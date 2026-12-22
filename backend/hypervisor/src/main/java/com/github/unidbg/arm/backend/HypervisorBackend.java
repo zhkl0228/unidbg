@@ -43,7 +43,10 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
         buffer.order(ByteOrder.LITTLE_ENDIAN);
         while (buffer.hasRemaining()) {
             if (buffer.position() == 0x400) {
-                buffer.putInt(0xd4000002); // hvc #0
+                // Not hvc #0: that is an SMCCC call, and the host answers some function ids in w0 itself instead of
+                // exiting, so an svc or a step taken with such a value in x0 never reached unidbg and came back with
+                // x0 = 0xffffffff (seen on macOS 27.2 with w0 = 0xc11cc271). SMCCC calls use immediate 0 only.
+                buffer.putInt(0xd4000022); // hvc #1
                 buffer.putInt(0xd69f03e0); // eret
                 continue;
             }
