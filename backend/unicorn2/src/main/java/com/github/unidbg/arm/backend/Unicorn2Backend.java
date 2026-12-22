@@ -8,6 +8,8 @@ import unicorn.UnicornConst;
 import unicorn.UnicornException;
 
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 
 class Unicorn2Backend extends AbstractBackend implements Backend {
 
@@ -123,6 +125,9 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         } catch (UnicornException e) {
             throw new BackendException("mem_map address=0x" + Long.toHexString(address) + ", size=" + size + ", perms=0x" + Integer.toHexString(perms), e);
         }
+        if ((perms & UnicornConst.UC_PROT_EXEC) != 0) {
+            markExecutable(address, address + size);
+        }
     }
 
     @Override
@@ -132,6 +137,11 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         } catch (UnicornException e) {
             throw new BackendException("mem_protect address=0x" + Long.toHexString(address) + ", size=" + size + ", perms=0x" + Integer.toHexString(perms), e);
         }
+        if ((perms & UnicornConst.UC_PROT_EXEC) != 0) {
+            markExecutable(address, address + size);
+        } else {
+            unmarkExecutable(address, address + size);
+        }
     }
 
     @Override
@@ -140,6 +150,68 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
             unicorn.mem_unmap(address, size);
         } catch (UnicornException e) {
             throw new BackendException("mem_unmap address=0x" + Long.toHexString(address) + ", size=" + size, e);
+        }
+        unmarkExecutable(address, address + size);
+    }
+
+    /**
+     * Executable mappings, start to end (exclusive), kept for {@link #removeTranslatedCode(long, long)}:
+     * not every mapping is in the emulator's memory map, e.g. the svc and return address trampolines.
+     */
+    private final TreeMap<Long, Long> executableRegions = new TreeMap<>();
+
+    private void markExecutable(long begin, long end) {
+        unmarkExecutable(begin, end);
+        executableRegions.put(begin, end);
+    }
+
+    private void unmarkExecutable(long begin, long end) {
+        Map.Entry<Long, Long> before = executableRegions.lowerEntry(begin);
+        if (before != null && before.getValue() > begin) {
+            executableRegions.put(before.getKey(), begin);
+            if (before.getValue() > end) {
+                executableRegions.put(end, before.getValue());
+                return;
+            }
+        }
+        NavigableMap<Long, Long> inside = executableRegions.subMap(begin, true, end, false);
+        Map.Entry<Long, Long> last = inside.lastEntry();
+        if (last != null && last.getValue() > end) {
+            executableRegions.put(end, last.getValue());
+        }
+        inside.clear();
+    }
+
+    private static final long PAGE_SIZE = 0x1000;
+
+    /**
+     * Unicorn decides when it translates a block whether the block calls code, block and read hooks, so blocks
+     * translated before such a hook was added never call it: drop the translations of the executable pages in
+     * [begin, end) so they are retranslated with the hook. When this runs inside a hook, the rest of the running
+     * block still misses the new hook. Stores always go through unicorn's store helper, which checks write
+     * hooks when it runs, so write hooks need none of this.
+     * <p>
+     * Page by page, because unicorn resolves only the start of the range to its RAM block and clears the length
+     * from there, which is right only within one block.
+     */
+    private void removeTranslatedCode(long begin, long end) {
+        for (Map.Entry<Long, Long> region : executableRegions.entrySet()) {
+            long to = Math.min(region.getValue(), end);
+            for (long page = Math.max(region.getKey(), begin); page < to; page = (page & -PAGE_SIZE) + PAGE_SIZE) {
+                unicorn.removeJitCodeCache(page, Math.min((page & -PAGE_SIZE) + PAGE_SIZE, to));
+            }
+        }
+    }
+
+    /**
+     * {@link #removeTranslatedCode(long, long)} for the addresses a code or block hook covers:
+     * begin to end inclusive, or every address when begin > end.
+     */
+    private void removeTranslatedCodeForHook(long begin, long end) {
+        if (begin > end) {
+            removeTranslatedCode(0, Long.MAX_VALUE);
+        } else {
+            removeTranslatedCode(begin, end + 1);
         }
     }
 
@@ -176,6 +248,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         try {
             final Unicorn.UnHook unHook = unicorn.hook_add_new((com.github.unidbg.arm.backend.unicorn.CodeHook) (u, address, size, user) ->
                     callback.hook(Unicorn2Backend.this, address, size, user), begin, end, user_data);
+            removeTranslatedCodeForHook(begin, end);
             callback.onAttach(unHook::unhook);
         } catch (UnicornException e) {
             throw new BackendException(e);
@@ -196,6 +269,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
                     callback.hook(Unicorn2Backend.this, address, size, user);
                 }
             }, begin, end, user_data);
+            removeTranslatedCodeForHook(begin, end);
             callback.onAttach(unHook::unhook);
         } catch (UnicornException e) {
             throw new BackendException(e);
@@ -207,6 +281,8 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         try {
             final Unicorn.UnHook unHook = unicorn.hook_add_new((com.github.unidbg.arm.backend.unicorn.ReadHook) (u, address, size, user) ->
                     callback.hook(Unicorn2Backend.this, address, size, user), begin, end, user_data);
+            // Any code may load from the hooked range
+            removeTranslatedCode(0, Long.MAX_VALUE);
             callback.onAttach(unHook::unhook);
         } catch (UnicornException e) {
             throw new BackendException(e);
@@ -267,6 +343,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         try {
             final Unicorn.UnHook unHook = unicorn.hook_add_new((com.github.unidbg.arm.backend.unicorn.BlockHook) (u, address, size, user) ->
                     callback.hookBlock(Unicorn2Backend.this, address, size, user), begin, end, user_data);
+            removeTranslatedCodeForHook(begin, end);
             callback.onAttach(unHook::unhook);
         } catch (UnicornException e) {
             throw new BackendException(e);
