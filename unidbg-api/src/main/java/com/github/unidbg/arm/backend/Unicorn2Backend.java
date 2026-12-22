@@ -74,6 +74,15 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
     }
 
     @Override
+    public void reg_read_batch(int[] regIds, long[] values) throws BackendException {
+        try {
+            unicorn.reg_read_batch(regIds, values);
+        } catch (UnicornException e) {
+            throw new BackendException(e);
+        }
+    }
+
+    @Override
     public void reg_write(int regId, Number value) throws BackendException {
         try {
             unicorn.reg_write(regId, is64Bit ? value.longValue() : value.intValue());

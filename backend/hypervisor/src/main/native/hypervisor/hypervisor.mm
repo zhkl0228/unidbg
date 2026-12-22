@@ -1109,6 +1109,25 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    reg_read_x
+ * Signature: (J[J)V
+ *
+ * Reads X0 to X30 into values[0] to values[30].
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_reg_1read_1x
+  (JNIEnv *env, jclass clazz, jlong handle, jlongArray values) {
+  auto hypervisor = (t_hypervisor) handle;
+  t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
+  if (!cpu) return;
+  uint64_t x[31];
+  for (int i = 0; i < 31; i++) {
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, (hv_reg_t) (HV_REG_X0 + i), &x[i]));
+  }
+  env->SetLongArrayRegion(values, 0, 31, (jlong *) x);
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    reg_read_sp64
  * Signature: (J)J
  */

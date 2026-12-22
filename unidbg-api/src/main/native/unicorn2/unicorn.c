@@ -154,6 +154,42 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_reg_1
 
 /*
  * Class:     com_github_unidbg_arm_backend_unicorn_Unicorn
+ * Method:    reg_read_batch
+ * Signature: (J[I[J)V
+ *
+ * Reads the registers regids into values, like reg_read each: values is at least as long as regids, checked by
+ * the Java side. Through uc_reg_read_batch, which enters and leaves the engine once for all of them: on Apple
+ * silicon each entry switches the thread's JIT write protection, and that cost most of a reg_read.
+ */
+#define REG_READ_BATCH_CHUNK 64
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_reg_1read_1batch
+  (JNIEnv *env, jclass cls, jlong handle, jintArray regids, jlongArray values) {
+  t_unicorn unicorn = (t_unicorn) handle;
+  uc_engine *eng = unicorn->uc;
+  jsize count = (*env)->GetArrayLength(env, regids);
+  jint *ids = (*env)->GetPrimitiveArrayCritical(env, regids, NULL);
+  jlong *out = (*env)->GetPrimitiveArrayCritical(env, values, NULL);
+  void *ptrs[REG_READ_BATCH_CHUNK];
+  uc_err err = UC_ERR_OK;
+  jsize start;
+  for (start = 0; start < count && err == UC_ERR_OK; start += REG_READ_BATCH_CHUNK) {
+    int n = count - start < REG_READ_BATCH_CHUNK ? count - start : REG_READ_BATCH_CHUNK;
+    int i;
+    for (i = 0; i < n; i++) {
+      out[start + i] = 0; // registers narrower than 64 bits fill the low bytes only
+      ptrs[i] = &out[start + i];
+    }
+    err = uc_reg_read_batch(eng, (int *) &ids[start], ptrs, n);
+  }
+  (*env)->ReleasePrimitiveArrayCritical(env, values, out, 0);
+  (*env)->ReleasePrimitiveArrayCritical(env, regids, ids, JNI_ABORT);
+  if (err != UC_ERR_OK) {
+    throwException(env, err);
+  }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_unicorn_Unicorn
  * Method:    reg_write
  * Signature: (JIJ)V
  */

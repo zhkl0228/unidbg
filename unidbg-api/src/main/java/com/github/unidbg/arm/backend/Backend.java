@@ -37,6 +37,20 @@ public interface Backend {
     Number reg_read(int regId) throws BackendException;
 
     /**
+     * Reads several CPU registers, values[i] from regIds[i], in one native call where the backend has one: for a
+     * hook that reads many registers on every instruction.
+     *
+     * @param regIds register IDs, as for {@link #reg_read(int)}
+     * @param values the register values, at least as long as regIds
+     * @throws BackendException if a register read fails
+     */
+    default void reg_read_batch(int[] regIds, long[] values) throws BackendException {
+        for (int i = 0; i < regIds.length; i++) {
+            values[i] = reg_read(regIds[i]).longValue();
+        }
+    }
+
+    /**
      * Reads a 128-bit SIMD/FP vector register.
      *
      * @param regId vector register ID (e.g., UC_ARM64_REG_Q0..Q31 or UC_ARM_REG_D0..D15)

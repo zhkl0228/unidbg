@@ -177,9 +177,7 @@ public class KtrTracer implements CodeHook, TraceHook {
                 full = true;
             }
         }
-        for (int i = 0; i < KtrOutput.REG_COUNT; i++) {
-            cur[i] = backend.reg_read(REG_IDS[i]).longValue();
-        }
+        backend.reg_read_batch(REG_IDS, cur);
         int insn = readInsn(backend, address);
         emit(thread, address, insn, flags, full);
         totalSteps++;
@@ -253,8 +251,7 @@ public class KtrTracer implements CodeHook, TraceHook {
     }
 
     private static int readInsn(Backend backend, long address) {
-        byte[] bytes = backend.mem_read(address, 4);
-        return (bytes[0] & 0xff) | (bytes[1] & 0xff) << 8 | (bytes[2] & 0xff) << 16 | (bytes[3] & 0xff) << 24;
+        return (int) backend.mem_read_value(address, 4);
     }
 
     /**

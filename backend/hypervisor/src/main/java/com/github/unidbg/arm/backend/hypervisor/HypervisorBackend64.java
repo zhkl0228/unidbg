@@ -1043,6 +1043,42 @@ public class HypervisorBackend64 extends HypervisorBackend {
         }
     }
 
+    /**
+     * X0 to X30, as {@link #reg_read_batch(int[], long[])} last read them.
+     */
+    private final long[] xRegs = new long[31];
+
+    /**
+     * Reads X0 to X30 with one native call when regIds has any of them, the others like {@link #reg_read(int)}.
+     */
+    @Override
+    public void reg_read_batch(int[] regIds, long[] values) throws BackendException {
+        boolean xRead = false;
+        for (int i = 0; i < regIds.length; i++) {
+            int regId = regIds[i];
+            int index;
+            if (regId >= Arm64Const.UC_ARM64_REG_X0 && regId <= Arm64Const.UC_ARM64_REG_X28) {
+                index = regId - Arm64Const.UC_ARM64_REG_X0;
+            } else if (regId == Arm64Const.UC_ARM64_REG_X29) {
+                index = 29;
+            } else if (regId == Arm64Const.UC_ARM64_REG_LR) {
+                index = 30;
+            } else {
+                values[i] = reg_read(regId).longValue();
+                continue;
+            }
+            if (!xRead) {
+                try {
+                    hypervisor.reg_read_x(xRegs);
+                } catch (HypervisorException e) {
+                    throw new BackendException(e);
+                }
+                xRead = true;
+            }
+            values[i] = xRegs[index];
+        }
+    }
+
     @Override
     protected byte[] addSoftBreakPoint(long address, int svcNumber, boolean thumb) {
         KeystoneEncoded encoded = getKeystone().assemble("brk #" + svcNumber);

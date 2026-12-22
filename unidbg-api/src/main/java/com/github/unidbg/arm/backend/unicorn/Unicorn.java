@@ -181,6 +181,18 @@ public class Unicorn {
     private static native long reg_read(long handle, int regid) throws UnicornException;
 
     /**
+     * Reads the registers regids into values, values[i] from regids[i], in one native call.
+     */
+    public void reg_read_batch(int[] regids, long[] values) throws UnicornException {
+        if (values.length < regids.length) {
+            throw new IllegalArgumentException("values.length=" + values.length + ", regids.length=" + regids.length);
+        }
+        reg_read_batch(nativeHandle, regids, values);
+    }
+
+    private static native void reg_read_batch(long handle, int[] regids, long[] values) throws UnicornException;
+
+    /**
      * Write to register.
      *
      * @param  regid  Register ID that is to be modified.

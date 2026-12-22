@@ -38,6 +38,7 @@ public class Hypervisor implements Closeable {
     private static native byte[] mem_read(long handle, long address, int size);
 
     private static native long reg_read(long handle, int index);
+    private static native void reg_read_x(long handle, long[] values);
     private static native long reg_read_sp64(long handle);
     private static native long reg_read_pc64(long handle);
     private static native long reg_read_nzcv(long handle);
@@ -332,6 +333,13 @@ public class Hypervisor implements Closeable {
             log.trace("reg_read64 index={}, value=0x{}", index, Long.toHexString(value));
         }
         return value;
+    }
+
+    /**
+     * Reads X0 to X30 into values[0] to values[30] in one native call.
+     */
+    public void reg_read_x(long[] values) {
+        reg_read_x(nativeHandle, values);
     }
 
     public long reg_read_sp64() {
