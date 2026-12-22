@@ -19,12 +19,24 @@ cd "$SCRIPT_DIR"
 
 # --- Build dynarmic static libraries ---
 
-CMAKE_COMMON_ARGS="-DCMAKE_BUILD_TYPE=Release -DDYNARMIC_TESTS=OFF -DDYNARMIC_WARNINGS_AS_ERRORS=OFF -DDYNARMIC_USE_BUNDLED_EXTERNALS=ON"
+CMAKE_COMMON_ARGS=(-DCMAKE_BUILD_TYPE=Release -DDYNARMIC_TESTS=OFF -DDYNARMIC_WARNINGS_AS_ERRORS=OFF -DDYNARMIC_USE_BUNDLED_EXTERNALS=ON)
+
+# Current Apple tools need these for the externals bundled with dynarmic:
+# - CMake 4 refuses the cmake_minimum_required below 3.5 of robin-map
+# - Apple clang 21 rejects the consteval format strings of fmt 10.1
+# - libc++ dropped std::unary_function, which older boost headers (1.69 in the Linux builder) derive from
+# Boost comes from Homebrew (brew install boost), or from the headers at BOOST_INCLUDE_DIR.
+# A build directory configured before keeps its flags: --clean configures it again.
+OSX_CMAKE_ARGS=(-DCMAKE_POLICY_VERSION_MINIMUM=3.5
+                "-DCMAKE_CXX_FLAGS=-DFMT_CONSTEVAL= -D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION")
+if [ -n "$BOOST_INCLUDE_DIR" ]; then
+    OSX_CMAKE_ARGS+=("-DBoost_INCLUDE_DIR=$BOOST_INCLUDE_DIR")
+fi
 
 build_dynarmic_lib() {
     local build_dir="$1"
     local deployment_target="$2"
-    local extra_cmake_args="$3"
+    shift 2
 
     if $CLEAN && [ -d "$build_dir" ]; then
         echo "  Cleaning $build_dir ..."
@@ -42,9 +54,9 @@ build_dynarmic_lib() {
     pushd "$build_dir" > /dev/null
     if $need_configure; then
         echo "  Configuring in $build_dir ..."
-        cmake .. $CMAKE_COMMON_ARGS \
+        cmake .. "${CMAKE_COMMON_ARGS[@]}" "${OSX_CMAKE_ARGS[@]}" \
               -DCMAKE_OSX_DEPLOYMENT_TARGET="$deployment_target" \
-              $extra_cmake_args
+              "$@"
     fi
     echo "  Building in $build_dir ..."
     make -j"$NPROC"
@@ -58,7 +70,7 @@ build_osx_arm64() {
 
     build_dynarmic_lib "$DYNARMIC_HOME/build_arm64" 13.0
 
-    JAVA_INC="$(realpath "$JAVA_HOME"/include)"
+    JAVA_INC="$(realpath "${JAVA_HOME:-$(/usr/libexec/java_home)}"/include)"
     JAVA_PLATFORM_INC="$(dirname "$(find "$JAVA_INC" -name jni_md.h)")"
     BUILD_DIR="$DYNARMIC_HOME/build_arm64"
 
@@ -84,9 +96,9 @@ build_osx_arm64() {
 build_osx_64() {
     echo "=== Building for osx_64 (cross-compile x86_64) ==="
 
-    build_dynarmic_lib "$DYNARMIC_HOME/build_x86_64" 10.15 "-DCMAKE_OSX_ARCHITECTURES=x86_64"
+    build_dynarmic_lib "$DYNARMIC_HOME/build_x86_64" 10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64
 
-    JAVA_INC="$(realpath "$JAVA_HOME"/include)"
+    JAVA_INC="$(realpath "${JAVA_HOME:-$(/usr/libexec/java_home)}"/include)"
     JAVA_PLATFORM_INC="$(dirname "$(find "$JAVA_INC" -name jni_md.h)")"
     BUILD_DIR="$DYNARMIC_HOME/build_x86_64"
 
@@ -214,6 +226,10 @@ case "$TARGET" in
         echo "  windows_64  - Windows x86_64 (Docker + MinGW)"
         echo "  docker      - all Docker targets (linux + windows)"
         echo "  all         - all platforms (default)"
+        echo ""
+        echo "Environment:"
+        echo "  DYNARMIC_HOME      dynarmic source tree (default: \$HOME/git/dynarmic)"
+        echo "  BOOST_INCLUDE_DIR  boost headers for the macOS builds, when Homebrew has no boost"
         exit 1
         ;;
 esac
