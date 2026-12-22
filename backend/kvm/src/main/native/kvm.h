@@ -4,7 +4,6 @@
 
 #include <linux/kvm.h>
 
-#include "khash.h"
 #include "com_github_unidbg_arm_backend_kvm_Kvm.h"
 
 #define REG_VBAR_EL1 0xf0000000LL
@@ -14,13 +13,6 @@
 #define PAGE_BITS 12 // 4k
 #define KVM_PAGE_SIZE (1UL << PAGE_BITS)
 #define KVM_PAGE_MASK (KVM_PAGE_SIZE-1)
-
-typedef struct memory_page {
-  void *addr;
-  int perms;
-} *t_memory_page;
-
-KHASH_MAP_INIT_INT64(memory, t_memory_page)
 
 #define ARM64_CORE_REG(x)	(KVM_REG_ARM64 | KVM_REG_SIZE_U64 | \
 				 KVM_REG_ARM_CORE | KVM_REG_ARM_CORE_REG(x))

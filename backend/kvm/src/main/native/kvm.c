@@ -6,6 +6,8 @@
 #include <sys/ioctl.h>
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "kvm.h"
@@ -19,9 +21,10 @@ typedef struct kvm_cpu {
 
 typedef struct kvm {
   bool is64Bit;
-  khash_t(memory) *memory;
+  // By page number: the host memory of each page mapped, null when not
   size_t num_page_table_entries;
   void **page_table;
+  uint64_t mapped_pages;
   t_kvm_cpu cpu;
   jobject callback;
   volatile bool stop_request;
@@ -151,23 +154,49 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_getPageSize
   return (jint) sz;
 }
 
-static char *get_memory_page(khash_t(memory) *memory, uint64_t vaddr, size_t num_page_table_entries, void **page_table) {
-    uint64_t idx = vaddr >> PAGE_BITS;
-    if(page_table && idx < num_page_table_entries) {
-      return (char *)page_table[idx];
-    }
-    uint64_t base = vaddr & ~KVM_PAGE_MASK;
-    khiter_t k = kh_get(memory, memory, base);
-    if(k == kh_end(memory)) {
-      return NULL;
-    }
-    t_memory_page page = kh_value(memory, k);
-    return (char *)page->addr;
+/*
+ * The host memory of the page holding the address, null when it is not mapped.
+ */
+static char *get_memory_page(t_kvm kvm, uint64_t vaddr) {
+  uint64_t idx = vaddr >> PAGE_BITS;
+  return idx < kvm->num_page_table_entries ? (char *)kvm->page_table[idx] : NULL;
 }
 
-static inline void *get_memory(khash_t(memory) *memory, uint64_t vaddr, size_t num_page_table_entries, void **page_table) {
-    char *page = get_memory_page(memory, vaddr, num_page_table_entries, page_table);
-    return page ? &page[vaddr & KVM_PAGE_MASK] : NULL;
+/*
+ * Whether pages [first, first + count) are all mapped, or with mapped false none is.
+ */
+static bool pages_mapped(t_kvm kvm, uint64_t first, uint64_t count, bool mapped) {
+  if(first + count > kvm->num_page_table_entries) {
+    return false;
+  }
+  uint64_t idx;
+  for(idx = first; idx < first + count; idx++) {
+    if((kvm->page_table[idx] != NULL) != mapped) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/*
+ * Takes mapped pages [first, first + count) out of the page table, and with unmap also frees their host memory: one
+ * munmap for each run of pages that are contiguous in the host too, which a host page larger than a guest page needs.
+ */
+static void remove_pages(t_kvm kvm, uint64_t first, uint64_t count, bool unmap) {
+  uint64_t idx = first;
+  while(idx < first + count) {
+    char *start = (char *) kvm->page_table[idx];
+    uint64_t run = 1;
+    while(idx + run < first + count && kvm->page_table[idx + run] == start + run * KVM_PAGE_SIZE) {
+      run++;
+    }
+    if(unmap && munmap(start, run * KVM_PAGE_SIZE) != 0) {
+      fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, start, (unsigned long long) (run * KVM_PAGE_SIZE), errno);
+    }
+    memset(&kvm->page_table[idx], 0, run * sizeof(void *));
+    idx += run;
+  }
+  kvm->mapped_pages -= count;
 }
 
 static t_kvm_cpu create_kvm_cpu(t_kvm kvm) {
@@ -327,18 +356,6 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_nativeInitial
 
 
   kvm->is64Bit = is64Bit == JNI_TRUE;
-  kvm->memory = kh_init(memory);
-  if(kvm->memory == NULL) {
-    fprintf(stderr, "kh_init memory failed\n");
-    abort();
-    return 0;
-  }
-  ret = kh_resize(memory, kvm->memory, 0x1000);
-  if(ret == -1) {
-    fprintf(stderr, "kh_resize memory failed\n");
-    abort();
-    return 0;
-  }
   kvm->num_page_table_entries = 1ULL << (PAGE_TABLE_ADDRESS_SPACE_BITS - PAGE_BITS);
   size_t size = kvm->num_page_table_entries * sizeof(void*);
   kvm->page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
@@ -363,27 +380,22 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_nativeDestroy
   close(kvm->cpu->fd);
   free(kvm->cpu);
 
-  khash_t(memory) *memory = kvm->memory;
-  khiter_t k = kh_begin(memory);
-  for (; k < kh_end(memory); k++) {
-    if(kh_exist(memory, k)) {
-      t_memory_page page = kh_value(memory, k);
-      int ret = munmap(page->addr, KVM_PAGE_SIZE);
-      if(ret != 0) {
-        fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, ret=%d\n", __FILE__, __func__, __LINE__, page->addr, ret);
-      }
-      free(page);
+  uint64_t idx = 0;
+  while(kvm->mapped_pages > 0 && idx < kvm->num_page_table_entries) {
+    uint64_t run = 0;
+    while(idx + run < kvm->num_page_table_entries && kvm->page_table[idx + run] != NULL) {
+      run++;
     }
+    if(run > 0) {
+      remove_pages(kvm, idx, run, true);
+    }
+    idx += run + 1;
   }
-  kh_destroy(memory, memory);
   if(kvm->callback) {
     (*env)->DeleteGlobalRef(env, kvm->callback);
   }
-  if(kvm->page_table) {
-    int ret = munmap(kvm->page_table, kvm->num_page_table_entries * sizeof(void*));
-    if(ret != 0) {
-      fprintf(stderr, "munmap failed[%s->%s:%d]: page_table=%p, ret=%d\n", __FILE__, __func__, __LINE__, kvm->page_table, ret);
-    }
+  if(munmap(kvm->page_table, kvm->num_page_table_entries * sizeof(void*)) != 0) {
+    fprintf(stderr, "munmap failed[%s->%s:%d]: page_table=%p, errno=%d\n", __FILE__, __func__, __LINE__, kvm->page_table, errno);
   }
   int kvmFd = kvm->gKvmFd;
   free(kvm);
@@ -399,16 +411,11 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_remove_1user_1
   (JNIEnv *env, jclass clazz, jlong handle, jint slot, jlong guest_phys_addr, jlong memory_size, jlong userspace_addr, jlong vaddr_off) {
 
   t_kvm kvm = (t_kvm) handle;
-  khash_t(memory) *memory = kvm->memory;
-
-  // Pre-check: ensure all pages exist in the hash table before modifying anything
-  uint64_t vaddr;
-  for(vaddr = guest_phys_addr + vaddr_off; vaddr < guest_phys_addr + vaddr_off + memory_size; vaddr += KVM_PAGE_SIZE) {
-    khiter_t k = kh_get(memory, memory, vaddr);
-    if(k == kh_end(memory)) {
-      fprintf(stderr, "mem_unmap failed[%s->%s:%d]: vaddr=%p not found\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-      return 3;
-    }
+  uint64_t first = (guest_phys_addr + vaddr_off) >> PAGE_BITS;
+  uint64_t count = memory_size >> PAGE_BITS;
+  if(!pages_mapped(kvm, first, count, true)) {
+    fprintf(stderr, "mem_unmap failed[%s->%s:%d]: address=0x%llx, size=0x%llx, a page is not mapped\n", __FILE__, __func__, __LINE__, (unsigned long long) (guest_phys_addr + vaddr_off), (unsigned long long) memory_size);
+    return 3;
   }
 
   if(memory_size > 0) {
@@ -434,17 +441,8 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_remove_1user_1
     return 2;
   }
 
-  for(vaddr = guest_phys_addr + vaddr_off; vaddr < guest_phys_addr + vaddr_off + memory_size; vaddr += KVM_PAGE_SIZE) {
-    uint64_t idx = vaddr >> PAGE_BITS;
-    khiter_t k = kh_get(memory, memory, vaddr);
-    if(kvm->page_table && idx < kvm->num_page_table_entries) {
-      kvm->page_table[idx] = NULL;
-    }
-    t_memory_page page = kh_value(memory, k);
-    free(page);
-    kh_del(memory, memory, k);
-  }
-
+  // The host memory went with the munmap above
+  remove_pages(kvm, first, count, false);
   return 0;
 }
 
@@ -456,7 +454,13 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_remove_1user_1
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1user_1memory_1region
   (JNIEnv *env, jclass clazz, jlong handle, jint slot, jlong guest_phys_addr, jlong memory_size, jlong userspace_addr) {
   t_kvm kvm = (t_kvm) handle;
-  khash_t(memory) *memory = kvm->memory;
+  uint64_t first = guest_phys_addr >> PAGE_BITS;
+  uint64_t count = memory_size >> PAGE_BITS;
+  // A region of host memory mapped before has its pages in the page table already
+  if(userspace_addr == 0 && !pages_mapped(kvm, first, count, false)) {
+    fprintf(stderr, "set_user_memory_region failed[%s->%s:%d]: guest_phys_addr=0x%llx, memory_size=0x%llx, a page is mapped or past the page table\n", __FILE__, __func__, __LINE__, (unsigned long long) guest_phys_addr, (unsigned long long) memory_size);
+    return 0L;
+  }
 
   char *start_addr = (char *) userspace_addr;
   if(start_addr == NULL) {
@@ -503,41 +507,11 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1user_1me
     return userspace_addr;
   }
 
-  // Pre-check: ensure no page in the range is already mapped
-  uint64_t vaddr;
-  for(vaddr = guest_phys_addr; vaddr < guest_phys_addr + memory_size; vaddr += KVM_PAGE_SIZE) {
-    if(kh_get(memory, memory, vaddr) != kh_end(memory)) {
-      fprintf(stderr, "set_user_memory_region failed[%s->%s:%d]: vaddr=%p already mapped\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-      return 0L;
-    }
+  uint64_t i;
+  for(i = 0; i < count; i++) {
+    kvm->page_table[first + i] = &start_addr[i * KVM_PAGE_SIZE];
   }
-
-  int ret;
-  for(vaddr = guest_phys_addr; vaddr < guest_phys_addr + memory_size; vaddr += KVM_PAGE_SIZE) {
-    uint64_t idx = vaddr >> PAGE_BITS;
-
-    void *addr = &start_addr[vaddr - guest_phys_addr];
-//    printf("set_user_memory_region vaddr=0x%llx addr=%p\n", vaddr, addr);
-    if(kvm->page_table && idx < kvm->num_page_table_entries) {
-      kvm->page_table[idx] = addr;
-    } else {
-      fprintf(stderr, "guest_phys_addr warning[%s->%s:%d]: addr=%p, page_table=%p, idx=%llu, num_page_table_entries=%zu\n", __FILE__, __func__, __LINE__, (void*)addr, kvm->page_table, idx, kvm->num_page_table_entries);
-    }
-    khiter_t k = kh_put(memory, memory, vaddr, &ret);
-    if(ret < 0) {
-      fprintf(stderr, "kh_put failed: vaddr=%p\n", (void*)vaddr);
-      abort();
-      return 0L;
-    }
-    t_memory_page page = (t_memory_page) calloc(1, sizeof(struct memory_page));
-    if(page == NULL) {
-      fprintf(stderr, "calloc page failed: size=%lu\n", sizeof(struct memory_page));
-      abort();
-      return 0L;
-    }
-    page->addr = addr;
-    kh_value(memory, k) = page;
-  }
+  kvm->mapped_pages += count;
 
   return (jlong) start_addr;
 }
@@ -699,7 +673,6 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_mem_1write
   jsize size = (*env)->GetArrayLength(env, bytes);
   jbyte *data = (*env)->GetByteArrayElements(env, bytes, NULL);
   t_kvm kvm = (t_kvm) handle;
-  khash_t(memory) *memory = kvm->memory;
   char *src = (char *)data;
   uint64_t vaddr_end = address + size;
   uint64_t vaddr = address & ~KVM_PAGE_MASK;
@@ -707,7 +680,7 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_mem_1write
     uint64_t start = vaddr < address ? address - vaddr : 0;
     uint64_t end = vaddr + KVM_PAGE_SIZE <= vaddr_end ? KVM_PAGE_SIZE : (vaddr_end - vaddr);
     uint64_t len = end - start;
-    char *addr = get_memory_page(memory, vaddr, kvm->num_page_table_entries, kvm->page_table);
+    char *addr = get_memory_page(kvm, vaddr);
     if(addr == NULL) {
       char msg[256];
       snprintf(msg, sizeof(msg), "mem_write failed[%s->%s:%d]: vaddr=%p, address=%p, size=%d", __FILE__, __func__, __LINE__, (void*)vaddr, (void*)address, size);
@@ -732,7 +705,6 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_mem_1write
 JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_mem_1read
   (JNIEnv *env, jclass clazz, jlong handle, jlong address, jint size) {
   t_kvm kvm = (t_kvm) handle;
-  khash_t(memory) *memory = kvm->memory;
   jbyteArray bytes = (*env)->NewByteArray(env, size);
   uint64_t dest = 0;
   uint64_t vaddr_end = address + size;
@@ -741,7 +713,7 @@ JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_mem_1rea
     uint64_t start = vaddr < address ? address - vaddr : 0;
     uint64_t end = vaddr + KVM_PAGE_SIZE <= vaddr_end ? KVM_PAGE_SIZE : (vaddr_end - vaddr);
     uint64_t len = end - start;
-    char *addr = get_memory_page(memory, vaddr, kvm->num_page_table_entries, kvm->page_table);
+    char *addr = get_memory_page(kvm, vaddr);
     if(addr == NULL) {
       char msg[256];
       snprintf(msg, sizeof(msg), "mem_read failed[%s->%s:%d]: vaddr=%p, address=%p, size=%d", __FILE__, __func__, __LINE__, (void*)vaddr, (void*)address, size);
@@ -1064,8 +1036,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_context_1resto
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_mem_1allocated_1size
   (JNIEnv *env, jclass clazz, jlong handle) {
   t_kvm kvm = (t_kvm) handle;
-  khash_t(memory) *memory = kvm->memory;
-  return (jlong)(kh_size(memory) * KVM_PAGE_SIZE);
+  return (jlong)(kvm->mapped_pages * KVM_PAGE_SIZE);
 }
 
 /*
@@ -1076,22 +1047,24 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_mem_1allocate
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_mem_1resident_1size
   (JNIEnv *env, jclass clazz, jlong handle) {
   t_kvm kvm = (t_kvm) handle;
-  khash_t(memory) *memory = kvm->memory;
   long sys_page_size = sysconf(_SC_PAGESIZE);
   size_t pages_per_kvm = KVM_PAGE_SIZE / sys_page_size;
   if(pages_per_kvm == 0) pages_per_kvm = 1;
   uint64_t resident = 0;
   unsigned char vec[16];
-  khint_t k;
-  for (k = kh_begin(memory); k < kh_end(memory); k++) {
-    if(kh_exist(memory, k)) {
-      t_memory_page page = kh_value(memory, k);
-      if(mincore(page->addr, KVM_PAGE_SIZE, vec) == 0) {
-        size_t i;
-        for(i = 0; i < pages_per_kvm; i++) {
-          if(vec[i] & 1) {
-            resident += sys_page_size;
-          }
+  uint64_t seen = 0;
+  uint64_t idx;
+  for(idx = 0; seen < kvm->mapped_pages && idx < kvm->num_page_table_entries; idx++) {
+    void *page = kvm->page_table[idx];
+    if(page == NULL) {
+      continue;
+    }
+    seen++;
+    if(mincore(page, KVM_PAGE_SIZE, vec) == 0) {
+      size_t i;
+      for(i = 0; i < pages_per_kvm; i++) {
+        if(vec[i] & 1) {
+          resident += sys_page_size;
         }
       }
     }
