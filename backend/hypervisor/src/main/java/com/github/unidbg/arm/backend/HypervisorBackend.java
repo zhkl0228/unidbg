@@ -99,6 +99,18 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
     }
 
     @Override
+    public long mem_read_value(long address, int size) throws BackendException {
+        if (size != 1 && size != 2 && size != 4 && size != 8) {
+            throw new IllegalArgumentException("Invalid scalar size: " + size);
+        }
+        try {
+            return hypervisor.mem_read_value(address, size);
+        } catch (HypervisorException e) {
+            throw new BackendException(e);
+        }
+    }
+
+    @Override
     public void mem_write(long address, byte[] bytes) throws BackendException {
         try {
             hypervisor.mem_write(address, bytes);

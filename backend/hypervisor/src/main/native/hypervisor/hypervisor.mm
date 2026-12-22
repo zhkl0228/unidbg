@@ -1055,6 +1055,38 @@ JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hyper
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    mem_read_value
+ * Signature: (JJI)J
+ *
+ * Reads size bytes (1, 2, 4 or 8, checked by the Java side) as a little-endian value without a Java array.
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1read_1value
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jint size) {
+  auto hypervisor = (t_hypervisor) handle;
+  khash_t(memory) *memory = hypervisor->memory;
+  uint64_t value = 0;
+  auto *dest = (char *) &value;
+  uint64_t copied = 0;
+  uint64_t vaddr_end = address + size;
+  for(uint64_t vaddr = address & ~HVF_PAGE_MASK; vaddr < vaddr_end; vaddr += HVF_PAGE_SIZE) {
+    uint64_t start = vaddr < address ? address - vaddr : 0;
+    uint64_t end = vaddr + HVF_PAGE_SIZE <= vaddr_end ? HVF_PAGE_SIZE : (vaddr_end - vaddr);
+    uint64_t len = end - start;
+    char *addr = get_memory_page(memory, vaddr, hypervisor->num_page_table_entries, hypervisor->page_table);
+    if(addr == nullptr) {
+      char msg[256];
+      snprintf(msg, sizeof(msg), "mem_read_value failed[%s->%s:%d]: vaddr=%p, address=%p, size=%d", __FILE__, __func__, __LINE__, (void*)vaddr, (void*)address, size);
+      env->ThrowNew(cHypervisorException, msg);
+      return 0;
+    }
+    memcpy(&dest[copied], &addr[start], len);
+    copied += len;
+  }
+  return (jlong) value;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    reg_read
  * Signature: (JI)J
  */

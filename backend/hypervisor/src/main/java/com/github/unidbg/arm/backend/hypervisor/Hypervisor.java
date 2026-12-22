@@ -302,6 +302,15 @@ public class Hypervisor implements Closeable {
         checkReturnCode(ret);
     }
 
+    /**
+     * Reads size bytes (1, 2, 4 or 8) as a little-endian value without a Java array.
+     */
+    public long mem_read_value(long address, int size) {
+        return mem_read_value(nativeHandle, address, size);
+    }
+
+    private static native long mem_read_value(long handle, long address, int size);
+
     public byte[] mem_read(long address, int size) {
         long start = log.isTraceEnabled() ? System.currentTimeMillis() : 0;
         byte[] ret = mem_read(nativeHandle, address, size);
