@@ -1060,6 +1060,15 @@ public class ARM {
         }
     }
 
+    /**
+     * The width of the library name column, the length of the longest library name: 0 before any library is loaded,
+     * when the names of other regions are not cut to it either.
+     */
+    public static int maxLengthLibraryName(Memory memory) {
+        String name = memory.getMaxLengthLibraryName();
+        return name == null ? 0 : name.length();
+    }
+
     public static String assembleDetail(Emulator<?> emulator, Instruction ins, long address, boolean thumb, boolean current, int maxLengthLibraryName) {
         SvcMemory svcMemory = emulator.getSvcMemory();
         MemRegion region = svcMemory.findRegion(address);
@@ -1078,7 +1087,11 @@ public class ARM {
             if (region == null) {
                 appendHex(builder, "0x" + Long.toHexString(address), maxLengthLibraryName, ' ', true);
             } else {
-                appendHex(builder, region.getName().substring(0, Math.min(maxLengthLibraryName, region.getName().length())), maxLengthLibraryName, ' ', true);
+                String name = region.getName();
+                if (maxLengthLibraryName > 0 && name.length() > maxLengthLibraryName) {
+                    name = name.substring(0, maxLengthLibraryName);
+                }
+                appendHex(builder, name, maxLengthLibraryName, ' ', true);
             }
             builder.append(space);
             appendHex(builder, address - svcMemory.getBase() + (thumb ? 1 : 0), Long.toHexString(memory.getMaxSizeOfLibrary()).length(), '0', false);

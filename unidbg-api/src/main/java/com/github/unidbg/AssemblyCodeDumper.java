@@ -7,6 +7,7 @@ import unicorn.ArmConst;
 import capstone.api.Instruction;
 import capstone.api.RegsAccess;
 import com.alibaba.fastjson.util.IOUtils;
+import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.InstructionVisitor;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
@@ -47,7 +48,7 @@ public class AssemblyCodeDumper implements CodeHook, TraceHook {
 
         Memory memory = emulator.getMemory();
         if (begin > end) {
-            maxLengthLibraryName = memory.getMaxLengthLibraryName().length();
+            maxLengthLibraryName = ARM.maxLengthLibraryName(memory);
         } else {
             int value = 0;
             for (Module module : memory.getLoadedModules()) {

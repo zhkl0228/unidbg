@@ -972,7 +972,7 @@ public abstract class AbstractARMDebugger implements Debugger {
                             sb.append('*');
                         }
                     } else {
-                        sb.append(ARM.assembleDetail(emulator, ins, address, bp.isThumb(), bp.isTemporary(), memory.getMaxLengthLibraryName().length()));
+                        sb.append(ARM.assembleDetail(emulator, ins, address, bp.isThumb(), bp.isTemporary(), ARM.maxLengthLibraryName(memory)));
                     }
                     sb.append("\n");
                 }
@@ -1198,7 +1198,7 @@ public abstract class AbstractARMDebugger implements Debugger {
     final long disassemble(Emulator<?> emulator, long address, int size, boolean thumb) {
         long next = 0;
         boolean on = false;
-        int maxLength = emulator.getMemory().getMaxLengthLibraryName().length();
+        int maxLength = ARM.maxLengthLibraryName(emulator.getMemory());
         StringBuilder sb = new StringBuilder();
         appendSymbolInfo(sb, emulator, address);
         long nextAddr = address - size;
@@ -1262,7 +1262,7 @@ public abstract class AbstractARMDebugger implements Debugger {
         Instruction[] insns = emulator.disassemble(nextAddr, code, thumb, 0);
         for (Instruction ins : insns) {
             sb.append("    ");
-            sb.append(ARM.assembleDetail(emulator, ins, nextAddr, thumb, false, emulator.getMemory().getMaxLengthLibraryName().length())).append('\n');
+            sb.append(ARM.assembleDetail(emulator, ins, nextAddr, thumb, false, ARM.maxLengthLibraryName(emulator.getMemory()))).append('\n');
             nextAddr += ins.getSize();
         }
         System.out.println(sb);
@@ -1275,8 +1275,8 @@ public abstract class AbstractARMDebugger implements Debugger {
             MemRegion region = emulator.getSvcMemory().findRegion(address);
             if (region != null) {
                 String name = region.getName();
-                int maxLength = memory.getMaxLengthLibraryName().length();
-                if (name.length() > maxLength) {
+                int maxLength = ARM.maxLengthLibraryName(memory);
+                if (maxLength > 0 && name.length() > maxLength) {
                     name = name.substring(name.length() - maxLength);
                 }
                 module = new Module(name, region.begin, region.end - region.begin, Collections.emptyMap(), Collections.emptyList(), null) {

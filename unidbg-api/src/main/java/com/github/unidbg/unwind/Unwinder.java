@@ -3,6 +3,7 @@ package com.github.unidbg.unwind;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.Symbol;
+import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.AbstractARMDebugger;
 import com.github.unidbg.memory.MemRegion;
 import com.github.unidbg.memory.Memory;
@@ -40,7 +41,7 @@ public abstract class Unwinder {
 
     public final void unwind() {
         Memory memory = emulator.getMemory();
-        String maxLengthSoName = memory.getMaxLengthLibraryName();
+        int maxLength = ARM.maxLengthLibraryName(memory);
         boolean hasTrace = false;
 
         Frame frame = null;
@@ -53,7 +54,7 @@ public abstract class Unwinder {
             }
 
             hasTrace = true;
-            printFrameElement(maxLengthSoName, memory, frame.ip);
+            printFrameElement(maxLength, memory, frame.ip);
         }
 
         if (!hasTrace) {
@@ -61,8 +62,7 @@ public abstract class Unwinder {
         }
     }
 
-    private void printFrameElement(String maxLengthSoName, Memory memory, UnidbgPointer ip) {
-        final int maxLength = maxLengthSoName.length();
+    private void printFrameElement(int maxLength, Memory memory, UnidbgPointer ip) {
         SvcMemory svcMemory = emulator.getSvcMemory();
         MemRegion region = svcMemory.findRegion(ip.peer);
         Module module = region != null ? null : AbstractARMDebugger.findModuleByAddress(emulator, ip.peer);
@@ -80,11 +80,13 @@ public abstract class Unwinder {
             }
         } else {
             sb.append(String.format(format, 0)).append(String.format(format, ip.peer));
-            if (region == null) {
-                sb.append(String.format("[%" + maxLength + "s]", "0x" + Long.toHexString(ip.peer)));
-            } else {
-                sb.append(String.format("[%" + maxLength + "s]", region.getName().substring(0, Math.min(maxLength, region.getName().length()))));
+            String name = region == null ? "0x" + Long.toHexString(ip.peer) : region.getName();
+            if (region != null && maxLength > 0 && name.length() > maxLength) {
+                name = name.substring(0, maxLength);
             }
+            sb.append('[');
+            ARM.appendHex(sb, name, maxLength, ' ', false); // Right aligned, as %Ns: that takes no width 0
+            sb.append(']');
             if (ip.peer >= svcMemory.getBase()) {
                 sb.append(String.format("[0x%0" + Long.toHexString(memory.getMaxSizeOfLibrary()).length() + "x]", ip.peer - svcMemory.getBase()));
             }
