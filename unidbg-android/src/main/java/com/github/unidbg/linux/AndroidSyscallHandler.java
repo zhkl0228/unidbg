@@ -2,6 +2,7 @@ package com.github.unidbg.linux;
 
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.FileResult;
@@ -22,6 +23,7 @@ import com.github.unidbg.linux.thread.FutexNanoSleepWaiter;
 import com.github.unidbg.linux.thread.FutexWaiter;
 import com.github.unidbg.linux.thread.MarshmallowThread;
 import com.github.unidbg.linux.thread.NanoSleepWaiter;
+import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
@@ -56,6 +58,30 @@ import java.util.Map;
 public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFileIO> implements SyscallHandler<AndroidFileIO> {
 
     private static final Logger log = LoggerFactory.getLogger(AndroidSyscallHandler.class);
+
+    /**
+     * Whether mremap of the range fails for lying over mappings of different protections. Linux remaps a single VMA,
+     * and such mappings are different VMAs, so it fails with EFAULT, where unmapping the range and mapping it again
+     * would give all of it the protection of its first mapping. Not seen yet: logged with the mappings, for a sample.
+     */
+    protected final boolean mremapSpansProtections(Emulator<?> emulator, long address, int size) {
+        long end = address + ARM.alignSize(size, emulator.getPageAlign());
+        int prot = -1;
+        boolean mixed = false;
+        StringBuilder maps = new StringBuilder();
+        for (MemoryMap map : emulator.getMemory().getMemoryMap()) {
+            if (address < map.base + map.size && end > map.base) {
+                maps.append(String.format(" 0x%x-0x%x prot=%d", map.base, map.base + map.size, map.prot));
+                mixed |= prot != -1 && prot != map.prot;
+                prot = map.prot;
+            }
+        }
+        if (mixed) {
+            log.warn("mremap over mappings of different protections fails with EFAULT, as on Linux: address=0x{}, size=0x{}, mappings:{}",
+                    Long.toHexString(address), Integer.toHexString(size), maps);
+        }
+        return mixed;
+    }
 
     static final int MREMAP_MAYMOVE = 1;
     static final int MREMAP_FIXED = 2;
@@ -434,12 +460,12 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         for (Map.Entry<Integer, AndroidFileIO> entry : fdMap.entrySet()) {
             list.add(new DirectoryFileIO.DirectoryEntry(DirectoryFileIO.DirentType.DT_LNK, entry.getKey().toString()));
         }
-        return FileResult.<AndroidFileIO>success(new DirectoryFileIO(oflags, pathname, list.toArray(new DirectoryFileIO.DirectoryEntry[0])));
+        return FileResult.success(new DirectoryFileIO(oflags, pathname, list.toArray(new DirectoryFileIO.DirectoryEntry[0])));
     }
 
     @Override
     protected FileResult<AndroidFileIO> createTaskDir(Emulator<AndroidFileIO> emulator, int oflags, String pathname) {
-        return FileResult.<AndroidFileIO>success(new DirectoryFileIO(oflags, pathname, new DirectoryFileIO.DirectoryEntry(false, Integer.toString(emulator.getPid()))));
+        return FileResult.success(new DirectoryFileIO(oflags, pathname, new DirectoryFileIO.DirectoryEntry(false, Integer.toString(emulator.getPid()))));
     }
 
     protected long statfs64(Emulator<AndroidFileIO> emulator, String path, Pointer buf) {

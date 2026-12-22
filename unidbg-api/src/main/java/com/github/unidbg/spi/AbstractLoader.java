@@ -196,6 +196,9 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
                 if (log.isDebugEnabled()) {
                     log.debug("munmap removed=0x{}, aligned=0x{}, start=0x{}", Long.toHexString(removed.size), Long.toHexString(aligned), Long.toHexString(start));
                 }
+                // The range may lie over mappings of different protections, as mprotect splits a mapping: a thread
+                // stack and its guard page, or code UPX unpacked. The first one's protection is returned: mremap,
+                // which maps the range again with it, refuses such a range before unmapping it
                 long address = start + removed.size;
                 long size = aligned - removed.size;
                 while (size != 0) {
@@ -204,17 +207,12 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
                         log.warn("munmap failed to find adjacent region at address=0x{}", Long.toHexString(address));
                         break;
                     }
-                    if (removed.prot != remove.prot) {
-                        log.warn("munmap prot mismatch: removed.prot={}, remove.prot={}, address=0x{}", removed.prot,
-                                remove.prot, Long.toHexString(address));
-                    }
                     if (remove.size > size) {
                         long retainedBase = address + size;
                         long retainedSize = remove.size - size;
                         if (memoryMap.put(retainedBase, new MemoryMap(retainedBase, retainedSize, remove.prot)) != null) {
                             log.warn("munmap adjacent retained mapping exists at address=0x{}", Long.toHexString(retainedBase));
                         }
-                        size = 0;
                         break;
                     }
                     address += remove.size;
@@ -293,7 +291,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
                 int oldProt = map.prot;
                 memoryMap.remove(map.base);
                 memoryMap.put(map.base, new MemoryMap(map.base, address - map.base, oldProt));
-                memoryMap.put(address, new MemoryMap(address, (long) aligned, prot));
+                memoryMap.put(address, new MemoryMap(address, aligned, prot));
                 memoryMap.put(protEnd, new MemoryMap(protEnd, mapEnd - protEnd, oldProt));
             }
         }

@@ -671,6 +671,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
             throw new BackendException("flags=" + flags);
         }
 
+        if (mremapSpansProtections(emulator, old_address.toUIntPeer(), old_size)) {
+            return -UnixEmulator.EFAULT;
+        }
         Memory memory = emulator.getMemory();
         byte[] data = old_address.getByteArray(0, old_size);
         int prot = memory.munmap(old_address.toUIntPeer(), old_size);
