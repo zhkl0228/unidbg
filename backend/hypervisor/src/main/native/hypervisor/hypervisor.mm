@@ -8,6 +8,7 @@
 #include <dlfcn.h>
 #include <atomic>
 #include <libkern/OSCacheControl.h>
+#include <mach/mach_time.h>
 
 #include "hypervisor.h"
 #include "memaccess.h"
@@ -655,6 +656,44 @@ static bool comm_page_read(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
   return false;
 }
 
+/*
+ * An MRS or MSR that Hypervisor.framework traps to EL2. It traps the physical counter, which CNTKCTL_EL1 lets EL0 read:
+ * CNTPCT_EL0 gets the count CNTVCT_EL0 shows, as on unicorn, where the two are equal. False with an exception thrown
+ * for any other register.
+ */
+static bool system_register_trap(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t syndrome) {
+  uint64_t pc = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_PC, &pc));
+  // ISS: Op0 [21:20], Op2 [19:17], Op1 [16:14], CRn [13:10], Rt [9:5], CRm [4:1], direction [0], 1 for MRS
+  bool read = (syndrome & 1) != 0;
+  uint32_t op0 = (syndrome >> 20) & 3;
+  uint32_t op2 = (syndrome >> 17) & 7;
+  uint32_t op1 = (syndrome >> 14) & 7;
+  uint32_t crn = (syndrome >> 10) & 0xf;
+  uint32_t rt = (syndrome >> 5) & 0x1f;
+  uint32_t crm = (syndrome >> 1) & 0xf;
+  if(!read || op0 != 3 || op1 != 3 || crn != 14 || crm != 0 || op2 != 1) { // not MRS Xt, CNTPCT_EL0
+    auto insn = (uint32_t *) get_memory(hypervisor, pc);
+    char msg[256];
+    snprintf(msg, sizeof(msg), "System register access not emulated yet: pc=0x%llx, insn=0x%08x, %s op0=%u, op1=%u, CRn=%u, CRm=%u, op2=%u, Rt=%u, syndrome=0x%llx",
+             pc, insn ? *insn : 0, read ? "MRS" : "MSR", op0, op1, crn, crm, op2, rt, syndrome);
+    env->ThrowNew(cHypervisorException, msg);
+    return false;
+  }
+  if(rt != 31) { // the zero register keeps nothing
+    uint64_t offset = 0;
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_vtimer_offset(cpu->vcpu, &offset));
+    // The guest's virtual count is the host's mach_absolute_time less the vtimer offset
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, (hv_reg_t) (HV_REG_X0 + rt), mach_absolute_time() - offset));
+  }
+  // The instruction is done: the software step state machine moves on as if it ran, with PSTATE.SS cleared
+  uint64_t cpsr = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_CPSR, &cpsr));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, HV_REG_CPSR, cpsr & ~(1ULL << 21)));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, HV_REG_PC, pc + 4));
+  return true;
+}
+
 static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
   uint64_t syndrome = cpu->vcpu_exit->exception.syndrome;
   uint32_t ec = syn_get_ec(syndrome);
@@ -708,6 +747,8 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
       return env->CallBooleanMethod(hypervisor->callback, hypervisor->handleException,
           (jlong)syndrome, (jlong)cpu->vcpu_exit->exception.virtual_address, (jlong)pc, (jlong)cpsr) == JNI_TRUE;
     }
+    case EC_SYSTEMREGISTERTRAP:
+      return system_register_trap(env, hypervisor, cpu, syndrome);
     case EC_AA64_SVC:
     default: {
       uint64_t virtAddr = cpu->vcpu_exit->exception.virtual_address;

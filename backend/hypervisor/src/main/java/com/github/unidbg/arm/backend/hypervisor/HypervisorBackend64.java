@@ -423,6 +423,10 @@ public class HypervisorBackend64 extends HypervisorBackend {
         return false;
     }
 
+    /**
+     * An MRS or MSR the guest's EL1 trapped: none is emulated. EL0 reads the counters itself, as CNTKCTL_EL1 lets it,
+     * and the native code answers CNTPCT_EL0, which the hypervisor traps.
+     */
     private boolean handleSystemRegisterTrap(long esr, long elr) {
         /*
          *  Direction: Indicates the direction of the trapped instruction.
@@ -436,17 +440,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
         int Op1 = ((int) (esr >>> 14) & 0x7);
         int Op2 = ((int) (esr >>> 17) & 0x7);
         int Op0 = ((int) (esr >>> 20) & 0x3);
-        if (isRead) {
-            if (CRm == 0 && CRn == 14 && Op1 == 3 && Op0 == 3
-                    && (Op2 == 1 /* CNTPCT_EL0 */ || Op2 == 2 /* CNTVCT_EL0 */)) {
-                if (Rt < 31) {
-                    hypervisor.reg_write64(Rt, 0);
-                }
-                hypervisor.reg_set_elr_el1(elr + 4);
-                return true;
-            }
-        }
-        throw new UnsupportedOperationException("EC_SYSTEMREGISTERTRAP isRead=" + isRead + ", CRm=" + CRm + ", CRn=" + CRn + ", Op1=" + Op1 + ", Op2=" + Op2 + ", Op0=" + Op0);
+        throw new UnsupportedOperationException("EC_SYSTEMREGISTERTRAP elr=0x" + Long.toHexString(elr) + ", isRead=" + isRead + ", CRm=" + CRm + ", CRn=" + CRn + ", Op1=" + Op1 + ", Op2=" + Op2 + ", Op0=" + Op0 + ", Rt=" + Rt + ", esr=0x" + Long.toHexString(esr));
     }
 
     private void step() {
