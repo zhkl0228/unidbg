@@ -117,7 +117,6 @@ static void test_sigwait() {
 
 static void test_netlink() {
   static __u32 seq = 0;
-  struct rtattr *rta;
   int fd = socket(AF_NETLINK, SOCK_DGRAM, NETLINK_ROUTE);
   if(fd == -1) {
     printf("test_netlink code=%d, msg=%s\n", errno, strerror(errno));
@@ -135,13 +134,6 @@ static void test_netlink() {
   req.n.nlmsg_pid = 0;
   req.n.nlmsg_seq = seq;
   req.r.ifa_family = AF_UNSPEC;
-
-  /* Fill up all the attributes for the rtnetlink header. The code is pretty easy
-         to understand. The lenght is very important. We use 16 to signify the ipv6
-         address. If the user chooses to use AF_INET (ipv4) the length has to be
-         RTA_LENGTH(4) */
-  rta = (struct rtattr *)(((char *)&req) + NLMSG_ALIGN(req.n.nlmsg_len));
-  rta->rta_len = RTA_LENGTH(4);
 
   char buf[16384];
   hex(buf, &req, sizeof(req));
