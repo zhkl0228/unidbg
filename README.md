@@ -266,10 +266,10 @@ Instruction traces (`traceCode`, `traceKtr`) and memory traces (`traceRead`, `tr
 | Backend | Instruction trace | Memory trace |
 |---|---|---|
 | unicorn2 (default) | Every instruction after the trace starts. Started inside a hook or breakpoint callback, it misses the rest of the running basic block, so start it before calling the function. | `traceRead` started inside a hook or breakpoint callback misses the reads of the rest of the running basic block. |
-| hypervisor | Single-steps the traced range: each traced instruction takes a VM exit, about 2 µs, some 20 times what a unicorn2 hook costs. Code outside the range runs at full speed. One instruction trace or code hook at a time. While code outside the range runs, a callback into the first or last page of the range is missed when the range covers that page only partly. | Each range takes one of the few hardware watchpoints and must be under 2 GB, so the whole address space cannot be traced. |
+| hypervisor | Single-steps the traced range: each traced instruction takes a VM exit, about 1.6 µs, some 15 times what a unicorn2 hook costs. Code outside the range runs at full speed. One instruction trace or code hook at a time. While code outside the range runs, a callback into the first or last page of the range is missed when the range covers that page only partly. | Each range takes one of the few hardware watchpoints and must be under 2 GB, so the whole address space cannot be traced. |
 | dynarmic, kvm | Not supported. | Not supported. |
 
-When most of the run is traced, trace on unicorn2: on the same Mac, a KTR trace of 560,000 instructions of Telegram's aes and pbkdf2 takes 0.5 s on unicorn2 and 1.4 s on hypervisor. Hypervisor tracing pays off when the code outside the traced range takes most of the time.
+When most of the run is traced, trace on unicorn2: on the same Mac, a KTR trace of 560,000 instructions of Telegram's aes and pbkdf2 takes 0.24 s on unicorn2 and 1.1 s on hypervisor. Hypervisor tracing pays off when the code outside the traced range takes most of the time.
 
 ## KernelTrace Export
 

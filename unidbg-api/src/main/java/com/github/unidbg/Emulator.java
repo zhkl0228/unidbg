@@ -71,7 +71,7 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
      * <ul>
      * <li>unicorn2, the default: started inside a hook or breakpoint callback, it misses the rest of the running
      * basic block; start it before calling the function to record every instruction.</li>
-     * <li>hypervisor: it single-steps the traced range, a VM exit per instruction that costs some 20 times a
+     * <li>hypervisor: it single-steps the traced range, a VM exit per instruction that costs some 15 times a
      * unicorn2 hook, and takes one instruction trace or code hook at a time.
      * While code outside the range runs, a callback into the first or last page of the range is missed when
      * the range covers that page only partly.</li>
