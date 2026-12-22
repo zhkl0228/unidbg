@@ -10,15 +10,12 @@ import com.alibaba.fastjson.util.IOUtils;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Family;
 import com.github.unidbg.arm.ARMEmulator;
+import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.DebugHook;
 import com.github.unidbg.arm.backend.KvmBackend;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
-import keystone.Keystone;
-import keystone.KeystoneArchitecture;
-import keystone.KeystoneEncoded;
-import keystone.KeystoneMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -382,10 +379,7 @@ public class KvmBackend64 extends KvmBackend {
 
     @Override
     protected byte[] addSoftBreakPoint(long address, int svcNumber, boolean thumb) {
-        try (Keystone keystone = new Keystone(KeystoneArchitecture.Arm64, KeystoneMode.LittleEndian)) {
-            KeystoneEncoded encoded = keystone.assemble("brk #" + svcNumber);
-            return encoded.getMachineCode();
-        }
+        return Arm64Svc.assembleBrk(svcNumber);
     }
 
     @Override

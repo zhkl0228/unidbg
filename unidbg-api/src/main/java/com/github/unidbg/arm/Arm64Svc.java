@@ -24,6 +24,17 @@ public abstract class Arm64Svc implements Svc {
         }
     }
 
+    /**
+     * BRK #imm, little-endian: the soft breakpoint of the 64-bit backends.
+     */
+    public static byte[] assembleBrk(int imm) {
+        if ((imm & ~0xffff) != 0) {
+            throw new IllegalStateException("BRK takes a 16-bit immediate: imm=0x" + Integer.toHexString(imm));
+        }
+        int brk = 0xd4200000 | imm << 5;
+        return new byte[]{(byte) brk, (byte) (brk >>> 8), (byte) (brk >>> 16), (byte) (brk >>> 24)};
+    }
+
     private final String name;
 
     public Arm64Svc() {

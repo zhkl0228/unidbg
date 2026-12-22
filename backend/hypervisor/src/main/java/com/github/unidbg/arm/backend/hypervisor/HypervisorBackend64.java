@@ -3,15 +3,12 @@ package com.github.unidbg.arm.backend.hypervisor;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Family;
 import com.github.unidbg.arm.ARMEmulator;
+import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.*;
 import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.BreakPointCallback;
 import com.github.unidbg.pointer.UnidbgPointer;
-import keystone.Keystone;
-import keystone.KeystoneArchitecture;
-import keystone.KeystoneEncoded;
-import keystone.KeystoneMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -33,15 +30,6 @@ public class HypervisorBackend64 extends HypervisorBackend {
         if (emulator.getFamily() == Family.iOS) {
             hypervisor.enable_comm_page();
         }
-    }
-
-    private Keystone keystone;
-
-    private synchronized Keystone getKeystone() {
-        if (keystone == null) {
-            this.keystone = new Keystone(KeystoneArchitecture.Arm64, KeystoneMode.LittleEndian);
-        }
-        return keystone;
     }
 
     private static final long DARWIN_KERNEL_BASE = 0xffffff80001f0000L;
@@ -1006,18 +994,12 @@ public class HypervisorBackend64 extends HypervisorBackend {
 
     @Override
     protected byte[] addSoftBreakPoint(long address, int svcNumber, boolean thumb) {
-        KeystoneEncoded encoded = getKeystone().assemble("brk #" + svcNumber);
-        return encoded.getMachineCode();
+        return Arm64Svc.assembleBrk(svcNumber);
     }
 
     @Override
     public synchronized void destroy() throws BackendException {
         super.destroy();
-
-        if (keystone != null) {
-            keystone.close();
-            keystone = null;
-        }
     }
 
     @Override

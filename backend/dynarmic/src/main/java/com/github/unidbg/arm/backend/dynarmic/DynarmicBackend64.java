@@ -2,12 +2,9 @@ package com.github.unidbg.arm.backend.dynarmic;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARMEmulator;
+import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.DynarmicBackend;
-import keystone.Keystone;
-import keystone.KeystoneArchitecture;
-import keystone.KeystoneEncoded;
-import keystone.KeystoneMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -177,9 +174,6 @@ public class DynarmicBackend64 extends DynarmicBackend {
 
     @Override
     protected byte[] addSoftBreakPoint(long address, int svcNumber, boolean thumb) {
-        try (Keystone keystone = new Keystone(KeystoneArchitecture.Arm64, KeystoneMode.LittleEndian)) {
-            KeystoneEncoded encoded = keystone.assemble("brk #" + svcNumber);
-            return encoded.getMachineCode();
-        }
+        return Arm64Svc.assembleBrk(svcNumber);
     }
 }
