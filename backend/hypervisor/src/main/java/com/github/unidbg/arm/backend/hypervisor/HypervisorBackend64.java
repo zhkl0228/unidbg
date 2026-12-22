@@ -648,10 +648,19 @@ public class HypervisorBackend64 extends HypervisorBackend {
          */
         private boolean notifyCallback(long address) {
             if (isInRange(address)) {
-                callback.hook(HypervisorBackend64.this, address, 4, user);
+                report(address);
                 return true;
             }
             return !tryFastForward();
+        }
+        /**
+         * Unicorn stops when the pc reaches the until address, before running or hooking it; here the svc there
+         * runs to stop the emulation, so it is left out.
+         */
+        private void report(long address) {
+            if (address != until - INS_SIZE) {
+                callback.hook(HypervisorBackend64.this, address, 4, user);
+            }
         }
         private boolean tryFastForward() {
             if (begin > end) {
@@ -698,7 +707,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
                             if (ec == EC_BREAKPOINT) {
                                 // Not run yet: the breakpoint returns through the guest's exception vector with
                                 // SPSR.SS set, so stepping on runs it before the first step exception
-                                callback.hook(HypervisorBackend64.this, address, 4, user);
+                                report(address);
                             }
                             step();
                             return ec == EC_BREAKPOINT;
