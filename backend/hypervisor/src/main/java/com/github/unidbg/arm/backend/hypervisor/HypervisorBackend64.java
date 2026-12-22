@@ -27,6 +27,8 @@ import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.UnicornConst;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.*;
 
 public class HypervisorBackend64 extends HypervisorBackend {
@@ -198,8 +200,8 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 onWatchpoint(esr, far, elr);
                 return true;
             case EC_INSNABORT:
-                return exclusiveMonitorEscaper instanceof CodeHookEscaper &&
-                        ((CodeHookEscaper) exclusiveMonitorEscaper).onInsnAbort();
+                return steppingHandler instanceof CodeHookEscaper &&
+                        ((CodeHookEscaper) steppingHandler).onInsnAbort(elr);
             case EC_DATAABORT:
                 return handleDataAbort(ec, esr, far, elr);
             case EC_SYSTEMREGISTERTRAP:
@@ -366,10 +368,10 @@ public class HypervisorBackend64 extends HypervisorBackend {
         if (hitWp == null) {
             notifyInterruptHook(ARMEmulator.EXCP_BKPT, status);
         } else if (repeatWatchpoint) {
-            if (exclusiveMonitorEscaper != null) {
+            if (steppingHandler != null) {
                 notifyInterruptHook(ARMEmulator.EXCP_BKPT, status);
             } else {
-                exclusiveMonitorEscaper = new WatchpointEscaper(hitWp);
+                steppingHandler = new WatchpointEscaper(hitWp);
                 step();
             }
         } else {
@@ -394,6 +396,13 @@ public class HypervisorBackend64 extends HypervisorBackend {
     }
 
     /**
+     * Takes the step exceptions while it is set.
+     */
+    private abstract static class SteppingHandler {
+        abstract void onSoftwareStep(long spsr, long address);
+    }
+
+    /**
      * The local exclusive monitor gets cleared on every exception return, that is, on execution of the ERET instruction.
      * <p>
      * from: <a href="https://xen-devel.narkive.com/wQw4F6GV/xen-arm-software-step-armv8-pc-stuck-on-instruction">xen-arm-software-step-armv8-pc-stuck-on-instruction</a>
@@ -404,7 +413,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
      * Changing exception level also clears the exclusive monitor, so taking
      * single-step exception between a LDAXR/STXR pair means the loop has to be retried.
      */
-    private abstract class ExclusiveMonitorEscaper {
+    private abstract class ExclusiveMonitorEscaper extends SteppingHandler {
         private long loadExclusiveAddress = -1;
         private int loadExclusiveCount;
         private final Set<Long> exclusiveRegionAddressList = new LinkedHashSet<>();
@@ -413,6 +422,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
             loadExclusiveCount = 0;
             exclusiveRegionAddressList.clear();
         }
+        @Override
         final void onSoftwareStep(long spsr, long address) {
             UnidbgPointer pointer = UnidbgPointer.pointer(emulator, address);
             if (pointer == null) {
@@ -521,28 +531,122 @@ public class HypervisorBackend64 extends HypervisorBackend {
         boolean shouldAbandonEscape() { return false; }
     }
 
-    private class CodeHookEscaper extends ExclusiveMonitorEscaper implements UnHook {
+    /**
+     * Steps through the hooked range and fast-forwards outside it.
+     * <p>
+     * Every step exception clears the exclusive monitor, so a stepped store-exclusive always fails and an
+     * LDXR / STXR loop retries forever. Like unicorn, this keeps its own monitor instead: a load-exclusive runs
+     * and records the address and the bytes it reads; a store-exclusive is done here, and succeeds when it
+     * stores to that address and memory still holds those bytes.
+     */
+    private class CodeHookEscaper extends SteppingHandler implements UnHook {
         private final CodeHook callback;
         private final long begin;
         private final long end;
         private final Object user;
         private int reentrySlot = -1;
-        private Map<Long, Integer> savedPagePerms;
+        private long exclusiveAddress = -1;
+        private byte[] exclusiveValue;
+        /**
+         * The runs of pages a fast-forward took execute permission from: first page to {end, permissions}.
+         */
+        private TreeMap<Long, long[]> savedPageRuns;
         CodeHookEscaper(CodeHook callback, long begin, long end, Object user) {
             this.callback = callback;
             this.begin = begin;
             this.end = end;
             this.user = user;
         }
+        /**
+         * Like unicorn, end is inclusive and begin > end covers every address.
+         */
         private boolean isInRange(long address) {
-            return begin >= end || (address >= begin && address < end);
+            return begin > end || (address >= begin && address <= end);
         }
         @Override
-        void onEscapeSuccess() {
-            step();
+        void onSoftwareStep(long spsr, long address) {
+            UnidbgPointer pointer = UnidbgPointer.pointer(emulator, address);
+            if (pointer == null) {
+                hypervisor.reg_set_spsr_el1(spsr | Hypervisor.PSTATE$SS);
+                return;
+            }
+            if (!notifyCallback(address)) {
+                return;
+            }
+            // The hook may have written NZCV, which lives in SPSR_EL1 while stopped here
+            spsr = hypervisor.reg_read_nzcv();
+            int insn = pointer.getInt(0);
+            // Load / store exclusive: size 0010000 L o1 Rs o0 Rt2 Rn Rt; o1 set with size 0x is CASP
+            if ((insn & 0x3f800000) == 0x08000000 && ((insn & 0x00200000) == 0 || insn < 0)) {
+                boolean pair = (insn & 0x00200000) != 0;
+                int size = pair ? 8 << ((insn >>> 30) & 1) : 1 << (insn >>> 30);
+                int rn = (insn >>> 5) & 0x1f;
+                long target = rn == 31 ? hypervisor.reg_read_sp64() : hypervisor.reg_read64(rn);
+                if ((insn & 0x00400000) != 0) {
+                    exclusiveAddress = target;
+                    exclusiveValue = mem_read(target, size);
+                } else {
+                    storeExclusive(insn, address, target, size, pair);
+                    hypervisor.reg_set_elr_el1(address + 4);
+                    // SS clear: the step exception comes before the next instruction runs, which reports it
+                    hypervisor.reg_set_spsr_el1(spsr & ~Hypervisor.PSTATE$SS);
+                    return;
+                }
+            } else if ((insn & 0xfffff0ff) == 0xd503305f) { // CLREX
+                exclusiveAddress = -1;
+            }
+            hypervisor.reg_set_spsr_el1(spsr | Hypervisor.PSTATE$SS);
         }
-        @Override
-        boolean notifyCallback(long address) {
+        private void storeExclusive(int insn, long pc, long address, int size, boolean pair) {
+            boolean success = address == exclusiveAddress && Arrays.equals(mem_read(address, size), exclusiveValue);
+            exclusiveAddress = -1;
+            if (success) {
+                int regSize = pair ? size / 2 : size;
+                ByteBuffer buffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
+                putRegister(buffer, insn & 0x1f, regSize);
+                if (pair) {
+                    putRegister(buffer, (insn >>> 10) & 0x1f, regSize);
+                }
+                Instruction instruction = null;
+                for (HypervisorWatchpoint watchpoint : watchpoints) {
+                    if (watchpoint != null && watchpoint.contains(address, size, true)) {
+                        if (instruction == null) {
+                            instruction = createDisassembler().disasm(UnidbgPointer.pointer(emulator, pc).getByteArray(0, 4), pc, 1)[0];
+                        }
+                        watchpoint.onHit(HypervisorBackend64.this, address, size, true, instruction);
+                    }
+                }
+                mem_write(address, buffer.array());
+            }
+            int rs = (insn >>> 16) & 0x1f;
+            if (rs != 31) {
+                hypervisor.reg_write64(rs, success ? 0 : 1);
+            }
+        }
+        /**
+         * Register 31 is the zero register here.
+         */
+        private void putRegister(ByteBuffer buffer, int reg, int size) {
+            long value = reg == 31 ? 0 : hypervisor.reg_read64(reg);
+            switch (size) {
+                case 1:
+                    buffer.put((byte) value);
+                    break;
+                case 2:
+                    buffer.putShort((short) value);
+                    break;
+                case 4:
+                    buffer.putInt((int) value);
+                    break;
+                default:
+                    buffer.putLong(value);
+                    break;
+            }
+        }
+        /**
+         * @return true to keep stepping, false when a fast-forward has been set up
+         */
+        private boolean notifyCallback(long address) {
             if (isInRange(address)) {
                 callback.hook(HypervisorBackend64.this, address, 4, user);
                 return true;
@@ -550,17 +654,34 @@ public class HypervisorBackend64 extends HypervisorBackend {
             return !tryFastForward();
         }
         private boolean tryFastForward() {
-            if (begin >= end) {
+            if (begin > end) {
                 return false;
             }
             long lr = reg_read(Arm64Const.UC_ARM64_REG_LR).longValue();
-            if (lr >= begin && lr < end) {
-                return tryFastForwardToAddress(lr);
+            if (isInRange(lr)) {
+                if (!tryFastForwardToAddress(lr)) {
+                    return false;
+                }
+                // Callbacks into the range while the code outside runs come back through an instruction abort
+                tryFastForwardWithPageProtection();
+                return true;
             }
             if (tryFastForwardWithPageProtection()) {
                 return true;
             }
             return tryFastForwardToAddress(begin);
+        }
+
+        /**
+         * Removes both ways back into the range a fast-forward set up, whichever of them fired.
+         */
+        private void endFastForward() {
+            if (reentrySlot >= 0) {
+                breakpoints[reentrySlot] = null;
+                hypervisor.disable_hw_breakpoint(reentrySlot);
+                reentrySlot = -1;
+            }
+            restorePageProtection();
         }
         private boolean tryFastForwardToAddress(long target) {
             for (int i = 0; i < breakpoints.length; i++) {
@@ -570,9 +691,15 @@ public class HypervisorBackend64 extends HypervisorBackend {
                     visitorStack.push(new ExceptionVisitor() {
                         @Override
                         public boolean onException(Hypervisor hypervisor, int ec, long address) {
-                            breakpoints[n] = null;
-                            hypervisor.disable_hw_breakpoint(n);
-                            reentrySlot = -1;
+                            if (reentrySlot != n) {
+                                return false; // the fast-forward already ended through an instruction abort
+                            }
+                            endFastForward();
+                            if (ec == EC_BREAKPOINT) {
+                                // Not run yet: the breakpoint returns through the guest's exception vector with
+                                // SPSR.SS set, so stepping on runs it before the first step exception
+                                callback.hook(HypervisorBackend64.this, address, 4, user);
+                            }
                             step();
                             return ec == EC_BREAKPOINT;
                         }
@@ -590,54 +717,64 @@ public class HypervisorBackend64 extends HypervisorBackend {
             int ps = getPageSize();
             long pageMask = ps - 1L;
             long interiorBegin = (begin + pageMask) & ~pageMask;
-            long interiorEnd = end & ~pageMask;
+            long interiorEnd = (end + 1) & ~pageMask;
             if (interiorBegin >= interiorEnd) {
                 return false;
             }
-            Map<Long, Integer> permsMap = new LinkedHashMap<>();
-            for (long addr = interiorBegin; addr < interiorEnd; addr += ps) {
-                int perms = hypervisor.get_page_perms(addr);
-                if (perms < 0 || (perms & UnicornConst.UC_PROT_EXEC) == 0) {
-                    continue;
+            // One protect call per run of pages alike: each call is a hv_vm_protect, and this runs on every exit
+            TreeMap<Long, long[]> runs = new TreeMap<>();
+            long runBegin = -1;
+            int runPerms = 0;
+            for (long addr = interiorBegin; addr <= interiorEnd; addr += ps) {
+                int perms = addr < interiorEnd ? hypervisor.get_page_perms(addr) : -1;
+                boolean executable = perms >= 0 && (perms & UnicornConst.UC_PROT_EXEC) != 0;
+                if (runBegin >= 0 && perms != runPerms) {
+                    runs.put(runBegin, new long[]{addr, runPerms});
+                    runBegin = -1;
                 }
-                permsMap.put(addr, perms);
+                if (executable && runBegin < 0) {
+                    runBegin = addr;
+                    runPerms = perms;
+                }
             }
-            if (permsMap.isEmpty()) {
+            if (runs.isEmpty()) {
                 return false;
             }
-            savedPagePerms = permsMap;
-            for (Map.Entry<Long, Integer> entry : permsMap.entrySet()) {
-                hypervisor.mem_protect(entry.getKey(), ps, entry.getValue() & ~UnicornConst.UC_PROT_EXEC);
+            savedPageRuns = runs;
+            for (Map.Entry<Long, long[]> run : runs.entrySet()) {
+                long[] value = run.getValue();
+                hypervisor.mem_protect(run.getKey(), value[0] - run.getKey(), (int) value[1] & ~UnicornConst.UC_PROT_EXEC);
             }
             hypervisor.enable_single_step(false);
             return true;
         }
-        boolean onInsnAbort() {
-            if (savedPagePerms == null || savedPagePerms.isEmpty()) {
+        /**
+         * An instruction fetch from a page the fast-forward took execute permission from: code coming back
+         * into the range, either returning or called back. The stage-2 fault resumes the guest directly with
+         * PSTATE.SS clear, so the step exception comes before the instruction runs and reports it.
+         */
+        boolean onInsnAbort(long address) {
+            Map.Entry<Long, long[]> run = savedPageRuns == null ? null : savedPageRuns.floorEntry(address);
+            if (run == null || address >= run.getValue()[0]) {
                 return false;
             }
-            restorePageProtection();
+            endFastForward();
             step();
             return true;
         }
         private void restorePageProtection() {
-            if (savedPagePerms != null) {
-                int ps = getPageSize();
-                for (Map.Entry<Long, Integer> entry : savedPagePerms.entrySet()) {
-                    hypervisor.mem_protect(entry.getKey(), ps, entry.getValue());
+            if (savedPageRuns != null) {
+                for (Map.Entry<Long, long[]> run : savedPageRuns.entrySet()) {
+                    long[] value = run.getValue();
+                    hypervisor.mem_protect(run.getKey(), value[0] - run.getKey(), (int) value[1]);
                 }
-                savedPagePerms = null;
+                savedPageRuns = null;
             }
         }
         @Override
         public void unhook() {
-            if (reentrySlot >= 0) {
-                breakpoints[reentrySlot] = null;
-                hypervisor.disable_hw_breakpoint(reentrySlot);
-                reentrySlot = -1;
-            }
-            restorePageProtection();
-            exclusiveMonitorEscaper = null;
+            endFastForward();
+            steppingHandler = null;
             hypervisor.enable_single_step(false);
         }
     }
@@ -664,26 +801,33 @@ public class HypervisorBackend64 extends HypervisorBackend {
             wp.install(hypervisor);
             lastWatchpointAddress = -1;
             lastWatchpointDataAddress = -1;
-            exclusiveMonitorEscaper = null;
+            steppingHandler = null;
         }
     }
 
-    private ExclusiveMonitorEscaper exclusiveMonitorEscaper;
+    private SteppingHandler steppingHandler;
+
+    /**
+     * Like unicorn, UC_ARM64_REG_NZCV is the N, Z, C and V flags only; the rest of the EL0 PSTATE (DAIF, SS,
+     * BTYPE) stays as it is.
+     */
+    private static final long NZCV_MASK = 0xf0000000L;
 
     @Override
     public void hook_add_new(CodeHook callback, long begin, long end, Object userData) throws BackendException {
-        if (exclusiveMonitorEscaper != null) {
-            throw new IllegalStateException();
+        if (steppingHandler != null) {
+            throw new IllegalStateException("The hypervisor backend single-steps for one code hook at a time, now for "
+                    + steppingHandler.getClass().getSimpleName() + ": begin=0x" + Long.toHexString(begin) + ", end=0x" + Long.toHexString(end));
         }
         CodeHookEscaper escaper = new CodeHookEscaper(callback, begin, end, userData);
-        this.exclusiveMonitorEscaper = escaper;
+        this.steppingHandler = escaper;
         step();
         callback.onAttach(escaper);
     }
 
     private void onSoftwareStep(long esr, long address, long spsr) {
-        if (exclusiveMonitorEscaper != null) {
-            exclusiveMonitorEscaper.onSoftwareStep(spsr, address);
+        if (steppingHandler != null) {
+            steppingHandler.onSoftwareStep(spsr, address);
             return;
         }
 
@@ -777,7 +921,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
                         hypervisor.reg_set_tpidrro_el0(value.longValue());
                         break;
                     case Arm64Const.UC_ARM64_REG_NZCV:
-                        hypervisor.reg_set_nzcv(value.longValue());
+                        hypervisor.reg_set_nzcv(hypervisor.reg_read_nzcv() & ~NZCV_MASK | value.longValue() & NZCV_MASK);
                         break;
                     case Arm64Const.UC_ARM64_REG_CPACR_EL1:
                         hypervisor.reg_set_cpacr_el1(value.longValue());
@@ -809,7 +953,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
                     case Arm64Const.UC_ARM64_REG_PC:
                         return hypervisor.reg_read_pc64();
                     case Arm64Const.UC_ARM64_REG_NZCV:
-                        return hypervisor.reg_read_nzcv();
+                        return hypervisor.reg_read_nzcv() & NZCV_MASK;
                     case Arm64Const.UC_ARM64_REG_CPACR_EL1:
                         return hypervisor.reg_read_cpacr_el1();
                     default:

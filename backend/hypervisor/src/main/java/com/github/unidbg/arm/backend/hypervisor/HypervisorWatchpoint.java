@@ -182,6 +182,10 @@ class HypervisorWatchpoint implements BreakRestorer {
         switch (mnemonic) {
             case "stxr":
             case "stlxr":
+            case "stxrb":
+            case "stlxrb":
+            case "stxrh":
+            case "stlxrh":
                 return 1;
             default:
                 return 0;

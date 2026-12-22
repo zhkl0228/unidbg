@@ -231,9 +231,9 @@ public class Hypervisor implements Closeable {
     }
 
     /**
-     * Sets the full SPSR_EL1, not just the NZCV bits.
-     * Named "nzcv" for Unicorn UC_ARM64_REG_NZCV compatibility,
-     * which reads/writes the entire CPSR/SPSR.
+     * Sets the full SPSR_EL1, the EL0 PSTATE while stopped in the exception vector, not just the NZCV bits.
+     * HypervisorBackend64 keeps all but the flags when it writes UC_ARM64_REG_NZCV, which in unicorn holds
+     * the flags only.
      */
     public void reg_set_nzcv(long value) {
         if (log.isTraceEnabled()) {
@@ -342,7 +342,7 @@ public class Hypervisor implements Closeable {
     }
 
     /**
-     * Reads the full SPSR_EL1, not just the NZCV bits.
+     * Reads the full SPSR_EL1, not just the NZCV bits; HypervisorBackend64 masks the flags out of it.
      * @see #reg_set_nzcv(long)
      */
     public long reg_read_nzcv() {

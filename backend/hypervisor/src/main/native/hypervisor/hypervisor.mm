@@ -520,7 +520,11 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   if (!cpu) return -1;
 
   if(hypervisor->is64Bit) {
-    uint32_t cpsr = PSR_D_BIT | PSR_A_BIT | PSR_I_BIT | PSR_F_BIT | PSR_MODE_EL0t;
+    // NZCV comes from SPSR_EL1, where reg_set_nzcv writes it and context_restore brings back the EL0 pstate
+    // a thread was stopped with: a thread resumed after a blocking syscall keeps its flags, like in unicorn.
+    uint64_t spsr = 0;
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, &spsr));
+    uint32_t cpsr = (uint32_t) (spsr & 0xf0000000) | PSR_D_BIT | PSR_A_BIT | PSR_I_BIT | PSR_F_BIT | PSR_MODE_EL0t;
     HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, HV_REG_CPSR, cpsr));
     HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, HV_REG_PC, pc));
   } else {
