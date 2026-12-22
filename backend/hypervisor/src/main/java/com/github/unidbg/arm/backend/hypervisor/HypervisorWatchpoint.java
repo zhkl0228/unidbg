@@ -1,16 +1,17 @@
 package com.github.unidbg.arm.backend.hypervisor;
 
-import capstone.Arm64_const;
-import capstone.api.Instruction;
-import capstone.api.arm64.OpInfo;
-import capstone.api.arm64.Operand;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.ReadHook;
 import com.github.unidbg.arm.backend.WriteHook;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-class HypervisorWatchpoint implements BreakRestorer {
+/**
+ * A read or write hook on a hardware watchpoint. The native code decodes the instruction a watchpoint stops and
+ * reports the accesses that begin in [begin, end], both ends inclusive like unicorn's, the way unicorn does: each
+ * register on its own, 16 bytes as two 8-byte halves.
+ */
+class HypervisorWatchpoint {
 
     private static final Logger log = LoggerFactory.getLogger(HypervisorWatchpoint.class);
 
@@ -26,6 +27,8 @@ class HypervisorWatchpoint implements BreakRestorer {
     private static final int DBGWCR_MASK_SHIFT = 24;
     /** Full byte-address-select mask (all 8 bytes selected) */
     private static final long DBGWCR_BAS_FULL = 0xFFL;
+    /** The largest region a watchpoint covers, its MASK field at 31 */
+    private static final long MAX_REGION = 1L << 31;
 
     private final ReadHook readHook;
     private final WriteHook writeHook;
@@ -35,15 +38,15 @@ class HypervisorWatchpoint implements BreakRestorer {
     private final int slot;
     private final boolean isWrite;
 
-    private final long dbgwcr, dbgwvr, bytes;
+    private final long dbgwcr, dbgwvr;
 
     HypervisorWatchpoint(Object callback, long begin, long end, Object userData, int slot, boolean isWrite) {
-        if (begin >= end) {
-            throw new IllegalArgumentException("Watchpoint begin must be less than end: begin=0x" + Long.toHexString(begin) + ", end=0x" + Long.toHexString(end));
+        if (begin > end) {
+            throw new IllegalArgumentException("Watchpoint begin must not be above end: begin=0x" + Long.toHexString(begin) + ", end=0x" + Long.toHexString(end));
         }
 
-        long size = end - begin;
-        if ((size >>> 31) != 0) {
+        long size = end - begin + 1;
+        if (size > MAX_REGION) {
             throw new IllegalArgumentException("too large size=0x" + Long.toHexString(size));
         }
 
@@ -66,21 +69,19 @@ class HypervisorWatchpoint implements BreakRestorer {
         }
         this.dbgwcr = config[0];
         this.dbgwvr = config[1];
-        this.bytes = config[2];
     }
 
     /**
      * Finds the smallest power-of-2 aligned region that covers [begin, begin+size),
      * and computes the DBGWCR/DBGWVR register values for the ARM watchpoint hardware.
      *
-     * @return {dbgwcr, dbgwvr, bytes} or null if no suitable region found
+     * @return {dbgwcr, dbgwvr} or null if no suitable region found
      */
     private static long[] computeWatchpointConfig(long begin, long size, boolean isWrite) {
         long dbgwcr = DBGWCR_ENABLE | (isWrite ? DBGWCR_LSC_STORE : DBGWCR_LSC_LOAD);
         for (int i = 2; i <= 31; i++) {
-            int bytes = 1 << i;
-            int mask = bytes - 1;
-            long dbgwvr = begin & ~mask;
+            long bytes = 1L << i;
+            long dbgwvr = begin & ~(bytes - 1);
             long offset = begin - dbgwvr;
             if (offset + size <= bytes) {
                 long bas;
@@ -101,115 +102,32 @@ class HypervisorWatchpoint implements BreakRestorer {
                 if (log.isDebugEnabled()) {
                     log.debug("begin=0x{}, end=0x{}, dbgwvr=0x{}, dbgwcr=0x{}, offset={}, size={}, i={}", Long.toHexString(begin), Long.toHexString(begin + size), Long.toHexString(dbgwvr), Long.toHexString(dbgwcr), offset, size, i);
                 }
-                return new long[]{dbgwcr, dbgwvr, bytes};
+                return new long[]{dbgwcr, dbgwvr};
             }
         }
         return null;
     }
 
-    int getSlot() {
-        return slot;
+    final void install(Hypervisor hypervisor) {
+        hypervisor.install_watchpoint(slot, dbgwcr, dbgwvr, begin, end, isWrite);
     }
 
-    final boolean matches(long begin, long end, boolean isWrite) {
-        return this.begin == begin && this.end == end && this.isWrite == isWrite;
-    }
-
-    /**
-     * Coarse check using the hardware-aligned region (dbgwvr/bytes) to quickly
-     * determine if an access overlaps the watchpoint's monitored range.
-     */
-    final boolean contains(long address, int accessSize, boolean isWrite) {
-        if (isWrite ^ this.isWrite) {
-            return false;
-        }
-        if (accessSize <= 0) {
-            accessSize = 1;
-        }
-        long accessEnd = address + accessSize;
-        return address < (dbgwvr + bytes) && accessEnd > dbgwvr;
+    final boolean isWrite() {
+        return isWrite;
     }
 
     /**
-     * Fine-grained callback dispatch using the exact user-specified range (begin/end),
-     * invoked only after {@link #contains} passes the coarse hardware-level check.
+     * Like unicorn, whether an access beginning at the address goes to this hook.
      */
-    final void onHit(Backend backend, long address, int accessSize, boolean isWrite, Instruction insn) {
-        long accessEnd = address + accessSize;
-        if (address >= end || accessEnd <= begin) {
-            return;
-        }
-        switch (insn.getMnemonic()) {
-            case "ldp":
-            case "ldxp":
-            case "ldaxp":
-            case "stp":
-            case "stxp":
-            case "stlxp": {
-                int halfSize = accessSize / 2;
-                int baseRegIndex = pairFirstRegIndex(insn.getMnemonic());
-                notifySubAccess(backend, address, halfSize, isWrite, insn, baseRegIndex);
-                notifySubAccess(backend, address + halfSize, halfSize, isWrite, insn, baseRegIndex + 1);
-                return;
-            }
-        }
-        notifySubAccess(backend, address, accessSize, isWrite, insn, singleRegIndex(insn.getMnemonic()));
+    final boolean covers(long address) {
+        return address >= begin && address <= end;
     }
 
-    private void notifySubAccess(Backend backend, long address, int size, boolean isWrite, Instruction insn, int regIndex) {
-        if (address >= end || (address + size) <= begin) {
-            return;
-        }
+    final void onAccess(Backend backend, long address, int size, long value) {
         if (isWrite) {
-            long value = extractWriteValue(insn, backend, size, regIndex);
             writeHook.hook(backend, address, size, value, userData);
         } else {
             readHook.hook(backend, address, size, userData);
         }
-    }
-
-    private static int pairFirstRegIndex(String mnemonic) {
-        switch (mnemonic) {
-            case "stxp":
-            case "stlxp":
-                return 1;
-            default:
-                return 0;
-        }
-    }
-
-    private static int singleRegIndex(String mnemonic) {
-        switch (mnemonic) {
-            case "stxr":
-            case "stlxr":
-            case "stxrb":
-            case "stlxrb":
-            case "stxrh":
-            case "stlxrh":
-                return 1;
-            default:
-                return 0;
-        }
-    }
-
-    private static long extractWriteValue(Instruction insn, Backend backend, int size, int regIndex) {
-        OpInfo opInfo = (OpInfo) insn.getOperands();
-        Operand[] ops = opInfo.getOperands();
-        if (ops.length > regIndex && ops[regIndex].getType() == Arm64_const.ARM64_OP_REG) {
-            int unicornReg = insn.mapToUnicornReg(ops[regIndex].getValue().getReg());
-            long value = backend.reg_read(unicornReg).longValue();
-            switch (size) {
-                case 1: return value & 0xFFL;
-                case 2: return value & 0xFFFFL;
-                case 4: return value & 0xFFFFFFFFL;
-                default: return value;
-            }
-        }
-        return 0;
-    }
-
-    @Override
-    public final void install(Hypervisor hypervisor) {
-        hypervisor.install_watchpoint(slot, dbgwcr, dbgwvr);
     }
 }

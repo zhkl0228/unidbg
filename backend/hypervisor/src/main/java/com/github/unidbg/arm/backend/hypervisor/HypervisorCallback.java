@@ -24,6 +24,29 @@ public interface HypervisorCallback {
     int ARM_EL_ISV = (1 << ARM_EL_ISV_SHIFT);
 
     boolean handleException(long esr, long far, long elr, long spsr);
+
+    /**
+     * A step exception of the code hook that the native code takes on its own, in the window
+     * {@link Hypervisor#set_step_window(long, long, long)} set: reports the instruction at the address, about to run.
+     *
+     * @return true to step on
+     */
+    boolean onCodeStep(long address);
+
+    /**
+     * An access of a read / write hook's range, which the native code decoded from the instruction a watchpoint
+     * stopped, before it runs: the hook of watchpoint slot, the value a write stores.
+     *
+     * @return true to go on
+     */
+    boolean onMemoryAccess(int slot, long address, int size, long value);
+
+    /**
+     * A watched instruction the native code does not decode yet: its accesses go unreported.
+     *
+     * @return true to go on
+     */
+    boolean onUnknownAccess(long pc, int insn);
     void handleUnknownException(int ec, long esr, long far, long virtualAddress);
 
 }

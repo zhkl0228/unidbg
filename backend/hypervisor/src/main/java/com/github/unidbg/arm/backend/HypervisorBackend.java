@@ -225,12 +225,16 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
 
     protected long until;
 
+    protected void onUntilChanged() {
+    }
+
     @Override
     public final synchronized void emu_start(long begin, long until, long timeout, long count) throws BackendException {
         if (log.isDebugEnabled()) {
             log.debug("emu_start begin=0x{}, until=0x{}, timeout={}, count={}", Long.toHexString(begin), Long.toHexString(until), timeout, count);
         }
         this.until = until + INS_SIZE;
+        onUntilChanged();
         try {
             hypervisor.emu_start(begin);
         } catch (HypervisorException e) {

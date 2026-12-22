@@ -39,6 +39,7 @@ public class Hypervisor implements Closeable {
 
     private static native long reg_read(long handle, int index);
     private static native void reg_read_x(long handle, long[] values);
+    private static native void set_step_window(long handle, long begin, long end, long skip);
     private static native long reg_read_sp64(long handle);
     private static native long reg_read_pc64(long handle);
     private static native long reg_read_nzcv(long handle);
@@ -114,19 +115,23 @@ public class Hypervisor implements Closeable {
     }
     private static native void disable_hw_breakpoint(long handle, int n);
 
-    public void install_watchpoint(int n, long dbgwcr, long dbgwvr) {
-        install_watchpoint(nativeHandle, n, dbgwcr, dbgwvr);
+    /**
+     * Watches [begin, end] for the read / write hook of slot n, whose accesses go to
+     * {@link HypervisorCallback#onMemoryAccess(int, long, int, long)}.
+     */
+    public void install_watchpoint(int n, long dbgwcr, long dbgwvr, long begin, long end, boolean isWrite) {
+        install_watchpoint(nativeHandle, n, dbgwcr, dbgwvr, begin, end, isWrite);
         if (log.isDebugEnabled()) {
             log.debug("install_watchpoint n={}, dbgwvr=0x{}, dbgwcr=0x{}", n, Long.toHexString(dbgwvr), Long.toHexString(dbgwcr));
         }
     }
-    public void disable_watchpoint(int n) {
-        install_watchpoint(nativeHandle, n, 0, 0);
-        if (log.isDebugEnabled()) {
-            log.debug("disable_watchpoint n={}", n);
-        }
+
+    public void uninstall_watchpoint(int n) {
+        uninstall_watchpoint(nativeHandle, n);
     }
-    private static native void install_watchpoint(long handle, int n, long dbgwcr, long dbgwvr);
+
+    private static native void install_watchpoint(long handle, int n, long dbgwcr, long dbgwvr, long begin, long end, boolean isWrite);
+    private static native void uninstall_watchpoint(long handle, int n);
 
     private void checkReturnCode(int ret) {
         if (ret != 0) {
@@ -333,6 +338,14 @@ public class Hypervisor implements Closeable {
             log.trace("reg_read64 index={}, value=0x{}", index, Long.toHexString(value));
         }
         return value;
+    }
+
+    /**
+     * The step exceptions at [begin, end), but for the one at skip, exclusive loads and stores and CLREX, go to
+     * {@link HypervisorCallback#onCodeStep(long)} instead of handleException; begin = end for none.
+     */
+    public void set_step_window(long begin, long end, long skip) {
+        set_step_window(nativeHandle, begin, end, skip);
     }
 
     /**

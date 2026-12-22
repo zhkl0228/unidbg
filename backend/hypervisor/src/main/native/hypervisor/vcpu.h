@@ -379,6 +379,24 @@ typedef struct hypervisor_cpu {
   void *cpu;
   uint8_t BRPs; // Number of breakpoints
   uint8_t WRPs; // Number of watchpoints
+  // SP_EL0, CPACR_EL1, TPIDR_EL0 and TPIDRRO_EL0 as this vCPU holds them, so cpu_loop writes only the ones the
+  // hypervisor's copies changed; not known until the first run, nor after a context_restore.
+  bool sys_regs_known;
+  uint64_t sp;
+  uint64_t cpacr;
+  uint64_t tpidr;
+  uint64_t tpidrro;
+  // The Java side single-steps, through enable_single_step
+  bool java_step;
+  // The watchpoints are off while the instruction one of them stopped runs, stepped
+  bool watch_off;
+  // Stepping, with the watchpoints off, the exclusive sequence whose load-exclusive a watchpoint stopped: every
+  // step exception clears the exclusive monitor, so its store-exclusive is done here, against this monitor
+  bool exclusive_stepping;
+  int exclusive_steps;
+  uint64_t exclusive_address;
+  int exclusive_size;
+  uint8_t exclusive_value[16];
 } *t_hypervisor_cpu;
 
 #define HCR_EL2$DC 12

@@ -12,8 +12,6 @@ import com.github.unidbg.Family;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.*;
 import com.github.unidbg.arm.backend.HypervisorFactory;
-import com.github.unidbg.arm.backend.hypervisor.arm64.MemorySizeDetector;
-import com.github.unidbg.arm.backend.hypervisor.arm64.SimpleMemorySizeDetector;
 import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.BreakPointCallback;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -34,8 +32,6 @@ import java.util.*;
 public class HypervisorBackend64 extends HypervisorBackend {
 
     private static final Logger log = LoggerFactory.getLogger(HypervisorBackend64.class);
-
-    private static final MemorySizeDetector MEMORY_SIZE_DETECTOR = new SimpleMemorySizeDetector();
 
     public HypervisorBackend64(Emulator<?> emulator, Hypervisor hypervisor) throws BackendException {
         super(emulator, hypervisor);
@@ -90,6 +86,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
     private void onMemoryChanged(long address, long size) {
         if (steppingHandler instanceof CodeHookEscaper) {
             ((CodeHookEscaper) steppingHandler).onMemoryChanged(address, size);
+            updateStepWindow();
         }
     }
 
@@ -181,14 +178,66 @@ public class HypervisorBackend64 extends HypervisorBackend {
     private long lastHitPointAddress = -1;
 
     @Override
-    public boolean handleException(long esr, long far, final long elr, long cpsr) {
+    public boolean handleException(long esr, long far, long elr, long cpsr) {
+        try {
+            return dispatchException(esr, far, elr, cpsr);
+        } finally {
+            updateStepWindow();
+        }
+    }
+
+    @Override
+    public boolean onCodeStep(long address) {
+        CodeHookEscaper escaper = (CodeHookEscaper) steppingHandler;
+        escaper.callback.hook(this, address, 4, escaper.user);
+        return true;
+    }
+
+    private long stepWindowBegin;
+    private long stepWindowEnd;
+    private long stepWindowSkip;
+
+    /**
+     * Hands the native code the step exceptions of the code hook it can take on its own: those on the page stepped
+     * last, inside the hooked range, while no exception visitor waits. A step anywhere else comes back through
+     * handleException, which moves the window.
+     */
+    private void updateStepWindow() {
+        long begin = 0;
+        long end = 0;
+        if (steppingHandler instanceof CodeHookEscaper && visitorStack.isEmpty()) {
+            CodeHookEscaper escaper = (CodeHookEscaper) steppingHandler;
+            if (escaper.lastPage >= 0) {
+                begin = escaper.lastPage;
+                end = escaper.lastPage + escaper.pageSize;
+                if (escaper.begin <= escaper.end) {
+                    begin = Math.max(begin, escaper.begin);
+                    end = Math.min(end, escaper.end + 1);
+                }
+            }
+        }
+        long skip = until - INS_SIZE;
+        if (begin != stepWindowBegin || end != stepWindowEnd || skip != stepWindowSkip) {
+            hypervisor.set_step_window(begin, end, skip);
+            stepWindowBegin = begin;
+            stepWindowEnd = end;
+            stepWindowSkip = skip;
+        }
+    }
+
+    @Override
+    protected void onUntilChanged() {
+        updateStepWindow();
+    }
+
+    private boolean dispatchException(long esr, long far, final long elr, long cpsr) {
         int ec = (int) ((esr >> 26) & 0x3f);
         if (log.isDebugEnabled()) {
             Number x0 = reg_read(Arm64Const.UC_ARM64_REG_X0);
             log.debug("handleException syndrome=0x{}, far=0x{}, elr=0x{}, ec=0x{}, cpsr=0x{}, x0=0x{}", Long.toHexString(esr), Long.toHexString(far), Long.toHexString(elr), Integer.toHexString(ec), Long.toHexString(cpsr), Long.toHexString(x0.longValue()));
         }
         if (lastHitPointAddress != elr &&
-                (ec == EC_SOFTWARESTEP || ec == EC_BREAKPOINT || ec == EC_WATCHPOINT)) {
+                (ec == EC_SOFTWARESTEP || ec == EC_BREAKPOINT)) {
             while (!visitorStack.isEmpty()) {
                 if (visitorStack.pop().onException(hypervisor, ec, elr)) {
                     return true;
@@ -213,10 +262,6 @@ public class HypervisorBackend64 extends HypervisorBackend {
             case EC_BREAKPOINT:
                 lastHitPointAddress = elr;
                 handleBreakpoint(esr, elr);
-                return true;
-            case EC_WATCHPOINT:
-                lastHitPointAddress = elr;
-                onWatchpoint(esr, far, elr);
                 return true;
             case EC_INSNABORT:
                 return steppingHandler instanceof CodeHookEscaper &&
@@ -300,23 +345,42 @@ public class HypervisorBackend64 extends HypervisorBackend {
 
     private final HypervisorWatchpoint[] watchpoints;
 
-    private void installWatchpoint(Object callback, long begin, long end, Object userData, boolean isWrite) {
-        int freeSlot = -1;
+    private void installWatchpoint(Detachable callback, long begin, long end, Object userData, boolean isWrite) {
         for (int i = 0; i < watchpoints.length; i++) {
-            if (watchpoints[i] != null && watchpoints[i].matches(begin, end, isWrite)) {
+            if (watchpoints[i] == null) {
+                final int slot = i;
+                final HypervisorWatchpoint wp = new HypervisorWatchpoint(callback, begin, end, userData, slot, isWrite);
+                wp.install(hypervisor);
+                watchpoints[slot] = wp;
+                callback.onAttach(new UnHook() {
+                    @Override
+                    public void unhook() {
+                        if (watchpoints[slot] == wp) {
+                            watchpoints[slot] = null;
+                            hypervisor.uninstall_watchpoint(slot);
+                        }
+                    }
+                });
                 return;
             }
-            if (freeSlot == -1 && watchpoints[i] == null) {
-                freeSlot = i;
-            }
-        }
-        if (freeSlot != -1) {
-            HypervisorWatchpoint wp = new HypervisorWatchpoint(callback, begin, end, userData, freeSlot, isWrite);
-            wp.install(hypervisor);
-            watchpoints[freeSlot] = wp;
-            return;
         }
         throw new UnsupportedOperationException("Max WRPs: " + watchpoints.length);
+    }
+
+    @Override
+    public boolean onMemoryAccess(int slot, long address, int size, long value) {
+        watchpoints[slot].onAccess(this, address, size, value);
+        return true;
+    }
+
+    private final Set<Integer> unknownAccesses = new HashSet<>();
+
+    @Override
+    public boolean onUnknownAccess(long pc, int insn) {
+        if (unknownAccesses.add(insn)) {
+            log.warn("Read / write hooks miss the accesses of an instruction not decoded yet: pc=0x{}, insn=0x{}", Long.toHexString(pc), String.format("%08x", insn));
+        }
+        return true;
     }
 
     @Override
@@ -327,78 +391,6 @@ public class HypervisorBackend64 extends HypervisorBackend {
     @Override
     public void hook_add_new(WriteHook callback, long begin, long end, Object userData) throws BackendException {
         installWatchpoint(callback, begin, end, userData, true);
-    }
-
-    private long lastWatchpointAddress = -1;
-    private long lastWatchpointDataAddress = -1;
-
-    private static boolean isLoadExclusiveCode(int asm) {
-        if ((asm & 0xbffffc00) == 0x885ffc00) { // ldaxr
-            return true;
-        }
-        if ((asm & 0xbffffc00) == 0x885f7c00) { // ldxr
-            return true;
-        }
-        if ((asm & 0xbfff8000) == 0x887f8000) { // ldaxp
-            return true;
-        }
-        if ((asm & 0xbfff8000) == 0x887f0000) { // ldxp
-            return true;
-        }
-        if ((asm & 0xfffffc00) == 0x485ffc00) { // ldaxrh
-            return true;
-        }
-        if ((asm & 0xfffffc00) == 0x485f7c00) { // ldxrh
-            return true;
-        }
-        if ((asm & 0xfffffc00) == 0x085ffc00) { // ldaxrb
-            return true;
-        }
-        return (asm & 0xfffffc00) == 0x085f7c00; // ldxrb
-    }
-
-    private void onWatchpoint(long esr, long address, long elr) {
-        Pointer pc = Objects.requireNonNull(UnidbgPointer.pointer(emulator, elr));
-        byte[] code = pc.getByteArray(0, 4);
-        boolean repeatWatchpoint = lastWatchpointAddress == elr
-                && lastWatchpointDataAddress == address
-                && isLoadExclusiveCode(pc.getInt(0));
-        if (!repeatWatchpoint) {
-            lastWatchpointAddress = elr;
-            lastWatchpointDataAddress = address;
-        }
-        boolean write = ((esr >> 6) & 1) == 1;
-        int status = (int) (esr & 0x3f);
-        if (log.isDebugEnabled()) {
-            boolean cm = ((esr >> 8) & 1) == 1;
-            int wpt = (int) ((esr >> 18) & 0x3f);
-            boolean wptv = ((esr >> 17) & 1) == 1;
-            log.debug("onWatchpoint write={}, address=0x{}, cm={}, wpt={}, wptv={}, status=0x{}", write, Long.toHexString(address), cm, wpt, wptv, Integer.toHexString(status));
-        }
-        Instruction insn = createDisassembler().disasm(code, elr, 1)[0];
-        int accessSize = write ? MEMORY_SIZE_DETECTOR.detectWriteSize(insn) : MEMORY_SIZE_DETECTOR.detectReadSize(insn);
-        HypervisorWatchpoint hitWp = null;
-        for (HypervisorWatchpoint watchpoint : watchpoints) {
-            if (watchpoint != null && watchpoint.contains(address, accessSize, write)) {
-                hitWp = watchpoint;
-                break;
-            }
-        }
-        if (hitWp == null) {
-            notifyInterruptHook(ARMEmulator.EXCP_BKPT, status);
-        } else if (repeatWatchpoint) {
-            if (steppingHandler != null) {
-                notifyInterruptHook(ARMEmulator.EXCP_BKPT, status);
-            } else {
-                steppingHandler = new WatchpointEscaper(hitWp);
-                step();
-            }
-        } else {
-            hitWp.onHit(this, address, accessSize, write, insn);
-            hypervisor.disable_watchpoint(hitWp.getSlot());
-            visitorStack.push(ExceptionVisitor.breakRestorerVisitor(hitWp));
-            step();
-        }
     }
 
     private boolean isInDebugRange(long address) {
@@ -419,135 +411,6 @@ public class HypervisorBackend64 extends HypervisorBackend {
      */
     private abstract static class SteppingHandler {
         abstract void onSoftwareStep(long spsr, long address);
-    }
-
-    /**
-     * The local exclusive monitor gets cleared on every exception return, that is, on execution of the ERET instruction.
-     * <p>
-     * from: <a href="https://xen-devel.narkive.com/wQw4F6GV/xen-arm-software-step-armv8-pc-stuck-on-instruction">xen-arm-software-step-armv8-pc-stuck-on-instruction</a>
-     * LDAXR sets the 'exclusive monitor' and STXR only succeeds if the exclusive
-     * monitor is still set. If another CPU accesses the memory protected by the
-     * exclusive monitor, the monitor is cleared. This is how the spinlock code knows
-     * it has to re-read its value and try to take the lock again.
-     * Changing exception level also clears the exclusive monitor, so taking
-     * single-step exception between a LDAXR/STXR pair means the loop has to be retried.
-     */
-    private abstract class ExclusiveMonitorEscaper extends SteppingHandler {
-        private long loadExclusiveAddress = -1;
-        private int loadExclusiveCount;
-        private final Set<Long> exclusiveRegionAddressList = new LinkedHashSet<>();
-        private void resetRegionInfo() {
-            loadExclusiveAddress = -1;
-            loadExclusiveCount = 0;
-            exclusiveRegionAddressList.clear();
-        }
-        @Override
-        final void onSoftwareStep(long spsr, long address) {
-            UnidbgPointer pointer = UnidbgPointer.pointer(emulator, address);
-            if (pointer == null) {
-                hypervisor.reg_set_spsr_el1(spsr | Hypervisor.PSTATE$SS);
-                return;
-            }
-            updateExclusiveDetection(pointer.getInt(0), address);
-            if (loadExclusiveCount >= 4 && address == loadExclusiveAddress) {
-                if (tryEscapeExclusiveLoop(spsr, address)) {
-                    return;
-                }
-            }
-            if (shouldAbandonEscape()) {
-                onEscapeSuccess();
-                return;
-            }
-            if (notifyCallback(address)) {
-                hypervisor.reg_set_spsr_el1(spsr | Hypervisor.PSTATE$SS);
-            }
-        }
-        private void updateExclusiveDetection(int asm, long address) {
-            if (isLoadExclusiveCode(asm)) {
-                if (loadExclusiveAddress == address) {
-                    loadExclusiveCount++;
-                } else {
-                    loadExclusiveCount = 0;
-                }
-                loadExclusiveAddress = address;
-            } else {
-                if (loadExclusiveAddress == -1) {
-                    resetRegionInfo();
-                }
-            }
-            if (loadExclusiveCount >= 2) {
-                exclusiveRegionAddressList.add(address);
-            }
-        }
-        private boolean tryEscapeExclusiveLoop(long spsr, long address) {
-            long foundAddress = 0;
-            for (long pc : exclusiveRegionAddressList) {
-                Pointer ptr = Objects.requireNonNull(UnidbgPointer.pointer(emulator, pc));
-                byte[] code = ptr.getByteArray(0, 4);
-                Instruction instruction = createDisassembler().disasm(code, pc, 1)[0];
-                switch (instruction.getMnemonic()) {
-                    case "stxr":
-                    case "stlxr":
-                    case "stxp":
-                    case "stlxp":
-                    case "stxrh":
-                    case "stlxrh":
-                    case "stxrb":
-                    case "stlxrb":
-                        foundAddress = pc;
-                        break;
-                }
-            }
-            if (foundAddress == 0) {
-                if (log.isWarnEnabled()) {
-                    StringBuilder builder = new StringBuilder();
-                    for (long pc : exclusiveRegionAddressList) {
-                        Pointer ptr = Objects.requireNonNull(UnidbgPointer.pointer(emulator, pc));
-                        byte[] code = ptr.getByteArray(0, 4);
-                        Instruction instruction = createDisassembler().disasm(code, pc, 1)[0];
-                        builder.append(String.format("0x%x: %s%n", instruction.getAddress(), instruction));
-                    }
-                    log.warn("No store-exclusive found in exclusive region, skipping escape: \n{}", builder);
-                }
-                resetRegionInfo();
-                return false;
-            }
-            resetRegionInfo();
-            final long breakAddress = foundAddress + 4;
-            for (int i = 0; i < breakpoints.length; i++) {
-                if (breakpoints[i] == null) {
-                    final int n = i;
-                    visitorStack.push(new ExceptionVisitor() {
-                        @Override
-                        public boolean onException(Hypervisor hypervisor, int ec, long address) {
-                            if (ec == EC_BREAKPOINT) {
-                                notifyCallback(address);
-                            }
-                            breakpoints[n] = null;
-                            hypervisor.disable_hw_breakpoint(n);
-                            onEscapeSuccess();
-                            return true;
-                        }
-                    });
-                    notifyCallback(address);
-                    HypervisorBreakPoint bp = new HypervisorBreakPoint(n, breakAddress, null);
-                    bp.install(hypervisor);
-                    breakpoints[n] = bp;
-                    hypervisor.enable_single_step(false);
-                    hypervisor.reg_set_spsr_el1(spsr | Hypervisor.PSTATE$SS);
-                    return true;
-                }
-            }
-            log.warn("No free breakpoint slot for exclusive monitor escape, max BKPs: {}", breakpoints.length);
-            resetRegionInfo();
-            return false;
-        }
-        /**
-         * @return true to continue single-stepping, false to fast-forward (skip PSTATE.SS)
-         */
-        abstract boolean notifyCallback(long address);
-        abstract void onEscapeSuccess();
-        boolean shouldAbandonEscape() { return false; }
     }
 
     /**
@@ -712,20 +575,40 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 if (pair) {
                     putRegister(buffer, (insn >>> 10) & 0x1f, regSize);
                 }
-                Instruction instruction = null;
-                for (HypervisorWatchpoint watchpoint : watchpoints) {
-                    if (watchpoint != null && watchpoint.contains(address, size, true)) {
-                        if (instruction == null) {
-                            instruction = createDisassembler().disasm(UnidbgPointer.pointer(emulator, pc).getByteArray(0, 4), pc, 1)[0];
-                        }
-                        watchpoint.onHit(HypervisorBackend64.this, address, size, true, instruction);
-                    }
-                }
+                reportStoreExclusive(insn, pc, address, size, pair, buffer.array());
                 mem_write(address, buffer.array());
             }
             int rs = (insn >>> 16) & 0x1f;
             if (rs != 31) {
                 hypervisor.reg_write64(rs, success ? 0 : 1);
+            }
+        }
+        /**
+         * Like unicorn, and the native code for the watched ones that run unstepped, a read and then a write.
+         */
+        private void reportStoreExclusive(int insn, long pc, long address, int size, boolean pair, byte[] bytes) {
+            if (pair) {
+                for (HypervisorWatchpoint watchpoint : watchpoints) {
+                    if (watchpoint != null && watchpoint.covers(address)) {
+                        onUnknownAccess(pc, insn);
+                        return;
+                    }
+                }
+                return;
+            }
+            long value = 0;
+            for (int i = size - 1; i >= 0; i--) {
+                value = (value << 8) | (bytes[i] & 0xff);
+            }
+            for (HypervisorWatchpoint watchpoint : watchpoints) {
+                if (watchpoint != null && !watchpoint.isWrite() && watchpoint.covers(address)) {
+                    watchpoint.onAccess(HypervisorBackend64.this, address, size, 0);
+                }
+            }
+            for (HypervisorWatchpoint watchpoint : watchpoints) {
+                if (watchpoint != null && watchpoint.isWrite() && watchpoint.covers(address)) {
+                    watchpoint.onAccess(HypervisorBackend64.this, address, size, value);
+                }
             }
         }
         /**
@@ -853,32 +736,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
             openPages.clear();
             steppingHandler = null;
             hypervisor.enable_single_step(false);
-        }
-    }
-
-    private class WatchpointEscaper extends ExclusiveMonitorEscaper {
-        private final HypervisorWatchpoint wp;
-        private int stepCount;
-        private static final int MAX_ESCAPE_STEPS = 200;
-        WatchpointEscaper(HypervisorWatchpoint wp) {
-            this.wp = wp;
-            hypervisor.disable_watchpoint(wp.getSlot());
-        }
-        @Override
-        boolean notifyCallback(long address) {
-            return true;
-        }
-        @Override
-        boolean shouldAbandonEscape() {
-            return ++stepCount > MAX_ESCAPE_STEPS;
-        }
-        @Override
-        void onEscapeSuccess() {
-            hypervisor.enable_single_step(false);
-            wp.install(hypervisor);
-            lastWatchpointAddress = -1;
-            lastWatchpointDataAddress = -1;
-            steppingHandler = null;
+            updateStepWindow();
         }
     }
 
@@ -900,6 +758,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
         this.steppingHandler = escaper;
         escaper.closeRange();
         step();
+        updateStepWindow();
         callback.onAttach(escaper);
     }
 

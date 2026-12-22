@@ -1,4 +1,5 @@
 #include <unistd.h>
+#include <cstring>
 #include <cassert>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -8,6 +9,7 @@
 #include <atomic>
 
 #include "hypervisor.h"
+#include "memaccess.h"
 #include "com_github_unidbg_arm_backend_hypervisor_Hypervisor.h"
 #include "com_github_unidbg_arm_backend_HypervisorFactory.h"
 
@@ -18,6 +20,25 @@ typedef struct hypervisor {
   void **page_table = nullptr;
   pthread_key_t cpu_key = 0;
   jobject callback = nullptr;
+  // Looked up on the callback's class rather than the interface, so a call needs no interface method table search
+  jmethodID handleException = nullptr;
+  jmethodID handleUnknownException = nullptr;
+  jmethodID onCodeStep = nullptr;
+  jmethodID onMemoryAccess = nullptr;
+  jmethodID onUnknownAccess = nullptr;
+  // The read / write hooks, by watchpoint slot: each takes the accesses that begin in [begin, end], like unicorn
+  struct {
+    bool used;
+    bool write;
+    uint64_t begin;
+    uint64_t end;
+    uint64_t dbgwcr;
+  } watches[16] = {};
+  // The step exceptions native code takes on its own for the code hook: pc in [step_begin, step_end), not
+  // step_skip; set by the Java side through set_step_window, empty when it takes them all
+  uint64_t step_begin = 0;
+  uint64_t step_end = 0;
+  uint64_t step_skip = 0;
   std::atomic<bool> stop_request{false};
   uint64_t sp = 0ULL;
   uint64_t cpacr = 0ULL;
@@ -25,8 +46,6 @@ typedef struct hypervisor {
   uint64_t tpidrro = 0ULL;
 } *t_hypervisor;
 
-static jmethodID handleException = nullptr;
-static jmethodID handleUnknownException = nullptr;
 static jclass cHypervisorException = nullptr;
 static std::atomic<int> vcpu_count{0};
 
@@ -55,6 +74,353 @@ static t_vcpu_context get_vcpu_context(t_hypervisor_cpu cpu) {
   return _hv_vcpu_get_context(cpu->vcpu);
 }
 
+static const hv_sys_reg_t kDbgWcrRegs[16] = {
+  HV_SYS_REG_DBGWCR0_EL1,  HV_SYS_REG_DBGWCR1_EL1,  HV_SYS_REG_DBGWCR2_EL1,  HV_SYS_REG_DBGWCR3_EL1,
+  HV_SYS_REG_DBGWCR4_EL1,  HV_SYS_REG_DBGWCR5_EL1,  HV_SYS_REG_DBGWCR6_EL1,  HV_SYS_REG_DBGWCR7_EL1,
+  HV_SYS_REG_DBGWCR8_EL1,  HV_SYS_REG_DBGWCR9_EL1,  HV_SYS_REG_DBGWCR10_EL1, HV_SYS_REG_DBGWCR11_EL1,
+  HV_SYS_REG_DBGWCR12_EL1, HV_SYS_REG_DBGWCR13_EL1, HV_SYS_REG_DBGWCR14_EL1, HV_SYS_REG_DBGWCR15_EL1,
+};
+
+static const hv_sys_reg_t kDbgWvrRegs[16] = {
+  HV_SYS_REG_DBGWVR0_EL1,  HV_SYS_REG_DBGWVR1_EL1,  HV_SYS_REG_DBGWVR2_EL1,  HV_SYS_REG_DBGWVR3_EL1,
+  HV_SYS_REG_DBGWVR4_EL1,  HV_SYS_REG_DBGWVR5_EL1,  HV_SYS_REG_DBGWVR6_EL1,  HV_SYS_REG_DBGWVR7_EL1,
+  HV_SYS_REG_DBGWVR8_EL1,  HV_SYS_REG_DBGWVR9_EL1,  HV_SYS_REG_DBGWVR10_EL1, HV_SYS_REG_DBGWVR11_EL1,
+  HV_SYS_REG_DBGWVR12_EL1, HV_SYS_REG_DBGWVR13_EL1, HV_SYS_REG_DBGWVR14_EL1, HV_SYS_REG_DBGWVR15_EL1,
+};
+
+static const hv_sys_reg_t kDbgBcrRegs[16] = {
+  HV_SYS_REG_DBGBCR0_EL1,  HV_SYS_REG_DBGBCR1_EL1,  HV_SYS_REG_DBGBCR2_EL1,  HV_SYS_REG_DBGBCR3_EL1,
+  HV_SYS_REG_DBGBCR4_EL1,  HV_SYS_REG_DBGBCR5_EL1,  HV_SYS_REG_DBGBCR6_EL1,  HV_SYS_REG_DBGBCR7_EL1,
+  HV_SYS_REG_DBGBCR8_EL1,  HV_SYS_REG_DBGBCR9_EL1,  HV_SYS_REG_DBGBCR10_EL1, HV_SYS_REG_DBGBCR11_EL1,
+  HV_SYS_REG_DBGBCR12_EL1, HV_SYS_REG_DBGBCR13_EL1, HV_SYS_REG_DBGBCR14_EL1, HV_SYS_REG_DBGBCR15_EL1,
+};
+
+static const hv_sys_reg_t kDbgBvrRegs[16] = {
+  HV_SYS_REG_DBGBVR0_EL1,  HV_SYS_REG_DBGBVR1_EL1,  HV_SYS_REG_DBGBVR2_EL1,  HV_SYS_REG_DBGBVR3_EL1,
+  HV_SYS_REG_DBGBVR4_EL1,  HV_SYS_REG_DBGBVR5_EL1,  HV_SYS_REG_DBGBVR6_EL1,  HV_SYS_REG_DBGBVR7_EL1,
+  HV_SYS_REG_DBGBVR8_EL1,  HV_SYS_REG_DBGBVR9_EL1,  HV_SYS_REG_DBGBVR10_EL1, HV_SYS_REG_DBGBVR11_EL1,
+  HV_SYS_REG_DBGBVR12_EL1, HV_SYS_REG_DBGBVR13_EL1, HV_SYS_REG_DBGBVR14_EL1, HV_SYS_REG_DBGBVR15_EL1,
+};
+
+/*
+ * Load / store exclusive (size 0010000 L o1 Rs o0 Rt2 Rn Rt, o1 set with size 0x being CASP) and CLREX: the Java
+ * side emulates the exclusive monitor, which every step exception clears.
+ */
+static bool is_exclusive(uint32_t insn) {
+  return ((insn & 0x3f800000) == 0x08000000 && ((insn & 0x00200000) == 0 || (int32_t) insn < 0)) ||
+         (insn & 0xfffff0ff) == 0xd503305f;
+}
+
+/*
+ * A step exception of the code hook in the step window: reports the instruction about to run and steps on,
+ * without going through handleException. Returns false when it is not one; handled is false when the hook threw.
+ */
+static bool step_in_window(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t elr, bool *handled) {
+  if(elr < hypervisor->step_begin || elr >= hypervisor->step_end || elr == hypervisor->step_skip) {
+    return false;
+  }
+  auto insn = (uint32_t *) get_memory(hypervisor->memory, elr, hypervisor->num_page_table_entries, hypervisor->page_table);
+  if(insn == nullptr || is_exclusive(*insn)) {
+    return false;
+  }
+  // A Java exception comes back as false, HotSpot's zeroed result: the loop stops with it pending
+  *handled = env->CallBooleanMethod(hypervisor->callback, hypervisor->onCodeStep, (jlong) elr) == JNI_TRUE;
+  if(*handled) {
+    uint64_t spsr = 0; // read after the hook, which may have written NZCV
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, &spsr));
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, spsr | com_github_unidbg_arm_backend_hypervisor_Hypervisor_PSTATE_00024SS));
+  }
+  return true;
+}
+
+static uint64_t read_x(t_hypervisor_cpu cpu, int reg) {
+  if(reg == 31) { // the zero register
+    return 0;
+  }
+  uint64_t value = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, (hv_reg_t) (HV_REG_X0 + reg), &value));
+  return value;
+}
+
+/*
+ * SP_EL0 as cpu_loop read it after the run.
+ */
+static uint64_t ldst_address(t_hypervisor_cpu cpu, const t_ldst *ldst) {
+  uint64_t address = (ldst->rn == 31 ? cpu->sp : read_x(cpu, ldst->rn)) + ldst->offset;
+  if(ldst->rm >= 0) {
+    uint64_t offset = read_x(cpu, ldst->rm);
+    if(ldst->extend == EXTEND_UXTW) {
+      offset = (uint32_t) offset;
+    } else if(ldst->extend == EXTEND_SXTW) {
+      offset = (uint64_t) (int64_t) (int32_t) offset;
+    }
+    address += offset << ldst->shift;
+  }
+  return address;
+}
+
+static void register_bytes(t_hypervisor_cpu cpu, const t_ldst *ldst, int reg, uint8_t bytes[16]) {
+  if(ldst->simd) {
+    hv_simd_fp_uchar16_t fp;
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_simd_fp_reg(cpu->vcpu, (hv_simd_fp_reg_t) (HV_SIMD_FP_REG_Q0 + reg), &fp));
+    memcpy(bytes, &fp, 16);
+  } else {
+    uint64_t value = read_x(cpu, reg);
+    memcpy(bytes, &value, 8);
+    memset(&bytes[8], 0, 8);
+  }
+}
+
+/*
+ * Calls the hooks whose range the access begins in. False when one threw.
+ */
+static bool report_access(JNIEnv *env, t_hypervisor hypervisor, bool write, uint64_t address, int size, uint64_t value) {
+  for(int n = 0; n < 16; n++) {
+    auto watch = &hypervisor->watches[n];
+    if(watch->used && watch->write == write && address >= watch->begin && address <= watch->end) {
+      // A Java exception comes back as false, HotSpot's zeroed result
+      if(env->CallBooleanMethod(hypervisor->callback, hypervisor->onMemoryAccess, n, (jlong) address, size, (jlong) value) != JNI_TRUE) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/*
+ * Reports the accesses as unicorn does: each register on its own, 16 bytes as two 8-byte halves.
+ */
+static bool report_ldst(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst, uint64_t address) {
+  for(int i = 0; i < ldst->count; i++) {
+    uint8_t bytes[16] = {};
+    if(ldst->write) {
+      register_bytes(cpu, ldst, ldst->regs[i], bytes);
+    }
+    for(int off = 0; off < ldst->size; off += 8) {
+      int size = ldst->size - off < 8 ? ldst->size - off : 8;
+      uint64_t value = 0;
+      memcpy(&value, &bytes[off], size);
+      if(!report_access(env, hypervisor, ldst->write, address + i * ldst->size + off, size, value)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/*
+ * Like unicorn, a byte at a time: the block DCZID_EL0 gives, which the guest reads from the hardware too.
+ */
+static bool report_zero_block(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst) {
+  uint64_t dczid;
+  __asm__ volatile("mrs %0, dczid_el0" : "=r"(dczid));
+  uint64_t block = 4ULL << (dczid & 0xf);
+  uint64_t address = read_x(cpu, ldst->regs[0]) & ~(block - 1);
+  for(uint64_t i = 0; i < block; i++) {
+    if(!report_access(env, hypervisor, true, address + i, 1, 0)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool report_unknown(JNIEnv *env, t_hypervisor hypervisor, uint64_t pc, uint32_t insn) {
+  return env->CallBooleanMethod(hypervisor->callback, hypervisor->onUnknownAccess, (jlong) pc, (jint) insn) == JNI_TRUE;
+}
+
+static void set_mdscr_ss(t_hypervisor_cpu cpu, bool on) {
+  uint64_t mdscr = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_MDSCR_EL1, &mdscr));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_MDSCR_EL1, on ? mdscr | 1 : mdscr & ~1ULL));
+}
+
+static void set_spsr_ss(t_hypervisor_cpu cpu, bool on) {
+  uint64_t spsr = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, &spsr));
+  uint64_t ss = com_github_unidbg_arm_backend_hypervisor_Hypervisor_PSTATE_00024SS;
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, on ? spsr | ss : spsr & ~ss));
+}
+
+static void set_watchpoints(t_hypervisor hypervisor, t_hypervisor_cpu cpu, bool on) {
+  for(int n = 0; n < 16; n++) {
+    if(hypervisor->watches[n].used) {
+      HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, kDbgWcrRegs[n], on ? hypervisor->watches[n].dbgwcr : 0));
+    }
+  }
+  cpu->watch_off = !on;
+}
+
+/*
+ * Runs the instruction a watchpoint stopped, which has been reported, with the watchpoints off; the step
+ * exception after it turns them back on.
+ */
+static void step_over(t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
+  set_watchpoints(hypervisor, cpu, false);
+  if(!cpu->java_step) {
+    set_mdscr_ss(cpu, true);
+  }
+  set_spsr_ss(cpu, true);
+}
+
+/*
+ * The watchpoints back on, and stepping as the Java side has it.
+ */
+static void end_step_over(t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
+  set_watchpoints(hypervisor, cpu, true);
+  cpu->exclusive_stepping = false;
+  if(!cpu->java_step) {
+    set_mdscr_ss(cpu, false);
+  }
+}
+
+static void set_exclusive_monitor(t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t address, int size) {
+  auto data = (uint8_t *) get_memory(hypervisor->memory, address, hypervisor->num_page_table_entries, hypervisor->page_table);
+  if(data == nullptr) { // unmapped: the load-exclusive faults
+    cpu->exclusive_address = UINT64_MAX;
+    return;
+  }
+  cpu->exclusive_address = address;
+  cpu->exclusive_size = size;
+  memcpy(cpu->exclusive_value, data, size);
+}
+
+/*
+ * Does a store-exclusive here, which never succeeds when it runs after an exception: it succeeds when it stores
+ * what the monitor holds, the address and size of the last load-exclusive and the bytes still there; with
+ * assume_monitor, the load-exclusive ran unwatched and set the monitor the exception cleared, with nothing else
+ * running in between. Like unicorn, a success reports a read and then a write.
+ */
+static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst, uint64_t elr, bool assume_monitor) {
+  uint64_t address = ldst_address(cpu, ldst);
+  auto data = (uint8_t *) get_memory(hypervisor->memory, address, hypervisor->num_page_table_entries, hypervisor->page_table);
+  if(data == nullptr) {
+    char msg[256];
+    snprintf(msg, sizeof(msg), "Store-exclusive to unmapped memory: pc=0x%llx, address=0x%llx", elr, address);
+    env->ThrowNew(cHypervisorException, msg);
+    return false;
+  }
+  bool success = assume_monitor || (address == cpu->exclusive_address && ldst->size == cpu->exclusive_size &&
+                                    memcmp(data, cpu->exclusive_value, ldst->size) == 0);
+  cpu->exclusive_address = UINT64_MAX;
+  if(success) {
+    uint8_t bytes[16];
+    register_bytes(cpu, ldst, ldst->regs[0], bytes);
+    uint64_t value = 0;
+    memcpy(&value, bytes, ldst->size);
+    if(!report_access(env, hypervisor, false, address, ldst->size, 0) ||
+       !report_access(env, hypervisor, true, address, ldst->size, value)) {
+      return false;
+    }
+    memcpy(data, bytes, ldst->size);
+  }
+  if(ldst->rs != 31) {
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, (hv_reg_t) (HV_REG_X0 + ldst->rs), success ? 0 : 1));
+  }
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, elr + 4));
+  if(cpu->exclusive_stepping) {
+    end_step_over(hypervisor, cpu);
+  }
+  // With the Java side stepping, SS clear takes the step exception before the next instruction runs, to report it
+  set_spsr_ss(cpu, false);
+  return true;
+}
+
+/*
+ * A watchpoint stopped an instruction before its accesses: reports them to the hooks and steps over it.
+ */
+static bool on_watchpoint(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t elr) {
+  uint32_t insn = *(uint32_t *) get_memory(hypervisor->memory, elr, hypervisor->num_page_table_entries, hypervisor->page_table);
+  t_ldst ldst;
+  decode_ldst(insn, &ldst);
+  switch(ldst.kind) {
+    case LDST_PLAIN:
+      if(!report_ldst(env, hypervisor, cpu, &ldst, ldst_address(cpu, &ldst))) {
+        return false;
+      }
+      break;
+    case LDST_LOAD_EXCLUSIVE: {
+      uint64_t address = ldst_address(cpu, &ldst);
+      if(!report_ldst(env, hypervisor, cpu, &ldst, address)) {
+        return false;
+      }
+      if(!cpu->java_step) { // Stepping, the Java side does the store-exclusive itself
+        set_exclusive_monitor(hypervisor, cpu, address, ldst.size);
+        cpu->exclusive_stepping = true;
+        cpu->exclusive_steps = 0;
+      }
+      break;
+    }
+    case LDST_STORE_EXCLUSIVE:
+      return store_exclusive(env, hypervisor, cpu, &ldst, elr, true);
+    case LDST_ZERO_BLOCK:
+      if(!report_zero_block(env, hypervisor, cpu, &ldst)) {
+        return false;
+      }
+      break;
+    default:
+      if(!report_unknown(env, hypervisor, elr, insn)) {
+        return false;
+      }
+      break;
+  }
+  step_over(hypervisor, cpu);
+  return true;
+}
+
+// A sequence that leaves without a store-exclusive steps this many instructions before the watchpoints come back
+#define EXCLUSIVE_MAX_STEPS 16
+
+/*
+ * A step through an exclusive sequence with the watchpoints off: reports the accesses of the instruction about to
+ * run itself, and does the store-exclusive.
+ */
+static bool exclusive_step(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t elr) {
+  auto code = (uint32_t *) get_memory(hypervisor->memory, elr, hypervisor->num_page_table_entries, hypervisor->page_table);
+  if(code == nullptr) { // the fetch faults
+    end_step_over(hypervisor, cpu);
+    return true;
+  }
+  uint32_t insn = *code;
+  t_ldst ldst;
+  decode_ldst(insn, &ldst);
+  if(ldst.kind == LDST_STORE_EXCLUSIVE) {
+    return store_exclusive(env, hypervisor, cpu, &ldst, elr, false);
+  }
+  if((insn & 0xfffff0ff) == 0xd503305f || ++cpu->exclusive_steps > EXCLUSIVE_MAX_STEPS) { // CLREX
+    end_step_over(hypervisor, cpu);
+    return true;
+  }
+  switch(ldst.kind) {
+    case LDST_PLAIN:
+      if(!report_ldst(env, hypervisor, cpu, &ldst, ldst_address(cpu, &ldst))) {
+        return false;
+      }
+      break;
+    case LDST_LOAD_EXCLUSIVE: {
+      uint64_t address = ldst_address(cpu, &ldst);
+      if(!report_ldst(env, hypervisor, cpu, &ldst, address)) {
+        return false;
+      }
+      set_exclusive_monitor(hypervisor, cpu, address, ldst.size);
+      break;
+    }
+    case LDST_ZERO_BLOCK:
+      if(!report_zero_block(env, hypervisor, cpu, &ldst)) {
+        return false;
+      }
+      break;
+    case LDST_UNKNOWN:
+      if(!report_unknown(env, hypervisor, elr, insn)) {
+        return false;
+      }
+      break;
+    default:
+      break;
+  }
+  set_spsr_ss(cpu, true);
+  return true;
+}
+
 static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
   uint64_t syndrome = cpu->vcpu_exit->exception.syndrome;
   uint32_t ec = syn_get_ec(syndrome);
@@ -62,17 +428,37 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
     case EC_AA64_HVC: { // Exception Class 0x16 is "HVC instruction execution in AArch64 state, when HVC is not disabled."
       uint64_t esr = 0;
       HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_ESR_EL1, &esr));
-      uint64_t far = 0;
-      HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_FAR_EL1, &far));
       uint64_t elr;
       HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, &elr));
+      uint32_t guest_ec = (esr >> ARM_EL_EC_SHIFT) & 0x3f;
+      bool step = guest_ec == EC_SOFTWARESTEP;
+      if(step) {
+        if(cpu->exclusive_stepping) {
+          return exclusive_step(env, hypervisor, cpu, elr);
+        }
+        if(cpu->watch_off) { // after the instruction a watchpoint stopped
+          end_step_over(hypervisor, cpu);
+          if(!cpu->java_step) {
+            return true;
+          }
+        }
+        bool handled;
+        if(step_in_window(env, hypervisor, cpu, elr, &handled)) {
+          return handled;
+        }
+      } else if(guest_ec == EC_WATCHPOINT) {
+        return on_watchpoint(env, hypervisor, cpu, elr);
+      } else if(cpu->watch_off) { // the instruction stepped over stopped with another exception
+        end_step_over(hypervisor, cpu);
+      }
+      uint64_t far = 0;
+      if (!step) { // FAR is UNKNOWN after a software step
+        HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_FAR_EL1, &far));
+      }
       uint64_t cpsr = 0;
       HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, &cpsr));
-      jboolean handled = env->CallBooleanMethod(hypervisor->callback, handleException, esr, far, elr, cpsr);
-      if (env->ExceptionCheck()) {
-        return false;
-      }
-      return handled == JNI_TRUE;
+      // A Java exception comes back as false, HotSpot's zeroed result: the loop stops with it pending
+      return env->CallBooleanMethod(hypervisor->callback, hypervisor->handleException, esr, far, elr, cpsr) == JNI_TRUE;
     }
     case EC_INSNABORT:
     case EC_DATAABORT: {
@@ -80,12 +466,8 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
       HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_PC, &pc));
       uint64_t cpsr = 0;
       HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_CPSR, &cpsr));
-      jboolean handled = env->CallBooleanMethod(hypervisor->callback, handleException,
-          (jlong)syndrome, (jlong)cpu->vcpu_exit->exception.virtual_address, (jlong)pc, (jlong)cpsr);
-      if (env->ExceptionCheck()) {
-        return false;
-      }
-      return handled == JNI_TRUE;
+      return env->CallBooleanMethod(hypervisor->callback, hypervisor->handleException,
+          (jlong)syndrome, (jlong)cpu->vcpu_exit->exception.virtual_address, (jlong)pc, (jlong)cpsr) == JNI_TRUE;
     }
     case EC_AA64_SVC:
     default: {
@@ -103,7 +485,7 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
       HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_ESR_EL1, &esr));
       uint64_t far = 0;
       HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_FAR_EL1, &far));
-      env->CallVoidMethod(hypervisor->callback, handleUnknownException, ec, esr, far, virtAddr);
+      env->CallVoidMethod(hypervisor->callback, hypervisor->handleUnknownException, ec, esr, far, virtAddr);
       fprintf(stderr, "Unexpected VM exception: 0x%llx, EC 0x%x, VirtAddr 0x%llx, IPA 0x%llx, PC 0x%llx, ELR_EL1 0x%llx, SPSR_EL1 0x%llx, SP_EL0 0x%llx, ESR_EL1 0x%llx, FAR_EL1 0x%llx\n",
                           syndrome,
                           ec,
@@ -121,17 +503,28 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
   }
 }
 
+static void sync_sys_reg(t_hypervisor_cpu cpu, hv_sys_reg_t reg, uint64_t value, uint64_t *held) {
+  if(!cpu->sys_regs_known || *held != value) {
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, reg, value));
+    *held = value;
+  }
+}
+
 static int cpu_loop(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
   hypervisor->stop_request = false;
   while(true) {
-    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_CPACR_EL1, hypervisor->cpacr));
-    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_TPIDR_EL0, hypervisor->tpidr));
-    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_TPIDRRO_EL0, hypervisor->tpidrro));
-    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_REG_SP, hypervisor->sp));
+    sync_sys_reg(cpu, HV_SYS_REG_CPACR_EL1, hypervisor->cpacr, &cpu->cpacr);
+    sync_sys_reg(cpu, HV_SYS_REG_TPIDR_EL0, hypervisor->tpidr, &cpu->tpidr);
+    sync_sys_reg(cpu, HV_SYS_REG_TPIDRRO_EL0, hypervisor->tpidrro, &cpu->tpidrro);
+    sync_sys_reg(cpu, HV_REG_SP, hypervisor->sp, &cpu->sp);
+    cpu->sys_regs_known = true;
     HYP_ASSERT_SUCCESS(hv_vcpu_run(cpu->vcpu));
-    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_REG_SP, &hypervisor->sp));
-    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_TPIDRRO_EL0, &hypervisor->tpidrro));
-    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_TPIDR_EL0, &hypervisor->tpidr));
+    // EL0 code moves SP_EL0 and may write TPIDR_EL0; it cannot write CPACR_EL1 or TPIDRRO_EL0, nor does the
+    // exception vector
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_REG_SP, &cpu->sp));
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_TPIDR_EL0, &cpu->tpidr));
+    hypervisor->sp = cpu->sp;
+    hypervisor->tpidr = cpu->tpidr;
 
     switch(cpu->vcpu_exit->reason) {
       case HV_EXIT_REASON_EXCEPTION: {
@@ -323,6 +716,10 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   auto hypervisor = (t_hypervisor) handle;
   t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
   if (!cpu) return;
+  cpu->java_step = status;
+  if(!status && cpu->watch_off) { // the step over a watched instruction turns stepping off when done
+    return;
+  }
   uint64_t mdscr_el1 = 0;
   uint64_t cpsr = 0;
   HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_MDSCR_EL1, &mdscr_el1));
@@ -337,41 +734,13 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   }
 }
 
-static const hv_sys_reg_t kDbgWcrRegs[16] = {
-  HV_SYS_REG_DBGWCR0_EL1,  HV_SYS_REG_DBGWCR1_EL1,  HV_SYS_REG_DBGWCR2_EL1,  HV_SYS_REG_DBGWCR3_EL1,
-  HV_SYS_REG_DBGWCR4_EL1,  HV_SYS_REG_DBGWCR5_EL1,  HV_SYS_REG_DBGWCR6_EL1,  HV_SYS_REG_DBGWCR7_EL1,
-  HV_SYS_REG_DBGWCR8_EL1,  HV_SYS_REG_DBGWCR9_EL1,  HV_SYS_REG_DBGWCR10_EL1, HV_SYS_REG_DBGWCR11_EL1,
-  HV_SYS_REG_DBGWCR12_EL1, HV_SYS_REG_DBGWCR13_EL1, HV_SYS_REG_DBGWCR14_EL1, HV_SYS_REG_DBGWCR15_EL1,
-};
-
-static const hv_sys_reg_t kDbgWvrRegs[16] = {
-  HV_SYS_REG_DBGWVR0_EL1,  HV_SYS_REG_DBGWVR1_EL1,  HV_SYS_REG_DBGWVR2_EL1,  HV_SYS_REG_DBGWVR3_EL1,
-  HV_SYS_REG_DBGWVR4_EL1,  HV_SYS_REG_DBGWVR5_EL1,  HV_SYS_REG_DBGWVR6_EL1,  HV_SYS_REG_DBGWVR7_EL1,
-  HV_SYS_REG_DBGWVR8_EL1,  HV_SYS_REG_DBGWVR9_EL1,  HV_SYS_REG_DBGWVR10_EL1, HV_SYS_REG_DBGWVR11_EL1,
-  HV_SYS_REG_DBGWVR12_EL1, HV_SYS_REG_DBGWVR13_EL1, HV_SYS_REG_DBGWVR14_EL1, HV_SYS_REG_DBGWVR15_EL1,
-};
-
-static const hv_sys_reg_t kDbgBcrRegs[16] = {
-  HV_SYS_REG_DBGBCR0_EL1,  HV_SYS_REG_DBGBCR1_EL1,  HV_SYS_REG_DBGBCR2_EL1,  HV_SYS_REG_DBGBCR3_EL1,
-  HV_SYS_REG_DBGBCR4_EL1,  HV_SYS_REG_DBGBCR5_EL1,  HV_SYS_REG_DBGBCR6_EL1,  HV_SYS_REG_DBGBCR7_EL1,
-  HV_SYS_REG_DBGBCR8_EL1,  HV_SYS_REG_DBGBCR9_EL1,  HV_SYS_REG_DBGBCR10_EL1, HV_SYS_REG_DBGBCR11_EL1,
-  HV_SYS_REG_DBGBCR12_EL1, HV_SYS_REG_DBGBCR13_EL1, HV_SYS_REG_DBGBCR14_EL1, HV_SYS_REG_DBGBCR15_EL1,
-};
-
-static const hv_sys_reg_t kDbgBvrRegs[16] = {
-  HV_SYS_REG_DBGBVR0_EL1,  HV_SYS_REG_DBGBVR1_EL1,  HV_SYS_REG_DBGBVR2_EL1,  HV_SYS_REG_DBGBVR3_EL1,
-  HV_SYS_REG_DBGBVR4_EL1,  HV_SYS_REG_DBGBVR5_EL1,  HV_SYS_REG_DBGBVR6_EL1,  HV_SYS_REG_DBGBVR7_EL1,
-  HV_SYS_REG_DBGBVR8_EL1,  HV_SYS_REG_DBGBVR9_EL1,  HV_SYS_REG_DBGBVR10_EL1, HV_SYS_REG_DBGBVR11_EL1,
-  HV_SYS_REG_DBGBVR12_EL1, HV_SYS_REG_DBGBVR13_EL1, HV_SYS_REG_DBGBVR14_EL1, HV_SYS_REG_DBGBVR15_EL1,
-};
-
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    install_watchpoint
- * Signature: (JIJJ)V
+ * Signature: (JIJJJJZ)V
  */
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_install_1watchpoint
-  (JNIEnv *env, jclass clazz, jlong handle, jint n, jlong dbgwcr, jlong dbgwvr) {
+  (JNIEnv *env, jclass clazz, jlong handle, jint n, jlong dbgwcr, jlong dbgwvr, jlong begin, jlong end, jboolean write) {
   auto hypervisor = (t_hypervisor) handle;
   t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
   if (!cpu) return;
@@ -381,8 +750,34 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     env->ThrowNew(cHypervisorException, msg);
     return;
   }
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, kDbgWcrRegs[n], dbgwcr));
+  auto watch = &hypervisor->watches[n];
+  watch->used = true;
+  watch->write = write;
+  watch->begin = begin;
+  watch->end = end;
+  watch->dbgwcr = dbgwcr;
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, kDbgWcrRegs[n], cpu->watch_off ? 0 : dbgwcr));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, kDbgWvrRegs[n], dbgwvr));
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    uninstall_watchpoint
+ * Signature: (JI)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_uninstall_1watchpoint
+  (JNIEnv *env, jclass clazz, jlong handle, jint n) {
+  auto hypervisor = (t_hypervisor) handle;
+  t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
+  if (!cpu) return;
+  if(n < 0 || n >= cpu->WRPs || n >= 16) {
+    char msg[128];
+    snprintf(msg, sizeof(msg), "uninstall_watchpoint invalid n: %d, WRPs=%d", n, cpu->WRPs);
+    env->ThrowNew(cHypervisorException, msg);
+    return;
+  }
+  hypervisor->watches[n].used = false;
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, kDbgWcrRegs[n], 0));
 }
 
 /*
@@ -518,6 +913,9 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   auto hypervisor = (t_hypervisor) handle;
   t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
   if (!cpu) return -1;
+  if(cpu->watch_off) { // the last run stopped while stepping over a watched instruction
+    end_step_over(hypervisor, cpu);
+  }
 
   if(hypervisor->is64Bit) {
     // NZCV comes from SPSR_EL1, where reg_set_nzcv writes it and context_restore brings back the EL0 pstate
@@ -581,6 +979,13 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     env->DeleteGlobalRef(hypervisor->callback);
   }
   hypervisor->callback = env->NewGlobalRef(callback);
+  jclass cls = env->GetObjectClass(callback);
+  hypervisor->handleException = env->GetMethodID(cls, "handleException", "(JJJJ)Z");
+  hypervisor->handleUnknownException = env->GetMethodID(cls, "handleUnknownException", "(IJJJ)V");
+  hypervisor->onCodeStep = env->GetMethodID(cls, "onCodeStep", "(J)Z");
+  hypervisor->onMemoryAccess = env->GetMethodID(cls, "onMemoryAccess", "(IJIJ)Z");
+  hypervisor->onUnknownAccess = env->GetMethodID(cls, "onUnknownAccess", "(JI)Z");
+  env->DeleteLocalRef(cls);
   return 0;
 }
 
@@ -1109,6 +1514,19 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    set_step_window
+ * Signature: (JJJJ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1step_1window
+  (JNIEnv *env, jclass clazz, jlong handle, jlong begin, jlong end, jlong skip) {
+  auto hypervisor = (t_hypervisor) handle;
+  hypervisor->step_begin = begin;
+  hypervisor->step_end = end;
+  hypervisor->step_skip = skip;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    reg_read_x
  * Signature: (J[J)V
  *
@@ -1244,6 +1662,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   hypervisor->cpacr = ctx->cpacr;
   hypervisor->tpidr = ctx->tpidr;
   hypervisor->tpidrro = ctx->tpidrro;
+  cpu->sys_regs_known = false; // before macOS 27 the context copy above overwrote them in the vCPU
 }
 
 /*
@@ -1360,13 +1779,6 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   if (JNI_OK != vm->GetEnv((void **)&env, JNI_VERSION_1_6)) {
     return JNI_ERR;
   }
-  jclass cHypervisorCallback = env->FindClass("com/github/unidbg/arm/backend/hypervisor/HypervisorCallback");
-  if (env->ExceptionCheck()) {
-    return JNI_ERR;
-  }
-  handleException = env->GetMethodID(cHypervisorCallback, "handleException", "(JJJJ)Z");
-  handleUnknownException = env->GetMethodID(cHypervisorCallback, "handleUnknownException", "(IJJJ)V");
-
   jclass localHypervisorException = env->FindClass("com/github/unidbg/arm/backend/hypervisor/HypervisorException");
   if (env->ExceptionCheck()) {
     return JNI_ERR;

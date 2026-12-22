@@ -181,6 +181,14 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    set_step_window
+ * Signature: (JJJJ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1step_1window
+  (JNIEnv *, jclass, jlong, jlong, jlong, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    reg_read_x
  * Signature: (J[J)V
  */
@@ -342,10 +350,18 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    install_watchpoint
- * Signature: (JIJJ)V
+ * Signature: (JIJJJJZ)V
  */
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_install_1watchpoint
-  (JNIEnv *, jclass, jlong, jint, jlong, jlong);
+  (JNIEnv *, jclass, jlong, jint, jlong, jlong, jlong, jlong, jboolean);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    uninstall_watchpoint
+ * Signature: (JI)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_uninstall_1watchpoint
+  (JNIEnv *, jclass, jlong, jint);
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
