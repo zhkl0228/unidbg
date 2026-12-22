@@ -44,6 +44,7 @@ public class Hypervisor implements Closeable {
     private static native void set_step_ring(long handle, boolean on);
     private static native void set_watch_ring(long handle, boolean on);
     private static native void enable_comm_page(long handle);
+    private static native void step_on(long handle);
     private static native ByteBuffer step_ring_buffer(long handle);
     private static native long reg_read_sp64(long handle);
     private static native long reg_read_pc64(long handle);
@@ -346,8 +347,8 @@ public class Hypervisor implements Closeable {
     }
 
     /**
-     * The step exceptions at [begin, end), but for the one at skip, exclusive loads and stores and CLREX, go to
-     * {@link HypervisorCallback#onCodeStep(long)} instead of handleException; begin = end for none.
+     * The step exceptions at [begin, end), but for the one at skip, go to {@link HypervisorCallback#onCodeStep(long)}
+     * instead of handleException, and step on as {@link #step_on()} does; begin = end for none.
      */
     public void set_step_window(long begin, long end, long skip) {
         set_step_window(nativeHandle, begin, end, skip);
@@ -360,6 +361,16 @@ public class Hypervisor implements Closeable {
      */
     public void set_step_ring(boolean on) {
         set_step_ring(nativeHandle, on);
+    }
+
+    /**
+     * Steps on from the instruction a step exception stopped before, with the next step exception after it: run
+     * from handleException. Like unicorn, a load / store exclusive or CLREX goes through the exclusive monitor the
+     * native code keeps, as every step exception clears the hardware's: a store-exclusive is done there, reported to
+     * the read / write hooks and skipped.
+     */
+    public void step_on() {
+        step_on(nativeHandle);
     }
 
     /**

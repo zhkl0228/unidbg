@@ -551,12 +551,8 @@ public class HypervisorBackend64 extends HypervisorBackend {
     }
 
     /**
-     * Steps through the hooked range and fast-forwards outside it.
-     * <p>
-     * Every step exception clears the exclusive monitor, so a stepped store-exclusive always fails and an
-     * LDXR / STXR loop retries forever. Like unicorn, this keeps its own monitor instead: a load-exclusive runs
-     * and records the address and the bytes it reads; a store-exclusive is done here, and succeeds when it
-     * stores to that address and memory still holds those bytes.
+     * Steps through the hooked range and fast-forwards outside it. The native code keeps the exclusive monitor the
+     * step exceptions clear: see {@link Hypervisor#step_on()}.
      */
     private class CodeHookEscaper extends SteppingHandler implements UnHook {
         private final CodeHook callback;
@@ -564,8 +560,6 @@ public class HypervisorBackend64 extends HypervisorBackend {
         private final long end;
         private final Object user;
         private int reentrySlot = -1;
-        private long exclusiveAddress = -1;
-        private byte[] exclusiveValue;
         private final int pageSize = getPageSize();
         private final long pageMask = pageSize - 1L;
         /**
@@ -707,95 +701,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
             if (!notifyCallback(address)) {
                 return;
             }
-            // The hook may have written NZCV, which lives in SPSR_EL1 while stopped here
-            spsr = hypervisor.reg_read_nzcv();
-            int insn = pointer.getInt(0);
-            // Load / store exclusive: size 0010000 L o1 Rs o0 Rt2 Rn Rt; o1 set with size 0x is CASP
-            if ((insn & 0x3f800000) == 0x08000000 && ((insn & 0x00200000) == 0 || insn < 0)) {
-                boolean pair = (insn & 0x00200000) != 0;
-                int size = pair ? 8 << ((insn >>> 30) & 1) : 1 << (insn >>> 30);
-                int rn = (insn >>> 5) & 0x1f;
-                long target = rn == 31 ? hypervisor.reg_read_sp64() : hypervisor.reg_read64(rn);
-                if ((insn & 0x00400000) != 0) {
-                    exclusiveAddress = target;
-                    exclusiveValue = mem_read(target, size);
-                } else {
-                    storeExclusive(insn, address, target, size, pair);
-                    hypervisor.reg_set_elr_el1(address + 4);
-                    // SS clear: the step exception comes before the next instruction runs, which reports it
-                    hypervisor.reg_set_spsr_el1(spsr & ~Hypervisor.PSTATE$SS);
-                    return;
-                }
-            } else if ((insn & 0xfffff0ff) == 0xd503305f) { // CLREX
-                exclusiveAddress = -1;
-            }
-            hypervisor.reg_set_spsr_el1(spsr | Hypervisor.PSTATE$SS);
-        }
-        private void storeExclusive(int insn, long pc, long address, int size, boolean pair) {
-            boolean success = address == exclusiveAddress && Arrays.equals(mem_read(address, size), exclusiveValue);
-            exclusiveAddress = -1;
-            if (success) {
-                int regSize = pair ? size / 2 : size;
-                ByteBuffer buffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
-                putRegister(buffer, insn & 0x1f, regSize);
-                if (pair) {
-                    putRegister(buffer, (insn >>> 10) & 0x1f, regSize);
-                }
-                reportStoreExclusive(insn, pc, address, size, pair, buffer.array());
-                mem_write(address, buffer.array());
-            }
-            int rs = (insn >>> 16) & 0x1f;
-            if (rs != 31) {
-                hypervisor.reg_write64(rs, success ? 0 : 1);
-            }
-        }
-        /**
-         * Like unicorn, and the native code for the watched ones that run unstepped, a read and then a write.
-         */
-        private void reportStoreExclusive(int insn, long pc, long address, int size, boolean pair, byte[] bytes) {
-            if (pair) {
-                for (HypervisorWatchpoint watchpoint : watchpoints) {
-                    if (watchpoint != null && watchpoint.covers(address)) {
-                        onUnknownAccess(pc, insn);
-                        return;
-                    }
-                }
-                return;
-            }
-            long value = 0;
-            for (int i = size - 1; i >= 0; i--) {
-                value = (value << 8) | (bytes[i] & 0xff);
-            }
-            for (HypervisorWatchpoint watchpoint : watchpoints) {
-                if (watchpoint != null && !watchpoint.isWrite() && watchpoint.covers(address)) {
-                    watchpoint.onAccess(HypervisorBackend64.this, address, size, 0);
-                }
-            }
-            for (HypervisorWatchpoint watchpoint : watchpoints) {
-                if (watchpoint != null && watchpoint.isWrite() && watchpoint.covers(address)) {
-                    watchpoint.onAccess(HypervisorBackend64.this, address, size, value);
-                }
-            }
-        }
-        /**
-         * Register 31 is the zero register here.
-         */
-        private void putRegister(ByteBuffer buffer, int reg, int size) {
-            long value = reg == 31 ? 0 : hypervisor.reg_read64(reg);
-            switch (size) {
-                case 1:
-                    buffer.put((byte) value);
-                    break;
-                case 2:
-                    buffer.putShort((short) value);
-                    break;
-                case 4:
-                    buffer.putInt((int) value);
-                    break;
-                default:
-                    buffer.putLong(value);
-                    break;
-            }
+            hypervisor.step_on();
         }
         /**
          * @return true to keep stepping, false when a fast-forward has been set up

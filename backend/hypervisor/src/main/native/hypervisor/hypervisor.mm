@@ -182,18 +182,11 @@ static const hv_sys_reg_t kDbgBvrRegs[16] = {
 };
 
 /*
- * Load / store exclusive (size 0010000 L o1 Rs o0 Rt2 Rn Rt, o1 set with size 0x being CASP) and CLREX: the Java
- * side emulates the exclusive monitor, which every step exception clears.
- */
-static bool is_exclusive(uint32_t insn) {
-  return ((insn & 0x3f800000) == 0x08000000 && ((insn & 0x00200000) == 0 || (int32_t) insn < 0)) ||
-         (insn & 0xfffff0ff) == 0xd503305f;
-}
-
-/*
  * A step exception of the code hook in the step window: reports the instruction about to run and steps on,
  * without going through handleException. Returns false when it is not one; handled is false when the hook threw.
  */
+static bool step_on(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t elr);
+
 static bool step_in_window(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t elr, bool *handled) {
   if(elr < hypervisor->step_begin || elr >= hypervisor->step_end || elr == hypervisor->step_skip) {
     return false;
@@ -203,17 +196,12 @@ static bool step_in_window(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
      !((uint8_t *) control)[STEP_RING_MAP + (elr >> PAGE_BITS) - control[STEP_RING_MAP_BASE]]) {
     return false; // a closed page, which the Java side opens
   }
-  auto insn = (uint32_t *) get_memory(hypervisor, elr);
-  if(insn == nullptr || is_exclusive(*insn)) {
+  if(get_memory(hypervisor, elr) == nullptr) {
     return false;
   }
   // A Java exception comes back as false, HotSpot's zeroed result: the loop stops with it pending
-  *handled = env->CallBooleanMethod(hypervisor->callback, hypervisor->onCodeStep, (jlong) elr) == JNI_TRUE;
-  if(*handled) {
-    uint64_t spsr = 0; // read after the hook, which may have written NZCV
-    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, &spsr));
-    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, spsr | com_github_unidbg_arm_backend_hypervisor_Hypervisor_PSTATE_00024SS));
-  }
+  *handled = env->CallBooleanMethod(hypervisor->callback, hypervisor->onCodeStep, (jlong) elr) == JNI_TRUE &&
+             step_on(env, hypervisor, cpu, elr);
   return true;
 }
 
@@ -274,19 +262,36 @@ static bool report_access(JNIEnv *env, t_hypervisor hypervisor, bool write, uint
 /*
  * Reports the accesses as unicorn does: each register on its own, 16 bytes as two 8-byte halves.
  */
+/*
+ * Calls the hooks for size bytes at address, 8 at a time, with the values of a write. False when one threw.
+ */
+static bool report_bytes(JNIEnv *env, t_hypervisor hypervisor, bool write, uint64_t address, const uint8_t *bytes, int size) {
+  for(int off = 0; off < size; off += 8) {
+    int chunk = size - off < 8 ? size - off : 8;
+    uint64_t value = 0;
+    memcpy(&value, &bytes[off], chunk);
+    if(!report_access(env, hypervisor, write, address + off, chunk, value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/*
+ * Like unicorn, an exclusive pair is one access of both registers' bytes, 8 at a time: a w pair one of 8 bytes.
+ */
 static bool report_ldst(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst, uint64_t address) {
+  uint8_t zero[16] = {};
+  if(ldst->kind == LDST_LOAD_EXCLUSIVE) {
+    return report_bytes(env, hypervisor, false, address, zero, ldst->size * ldst->count);
+  }
   for(int i = 0; i < ldst->count; i++) {
     uint8_t bytes[16] = {};
     if(ldst->write) {
       register_bytes(cpu, ldst, ldst->regs[i], bytes);
     }
-    for(int off = 0; off < ldst->size; off += 8) {
-      int size = ldst->size - off < 8 ? ldst->size - off : 8;
-      uint64_t value = 0;
-      memcpy(&value, &bytes[off], size);
-      if(!report_access(env, hypervisor, ldst->write, address + i * ldst->size + off, size, value)) {
-        return false;
-      }
+    if(!report_bytes(env, hypervisor, ldst->write, address + i * ldst->size, bytes, ldst->size)) {
+      return false;
     }
   }
   return true;
@@ -372,7 +377,7 @@ static void set_exclusive_monitor(t_hypervisor hypervisor, t_hypervisor_cpu cpu,
  * Does a store-exclusive here, which never succeeds when it runs after an exception: it succeeds when it stores
  * what the monitor holds, the address and size of the last load-exclusive and the bytes still there; with
  * assume_monitor, the load-exclusive ran unwatched and set the monitor the exception cleared, with nothing else
- * running in between. Like unicorn, a success reports a read and then a write.
+ * running in between. Like unicorn, a success reports a read and then a write of all the bytes, 8 at a time.
  */
 static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst, uint64_t elr, bool assume_monitor) {
   uint64_t address = ldst_address(cpu, ldst);
@@ -383,19 +388,22 @@ static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_c
     env->ThrowNew(cHypervisorException, msg);
     return false;
   }
-  bool success = assume_monitor || (address == cpu->exclusive_address && ldst->size == cpu->exclusive_size &&
-                                    memcmp(data, cpu->exclusive_value, ldst->size) == 0);
+  int size = ldst->size * ldst->count;
+  bool success = assume_monitor || (address == cpu->exclusive_address && size == cpu->exclusive_size &&
+                                    memcmp(data, cpu->exclusive_value, size) == 0);
   cpu->exclusive_address = UINT64_MAX;
   if(success) {
     uint8_t bytes[16];
-    register_bytes(cpu, ldst, ldst->regs[0], bytes);
-    uint64_t value = 0;
-    memcpy(&value, bytes, ldst->size);
-    if(!report_access(env, hypervisor, false, address, ldst->size, 0) ||
-       !report_access(env, hypervisor, true, address, ldst->size, value)) {
+    for(int i = 0; i < ldst->count; i++) {
+      uint8_t reg[16];
+      register_bytes(cpu, ldst, ldst->regs[i], reg);
+      memcpy(&bytes[i * ldst->size], reg, ldst->size);
+    }
+    uint8_t zero[16] = {};
+    if(!report_bytes(env, hypervisor, false, address, zero, size) || !report_bytes(env, hypervisor, true, address, bytes, size)) {
       return false;
     }
-    memcpy(data, bytes, ldst->size);
+    memcpy(data, bytes, size);
   }
   if(ldst->rs != 31) {
     HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, (hv_reg_t) (HV_REG_X0 + ldst->rs), success ? 0 : 1));
@@ -407,6 +415,19 @@ static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_c
   // With the Java side stepping, SS clear takes the step exception before the next instruction runs, to report it
   set_spsr_ss(cpu, false);
   return true;
+}
+
+/*
+ * Whether a read hook watches the address: a load-exclusive from it stops at the watchpoint, which sets the monitor.
+ */
+static bool read_watched(t_hypervisor hypervisor, uint64_t address) {
+  for(int n = 0; n < 16; n++) {
+    auto watch = &hypervisor->watches[n];
+    if(watch->used && !watch->write && address >= watch->begin && address <= watch->end) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /*
@@ -427,15 +448,19 @@ static bool on_watchpoint(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu
       if(!report_ldst(env, hypervisor, cpu, &ldst, address)) {
         return false;
       }
-      if(!cpu->java_step) { // Stepping, the Java side does the store-exclusive itself
-        set_exclusive_monitor(hypervisor, cpu, address, ldst.size);
+      if(!cpu->java_step) { // Stepping, step_on set the monitor before it
+        set_exclusive_monitor(hypervisor, cpu, address, ldst.size * ldst.count);
         cpu->exclusive_stepping = true;
         cpu->exclusive_steps = 0;
       }
       break;
     }
-    case LDST_STORE_EXCLUSIVE:
-      return store_exclusive(env, hypervisor, cpu, &ldst, elr, true);
+    case LDST_STORE_EXCLUSIVE: {
+      // Where reads are watched too, a load-exclusive from the address stopped and set the monitor, which then holds
+      // what the guest did; else one ran unwatched, as did any CLREX, and the monitor it set is assumed
+      uint64_t address = ldst_address(cpu, &ldst);
+      return store_exclusive(env, hypervisor, cpu, &ldst, elr, !read_watched(hypervisor, address));
+    }
     case LDST_ZERO_BLOCK:
       if(!report_zero_block(env, hypervisor, cpu, &ldst)) {
         return false;
@@ -567,7 +592,11 @@ static bool exclusive_step(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
   if(ldst.kind == LDST_STORE_EXCLUSIVE) {
     return store_exclusive(env, hypervisor, cpu, &ldst, elr, false);
   }
-  if((insn & 0xfffff0ff) == 0xd503305f || ++cpu->exclusive_steps > EXCLUSIVE_MAX_STEPS) { // CLREX
+  bool clrex = (insn & 0xfffff0ff) == 0xd503305f;
+  if(clrex) {
+    cpu->exclusive_address = UINT64_MAX;
+  }
+  if(clrex || ++cpu->exclusive_steps > EXCLUSIVE_MAX_STEPS) {
     end_step_over(hypervisor, cpu);
     return true;
   }
@@ -582,7 +611,7 @@ static bool exclusive_step(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
       if(!report_ldst(env, hypervisor, cpu, &ldst, address)) {
         return false;
       }
-      set_exclusive_monitor(hypervisor, cpu, address, ldst.size);
+      set_exclusive_monitor(hypervisor, cpu, address, ldst.size * ldst.count);
       break;
     }
     case LDST_ZERO_BLOCK:
@@ -597,6 +626,31 @@ static bool exclusive_step(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
       break;
     default:
       break;
+  }
+  set_spsr_ss(cpu, true);
+  return true;
+}
+
+/*
+ * Steps on from the instruction a step exception of the Java side's stepping stopped before, with the next step
+ * exception after it. Every step exception clears the exclusive monitor, so a stepped store-exclusive would always
+ * fail and an LDXR / STXR loop retry forever: like unicorn, the monitor is kept here instead. A load-exclusive runs
+ * and sets it to its address, its size and the bytes there; CLREX runs and clears it; a store-exclusive is done
+ * here and skipped. False when a hook threw.
+ */
+static bool step_on(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t elr) {
+  auto code = (uint32_t *) get_memory(hypervisor, elr);
+  if(code != nullptr) { // else the fetch faults
+    t_ldst ldst;
+    decode_ldst(*code, &ldst);
+    if(ldst.kind == LDST_STORE_EXCLUSIVE) {
+      return store_exclusive(env, hypervisor, cpu, &ldst, elr, false);
+    }
+    if(ldst.kind == LDST_LOAD_EXCLUSIVE) {
+      set_exclusive_monitor(hypervisor, cpu, ldst_address(cpu, &ldst), ldst.size * ldst.count);
+    } else if((*code & 0xfffff0ff) == 0xd503305f) { // CLREX
+      cpu->exclusive_address = UINT64_MAX;
+    }
   }
   set_spsr_ss(cpu, true);
   return true;
@@ -1782,6 +1836,16 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     hypervisor->step_ring = control;
   }
   hypervisor->step_ring_on = on;
+}
+
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_step_1on
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  auto hypervisor = (t_hypervisor) handle;
+  t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
+  if(!cpu) return;
+  uint64_t elr = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, &elr));
+  step_on(env, hypervisor, cpu, elr); // a hook that threw leaves its exception pending
 }
 
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_enable_1comm_1page

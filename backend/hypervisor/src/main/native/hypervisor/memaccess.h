@@ -110,21 +110,28 @@ static inline void decode_ldst(uint32_t insn, t_ldst *ldst) {
     bool load = (insn & (1u << 22)) != 0;
     bool o1 = (insn & (1u << 21)) != 0;
     bool o0 = (insn & (1u << 15)) != 0;
-    if(o1) { // exclusive pairs, CAS and CASP
-      return;
+    if(o1) {
+      if(o2 || (int32_t) insn >= 0) { // CAS (o2 set), CASP (size 0x)
+        return;
+      }
+      // LDXP / LDAXP / STXP / STLXP: Rt at the address, Rt2 after it
+      ldst->size = 4 << ((insn >> 30) & 1);
+      ldst->count = 2;
+      ldst->regs[1] = (int) ((insn >> 10) & 0x1f);
+    } else {
+      ldst->size = 1 << (insn >> 30);
+      ldst->count = 1;
     }
-    ldst->size = 1 << (insn >> 30);
     ldst->write = !load;
-    ldst->count = 1;
     ldst->regs[0] = rt;
     if(o2) { // LDAR / STLR; LDLAR / STLLR without o0
       if(!o0) {
         return;
       }
       ldst->kind = LDST_PLAIN;
-    } else if(load) { // LDXR / LDAXR
+    } else if(load) { // LDXR / LDAXR and the pairs
       ldst->kind = LDST_LOAD_EXCLUSIVE;
-    } else { // STXR / STLXR
+    } else { // STXR / STLXR and the pairs
       ldst->kind = LDST_STORE_EXCLUSIVE;
       ldst->rs = (int) ((insn >> 16) & 0x1f);
     }
