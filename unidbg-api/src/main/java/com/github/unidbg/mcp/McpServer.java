@@ -14,7 +14,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -62,7 +64,7 @@ public class McpServer {
             return t;
         };
         executor = Executors.newCachedThreadPool(daemonFactory);
-        httpServer = HttpServer.create(new InetSocketAddress(port), 0);
+        httpServer = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0);
         httpServer.setExecutor(executor);
         httpServer.createContext("/sse", this::handleSse);
         httpServer.createContext("/message", this::handleMessage);
@@ -202,16 +204,11 @@ public class McpServer {
         String method = exchange.getRequestMethod();
         log.debug("[MCP] /sse {} from {} headers={}", method, exchange.getRemoteAddress(),
                 exchange.getRequestHeaders().entrySet());
-        if ("POST".equals(method)) {
-            handleStreamableHttp(exchange);
+        if (rejectNonLocal(exchange)) {
             return;
         }
-        if ("OPTIONS".equals(method)) {
-            log.debug("[MCP] /sse OPTIONS preflight");
-            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-            exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-            exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type, Mcp-Session-Id");
-            exchange.sendResponseHeaders(204, -1);
+        if ("POST".equals(method)) {
+            handleStreamableHttp(exchange);
             return;
         }
         if (!"GET".equals(method)) {
@@ -225,7 +222,7 @@ public class McpServer {
         log.debug("[MCP] SSE session created: {}", session.getSessionId());
 
         session.attachSseStream(exchange);
-        session.sendEndpointEvent("http://localhost:" + port);
+        session.sendEndpointEvent("/message");
 
         while (!session.isClosed()) {
             try {
@@ -259,7 +256,6 @@ public class McpServer {
 
         if (rpcMethod != null && rpcMethod.startsWith("notifications/")) {
             log.debug("[MCP] notification: {}", rpcMethod);
-            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
             exchange.sendResponseHeaders(202, -1);
             exchange.close();
             return;
@@ -270,18 +266,13 @@ public class McpServer {
         byte[] responseBytes = response.toJSONString().getBytes(StandardCharsets.UTF_8);
         log.debug("[MCP] /sse POST response ({}): {} bytes", rpcMethod, responseBytes.length);
         exchange.getResponseHeaders().set("Content-Type", "application/json");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
         exchange.sendResponseHeaders(200, responseBytes.length);
         exchange.getResponseBody().write(responseBytes);
         exchange.close();
     }
 
     private void handleMessage(HttpExchange exchange) throws IOException {
-        if ("OPTIONS".equals(exchange.getRequestMethod())) {
-            exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
-            exchange.getResponseHeaders().set("Access-Control-Allow-Methods", "POST, OPTIONS");
-            exchange.getResponseHeaders().set("Access-Control-Allow-Headers", "Content-Type");
-            exchange.sendResponseHeaders(204, -1);
+        if (rejectNonLocal(exchange)) {
             return;
         }
 
@@ -321,7 +312,6 @@ public class McpServer {
             return;
         }
 
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
         exchange.sendResponseHeaders(202, -1);
         exchange.close();
 
@@ -432,6 +422,29 @@ public class McpServer {
             arguments = new JSONObject();
         }
         return mcpTools.callTool(name, arguments);
+    }
+
+    /**
+     * The server has no authentication, so only serve local programs: refuse web pages (foreign Origin)
+     * and DNS rebinding (foreign Host).
+     */
+    private boolean rejectNonLocal(HttpExchange exchange) throws IOException {
+        String host = exchange.getRequestHeaders().getFirst("Host");
+        String origin = exchange.getRequestHeaders().getFirst("Origin");
+        if (isLoopback("http://" + host) && (origin == null || isLoopback(origin))) {
+            return false;
+        }
+        sendErrorResponse(exchange, 403, "Forbidden: local clients only");
+        return true;
+    }
+
+    private static boolean isLoopback(String url) {
+        try {
+            String host = URI.create(url).getHost();
+            return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private void sendErrorResponse(HttpExchange exchange, int code, String message) throws IOException {
