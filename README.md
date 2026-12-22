@@ -21,6 +21,7 @@ Use it at your own risk !
 - Support Apple M1 hypervisor, the fastest ARM64 backend.
 - Support Linux KVM backend with Raspberry Pi B4.
 - Memory leak detection for emulated native code with guest backtrace and host stack trace.
+- Export ARM64 instruction traces as [KernelTrace](https://github.com/SoyBeanMilkx/KernelTrace) `.ktr` files for its Cortex analyzer.
 
 ## MCP Debugger (AI Integration)
 
@@ -257,6 +258,29 @@ try (MemoryTracker tracker = emulator.traceMemoryLeaks()) {
     assert leaks.isEmpty() : "Memory leak detected!";
 }
 ```
+
+## Trace Limits by Backend
+
+Instruction traces (`traceCode`, `traceKtr`) and memory traces (`traceRead`, `traceWrite`) depend on the backend's hooks:
+
+| Backend | Instruction trace | Memory trace |
+|---|---|---|
+| unicorn2 | Every instruction after the trace starts. Started inside a hook or breakpoint callback, it misses the rest of the running basic block, so start it before calling the function. | `traceRead` started inside a hook or breakpoint callback misses the reads of the rest of the running basic block. |
+| unicorn (default) | Misses code that already ran before the trace started: unicorn keeps the translations it made without the hook. Use unicorn2 to trace. | Complete. |
+| hypervisor | Single-steps the traced range, so it runs slowly there. One instruction trace or code hook at a time. While code outside the range runs, a callback into the first or last page of the range is missed when the range covers that page only partly. | Each range takes one of the few hardware watchpoints and must be under 2 GB, so the whole address space cannot be traced. |
+| dynarmic, kvm | Not supported. | Not supported. |
+
+## KernelTrace Export
+
+`emulator.traceKtr(module, file)` records every instruction executed in the module's executable segments to a [KernelTrace](https://github.com/SoyBeanMilkx/KernelTrace) `.ktr` file. Its Cortex CLI and GUI open the file for call trees, control flow, memory and taint analysis. ARM64 only; [Trace Limits by Backend](#trace-limits-by-backend) lists what each backend misses.
+
+```java
+TraceHook trace = emulator.traceKtr(module, new File("target/sign.ktr"));
+module.callFunction(emulator, "sign", arg1, arg2);
+trace.stopTrace(); // writes the trailer and closes the file
+```
+
+Each `callFunction` / JNI call is one invocation, and each emulated thread keeps its own tid. Callbacks that code outside the module makes into it are recorded too, where ktrace skips them. Q/V registers and memory snapshots are not recorded yet.
 
 ## Worker Pool
 

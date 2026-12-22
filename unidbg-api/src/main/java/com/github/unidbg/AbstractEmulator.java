@@ -13,6 +13,7 @@ import com.github.unidbg.debugger.gdb.GdbStub;
 import com.github.unidbg.debugger.ida.AndroidServer;
 import com.github.unidbg.file.FileSystem;
 import com.github.unidbg.file.NewFileIO;
+import com.github.unidbg.ktr.KtrTracer;
 import com.github.unidbg.listener.TraceCodeListener;
 import com.github.unidbg.listener.TraceReadListener;
 import com.github.unidbg.listener.TraceSystemMemoryWriteListener;
@@ -302,6 +303,11 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         AssemblyCodeDumper hook = new AssemblyCodeDumper(this, begin, end, listener);
         backend.hook_add_new(hook, begin, end, this);
         return hook;
+    }
+
+    @Override
+    public TraceHook traceKtr(Module module, File ktrFile) {
+        return KtrTracer.trace(this, module, ktrFile);
     }
 
     @Override

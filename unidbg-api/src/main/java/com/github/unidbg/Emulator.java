@@ -41,6 +41,11 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
 
     /**
      * trace memory read
+     * <p>
+     * On unicorn2, started inside a hook or breakpoint callback, it misses the reads of the rest of the running
+     * basic block; start it before calling the function to record every read. On hypervisor each range takes one
+     * of the few hardware watchpoints and must be under 2 GB, so {@link #traceRead()} is not supported there.
+     * dynarmic and kvm have no memory hooks.
      */
     TraceHook traceRead();
     TraceHook traceRead(long begin, long end);
@@ -48,6 +53,9 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
 
     /**
      * trace memory write
+     * <p>
+     * On hypervisor each range takes one of the few hardware watchpoints and must be under 2 GB, so
+     * {@link #traceWrite()} is not supported there. dynarmic and kvm have no memory hooks.
      */
     TraceHook traceWrite();
     TraceHook traceWrite(long begin, long end);
@@ -58,10 +66,30 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
     /**
      * trace instruction
      * note: low performance
+     * <p>
+     * What it misses depends on the backend:
+     * <ul>
+     * <li>unicorn2: started inside a hook or breakpoint callback, it misses the rest of the running basic block;
+     * start it before calling the function to record every instruction.</li>
+     * <li>unicorn: code that already ran before the trace started, since unicorn keeps the translations it
+     * made without the hook. Use unicorn2 to trace.</li>
+     * <li>hypervisor: it single-steps the traced range and takes one instruction trace or code hook at a time.
+     * While code outside the range runs, a callback into the first or last page of the range is missed when
+     * the range covers that page only partly.</li>
+     * <li>dynarmic and kvm have no instruction hooks.</li>
+     * </ul>
      */
     TraceHook traceCode();
     TraceHook traceCode(long begin, long end);
     TraceHook traceCode(long begin, long end, TraceCodeListener listener);
+
+    /**
+     * Record the instructions executed in the module's executable segments to a KernelTrace .ktr file,
+     * which Cortex opens; see {@link com.github.unidbg.ktr.KtrTracer}. ARM64 only.
+     * {@link TraceHook#stopTrace()} writes the trailer and closes the file.
+     * It misses what {@link #traceCode()} misses on each backend.
+     */
+    TraceHook traceKtr(Module module, File ktrFile);
 
     Number eFunc(long begin, Number... arguments);
 
