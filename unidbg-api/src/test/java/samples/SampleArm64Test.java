@@ -32,14 +32,8 @@ import junit.framework.TestCase;
 import unicorn.Arm64Const;
 import unicorn.UnicornConst;
 
-import org.scijava.nativelib.NativeLibraryUtil;
-import org.scijava.nativelib.NativeLoader;
 
 public class SampleArm64Test extends TestCase {
-
-    static {
-        NativeLibraryUtil.loadNativeLibrary(NativeLoader.getJniExtractor(), "unicorn");
-    }
 
    // code to be emulated
    public static final byte[] ARM_CODE = {-85,1,15,-117}; // add x11, x13, x15

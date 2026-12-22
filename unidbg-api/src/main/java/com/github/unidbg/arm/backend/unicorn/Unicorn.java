@@ -1,6 +1,8 @@
 package com.github.unidbg.arm.backend.unicorn;
 
 import com.github.unidbg.thread.ThreadContextSwitchException;
+import org.scijava.nativelib.NativeLibraryUtil;
+import org.scijava.nativelib.NativeLoader;
 import unicorn.UnicornConst;
 import unicorn.UnicornException;
 
@@ -15,6 +17,8 @@ public class Unicorn {
     private static final Hashtable<Integer,Integer> eventMemMap = new Hashtable<>();
 
     static {
+        NativeLibraryUtil.loadNativeLibrary(NativeLoader.getJniExtractor(), "unicorn");
+
         eventMemMap.put(UnicornConst.UC_HOOK_MEM_READ_UNMAPPED, UnicornConst.UC_MEM_READ_UNMAPPED);
         eventMemMap.put(UnicornConst.UC_HOOK_MEM_WRITE_UNMAPPED, UnicornConst.UC_MEM_WRITE_UNMAPPED);
         eventMemMap.put(UnicornConst.UC_HOOK_MEM_FETCH_UNMAPPED, UnicornConst.UC_MEM_FETCH_UNMAPPED);

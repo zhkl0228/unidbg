@@ -11,14 +11,8 @@ import junit.framework.TestCase;
 import unicorn.ArmConst;
 import unicorn.UnicornConst;
 
-import org.scijava.nativelib.NativeLibraryUtil;
-import org.scijava.nativelib.NativeLoader;
 
 public class SampleARMTest extends TestCase {
-
-    static {
-        NativeLibraryUtil.loadNativeLibrary(NativeLoader.getJniExtractor(), "unicorn");
-    }
 
    // code to be emulated
    public static final byte[] ARM_CODE = {55,0,(byte)0xa0,(byte)0xe3,3,16,66,(byte)0xe0}; // mov r0, #0x37; sub r1, r2, r3

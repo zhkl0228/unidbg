@@ -2,7 +2,7 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-RESOURCES_DIR="$SCRIPT_DIR/../resources/natives"
+RESOURCES_DIR="$SCRIPT_DIR/../../resources/natives"
 UNICORN_VERSION="2.1.4"
 UNICORN_REPO="https://github.com/unicorn-engine/unicorn"
 UNICORN_HOME="${UNICORN_HOME:-$HOME/git/unicorn-$UNICORN_VERSION}"

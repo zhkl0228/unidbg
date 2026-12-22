@@ -1,6 +1,6 @@
 # [unicorn2](https://github.com/unicorn-engine/unicorn) backend
 
-ARM emulator backend based on [Unicorn Engine 2](https://github.com/unicorn-engine/unicorn) (upstream `2.1.4` plus the patches in `src/main/native/patches/`). Supports emulating ARM32/ARM64 native libraries on macOS, Linux and Windows.
+The default ARM emulator backend, based on [Unicorn Engine 2](https://github.com/unicorn-engine/unicorn) (upstream `2.1.4` plus the patches in `patches/`). Supports emulating ARM32/ARM64 native libraries on macOS, Linux and Windows.
 
 ## Supported Platforms
 
@@ -43,10 +43,10 @@ Docker clones the upstream unicorn tag from GitHub, applies `patches/` and compi
 
 ## Build
 
-All builds are performed via a single `build.sh` script located in `src/main/native/`:
+All builds are performed via a single `build.sh` script located in this directory:
 
 ```bash
-cd backend/unicorn2/src/main/native
+cd unidbg-api/src/main/native/unicorn2
 
 # Build all platforms
 ./build.sh all
@@ -76,7 +76,7 @@ Set the `UNICORN_HOME` environment variable to specify a custom unicorn source p
 UNICORN_HOME=/path/to/unicorn ./build.sh osx_arm64
 ```
 
-Build artifacts are placed in `src/main/resources/natives/<platform>/`.
+Build artifacts are placed in `unidbg-api/src/main/resources/natives/<platform>/`.
 
 ## Scalar memory access
 
@@ -287,7 +287,7 @@ a speedup or a significant sustained regression, which is not proof of
 nonregression. Cold tests found no broad startup improvement and a small
 exploratory Telegram ARM64 RSS increase. Earlier different-path JNA results were
 confounded by the benchmark paths, as confirmed with identical-binary A/A tests.
-See [measurement and validation details](../../docs/performance/WARM_EXIT_RESULTS.md)
+See [measurement and validation details](../../../../../docs/performance/WARM_EXIT_RESULTS.md)
 for intervals, limitations, preserved adverse observations and reproduction.
 Only Linux x86_64 was rebuilt and tested. This is not an overall 20x speedup.
 
@@ -303,7 +303,7 @@ Seven identical-path pairs per workload against `462a85d` found approximately
 inconclusive. TT peak RSS increased approximately 2.05 MiB / 1.7% consistently,
 while other long-workload RSS intervals included neutrality. This is a small
 memory tradeoff, not a zero-growth guarantee. Cold tests show no broad startup
-gain. See [full validation and limits](../../docs/performance/DIRECT_RAM_SECTION_RESULTS.md).
+gain. See [full validation and limits](../../../../../docs/performance/DIRECT_RAM_SECTION_RESULTS.md).
 Only Linux x86_64 was rebuilt/runtime-tested; overall 20x is not achieved.
 
 ## Guarded AArch64 NOTDIRTY byte stores
@@ -319,7 +319,7 @@ workloads did not establish changes. This is an ARM64 optimization with a
 concentrated measured benefit, not universal acceleration. Long peak RSS was
 near-neutral; a separate cold confirmation observed TT RSS about +350 KiB / 0.4%.
 Cold-start acceleration and strict nonregression are not established. See
-[full results and adverse observations](../../docs/performance/AARCH64_BYTE_STORE_RESULTS.md).
+[full results and adverse observations](../../../../../docs/performance/AARCH64_BYTE_STORE_RESULTS.md).
 Only Linux x86_64 was rebuilt and runtime-tested. Overall 20x remains unachieved.
 
 
@@ -336,5 +336,5 @@ and Telegram workloads. Aggregate peak RSS was near-neutral. Independent targete
 confirmation did not consistently reproduce initial map-memory/load regressions,
 but observed JNA startup approximately 5 ms higher on average, and cold whole-process
 intervals still allow small regressions. This is not a universal startup improvement or a
-strict nonregression guarantee. See [full results and limits](../../docs/performance/GUARDED_WIDE_STORE_RESULTS.md).
+strict nonregression guarantee. See [full results and limits](../../../../../docs/performance/GUARDED_WIDE_STORE_RESULTS.md).
 Only Linux x86_64 was rebuilt and runtime-tested. Overall 20x remains unachieved.

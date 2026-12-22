@@ -2,14 +2,10 @@ package com.github.unidbg.arm.backend;
 
 import com.github.unidbg.Emulator;
 
-import org.scijava.nativelib.NativeLibraryUtil;
-import org.scijava.nativelib.NativeLoader;
-
+/**
+ * The default backend; add it only to put unicorn2 ahead of other backend factories.
+ */
 public class Unicorn2Factory extends BackendFactory {
-
-    static {
-        NativeLibraryUtil.loadNativeLibrary(NativeLoader.getJniExtractor(), "unicorn");
-    }
 
     public Unicorn2Factory(boolean fallbackUnicorn) {
         super(fallbackUnicorn);

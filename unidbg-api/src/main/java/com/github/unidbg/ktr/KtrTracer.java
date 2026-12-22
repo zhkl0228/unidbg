@@ -79,8 +79,6 @@ public class KtrTracer implements CodeHook, TraceHook {
 
     private static final int[] REG_IDS = new int[KtrOutput.REG_COUNT];
 
-    private static final int NZCV_INDEX = 32;
-
     static {
         for (int i = 0; i <= 28; i++) {
             REG_IDS[i] = Arm64Const.UC_ARM64_REG_X0 + i;
@@ -88,7 +86,7 @@ public class KtrTracer implements CodeHook, TraceHook {
         REG_IDS[29] = Arm64Const.UC_ARM64_REG_X29;
         REG_IDS[30] = Arm64Const.UC_ARM64_REG_X30;
         REG_IDS[31] = Arm64Const.UC_ARM64_REG_SP;
-        REG_IDS[NZCV_INDEX] = Arm64Const.UC_ARM64_REG_NZCV;
+        REG_IDS[32] = Arm64Const.UC_ARM64_REG_NZCV;
     }
 
     private static class ThreadState {
@@ -179,11 +177,9 @@ public class KtrTracer implements CodeHook, TraceHook {
                 full = true;
             }
         }
-        for (int i = 0; i < NZCV_INDEX; i++) {
+        for (int i = 0; i < KtrOutput.REG_COUNT; i++) {
             cur[i] = backend.reg_read(REG_IDS[i]).longValue();
         }
-        // NZCV is 32 bits wide; the unicorn backend returns varying garbage in the upper half
-        cur[NZCV_INDEX] = backend.reg_read(REG_IDS[NZCV_INDEX]).intValue() & 0xffffffffL;
         int insn = readInsn(backend, address);
         emit(thread, address, insn, flags, full);
         totalSteps++;

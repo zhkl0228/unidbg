@@ -12,6 +12,10 @@ public abstract class BackendFactory {
 
     private final boolean fallbackUnicorn;
 
+    /**
+     * @param fallbackUnicorn when this backend cannot be created, go on with the next factory and in the end the
+     *                        default unicorn2 backend instead of failing
+     */
     protected BackendFactory(boolean fallbackUnicorn) {
         this.fallbackUnicorn = fallbackUnicorn;
     }
@@ -41,7 +45,7 @@ public abstract class BackendFactory {
                 }
             }
         }
-        return new UnicornBackend(emulator, is64Bit);
+        return new Unicorn2Backend(emulator, is64Bit);
     }
 
 }

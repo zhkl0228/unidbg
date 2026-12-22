@@ -15,7 +15,7 @@ Use it at your own risk !
 - Inline hook, thanks to [Dobby](https://github.com/jmpews/Dobby).
 - Android import hook, thanks to [xHook](https://github.com/iqiyi/xHook).
 - iOS [fishhook](https://github.com/facebook/fishhook) and substrate and [whale](https://github.com/asLody/whale) hook.
-- [unicorn](https://github.com/zhkl0228/unicorn) backend support simple console debugger, gdb stub, instruction trace, memory read/write trace.
+- The default [unicorn2](https://github.com/unicorn-engine/unicorn) backend supports simple console debugger, gdb stub, instruction trace, memory read/write trace.
 - Support iOS objc and swift runtime.
 - Support [dynarmic](https://github.com/MerryMage/dynarmic) fast backend.
 - Support Apple M1 hypervisor, the fastest ARM64 backend.
@@ -265,8 +265,7 @@ Instruction traces (`traceCode`, `traceKtr`) and memory traces (`traceRead`, `tr
 
 | Backend | Instruction trace | Memory trace |
 |---|---|---|
-| unicorn2 | Every instruction after the trace starts. Started inside a hook or breakpoint callback, it misses the rest of the running basic block, so start it before calling the function. | `traceRead` started inside a hook or breakpoint callback misses the reads of the rest of the running basic block. |
-| unicorn (default) | Misses code that already ran before the trace started: unicorn keeps the translations it made without the hook. Use unicorn2 to trace. | Complete. |
+| unicorn2 (default) | Every instruction after the trace starts. Started inside a hook or breakpoint callback, it misses the rest of the running basic block, so start it before calling the function. | `traceRead` started inside a hook or breakpoint callback misses the reads of the rest of the running basic block. |
 | hypervisor | Single-steps the traced range, so it runs slowly there. One instruction trace or code hook at a time. While code outside the range runs, a callback into the first or last page of the range is missed when the range covers that page only partly. | Each range takes one of the few hardware watchpoints and must be under 2 GB, so the whole address space cannot be traced. |
 | dynarmic, kvm | Not supported. | Not supported. |
 
@@ -374,7 +373,7 @@ More tests:
 - unidbg uses software libraries from [Apache Software Foundation](http://apache.org).
 
 ## Thanks
-- [unicorn](https://github.com/zhkl0228/unicorn)
+- [unicorn](https://github.com/unicorn-engine/unicorn)
 - [dynarmic](https://github.com/MerryMage/dynarmic)
 - [HookZz](https://github.com/jmpews/Dobby)
 - [xHook](https://github.com/iqiyi/xHook)

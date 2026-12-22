@@ -41,7 +41,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
-import unicorn.Unicorn;
 import unicorn.UnicornConst;
 
 import java.io.File;
@@ -707,10 +706,10 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     }
 
     private int get_segment_protection(int flags) {
-        int prot = Unicorn.UC_PROT_NONE;
-        if ((flags & ElfSegment.PF_R) != 0) prot |= Unicorn.UC_PROT_READ;
-        if ((flags & ElfSegment.PF_W) != 0) prot |= Unicorn.UC_PROT_WRITE;
-        if ((flags & ElfSegment.PF_X) != 0) prot |= Unicorn.UC_PROT_EXEC;
+        int prot = UnicornConst.UC_PROT_NONE;
+        if ((flags & ElfSegment.PF_R) != 0) prot |= UnicornConst.UC_PROT_READ;
+        if ((flags & ElfSegment.PF_W) != 0) prot |= UnicornConst.UC_PROT_WRITE;
+        if ((flags & ElfSegment.PF_X) != 0) prot |= UnicornConst.UC_PROT_EXEC;
         return prot;
     }
 

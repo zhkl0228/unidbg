@@ -48,7 +48,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
-import unicorn.Unicorn;
 import unicorn.UnicornConst;
 
 import java.io.ByteArrayOutputStream;
@@ -1926,10 +1925,10 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     final Map<String, MachOModule> path_modules = new HashMap<>();
 
     private int get_segment_protection(MachO.VmProt vmProt) {
-        int prot = Unicorn.UC_PROT_NONE;
-        if (vmProt.read()) prot |= Unicorn.UC_PROT_READ;
-        if (vmProt.write()) prot |= Unicorn.UC_PROT_WRITE;
-        if (vmProt.execute()) prot |= Unicorn.UC_PROT_EXEC;
+        int prot = UnicornConst.UC_PROT_NONE;
+        if (vmProt.read()) prot |= UnicornConst.UC_PROT_READ;
+        if (vmProt.write()) prot |= UnicornConst.UC_PROT_WRITE;
+        if (vmProt.execute()) prot |= UnicornConst.UC_PROT_EXEC;
         return prot;
     }
 

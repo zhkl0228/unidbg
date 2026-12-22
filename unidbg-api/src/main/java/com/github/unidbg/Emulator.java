@@ -69,10 +69,8 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
      * <p>
      * What it misses depends on the backend:
      * <ul>
-     * <li>unicorn2: started inside a hook or breakpoint callback, it misses the rest of the running basic block;
-     * start it before calling the function to record every instruction.</li>
-     * <li>unicorn: code that already ran before the trace started, since unicorn keeps the translations it
-     * made without the hook. Use unicorn2 to trace.</li>
+     * <li>unicorn2, the default: started inside a hook or breakpoint callback, it misses the rest of the running
+     * basic block; start it before calling the function to record every instruction.</li>
      * <li>hypervisor: it single-steps the traced range and takes one instruction trace or code hook at a time.
      * While code outside the range runs, a callback into the first or last page of the range is missed when
      * the range covers that page only partly.</li>
