@@ -16,9 +16,11 @@
 
 typedef struct hypervisor {
   bool is64Bit = false;
-  khash_t(memory) *memory = nullptr;
+  // By page number: the host memory of each page mapped, null when not, and its permissions
   size_t num_page_table_entries = 0;
   void **page_table = nullptr;
+  uint8_t *page_perms = nullptr;
+  uint64_t mapped_pages = 0;
   pthread_key_t cpu_key = 0;
   jobject callback = nullptr;
   // Looked up on the callback's class rather than the interface, so a call needs no interface method table search
@@ -92,23 +94,54 @@ extern "C" const uint32_t step_ring_handler_end[];
 static jclass cHypervisorException = nullptr;
 static std::atomic<int> vcpu_count{0};
 
-static char *get_memory_page(khash_t(memory) *memory, uint64_t vaddr, size_t num_page_table_entries, void **page_table) {
-    uint64_t idx = vaddr >> PAGE_BITS;
-    if(page_table && idx < num_page_table_entries) {
-      return (char *)page_table[idx];
-    }
-    uint64_t base = vaddr & ~HVF_PAGE_MASK;
-    khiter_t k = kh_get(memory, memory, base);
-    if(k == kh_end(memory)) {
-      return nullptr;
-    }
-    t_memory_page page = kh_value(memory, k);
-    return (char *)page->addr;
+/*
+ * The host memory of the page holding the address, null when it is not mapped.
+ */
+static char *get_memory_page(t_hypervisor hypervisor, uint64_t vaddr) {
+  uint64_t idx = vaddr >> PAGE_BITS;
+  return idx < hypervisor->num_page_table_entries ? (char *) hypervisor->page_table[idx] : nullptr;
 }
 
-static inline void *get_memory(khash_t(memory) *memory, uint64_t vaddr, size_t num_page_table_entries, void **page_table) {
-    char *page = get_memory_page(memory, vaddr, num_page_table_entries, page_table);
-    return page ? &page[vaddr & HVF_PAGE_MASK] : nullptr;
+static inline void *get_memory(t_hypervisor hypervisor, uint64_t vaddr) {
+  char *page = get_memory_page(hypervisor, vaddr);
+  return page ? &page[vaddr & HVF_PAGE_MASK] : nullptr;
+}
+
+/*
+ * Whether pages [first, first + count) are all mapped, or with mapped false none is.
+ */
+static bool pages_mapped(t_hypervisor hypervisor, uint64_t first, uint64_t count, bool mapped) {
+  if(first + count > hypervisor->num_page_table_entries) {
+    return false;
+  }
+  for(uint64_t idx = first; idx < first + count; idx++) {
+    if((hypervisor->page_table[idx] != nullptr) != mapped) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/*
+ * Frees the host memory of mapped pages [first, first + count) and takes them out of the page table: a munmap for
+ * each run of pages whose host memory is contiguous.
+ */
+static void unmap_host_pages(t_hypervisor hypervisor, uint64_t first, uint64_t count) {
+  void **table = hypervisor->page_table;
+  uint64_t end = first + count;
+  for(uint64_t idx = first; idx < end;) {
+    char *start = (char *) table[idx];
+    uint64_t run = idx + 1;
+    while(run < end && table[run] == start + ((run - idx) << PAGE_BITS)) {
+      run++;
+    }
+    if(munmap(start, (run - idx) << PAGE_BITS) != 0) {
+      fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, start, (run - idx) << PAGE_BITS, errno);
+    }
+    memset(&table[idx], 0, (run - idx) * sizeof(void *));
+    idx = run;
+  }
+  hypervisor->mapped_pages -= count;
 }
 
 static t_vcpu_context get_vcpu_context(t_hypervisor_cpu cpu) {
@@ -167,7 +200,7 @@ static bool step_in_window(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
      !((uint8_t *) control)[STEP_RING_MAP + (elr >> PAGE_BITS) - control[STEP_RING_MAP_BASE]]) {
     return false; // a closed page, which the Java side opens
   }
-  auto insn = (uint32_t *) get_memory(hypervisor->memory, elr, hypervisor->num_page_table_entries, hypervisor->page_table);
+  auto insn = (uint32_t *) get_memory(hypervisor, elr);
   if(insn == nullptr || is_exclusive(*insn)) {
     return false;
   }
@@ -322,7 +355,7 @@ static void end_step_over(t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
 }
 
 static void set_exclusive_monitor(t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t address, int size) {
-  auto data = (uint8_t *) get_memory(hypervisor->memory, address, hypervisor->num_page_table_entries, hypervisor->page_table);
+  auto data = (uint8_t *) get_memory(hypervisor, address);
   if(data == nullptr) { // unmapped: the load-exclusive faults
     cpu->exclusive_address = UINT64_MAX;
     return;
@@ -340,7 +373,7 @@ static void set_exclusive_monitor(t_hypervisor hypervisor, t_hypervisor_cpu cpu,
  */
 static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst, uint64_t elr, bool assume_monitor) {
   uint64_t address = ldst_address(cpu, ldst);
-  auto data = (uint8_t *) get_memory(hypervisor->memory, address, hypervisor->num_page_table_entries, hypervisor->page_table);
+  auto data = (uint8_t *) get_memory(hypervisor, address);
   if(data == nullptr) {
     char msg[256];
     snprintf(msg, sizeof(msg), "Store-exclusive to unmapped memory: pc=0x%llx, address=0x%llx", elr, address);
@@ -377,7 +410,7 @@ static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_c
  * A watchpoint stopped an instruction before its accesses: reports them to the hooks and steps over it.
  */
 static bool on_watchpoint(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t elr) {
-  uint32_t insn = *(uint32_t *) get_memory(hypervisor->memory, elr, hypervisor->num_page_table_entries, hypervisor->page_table);
+  uint32_t insn = *(uint32_t *) get_memory(hypervisor, elr);
   t_ldst ldst;
   decode_ldst(insn, &ldst);
   switch(ldst.kind) {
@@ -438,7 +471,7 @@ static bool report_ring_access(JNIEnv *env, t_hypervisor hypervisor, int record,
  */
 static bool replay_watch(JNIEnv *env, t_hypervisor hypervisor, int record, const uint64_t *before, const uint64_t *after) {
   uint64_t pc = before[STEP_RECORD_PC];
-  uint32_t insn = *(uint32_t *) get_memory(hypervisor->memory, pc, hypervisor->num_page_table_entries, hypervisor->page_table);
+  uint32_t insn = *(uint32_t *) get_memory(hypervisor, pc);
   t_ldst ldst;
   decode_ldst(insn, &ldst);
   if(ldst.kind != LDST_PLAIN) { // the guest leaves exclusive, SIMD and FP accesses and DC ZVA to on_watchpoint
@@ -520,7 +553,7 @@ static bool drain_ring(JNIEnv *env, t_hypervisor hypervisor, uint64_t *control) 
  * run itself, and does the store-exclusive.
  */
 static bool exclusive_step(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t elr) {
-  auto code = (uint32_t *) get_memory(hypervisor->memory, elr, hypervisor->num_page_table_entries, hypervisor->page_table);
+  auto code = (uint32_t *) get_memory(hypervisor, elr);
   if(code == nullptr) { // the fetch faults
     end_step_over(hypervisor, cpu);
     return true;
@@ -1026,14 +1059,11 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_get_1page_1perms
   (JNIEnv *env, jclass clazz, jlong handle, jlong address) {
   auto hypervisor = (t_hypervisor) handle;
-  khash_t(memory) *memory = hypervisor->memory;
-  uint64_t base = (uint64_t)address & ~HVF_PAGE_MASK;
-  khiter_t k = kh_get(memory, memory, base);
-  if(k == kh_end(memory)) {
+  uint64_t idx = (uint64_t) address >> PAGE_BITS;
+  if(!pages_mapped(hypervisor, idx, 1, true)) {
     return -1;
   }
-  t_memory_page page = kh_value(memory, k);
-  return (jint)page->perms;
+  return hypervisor->page_perms[idx];
 }
 
 /*
@@ -1176,23 +1206,17 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
     return 0;
   }
   hypervisor->is64Bit = is64Bit == JNI_TRUE;
-  hypervisor->memory = kh_init(memory);
-  if(hypervisor->memory == nullptr) {
-    fprintf(stderr, "kh_init memory failed\n");
-    abort();
-    return 0;
-  }
-  int ret = kh_resize(memory, hypervisor->memory, 0x1000);
-  if(ret == -1) {
-    fprintf(stderr, "kh_resize memory failed\n");
-    abort();
-    return 0;
-  }
   hypervisor->num_page_table_entries = 1ULL << (PAGE_TABLE_ADDRESS_SPACE_BITS - PAGE_BITS);
   size_t size = hypervisor->num_page_table_entries * sizeof(void*);
   hypervisor->page_table = (void **)mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
   if(hypervisor->page_table == MAP_FAILED) {
     fprintf(stderr, "createVM mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, size, errno, strerror(errno));
+    abort();
+    return 0;
+  }
+  hypervisor->page_perms = (uint8_t *) mmap(nullptr, hypervisor->num_page_table_entries, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+  if(hypervisor->page_perms == MAP_FAILED) {
+    fprintf(stderr, "createVM mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, hypervisor->num_page_table_entries, errno, strerror(errno));
     abort();
     return 0;
   }
@@ -1208,27 +1232,28 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_nativeDestroy
   (JNIEnv *env, jclass clazz, jlong handle) {
   auto hypervisor = (t_hypervisor) handle;
-  khash_t(memory) *memory = hypervisor->memory;
-  for (auto k = kh_begin(memory); k < kh_end(memory); k++) {
-    if(kh_exist(memory, k)) {
-      t_memory_page page = kh_value(memory, k);
-      HYP_ASSERT_SUCCESS(hv_vm_unmap(page->ipa, HVF_PAGE_SIZE));
-      int ret = munmap(page->addr, HVF_PAGE_SIZE);
-      if(ret != 0) {
-        fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, ret=%d\n", __FILE__, __func__, __LINE__, page->addr, ret);
-      }
-      free(page);
+  // Each run of mapped pages
+  for(uint64_t idx = 0; hypervisor->mapped_pages > 0 && idx < hypervisor->num_page_table_entries;) {
+    if(hypervisor->page_table[idx] == nullptr) {
+      idx++;
+      continue;
     }
+    uint64_t run = idx + 1;
+    while(run < hypervisor->num_page_table_entries && hypervisor->page_table[run] != nullptr) {
+      run++;
+    }
+    HYP_ASSERT_SUCCESS(hv_vm_unmap(idx << PAGE_BITS, (run - idx) << PAGE_BITS));
+    unmap_host_pages(hypervisor, idx, run - idx);
+    idx = run;
   }
-  kh_destroy(memory, memory);
   if(hypervisor->callback) {
     env->DeleteGlobalRef(hypervisor->callback);
   }
-  if(hypervisor->page_table) {
-    int ret = munmap(hypervisor->page_table, hypervisor->num_page_table_entries * sizeof(void*));
-    if(ret != 0) {
-      fprintf(stderr, "munmap failed[%s->%s:%d]: page_table=%p, ret=%d\n", __FILE__, __func__, __LINE__, hypervisor->page_table, ret);
-    }
+  if(munmap(hypervisor->page_table, hypervisor->num_page_table_entries * sizeof(void*)) != 0) {
+    fprintf(stderr, "munmap failed[%s->%s:%d]: page_table=%p, errno=%d\n", __FILE__, __func__, __LINE__, hypervisor->page_table, errno);
+  }
+  if(munmap(hypervisor->page_perms, hypervisor->num_page_table_entries) != 0) {
+    fprintf(stderr, "munmap failed[%s->%s:%d]: page_perms=%p, errno=%d\n", __FILE__, __func__, __LINE__, hypervisor->page_perms, errno);
   }
   auto cpu = (t_hypervisor_cpu) pthread_getspecific(hypervisor->cpu_key);
   if(cpu) {
@@ -1252,35 +1277,15 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   if(size == 0 || (size & HVF_PAGE_MASK)) {
     return 2;
   }
-
   auto hypervisor = (t_hypervisor) handle;
-  khash_t(memory) *memory = hypervisor->memory;
-
-  // Pre-check: ensure all pages exist in the hash table before modifying anything
-  for(uint64_t vaddr = address; vaddr < address + size; vaddr += HVF_PAGE_SIZE) {
-    khiter_t k = kh_get(memory, memory, vaddr);
-    if(k == kh_end(memory)) {
-      fprintf(stderr, "mem_unmap failed[%s->%s:%d]: vaddr=%p not found\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-      return 3;
-    }
+  uint64_t first = (uint64_t) address >> PAGE_BITS;
+  uint64_t count = (uint64_t) size >> PAGE_BITS;
+  if(!pages_mapped(hypervisor, first, count, true)) {
+    fprintf(stderr, "mem_unmap failed[%s->%s:%d]: address=%p, size=0x%llx, a page is not mapped\n", __FILE__, __func__, __LINE__, (void*)address, (unsigned long long) size);
+    return 3;
   }
-
   HYP_ASSERT_SUCCESS(hv_vm_unmap(address, size));
-
-  for(uint64_t vaddr = address; vaddr < address + size; vaddr += HVF_PAGE_SIZE) {
-    uint64_t idx = vaddr >> PAGE_BITS;
-    khiter_t k = kh_get(memory, memory, vaddr);
-    if(hypervisor->page_table && idx < hypervisor->num_page_table_entries) {
-      hypervisor->page_table[idx] = nullptr;
-    }
-    t_memory_page page = kh_value(memory, k);
-    int ret = munmap(page->addr, HVF_PAGE_SIZE);
-    if(ret != 0) {
-      fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, ret=%d\n", __FILE__, __func__, __LINE__, page->addr, ret);
-    }
-    free(page);
-    kh_del(memory, memory, k);
-  }
+  unmap_host_pages(hypervisor, first, count);
   return 0;
 }
 
@@ -1298,56 +1303,28 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     return 2;
   }
   auto hypervisor = (t_hypervisor) handle;
-  khash_t(memory) *memory = hypervisor->memory;
+  uint64_t first = (uint64_t) address >> PAGE_BITS;
+  uint64_t count = (uint64_t) size >> PAGE_BITS;
+  if(!pages_mapped(hypervisor, first, count, false)) {
+    fprintf(stderr, "mem_map failed[%s->%s:%d]: address=%p, size=0x%llx, a page is mapped or past the IPA space\n", __FILE__, __func__, __LINE__, (void*)address, (unsigned long long) size);
+    return 3;
+  }
 
   char *start_addr = (char *) mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if(start_addr == MAP_FAILED) {
-    fprintf(stderr, "mmap failed[%s->%s:%d]: start_addr=%p\n", __FILE__, __func__, __LINE__, start_addr);
+    fprintf(stderr, "mmap failed[%s->%s:%d]: size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, (unsigned long long) size, errno);
     return 4;
   }
-
-  // Pre-check: ensure no page in the range is already mapped
-  for(uint64_t vaddr = address; vaddr < address + size; vaddr += HVF_PAGE_SIZE) {
-    if(kh_get(memory, memory, vaddr) != kh_end(memory)) {
-      fprintf(stderr, "mem_map failed[%s->%s:%d]: vaddr=%p already mapped\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-      munmap(start_addr, size);
-      return 3;
-    }
-  }
-
   if(hv_vm_map(start_addr, address, size, perms) != HV_SUCCESS) {
     fprintf(stderr, "hv_vm_map failed[%s->%s:%d]: start_addr=%p, ipa=0x%lx, size=0x%lx, perms=0x%x\n", __FILE__, __func__, __LINE__, start_addr, address, size, perms);
     munmap(start_addr, size);
     return 6;
   }
-
-  int ret;
-  for(uint64_t vaddr = address; vaddr < address + size; vaddr += HVF_PAGE_SIZE) {
-    uint64_t idx = vaddr >> PAGE_BITS;
-
-    void *addr = &start_addr[vaddr - address];
-    if(hypervisor->page_table && idx < hypervisor->num_page_table_entries) {
-      hypervisor->page_table[idx] = addr;
-    } else {
-      fprintf(stderr, "mem_map warning[%s->%s:%d]: addr=%p, page_table=%p, idx=%llu, num_page_table_entries=%zu\n", __FILE__, __func__, __LINE__, (void*)addr, hypervisor->page_table, idx, hypervisor->num_page_table_entries);
-    }
-    khiter_t k = kh_put(memory, memory, vaddr, &ret);
-    if(ret < 0) {
-      fprintf(stderr, "kh_put failed: vaddr=%p\n", (void*)vaddr);
-      abort();
-      return 0;
-    }
-    auto page = (t_memory_page) calloc(1, sizeof(struct memory_page));
-    if(page == nullptr) {
-      fprintf(stderr, "calloc page failed: size=%lu\n", sizeof(struct memory_page));
-      abort();
-      return 0;
-    }
-    page->addr = addr;
-    page->perms = perms;
-    page->ipa = vaddr;
-    kh_value(memory, k) = page;
+  for(uint64_t i = 0; i < count; i++) {
+    hypervisor->page_table[first + i] = &start_addr[i << PAGE_BITS];
   }
+  memset(&hypervisor->page_perms[first], perms, count);
+  hypervisor->mapped_pages += count;
   return 0;
 }
 
@@ -1365,25 +1342,17 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     return 2;
   }
   auto hypervisor = (t_hypervisor) handle;
-  khash_t(memory) *memory = hypervisor->memory;
-  for(uint64_t vaddr = address; vaddr < address + size; vaddr += HVF_PAGE_SIZE) {
-    khiter_t k = kh_get(memory, memory, vaddr);
-    if(k == kh_end(memory)) {
-      fprintf(stderr, "mem_protect page not found: vaddr=%p, address=%p, size=0x%llx, perms=0x%x\n", (void*)vaddr, (void*)address, (unsigned long long)size, perms);
-      return 3;
-    }
+  uint64_t first = (uint64_t) address >> PAGE_BITS;
+  uint64_t count = (uint64_t) size >> PAGE_BITS;
+  if(!pages_mapped(hypervisor, first, count, true)) {
+    fprintf(stderr, "mem_protect page not found: address=%p, size=0x%llx, perms=0x%x\n", (void*)address, (unsigned long long)size, perms);
+    return 3;
   }
-
   if(hv_vm_protect(address, size, perms) != HV_SUCCESS) {
     fprintf(stderr, "hv_vm_protect failed address=%p, size=0x%lx, perms=0x%x\n", (void*) address, size, perms);
     return 4;
   }
-
-  for(uint64_t vaddr = address; vaddr < address + size; vaddr += HVF_PAGE_SIZE) {
-    khiter_t k = kh_get(memory, memory, vaddr);
-    t_memory_page page = kh_value(memory, k);
-    page->perms = perms;
-  }
+  memset(&hypervisor->page_perms[first], perms, count);
   return 0;
 }
 
@@ -1576,14 +1545,13 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   jsize size = env->GetArrayLength(bytes);
   jbyte *data = env->GetByteArrayElements(bytes, nullptr);
   auto hypervisor = (t_hypervisor) handle;
-  khash_t(memory) *memory = hypervisor->memory;
   char *src = (char *)data;
   uint64_t vaddr_end = address + size;
   for(uint64_t vaddr = address & ~HVF_PAGE_MASK; vaddr < vaddr_end; vaddr += HVF_PAGE_SIZE) {
     uint64_t start = vaddr < address ? address - vaddr : 0;
     uint64_t end = vaddr + HVF_PAGE_SIZE <= vaddr_end ? HVF_PAGE_SIZE : (vaddr_end - vaddr);
     uint64_t len = end - start;
-    char *addr = get_memory_page(memory, vaddr, hypervisor->num_page_table_entries, hypervisor->page_table);
+    char *addr = get_memory_page(hypervisor, vaddr);
     if(addr == nullptr) {
       char msg[256];
       snprintf(msg, sizeof(msg), "mem_write failed[%s->%s:%d]: vaddr=%p, address=%p, size=%d", __FILE__, __func__, __LINE__, (void*)vaddr, (void*)address, size);
@@ -1608,7 +1576,6 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1read
   (JNIEnv *env, jclass clazz, jlong handle, jlong address, jint size) {
   auto hypervisor = (t_hypervisor) handle;
-  khash_t(memory) *memory = hypervisor->memory;
   jbyteArray bytes = env->NewByteArray(size);
   uint64_t dest = 0;
   uint64_t vaddr_end = address + size;
@@ -1616,7 +1583,7 @@ JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hyper
     uint64_t start = vaddr < address ? address - vaddr : 0;
     uint64_t end = vaddr + HVF_PAGE_SIZE <= vaddr_end ? HVF_PAGE_SIZE : (vaddr_end - vaddr);
     uint64_t len = end - start;
-    char *addr = get_memory_page(memory, vaddr, hypervisor->num_page_table_entries, hypervisor->page_table);
+    char *addr = get_memory_page(hypervisor, vaddr);
     if(addr == nullptr) {
       char msg[256];
       snprintf(msg, sizeof(msg), "mem_read failed[%s->%s:%d]: vaddr=%p, address=%p, size=%d", __FILE__, __func__, __LINE__, (void*)vaddr, (void*)address, size);
@@ -1641,7 +1608,6 @@ JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hyper
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1read_1value
   (JNIEnv *env, jclass clazz, jlong handle, jlong address, jint size) {
   auto hypervisor = (t_hypervisor) handle;
-  khash_t(memory) *memory = hypervisor->memory;
   uint64_t value = 0;
   auto *dest = (char *) &value;
   uint64_t copied = 0;
@@ -1650,7 +1616,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
     uint64_t start = vaddr < address ? address - vaddr : 0;
     uint64_t end = vaddr + HVF_PAGE_SIZE <= vaddr_end ? HVF_PAGE_SIZE : (vaddr_end - vaddr);
     uint64_t len = end - start;
-    char *addr = get_memory_page(memory, vaddr, hypervisor->num_page_table_entries, hypervisor->page_table);
+    char *addr = get_memory_page(hypervisor, vaddr);
     if(addr == nullptr) {
       char msg[256];
       snprintf(msg, sizeof(msg), "mem_read_value failed[%s->%s:%d]: vaddr=%p, address=%p, size=%d", __FILE__, __func__, __LINE__, (void*)vaddr, (void*)address, size);
@@ -1702,8 +1668,8 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
       env->ThrowNew(cHypervisorException, msg);
       return;
     }
-    auto vectors = (uint8_t *) get_memory(hypervisor->memory, com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1, hypervisor->num_page_table_entries, hypervisor->page_table);
-    auto control = (uint64_t *) get_memory(hypervisor->memory, STEP_RING_CONTROL, hypervisor->num_page_table_entries, hypervisor->page_table);
+    auto vectors = (uint8_t *) get_memory(hypervisor, com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1);
+    auto control = (uint64_t *) get_memory(hypervisor, STEP_RING_CONTROL);
     size_t size = (const uint8_t *) step_ring_handler_end - (const uint8_t *) step_ring_handler;
     memcpy(vectors + STEP_RING_HANDLER_OFFSET, step_ring_handler, size);
     // The lower EL synchronous slot branches to the handler
@@ -1956,8 +1922,7 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1allocated_1size
   (JNIEnv *env, jclass clazz, jlong handle) {
   auto hypervisor = (t_hypervisor) handle;
-  khash_t(memory) *memory = hypervisor->memory;
-  return (jlong)(kh_size(memory) * HVF_PAGE_SIZE);
+  return (jlong) (hypervisor->mapped_pages * HVF_PAGE_SIZE);
 }
 
 /*
@@ -1968,20 +1933,22 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1resident_1size
   (JNIEnv *env, jclass clazz, jlong handle) {
   auto hypervisor = (t_hypervisor) handle;
-  khash_t(memory) *memory = hypervisor->memory;
   long sys_page_size = sysconf(_SC_PAGESIZE);
   size_t pages_per_hvf = HVF_PAGE_SIZE / sys_page_size;
   if(pages_per_hvf == 0) pages_per_hvf = 1;
   uint64_t resident = 0;
   char vec[16];
-  for (auto k = kh_begin(memory); k < kh_end(memory); k++) {
-    if(kh_exist(memory, k)) {
-      t_memory_page page = kh_value(memory, k);
-      if(mincore((caddr_t)page->addr, HVF_PAGE_SIZE, vec) == 0) {
-        for(size_t i = 0; i < pages_per_hvf; i++) {
-          if(vec[i] & 1) {
-            resident += sys_page_size;
-          }
+  uint64_t seen = 0;
+  for(uint64_t idx = 0; seen < hypervisor->mapped_pages && idx < hypervisor->num_page_table_entries; idx++) {
+    void *page = hypervisor->page_table[idx];
+    if(page == nullptr) {
+      continue;
+    }
+    seen++;
+    if(mincore((caddr_t) page, HVF_PAGE_SIZE, vec) == 0) {
+      for(size_t i = 0; i < pages_per_hvf; i++) {
+        if(vec[i] & 1) {
+          resident += sys_page_size;
         }
       }
     }

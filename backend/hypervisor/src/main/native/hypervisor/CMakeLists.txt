@@ -21,7 +21,6 @@ add_library(${PROJECT_LIB_NAME} MODULE
     hypervisor.mm
     stepring.S
     hypervisor.h
-    khash.h
     vcpu.h
     com_github_unidbg_arm_backend_hypervisor_Hypervisor.h
 )

@@ -1,19 +1,11 @@
 #pragma once
-#include "khash.h"
 #include "vcpu.h"
 
+// The page table covers the IPA space, which bounds the guest's addresses: the MMU is off, so VA = IPA
 #define PAGE_TABLE_ADDRESS_SPACE_BITS 36
 #define PAGE_BITS 14 // 16k
 #define HVF_PAGE_SIZE (1ULL << PAGE_BITS)
 #define HVF_PAGE_MASK (HVF_PAGE_SIZE-1)
-
-typedef struct memory_page {
-  void *addr;
-  int perms;
-  hv_ipa_t ipa;
-} *t_memory_page;
-
-KHASH_MAP_INIT_INT64(memory, t_memory_page)
 
 /* Valid Syndrome Register EC field values */
 enum arm_exception_class {
