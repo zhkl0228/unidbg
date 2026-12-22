@@ -30,14 +30,13 @@ public class McpSession {
         exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
         exchange.getResponseHeaders().set("Cache-Control", "no-cache");
         exchange.getResponseHeaders().set("Connection", "keep-alive");
-        exchange.getResponseHeaders().set("Access-Control-Allow-Origin", "*");
         exchange.sendResponseHeaders(200, 0);
         this.sseOutput = exchange.getResponseBody();
         this.closed = false;
     }
 
-    public void sendEndpointEvent(String baseUrl) {
-        sendSseEvent("endpoint", baseUrl + "/message?sessionId=" + sessionId);
+    public void sendEndpointEvent(String path) {
+        sendSseEvent("endpoint", path + "?sessionId=" + sessionId);
     }
 
     public void sendJsonRpcResponse(JSONObject response) {
