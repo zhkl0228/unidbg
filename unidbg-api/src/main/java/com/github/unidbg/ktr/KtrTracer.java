@@ -4,7 +4,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.TraceHook;
 import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.arm.backend.CodeHook;
+import com.github.unidbg.arm.backend.ReplayableCodeHook;
 import com.github.unidbg.arm.backend.UnHook;
 import com.github.unidbg.memory.MemRegion;
 import com.github.unidbg.memory.Memory;
@@ -46,8 +46,11 @@ import java.util.Map;
  * </ul>
  * Code entered from outside the traced ranges anywhere else (callbacks) is recorded too, where ktrace would
  * skip it.
+ * <p>
+ * The tracer only reads registers, so backends may call it after the steps ran: on hypervisor the guest records
+ * them and they are written a batch at a time, with the timestamps of a batch close together.
  */
-public class KtrTracer implements CodeHook, TraceHook {
+public class KtrTracer implements ReplayableCodeHook, TraceHook {
 
     /**
      * Starts tracing the executable segments of the module into the file;

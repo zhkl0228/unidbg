@@ -4,6 +4,8 @@ import com.alibaba.fastjson.util.IOUtils;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.ReadHook;
+import com.github.unidbg.arm.backend.ReplayableReadHook;
+import com.github.unidbg.arm.backend.ReplayableWriteHook;
 import com.github.unidbg.arm.backend.UnHook;
 import com.github.unidbg.arm.backend.WriteHook;
 import com.github.unidbg.arm.context.RegisterContext;
@@ -31,6 +33,16 @@ public class TraceMemoryHook implements ReadHook, WriteHook, TraceHook {
 
     public TraceMemoryHook(boolean read) {
         this.read = read;
+    }
+
+    /**
+     * Without a listener, the hook only reads the registers and the bytes accessed, so backends may call it after the
+     * accesses ran: on hypervisor the guest records them and they are printed a batch at a time.
+     */
+    public static class Replayable extends TraceMemoryHook implements ReplayableReadHook, ReplayableWriteHook {
+        public Replayable(boolean read) {
+            super(read);
+        }
     }
 
     private PrintStream redirect;

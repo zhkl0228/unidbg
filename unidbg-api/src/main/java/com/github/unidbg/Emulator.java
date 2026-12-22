@@ -45,7 +45,9 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
      * On unicorn2, started inside a hook or breakpoint callback, it misses the reads of the rest of the running
      * basic block; start it before calling the function to record every read. On hypervisor each range takes one
      * of the few hardware watchpoints and must lie in one aligned block of at most 2 GB, so {@link #traceRead()}
-     * is not supported there.
+     * is not supported there. Without a listener, while every read / write hook only looks, the guest records the
+     * reads and the trace prints them a batch at a time; a listener may do what a recorded read cannot, so with one
+     * each read takes two VM exits.
      * dynarmic and kvm have no memory hooks.
      */
     TraceHook traceRead();
@@ -56,7 +58,9 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
      * trace memory write
      * <p>
      * On hypervisor each range takes one of the few hardware watchpoints and must lie in one aligned block of at
-     * most 2 GB, so {@link #traceWrite()} is not supported there. dynarmic and kvm have no memory hooks.
+     * most 2 GB, so {@link #traceWrite()} is not supported there. Without a listener, while every read / write hook
+     * only looks, the guest records the writes and the trace prints them a batch at a time; a listener may do what a
+     * recorded write cannot, so with one each write takes two VM exits. dynarmic and kvm have no memory hooks.
      */
     TraceHook traceWrite();
     TraceHook traceWrite(long begin, long end);
@@ -73,7 +77,9 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
      * <li>unicorn2, the default: started inside a hook or breakpoint callback, it misses the rest of the running
      * basic block; start it before calling the function to record every instruction.</li>
      * <li>hypervisor: it single-steps the traced range, a VM exit per instruction that costs some 13 times a
-     * unicorn2 hook, and takes one instruction trace or code hook at a time.
+     * unicorn2 hook, and takes one instruction trace or code hook at a time. A
+     * {@link com.github.unidbg.arm.backend.ReplayableCodeHook}, like the one {@link #traceKtr(Module, File)} adds,
+     * takes no VM exit per instruction: the guest records the steps and the hook is called afterwards.
      * While code outside the range runs, a callback into the first or last page of the range is missed when
      * the range covers that page only partly.</li>
      * <li>dynarmic and kvm have no instruction hooks.</li>

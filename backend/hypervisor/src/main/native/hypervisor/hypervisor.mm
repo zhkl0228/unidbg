@@ -7,6 +7,7 @@
 #include <sys/sysctl.h>
 #include <dlfcn.h>
 #include <atomic>
+#include <libkern/OSCacheControl.h>
 
 #include "hypervisor.h"
 #include "memaccess.h"
@@ -26,6 +27,8 @@ typedef struct hypervisor {
   jmethodID onCodeStep = nullptr;
   jmethodID onMemoryAccess = nullptr;
   jmethodID onUnknownAccess = nullptr;
+  jmethodID onStepRing = nullptr;
+  jmethodID onRingAccess = nullptr;
   // The read / write hooks, by watchpoint slot: each takes the accesses that begin in [begin, end], like unicorn
   struct {
     bool used;
@@ -39,12 +42,52 @@ typedef struct hypervisor {
   uint64_t step_begin = 0;
   uint64_t step_end = 0;
   uint64_t step_skip = 0;
+  // The step ring's control block (see stepring.S), null until the first set_step_ring installs it; while on, the
+  // guest records the code hook's steps in the window, which the Java side replays after each VM exit
+  uint64_t *step_ring = nullptr;
+  bool step_ring_on = false;
+  // The guest takes the watchpoints, records the accesses and steps over them; set while every read / write hook is
+  // replayable
+  bool watch_ring_on = false;
   std::atomic<bool> stop_request{false};
   uint64_t sp = 0ULL;
   uint64_t cpacr = 0ULL;
   uint64_t tpidr = 0ULL;
   uint64_t tpidrro = 0ULL;
 } *t_hypervisor;
+
+// The guest's handler of exceptions from EL0 while the step ring is installed, in stepring.S
+extern "C" const uint32_t step_ring_handler[];
+extern "C" const uint32_t step_ring_handler_end[];
+
+// Where the handler goes in the vector page, past the vectors
+#define STEP_RING_HANDLER_OFFSET 0x800
+// The control block's page and the ring follow the vector page
+#define STEP_RING_CONTROL (com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1 + HVF_PAGE_SIZE)
+#define STEP_RING_BASE (STEP_RING_CONTROL + HVF_PAGE_SIZE)
+#define STEP_RING_SIZE (4ULL << 20)
+#define STEP_RING_RECORD_WORDS 36
+#define STEP_RING_RECORD_SIZE (STEP_RING_RECORD_WORDS * 8)
+// Record words and kinds
+#define STEP_RECORD_SP 31
+#define STEP_RECORD_PC 32
+#define STEP_RECORD_KIND 34
+#define STEP_RECORD_STEP 0
+#define STEP_RECORD_WATCH 1
+#define STEP_RECORD_POST 2
+// Control block words
+#define STEP_RING_BEGIN 4
+#define STEP_RING_END 5
+#define STEP_RING_SKIP 6
+#define STEP_RING_CUR 7
+#define STEP_RING_LIMIT 8
+#define STEP_RING_MAP_BASE 9
+#define STEP_RING_MAP_ON 10
+#define STEP_RING_WATCH_ON 11
+#define STEP_RING_CODE_STEP 12
+#define STEP_RING_IN_STEP_OVER 13
+// The page map's byte offset in the control block
+#define STEP_RING_MAP 0x100
 
 static jclass cHypervisorException = nullptr;
 static std::atomic<int> vcpu_count{0};
@@ -118,6 +161,11 @@ static bool is_exclusive(uint32_t insn) {
 static bool step_in_window(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t elr, bool *handled) {
   if(elr < hypervisor->step_begin || elr >= hypervisor->step_end || elr == hypervisor->step_skip) {
     return false;
+  }
+  uint64_t *control = hypervisor->step_ring;
+  if(control && control[STEP_RING_MAP_ON] &&
+     !((uint8_t *) control)[STEP_RING_MAP + (elr >> PAGE_BITS) - control[STEP_RING_MAP_BASE]]) {
+    return false; // a closed page, which the Java side opens
   }
   auto insn = (uint32_t *) get_memory(hypervisor->memory, elr, hypervisor->num_page_table_entries, hypervisor->page_table);
   if(insn == nullptr || is_exclusive(*insn)) {
@@ -367,6 +415,103 @@ static bool on_watchpoint(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu
   return true;
 }
 
+/*
+ * Calls the hooks whose range a recorded access begins in, with the record whose registers they read. The value of
+ * a read is known when the record of the registers after it is there. False when one threw.
+ */
+static bool report_ring_access(JNIEnv *env, t_hypervisor hypervisor, int record, bool write, uint64_t address, int size, uint64_t value, bool known) {
+  for(int n = 0; n < 16; n++) {
+    auto watch = &hypervisor->watches[n];
+    if(watch->used && watch->write == write && address >= watch->begin && address <= watch->end) {
+      // A Java exception comes back as false, HotSpot's zeroed result
+      if(env->CallBooleanMethod(hypervisor->callback, hypervisor->onRingAccess, record, n, (jlong) address, size, (jlong) value, (jboolean) known) != JNI_TRUE) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/*
+ * The accesses of the instruction a watch record holds the registers before, decoded like on_watchpoint does and
+ * reported the same way: what a write stores from the registers before, what a load read from the ones after.
+ */
+static bool replay_watch(JNIEnv *env, t_hypervisor hypervisor, int record, const uint64_t *before, const uint64_t *after) {
+  uint64_t pc = before[STEP_RECORD_PC];
+  uint32_t insn = *(uint32_t *) get_memory(hypervisor->memory, pc, hypervisor->num_page_table_entries, hypervisor->page_table);
+  t_ldst ldst;
+  decode_ldst(insn, &ldst);
+  if(ldst.kind != LDST_PLAIN) { // the guest leaves exclusive, SIMD and FP accesses and DC ZVA to on_watchpoint
+    return report_unknown(env, hypervisor, pc, insn);
+  }
+  uint64_t address = (ldst.rn == 31 ? before[STEP_RECORD_SP] : before[ldst.rn]) + ldst.offset;
+  if(ldst.rm >= 0) {
+    uint64_t offset = ldst.rm == 31 ? 0 : before[ldst.rm];
+    if(ldst.extend == EXTEND_UXTW) {
+      offset = (uint32_t) offset;
+    } else if(ldst.extend == EXTEND_SXTW) {
+      offset = (uint64_t) (int64_t) (int32_t) offset;
+    }
+    address += offset << ldst.shift;
+  }
+  const uint64_t *regs = ldst.write ? before : after;
+  for(int i = 0; i < ldst.count; i++) {
+    int reg = ldst.regs[i];
+    // A load into the zero register keeps nothing of what it read
+    bool known = ldst.write || (after != nullptr && reg != 31);
+    uint64_t value = !known || reg == 31 ? 0 : regs[reg];
+    if(ldst.size < 8) {
+      value &= (1ULL << (ldst.size * 8)) - 1;
+    }
+    if(!report_ring_access(env, hypervisor, record, ldst.write, address + i * ldst.size, ldst.size, value, known)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/*
+ * Hands the records to the Java side in order: each run of step records at once, the accesses of each watch record.
+ * False when a hook threw.
+ */
+static bool drain_ring(JNIEnv *env, t_hypervisor hypervisor, uint64_t *control) {
+  uint64_t end = control[STEP_RING_CUR];
+  if(end == STEP_RING_BASE) {
+    return true;
+  }
+  control[STEP_RING_CUR] = STEP_RING_BASE;
+  auto records = (const uint64_t *) ((const uint8_t *) control + HVF_PAGE_SIZE);
+  int count = (int) ((end - STEP_RING_BASE) / STEP_RING_RECORD_SIZE);
+  for(int i = 0; i < count;) {
+    const uint64_t *record = &records[(size_t) i * STEP_RING_RECORD_WORDS];
+    uint64_t kind = record[STEP_RECORD_KIND];
+    if(kind == STEP_RECORD_STEP) {
+      int j = i + 1;
+      while(j < count && records[(size_t) j * STEP_RING_RECORD_WORDS + STEP_RECORD_KIND] == STEP_RECORD_STEP) {
+        j++;
+      }
+      // A Java exception comes back as false, HotSpot's zeroed result
+      if(env->CallBooleanMethod(hypervisor->callback, hypervisor->onStepRing, i, j - i) != JNI_TRUE) {
+        return false;
+      }
+      i = j;
+    } else if(kind == STEP_RECORD_WATCH) {
+      // The post record is missing when the instruction left the guest before its step exception
+      const uint64_t *after = i + 1 < count && record[STEP_RING_RECORD_WORDS + STEP_RECORD_KIND] == STEP_RECORD_POST ? &record[STEP_RING_RECORD_WORDS] : nullptr;
+      if(!replay_watch(env, hypervisor, i, record, after)) {
+        return false;
+      }
+      i += after ? 2 : 1;
+    } else {
+      char msg[128];
+      snprintf(msg, sizeof(msg), "Step ring record %d of %d has kind %llu: pc=0x%llx", i, count, kind, record[STEP_RECORD_PC]);
+      env->ThrowNew(cHypervisorException, msg);
+      return false;
+    }
+  }
+  return true;
+}
+
 // A sequence that leaves without a store-exclusive steps this many instructions before the watchpoints come back
 #define EXCLUSIVE_MAX_STEPS 16
 
@@ -517,8 +662,32 @@ static int cpu_loop(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) 
     sync_sys_reg(cpu, HV_SYS_REG_TPIDR_EL0, hypervisor->tpidr, &cpu->tpidr);
     sync_sys_reg(cpu, HV_SYS_REG_TPIDRRO_EL0, hypervisor->tpidrro, &cpu->tpidrro);
     sync_sys_reg(cpu, HV_REG_SP, hypervisor->sp, &cpu->sp);
+    uint64_t *ring = hypervisor->step_ring;
+    if(ring) {
+      sync_sys_reg(cpu, HV_SYS_REG_SP_EL1, STEP_RING_CONTROL, &cpu->sp_el1);
+      bool take = hypervisor->step_ring_on && cpu->java_step && !cpu->watch_off && !cpu->exclusive_stepping;
+      ring[STEP_RING_BEGIN] = take ? hypervisor->step_begin : 0;
+      ring[STEP_RING_END] = take ? hypervisor->step_end : 0;
+      ring[STEP_RING_SKIP] = hypervisor->step_skip;
+      ring[STEP_RING_WATCH_ON] = hypervisor->watch_ring_on;
+      ring[STEP_RING_CODE_STEP] = cpu->java_step;
+    }
     cpu->sys_regs_known = true;
     HYP_ASSERT_SUCCESS(hv_vcpu_run(cpu->vcpu));
+    if(ring && ring[STEP_RING_IN_STEP_OVER]) {
+      // The instruction a watchpoint stopped left the guest before its step exception: the watchpoints back on and
+      // stepping as the Java side has it
+      ring[STEP_RING_IN_STEP_OVER] = 0;
+      uint64_t mdscr = 0;
+      HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_MDSCR_EL1, &mdscr));
+      mdscr |= 1 << 15; // MDE
+      mdscr = cpu->java_step ? mdscr | 1 : mdscr & ~1ULL;
+      HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_MDSCR_EL1, mdscr));
+    }
+    // What the guest recorded comes before whatever stopped it
+    if(ring && !drain_ring(env, hypervisor, ring)) {
+      return 1;
+    }
     // EL0 code moves SP_EL0 and may write TPIDR_EL0; it cannot write CPACR_EL1 or TPIDRRO_EL0, nor does the
     // exception vector
     HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_REG_SP, &cpu->sp));
@@ -613,6 +782,8 @@ static t_hypervisor_cpu get_hypervisor_cpu(JNIEnv *env, t_hypervisor hypervisor)
 
     // Trap debug access (BRK)
     HYP_ASSERT_SUCCESS(hv_vcpu_set_trap_debug_exceptions(cpu->vcpu, false));
+    // The step ring handler turns the watchpoints off and on through MDSCR_EL1 itself
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_trap_debug_reg_accesses(cpu->vcpu, false));
     assert(pthread_setspecific(hypervisor->cpu_key, cpu) == 0);
 
     bool has_control_field_api = false;
@@ -985,6 +1156,8 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   hypervisor->onCodeStep = env->GetMethodID(cls, "onCodeStep", "(J)Z");
   hypervisor->onMemoryAccess = env->GetMethodID(cls, "onMemoryAccess", "(IJIJ)Z");
   hypervisor->onUnknownAccess = env->GetMethodID(cls, "onUnknownAccess", "(JI)Z");
+  hypervisor->onStepRing = env->GetMethodID(cls, "onStepRing", "(II)Z");
+  hypervisor->onRingAccess = env->GetMethodID(cls, "onRingAccess", "(IIJIJZ)Z");
   env->DeleteLocalRef(cls);
   return 0;
 }
@@ -1517,6 +1690,47 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    set_step_window
  * Signature: (JJJJ)V
  */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1step_1ring
+  (JNIEnv *env, jclass clazz, jlong handle, jboolean on) {
+  auto hypervisor = (t_hypervisor) handle;
+  if(!hypervisor->step_ring) {
+    int ret = Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1map(env, clazz, handle, STEP_RING_CONTROL,
+        HVF_PAGE_SIZE + STEP_RING_SIZE, HV_MEMORY_READ | HV_MEMORY_WRITE);
+    if(ret != 0) {
+      char msg[128];
+      snprintf(msg, sizeof(msg), "Cannot map the step ring at 0x%llx: %d", (unsigned long long) STEP_RING_CONTROL, ret);
+      env->ThrowNew(cHypervisorException, msg);
+      return;
+    }
+    auto vectors = (uint8_t *) get_memory(hypervisor->memory, com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1, hypervisor->num_page_table_entries, hypervisor->page_table);
+    auto control = (uint64_t *) get_memory(hypervisor->memory, STEP_RING_CONTROL, hypervisor->num_page_table_entries, hypervisor->page_table);
+    size_t size = (const uint8_t *) step_ring_handler_end - (const uint8_t *) step_ring_handler;
+    memcpy(vectors + STEP_RING_HANDLER_OFFSET, step_ring_handler, size);
+    // The lower EL synchronous slot branches to the handler
+    *(uint32_t *) (vectors + 0x400) = 0x14000000 | ((STEP_RING_HANDLER_OFFSET - 0x400) >> 2);
+    sys_icache_invalidate(vectors, STEP_RING_HANDLER_OFFSET + size);
+    control[STEP_RING_CUR] = STEP_RING_BASE;
+    control[STEP_RING_LIMIT] = STEP_RING_BASE + STEP_RING_SIZE - STEP_RING_RECORD_SIZE;
+    hypervisor->step_ring = control;
+  }
+  hypervisor->step_ring_on = on;
+}
+
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1watch_1ring
+  (JNIEnv *env, jclass clazz, jlong handle, jboolean on) {
+  ((t_hypervisor) handle)->watch_ring_on = on;
+}
+
+JNIEXPORT jobject JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_step_1ring_1buffer
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  auto hypervisor = (t_hypervisor) handle;
+  if(!hypervisor->step_ring) {
+    env->ThrowNew(cHypervisorException, "The step ring is not installed");
+    return nullptr;
+  }
+  return env->NewDirectByteBuffer(hypervisor->step_ring, (jlong) (HVF_PAGE_SIZE + STEP_RING_SIZE));
+}
+
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1step_1window
   (JNIEnv *env, jclass clazz, jlong handle, jlong begin, jlong end, jlong skip) {
   auto hypervisor = (t_hypervisor) handle;
@@ -1567,8 +1781,9 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
   if (!cpu) return 0;
   uint64_t pc = 0;
   HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_PC, &pc));
+  // Stopped in the exception vector page, the vectors or the step ring handler after them: the EL0 pc is in ELR_EL1
   uint64_t vbar = com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1;
-  if (pc >= vbar && pc < vbar + 0x800) {
+  if (pc >= vbar && pc < vbar + HVF_PAGE_SIZE) {
     HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, &pc));
   }
   return (jlong) pc;

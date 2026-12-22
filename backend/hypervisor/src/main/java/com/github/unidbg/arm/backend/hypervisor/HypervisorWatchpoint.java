@@ -2,6 +2,8 @@ package com.github.unidbg.arm.backend.hypervisor;
 
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.ReadHook;
+import com.github.unidbg.arm.backend.ReplayableReadHook;
+import com.github.unidbg.arm.backend.ReplayableWriteHook;
 import com.github.unidbg.arm.backend.WriteHook;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -114,6 +116,13 @@ class HypervisorWatchpoint {
 
     final boolean isWrite() {
         return isWrite;
+    }
+
+    /**
+     * Whether the hook only looks, so the guest may record its accesses and have them replayed.
+     */
+    final boolean isReplayable() {
+        return isWrite ? writeHook instanceof ReplayableWriteHook : readHook instanceof ReplayableReadHook;
     }
 
     /**

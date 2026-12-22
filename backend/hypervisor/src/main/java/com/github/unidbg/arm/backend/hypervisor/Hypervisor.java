@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.Closeable;
+import java.nio.ByteBuffer;
 
 public class Hypervisor implements Closeable {
 
@@ -40,6 +41,9 @@ public class Hypervisor implements Closeable {
     private static native long reg_read(long handle, int index);
     private static native void reg_read_x(long handle, long[] values);
     private static native void set_step_window(long handle, long begin, long end, long skip);
+    private static native void set_step_ring(long handle, boolean on);
+    private static native void set_watch_ring(long handle, boolean on);
+    private static native ByteBuffer step_ring_buffer(long handle);
     private static native long reg_read_sp64(long handle);
     private static native long reg_read_pc64(long handle);
     private static native long reg_read_nzcv(long handle);
@@ -347,6 +351,42 @@ public class Hypervisor implements Closeable {
     public void set_step_window(long begin, long end, long skip) {
         set_step_window(nativeHandle, begin, end, skip);
     }
+
+    /**
+     * Turns on or off taking the steps of {@link #set_step_window(long, long, long)} in the guest: it records the
+     * registers each instruction sees into the step ring, and every VM exit first hands the steps recorded to
+     * {@link HypervisorCallback#onStepRing(int, int)}. The first call maps the ring after the vector page.
+     */
+    public void set_step_ring(boolean on) {
+        set_step_ring(nativeHandle, on);
+    }
+
+    /**
+     * Turns on or off taking the watchpoints in the guest, at loads and stores of general registers: it records the
+     * registers before and after the access into the step ring and steps over it, and every VM exit first hands the
+     * accesses to {@link HypervisorCallback#onRingAccess(int, int, long, int, long, boolean)}. Needs the ring
+     * installed by {@link #set_step_ring(boolean)}.
+     */
+    public void set_watch_ring(boolean on) {
+        set_watch_ring(nativeHandle, on);
+    }
+
+    /**
+     * The step ring's memory, native order: a page of control block, then the records, {@link #STEP_RECORD_SIZE}
+     * bytes each.
+     */
+    public ByteBuffer step_ring_buffer() {
+        return step_ring_buffer(nativeHandle);
+    }
+
+    /**
+     * A record: x0-x30, sp, pc, then spsr, whose NZCV are the flags, the kind and FAR_EL1 of a watch record, 8 bytes
+     * each. A step record holds the registers an instruction saw, a watch record those an access saw.
+     */
+    public static final int STEP_RECORD_SIZE = 36 * 8;
+    public static final int STEP_RECORD_SP = 31 * 8;
+    public static final int STEP_RECORD_PC = 32 * 8;
+    public static final int STEP_RECORD_SPSR = 33 * 8;
 
     /**
      * Reads X0 to X30 into values[0] to values[30] in one native call.

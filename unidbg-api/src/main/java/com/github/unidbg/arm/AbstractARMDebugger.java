@@ -575,7 +575,7 @@ public abstract class AbstractARMDebugger implements Debugger {
         if (existingHook != null) {
             existingHook.detach();
         }
-        TraceMemoryHook hook = new TraceMemoryHook(isRead);
+        TraceMemoryHook hook = new TraceMemoryHook.Replayable(isRead);
         long begin, end;
         if (matcher.find()) {
             begin = Utils.parseNumber(matcher.group(1));

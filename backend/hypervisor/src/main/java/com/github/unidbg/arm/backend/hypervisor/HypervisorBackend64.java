@@ -193,21 +193,150 @@ public class HypervisorBackend64 extends HypervisorBackend {
         return true;
     }
 
+    /**
+     * The step ring's memory, installed with the first code hook for its page map, and whether the guest records
+     * into it: while the code hook is a {@link ReplayableCodeHook}.
+     */
+    private ByteBuffer stepRing;
+    private boolean stepRingOn;
+    /**
+     * The step ring's control block fields the Java side writes, and the page map's offset: see stepring.S.
+     */
+    private static final int STEP_RING_MAP_BASE = 0x48;
+    private static final int STEP_RING_MAP_ON = 0x50;
+    private static final int STEP_RING_MAP = 0x100;
+
+    /**
+     * The offset in {@link #stepRing} of the record being replayed, -1 when none is: the registers come from it.
+     */
+    private int replayRecord = -1;
+
+    /**
+     * The read being replayed, whose bytes {@link #mem_read(long, long)} gives as they were read: its address, size
+     * and value; readSize is 0 when none is.
+     */
+    private long readAddress;
+    private int readSize;
+    private long readValue;
+
+    @Override
+    public boolean onStepRing(int first, int count) {
+        CodeHookEscaper escaper = (CodeHookEscaper) steppingHandler;
+        try {
+            int record = getPageSize() + first * Hypervisor.STEP_RECORD_SIZE;
+            for (int i = 0; i < count && steppingHandler == escaper; i++, record += Hypervisor.STEP_RECORD_SIZE) {
+                replayRecord = record;
+                escaper.callback.hook(this, stepRing.getLong(record + Hypervisor.STEP_RECORD_PC), 4, escaper.user);
+            }
+        } finally {
+            replayRecord = -1;
+        }
+        return true;
+    }
+
+    @Override
+    public boolean onRingAccess(int record, int slot, long address, int size, long value, boolean known) {
+        HypervisorWatchpoint watchpoint = watchpoints[slot];
+        try {
+            replayRecord = getPageSize() + record * Hypervisor.STEP_RECORD_SIZE;
+            if (!watchpoint.isWrite() && known) {
+                readAddress = address;
+                readSize = size;
+                readValue = value;
+            }
+            watchpoint.onAccess(this, address, size, value);
+        } finally {
+            replayRecord = -1;
+            readSize = 0;
+        }
+        return true;
+    }
+
+    @Override
+    public byte[] mem_read(long address, long size) throws BackendException {
+        if (readSize > 0 && address == readAddress && size == readSize) {
+            byte[] bytes = new byte[readSize];
+            for (int i = 0; i < readSize; i++) {
+                bytes[i] = (byte) (readValue >>> (i * 8));
+            }
+            return bytes;
+        }
+        return super.mem_read(address, size);
+    }
+
+    @Override
+    public long mem_read_value(long address, int size) throws BackendException {
+        if (readSize > 0 && address == readAddress && size == readSize) {
+            return readValue;
+        }
+        return super.mem_read_value(address, size);
+    }
+
+    /**
+     * A register as the step being replayed saw it.
+     */
+    private long recordedRegister(int regId) {
+        int index;
+        if (regId >= Arm64Const.UC_ARM64_REG_X0 && regId <= Arm64Const.UC_ARM64_REG_X28) {
+            index = regId - Arm64Const.UC_ARM64_REG_X0;
+        } else if (regId >= Arm64Const.UC_ARM64_REG_W0 && regId <= Arm64Const.UC_ARM64_REG_W30) {
+            return stepRing.getLong(replayRecord + (regId - Arm64Const.UC_ARM64_REG_W0) * 8) & 0xffffffffL;
+        } else {
+            switch (regId) {
+                case Arm64Const.UC_ARM64_REG_X29:
+                    index = 29;
+                    break;
+                case Arm64Const.UC_ARM64_REG_LR:
+                    index = 30;
+                    break;
+                case Arm64Const.UC_ARM64_REG_SP:
+                    index = 31;
+                    break;
+                case Arm64Const.UC_ARM64_REG_PC:
+                    index = 32;
+                    break;
+                case Arm64Const.UC_ARM64_REG_NZCV:
+                    return stepRing.getLong(replayRecord + Hypervisor.STEP_RECORD_SPSR) & NZCV_MASK;
+                default:
+                    throw new IllegalStateException(notRecorded("regId=" + regId));
+            }
+        }
+        return stepRing.getLong(replayRecord + index * 8);
+    }
+
+    private String notRecorded(String what) {
+        return "A replayed step has x0-x30, sp, pc and nzcv only, not " + what + ": pc=0x" +
+                Long.toHexString(stepRing.getLong(replayRecord + Hypervisor.STEP_RECORD_PC));
+    }
+
+    private void checkNotReplaying(String what) {
+        if (replayRecord >= 0) {
+            throw new IllegalStateException("A replayed step cannot change the state, " + what + ": pc=0x" +
+                    Long.toHexString(stepRing.getLong(replayRecord + Hypervisor.STEP_RECORD_PC)));
+        }
+    }
+
     private long stepWindowBegin;
     private long stepWindowEnd;
     private long stepWindowSkip;
 
     /**
-     * Hands the native code the step exceptions of the code hook it can take on its own: those on the page stepped
-     * last, inside the hooked range, while no exception visitor waits. A step anywhere else comes back through
-     * handleException, which moves the window.
+     * Hands the native code, and the guest's step ring, the step exceptions of the code hook they can take on their
+     * own while no exception visitor waits: anywhere for a hook on every address; in the hooked range on the pages
+     * the page map has open; else on the page stepped last in the range. A step anywhere else comes back through
+     * handleException, which opens its page or moves the window.
      */
     private void updateStepWindow() {
         long begin = 0;
         long end = 0;
         if (steppingHandler instanceof CodeHookEscaper && visitorStack.isEmpty()) {
             CodeHookEscaper escaper = (CodeHookEscaper) steppingHandler;
-            if (escaper.lastPage >= 0) {
+            if (escaper.begin > escaper.end) {
+                end = -1L; // unsigned, so every address but the last
+            } else if (escaper.mapped) {
+                begin = escaper.begin;
+                end = escaper.end + 1;
+            } else if (escaper.lastPage >= 0) {
                 begin = escaper.lastPage;
                 end = escaper.lastPage + escaper.pageSize;
                 if (escaper.begin <= escaper.end) {
@@ -222,6 +351,12 @@ public class HypervisorBackend64 extends HypervisorBackend {
             stepWindowBegin = begin;
             stepWindowEnd = end;
             stepWindowSkip = skip;
+        }
+        boolean ring = steppingHandler instanceof CodeHookEscaper &&
+                ((CodeHookEscaper) steppingHandler).callback instanceof ReplayableCodeHook;
+        if (ring != stepRingOn) {
+            hypervisor.set_step_ring(ring);
+            stepRingOn = ring;
         }
     }
 
@@ -352,12 +487,14 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 final HypervisorWatchpoint wp = new HypervisorWatchpoint(callback, begin, end, userData, slot, isWrite);
                 wp.install(hypervisor);
                 watchpoints[slot] = wp;
+                updateWatchRing();
                 callback.onAttach(new UnHook() {
                     @Override
                     public void unhook() {
                         if (watchpoints[slot] == wp) {
                             watchpoints[slot] = null;
                             hypervisor.uninstall_watchpoint(slot);
+                            updateWatchRing();
                         }
                     }
                 });
@@ -365,6 +502,37 @@ public class HypervisorBackend64 extends HypervisorBackend {
             }
         }
         throw new UnsupportedOperationException("Max WRPs: " + watchpoints.length);
+    }
+
+    /**
+     * The guest takes the watchpoints itself while every read / write hook only looks: a
+     * {@link ReplayableReadHook} or {@link ReplayableWriteHook}.
+     */
+    private void updateWatchRing() {
+        boolean replayable = false;
+        for (HypervisorWatchpoint watchpoint : watchpoints) {
+            if (watchpoint == null) {
+                continue;
+            }
+            if (!watchpoint.isReplayable()) {
+                replayable = false;
+                break;
+            }
+            replayable = true;
+        }
+        if (replayable) {
+            installStepRing();
+        }
+        if (stepRing != null) {
+            hypervisor.set_watch_ring(replayable);
+        }
+    }
+
+    private void installStepRing() {
+        if (stepRing == null) {
+            hypervisor.set_step_ring(false);
+            stepRing = hypervisor.step_ring_buffer().order(ByteOrder.LITTLE_ENDIAN);
+        }
     }
 
     @Override
@@ -450,6 +618,13 @@ public class HypervisorBackend64 extends HypervisorBackend {
          * The page of the last instruction stepped in the range, open.
          */
         private long lastPage = -1;
+        /**
+         * Whether the step ring's page map covers the range: a byte per page from the one at mapBase, set when
+         * code there can run, which is unless the page is closed. The native code and the guest then take steps
+         * anywhere in the range but on closed pages.
+         */
+        private final boolean mapped;
+        private final long mapBase;
         CodeHookEscaper(CodeHook callback, long begin, long end, Object user) {
             this.callback = callback;
             this.begin = begin;
@@ -458,9 +633,18 @@ public class HypervisorBackend64 extends HypervisorBackend {
             if (begin > end) {
                 this.interiorBegin = 0;
                 this.interiorEnd = 0;
+                this.mapped = false;
+                this.mapBase = 0;
             } else {
                 this.interiorBegin = (begin + pageMask) & ~pageMask;
                 this.interiorEnd = (end + 1) & ~pageMask;
+                this.mapBase = begin & ~pageMask;
+                this.mapped = ((end & ~pageMask) - mapBase) / pageSize < pageSize - STEP_RING_MAP;
+            }
+        }
+        private void setMapped(long page, boolean open) {
+            if (mapped) {
+                stepRing.put(STEP_RING_MAP + (int) ((page - mapBase) / pageSize), (byte) (open ? 1 : 0));
             }
         }
         void closeRange() {
@@ -471,6 +655,13 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 }
             }
             protect(pagePerms.keySet(), false);
+            if (mapped) {
+                for (long page = mapBase; page <= end; page += pageSize) {
+                    setMapped(page, !pagePerms.containsKey(page));
+                }
+                stepRing.putLong(STEP_RING_MAP_BASE, mapBase / pageSize);
+                stepRing.putLong(STEP_RING_MAP_ON, 1);
+            }
         }
         /**
          * Gives the pages, sorted, their permissions with or without execute: one hv_vm_protect per run of
@@ -499,11 +690,15 @@ public class HypervisorBackend64 extends HypervisorBackend {
             Integer perms = pagePerms.get(page);
             if (perms != null && openPages.add(page)) {
                 hypervisor.mem_protect(page, pageSize, perms);
+                setMapped(page, true);
             }
         }
         private void closeOpenPages() {
             if (!openPages.isEmpty()) {
                 protect(openPages, false);
+                for (long page : openPages) {
+                    setMapped(page, false);
+                }
                 openPages.clear();
             }
             lastPage = -1;
@@ -518,10 +713,12 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 pagePerms.remove(page);
                 openPages.remove(page);
                 int perms = hypervisor.get_page_perms(page);
-                if (perms >= 0 && (perms & UnicornConst.UC_PROT_EXEC) != 0) {
+                boolean closed = perms >= 0 && (perms & UnicornConst.UC_PROT_EXEC) != 0;
+                if (closed) {
                     pagePerms.put(page, perms);
                     hypervisor.mem_protect(page, pageSize, perms & ~UnicornConst.UC_PROT_EXEC);
                 }
+                setMapped(page, !closed);
             }
             lastPage = -1;
         }
@@ -734,6 +931,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
             protect(pagePerms.keySet(), true);
             pagePerms.clear();
             openPages.clear();
+            stepRing.putLong(STEP_RING_MAP_ON, 0);
             steppingHandler = null;
             hypervisor.enable_single_step(false);
             updateStepWindow();
@@ -755,6 +953,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
                     + steppingHandler.getClass().getSimpleName() + ": begin=0x" + Long.toHexString(begin) + ", end=0x" + Long.toHexString(end));
         }
         CodeHookEscaper escaper = new CodeHookEscaper(callback, begin, end, userData);
+        installStepRing();
         this.steppingHandler = escaper;
         escaper.closeRange();
         step();
@@ -835,6 +1034,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
 
     @Override
     public void reg_write(int regId, Number value) throws BackendException {
+        checkNotReplaying("regId=" + regId);
         try {
             if (regId >= Arm64Const.UC_ARM64_REG_X0 && regId <= Arm64Const.UC_ARM64_REG_X28) {
                 hypervisor.reg_write64(regId - Arm64Const.UC_ARM64_REG_X0, value.longValue());
@@ -874,6 +1074,9 @@ public class HypervisorBackend64 extends HypervisorBackend {
 
     @Override
     public Number reg_read(int regId) throws BackendException {
+        if (replayRecord >= 0) {
+            return recordedRegister(regId);
+        }
         try {
             if (regId >= Arm64Const.UC_ARM64_REG_X0 && regId <= Arm64Const.UC_ARM64_REG_X28) {
                 return hypervisor.reg_read64(regId - Arm64Const.UC_ARM64_REG_X0);
@@ -912,6 +1115,12 @@ public class HypervisorBackend64 extends HypervisorBackend {
      */
     @Override
     public void reg_read_batch(int[] regIds, long[] values) throws BackendException {
+        if (replayRecord >= 0) {
+            for (int i = 0; i < regIds.length; i++) {
+                values[i] = recordedRegister(regIds[i]);
+            }
+            return;
+        }
         boolean xRead = false;
         for (int i = 0; i < regIds.length; i++) {
             int regId = regIds[i];
@@ -936,6 +1145,32 @@ public class HypervisorBackend64 extends HypervisorBackend {
             }
             values[i] = xRegs[index];
         }
+    }
+
+    @Override
+    public void mem_write(long address, byte[] bytes) throws BackendException {
+        checkNotReplaying("mem_write address=0x" + Long.toHexString(address));
+        super.mem_write(address, bytes);
+    }
+
+    @Override
+    public void emu_stop() throws BackendException {
+        checkNotReplaying("emu_stop");
+        super.emu_stop();
+    }
+
+    @Override
+    public byte[] reg_read_vector(int regId) throws BackendException {
+        if (replayRecord >= 0) {
+            throw new IllegalStateException(notRecorded("regId=" + regId));
+        }
+        return super.reg_read_vector(regId);
+    }
+
+    @Override
+    public void reg_write_vector(int regId, byte[] vector) throws BackendException {
+        checkNotReplaying("regId=" + regId);
+        super.reg_write_vector(regId, vector);
     }
 
     @Override

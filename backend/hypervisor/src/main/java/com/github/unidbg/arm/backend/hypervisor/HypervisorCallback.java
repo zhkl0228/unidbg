@@ -34,6 +34,24 @@ public interface HypervisorCallback {
     boolean onCodeStep(long address);
 
     /**
+     * Steps the guest recorded into the step ring since the last VM exit, handed over before that exit is handled:
+     * the records [first, first + count) after the ring's control block page, in order with the accesses of
+     * {@link #onRingAccess(int, int, long, int, long, boolean)}.
+     *
+     * @return true to go on
+     */
+    boolean onStepRing(int first, int count);
+
+    /**
+     * An access of a read / write hook's range the guest recorded into the step ring, decoded by the native code:
+     * record holds the registers the instruction saw, slot is the hook's watchpoint. A write gives the value it
+     * stores; a read the value it read when known, which is unless the instruction left the guest before its end.
+     *
+     * @return true to go on
+     */
+    boolean onRingAccess(int record, int slot, long address, int size, long value, boolean known);
+
+    /**
      * An access of a read / write hook's range, which the native code decoded from the instruction a watchpoint
      * stopped, before it runs: the hook of watchpoint slot, the value a write stores.
      *

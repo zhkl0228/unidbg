@@ -386,6 +386,7 @@ typedef struct hypervisor_cpu {
   uint64_t cpacr;
   uint64_t tpidr;
   uint64_t tpidrro;
+  uint64_t sp_el1;
   // The Java side single-steps, through enable_single_step
   bool java_step;
   // The watchpoints are off while the instruction one of them stopped runs, stepped

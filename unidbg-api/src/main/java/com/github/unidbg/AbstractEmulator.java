@@ -205,8 +205,11 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
 
     @Override
     public TraceHook traceRead(long begin, long end, TraceReadListener listener) {
-        TraceMemoryHook hook = new TraceMemoryHook(true);
-        if (listener != null) {
+        TraceMemoryHook hook;
+        if (listener == null) {
+            hook = new TraceMemoryHook.Replayable(true);
+        } else { // A listener may do what a replayed access cannot
+            hook = new TraceMemoryHook(true);
             hook.traceReadListener = listener;
         }
         backend.hook_add_new((ReadHook) hook, begin, end, this);
@@ -270,8 +273,11 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
 
     @Override
     public TraceHook traceWrite(long begin, long end, TraceWriteListener listener) {
-        TraceMemoryHook hook = new TraceMemoryHook(false);
-        if (listener != null) {
+        TraceMemoryHook hook;
+        if (listener == null) {
+            hook = new TraceMemoryHook.Replayable(false);
+        } else { // A listener may do what a replayed access cannot
+            hook = new TraceMemoryHook(false);
             hook.traceWriteListener = listener;
         }
         backend.hook_add_new((WriteHook) hook, begin, end, this);
