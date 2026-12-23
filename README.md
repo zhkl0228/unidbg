@@ -7,7 +7,8 @@ This is an educational project to learn more about the ELF/MachO file format and
 Use it at your own risk !
 
 ## Features
-- Support [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) for AI-assisted debugging with Cursor and other AI tools.
+- Support [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) for [AI-assisted debugging](#mcp-debugger-ai-integration) with Cursor and other AI tools.
+- An [agent skill](#harness-skill-ai-integration) that scaffolds a harness and patches the emulated environment.
 - Emulation of the JNI Invocation API so JNI_OnLoad can be called.
 - Support JavaVM, JNIEnv.
 - Emulation of syscalls instruction.
@@ -22,6 +23,175 @@ Use it at your own risk !
 - Support Linux KVM backend with Raspberry Pi B4.
 - Memory leak detection for emulated native code with guest backtrace and host stack trace.
 - Export ARM64 instruction traces as [KernelTrace](https://github.com/SoyBeanMilkx/KernelTrace) `.ktr` files for its Cortex analyzer.
+
+## Harness Skill (AI Integration)
+
+The repository ships an agent skill, [unidbg-harness](.claude/skills/unidbg-harness/SKILL.md), that teaches an AI coding agent the usual unidbg workflow:
+
+1. **Scaffold** a harness that builds the emulator, loads the target and calls one function with a real input: a JNI method, an exported symbol, an internal function at an offset, or an ObjC method.
+2. **Patch the environment**: run, read the first failure, supply the one thing it asks for (a JNI method, a file, a system property, a library function, a syscall, an ObjC message) with a value taken from the real device, and run again, until the output equals the device's output for the same input.
+
+The platform details are in [android.md](.claude/skills/unidbg-harness/android.md) for Android `.so` files and [ios.md](.claude/skills/unidbg-harness/ios.md) for iOS Mach-O executables, dylibs and IPAs, each with the Frida snippets that capture the values on the device.
+
+Claude Code picks the skill up when started in a clone of this repository: ask in plain words, or invoke it by name:
+
+```
+/unidbg-harness Call Java_com_example_Sign_sign in libsign.so of app.apk with "hello"; the device returns "3f2a9c...".
+```
+
+Give it a reference sample, a real input and the output the device produced for it: that is the acceptance test of the harness. Other agents can be pointed at the same files, which are plain Markdown.
+
+## Memory Leak Detection
+
+Track guest-side memory allocations (mmap/munmap/brk) to detect leaks in emulated native code. Use `try-with-resources` — tracking starts on creation, and the leak report is printed automatically on close.
+
+```java
+try (MemoryTracker tracker = emulator.traceMemoryLeaks()) {
+    module.callFunction(emulator, "targetFunction", arg1, arg2);
+}
+```
+
+Each leaked block includes guest ARM backtrace (module+offset+symbol) and host Java stack trace. Sample output:
+
+```
+=== Memory Leak Report ===
+Tracking duration: 42ms
+Total allocations: 5
+Total deallocations: 3
+Leaked blocks: 2
+Total leaked size: 32768 bytes (32.0 KB)
+
+--- Leak #1 ---
+Address: 0x40001000, Size: 16384 (16.0 KB), Perms: rw-
+Guest Backtrace:
+  #0 0x40123456 libexample.so+0x3456 (malloc+0x12)
+  #1 0x40124000 libexample.so+0x4000 (doSomething+0x48)
+Host Stack Trace:
+  com.github.unidbg.linux.AndroidElfLoader.mmap2(AndroidElfLoader.java:785)
+  ...
+```
+
+You can also access the report programmatically before close:
+
+```java
+try (MemoryTracker tracker = emulator.traceMemoryLeaks()) {
+    module.callFunction(emulator, "targetFunction", arg1, arg2);
+    List<AllocationRecord> leaks = tracker.getLeaks();
+    assert leaks.isEmpty() : "Memory leak detected!";
+}
+```
+
+## Trace Limits by Backend
+
+Instruction traces (`traceCode`, `traceKtr`) and memory traces (`traceRead`, `traceWrite`) depend on the backend's hooks:
+
+| Backend | Instruction trace | Memory trace |
+|---|---|---|
+| unicorn2 (default) | Every instruction after the trace starts. Started inside a hook or breakpoint callback, it misses the rest of the running basic block, so start it before calling the function. | `traceRead` started inside a hook or breakpoint callback misses the reads of the rest of the running basic block. |
+| hypervisor | Single-steps the traced range. A code hook that only reads registers, a `ReplayableCodeHook` like the one `traceKtr` adds, costs about 0.1 µs per instruction: the guest records each step itself and the hook is called afterwards, a batch at a time. Any other code hook, `traceCode` included, takes a VM exit per instruction, about 1.4 µs, some 13 times what a unicorn2 hook costs. Code outside the range runs at full speed. One instruction trace or code hook at a time. While code outside the range runs, a callback into the first or last page of the range is missed when the range covers that page only partly. | Each range takes one of the few hardware watchpoints and must lie in one aligned block of at most 2 GB, so the whole address space cannot be traced. While every read / write hook only looks, as `traceRead` and `traceWrite` without a listener and any `ReplayableReadHook` or `ReplayableWriteHook` do, the guest records the loads and stores of general registers itself and the hooks are called afterwards, a batch at a time, which costs about what unicorn2 does. Otherwise, and for SIMD and FP and exclusive accesses, each access takes two VM exits, about 2 µs, some 7 times what a unicorn2 hook costs. Without a code hook, a store-exclusive to an address watched for writes but not reads cannot see the load-exclusive or CLREX before it: it succeeds as if the load-exclusive had just run, where after a CLREX, or with no load-exclusive, unicorn2's fails. |
+| dynarmic, kvm | Not supported. | Not supported. |
+
+On the same Mac, a KTR trace of 560,000 instructions of Telegram's aes and pbkdf2 takes 0.11 s on hypervisor and 0.23 s on unicorn2. A `traceRead` of 300,000 stack reads in pbkdf2 takes 0.32 s on hypervisor and 0.35 s on unicorn2, most of it printing; with a listener, 0.99 s on hypervisor. `traceCode` takes a VM exit per instruction on hypervisor, so when most of the run is traced with it, trace on unicorn2.
+
+## Breakpoints by Backend
+
+A breakpoint stays until it is removed and its callback is called at every hit, except on kvm, where the first hit removes it. hypervisor sets breakpoints in the few hardware breakpoint registers and throws `UnsupportedOperationException` past them. dynarmic and kvm write a `BRK` (`BKPT` in 32-bit code) over the instruction, which code and memory reads see until the breakpoint is removed.
+
+## Remote Debuggers
+
+`emulator.attach(type)` starts a debugger server on the default port of its client. The target stops at the first instruction it runs after the attach and waits there for the client, which then drives breakpoints, stepping, registers and memory.
+
+| `DebuggerType` | Client | Port | Connect with |
+|---|---|---|---|
+| `GDB_SERVER` | gdb | 1234 | `target remote :1234` |
+| `LLDB_SERVER` | lldb | 1234 | `gdb-remote 1234` |
+| `ANDROID_SERVER_V9_5` | IDA Pro 9.5 | 23946 | Remote ARM Linux/Android debugger, then attach to the process it lists |
+| `ANDROID_SERVER_V9_1` | IDA Pro 9.1 to 9.4 | 23946 | the same |
+
+```java
+emulator.attach(DebuggerType.LLDB_SERVER);
+module.callFunction(emulator, "sign", arg1, arg2); // stops at its first instruction for the client
+```
+
+- lldb reads the symbols of a module only from a file: the server writes each module to a directory of the system's temporary directory and lists it there.
+- IDA rebases a database to the module whose file name it has, so open the library under its own name (`libc.so`, not `libc64.so`). Breakpoints are software ones, and only the integer registers can be written. Terminating the process from IDA exits the JVM with code 9 once the session ends.
+
+## KernelTrace Export
+
+`emulator.traceKtr(module, file)` records every instruction executed in the module's executable segments to a [KernelTrace](https://github.com/SoyBeanMilkx/KernelTrace) `.ktr` file. Its Cortex CLI and GUI open the file for call trees, control flow, memory and taint analysis. ARM64 only; [Trace Limits by Backend](#trace-limits-by-backend) lists what each backend misses.
+
+```java
+TraceHook trace = emulator.traceKtr(module, new File("target/sign.ktr"));
+module.callFunction(emulator, "sign", arg1, arg2);
+trace.stopTrace(); // writes the trailer and closes the file
+```
+
+Each `callFunction` / JNI call is one invocation, and each emulated thread keeps its own tid. Callbacks that code outside the module makes into it are recorded too, where ktrace skips them. Q/V registers and memory snapshots are not recorded yet.
+
+## Worker Pool
+
+A thread-safe object pool for reusing emulator instances across multiple threads, avoiding the overhead of repeated initialization.
+
+- **Lazy initialization** — Workers are created on-demand only when the pool is empty, not upfront.
+- **Max limit** — Total alive workers (borrowed + idle) never exceeds the configured maximum.
+- **Idle cleanup** — Workers idle for longer than the timeout (default 10 minutes) are automatically destroyed by the management thread.
+- **Min idle** — A minimum number of workers (default 1) is always kept alive, even when idle.
+
+### 1. Implement a Worker
+
+```java
+public class MyWorker implements Worker {
+    private final AndroidEmulator emulator;
+
+    public MyWorker() {
+        emulator = AndroidEmulatorBuilder.for64Bit().build();
+        // load .so, call JNI_OnLoad, etc.
+    }
+
+    @Override
+    public void destroy() {
+        emulator.close();
+    }
+
+    public byte[] doWork(byte[] input) {
+        // call native methods and return the result
+    }
+}
+```
+
+### 2. Create Pool, Borrow, and Close
+
+```java
+// Create a worker pool (max = CPU cores, lazy-initialized)
+WorkerPool pool = WorkerPoolFactory.create(MyWorker::new);
+// Or specify max workers explicitly
+// WorkerPool pool = WorkerPoolFactory.create(MyWorker::new, 4);
+
+// Optional: customize idle timeout (default 10 minutes, minimum 1 minute)
+pool.setIdleTimeout(30); // idle workers destroyed after 30 minutes
+// Optional: customize minimum kept-alive workers (default 1, minimum 1)
+pool.setMinIdle(2); // always keep at least 2 workers alive
+// Optional: pre-create workers eagerly (default 0, fully lazy)
+pool.setInitialSize(4); // eagerly create 4 workers on startup
+
+// Concurrent invocation from multiple threads
+ExecutorService executor = Executors.newFixedThreadPool(100);
+for (int i = 0; i < 100; i++) {
+    executor.submit(() -> {
+        try (WorkerLoan<MyWorker> loan = pool.borrow(1, TimeUnit.MINUTES)) {
+            if (loan != null) {
+                byte[] result = loan.get().doWork(input);
+            }
+        } // worker is automatically returned to the pool
+    });
+}
+
+executor.shutdown();
+executor.awaitTermination(10, TimeUnit.MINUTES);
+pool.close(); // destroy all workers and release resources
+```
+
+> See [TTEncryptWorker.java](https://github.com/zhkl0228/unidbg/blob/master/unidbg-android/src/test/java/com/bytedance/frameworks/core/encrypt/TTEncryptWorker.java) for a complete example.
 
 ## MCP Debugger (AI Integration)
 
@@ -222,158 +392,6 @@ toolkit.run(emulator.attach());
 Once the MCP server is started, AI can call these tools via MCP to run emulations with custom parameters, set breakpoints, trace execution, and inspect results — all without restarting the process.
 
 > **Low-level API**: You can also use `Debugger.addMcpTool()` + `Debugger.run(DebugRunnable)` directly for full control. `McpToolkit` is a higher-level wrapper that eliminates if-else dispatch.
-
-## Memory Leak Detection
-
-Track guest-side memory allocations (mmap/munmap/brk) to detect leaks in emulated native code. Use `try-with-resources` — tracking starts on creation, and the leak report is printed automatically on close.
-
-```java
-try (MemoryTracker tracker = emulator.traceMemoryLeaks()) {
-    module.callFunction(emulator, "targetFunction", arg1, arg2);
-}
-```
-
-Each leaked block includes guest ARM backtrace (module+offset+symbol) and host Java stack trace. Sample output:
-
-```
-=== Memory Leak Report ===
-Tracking duration: 42ms
-Total allocations: 5
-Total deallocations: 3
-Leaked blocks: 2
-Total leaked size: 32768 bytes (32.0 KB)
-
---- Leak #1 ---
-Address: 0x40001000, Size: 16384 (16.0 KB), Perms: rw-
-Guest Backtrace:
-  #0 0x40123456 libexample.so+0x3456 (malloc+0x12)
-  #1 0x40124000 libexample.so+0x4000 (doSomething+0x48)
-Host Stack Trace:
-  com.github.unidbg.linux.AndroidElfLoader.mmap2(AndroidElfLoader.java:785)
-  ...
-```
-
-You can also access the report programmatically before close:
-
-```java
-try (MemoryTracker tracker = emulator.traceMemoryLeaks()) {
-    module.callFunction(emulator, "targetFunction", arg1, arg2);
-    List<AllocationRecord> leaks = tracker.getLeaks();
-    assert leaks.isEmpty() : "Memory leak detected!";
-}
-```
-
-## Trace Limits by Backend
-
-Instruction traces (`traceCode`, `traceKtr`) and memory traces (`traceRead`, `traceWrite`) depend on the backend's hooks:
-
-| Backend | Instruction trace | Memory trace |
-|---|---|---|
-| unicorn2 (default) | Every instruction after the trace starts. Started inside a hook or breakpoint callback, it misses the rest of the running basic block, so start it before calling the function. | `traceRead` started inside a hook or breakpoint callback misses the reads of the rest of the running basic block. |
-| hypervisor | Single-steps the traced range. A code hook that only reads registers, a `ReplayableCodeHook` like the one `traceKtr` adds, costs about 0.1 µs per instruction: the guest records each step itself and the hook is called afterwards, a batch at a time. Any other code hook, `traceCode` included, takes a VM exit per instruction, about 1.4 µs, some 13 times what a unicorn2 hook costs. Code outside the range runs at full speed. One instruction trace or code hook at a time. While code outside the range runs, a callback into the first or last page of the range is missed when the range covers that page only partly. | Each range takes one of the few hardware watchpoints and must lie in one aligned block of at most 2 GB, so the whole address space cannot be traced. While every read / write hook only looks, as `traceRead` and `traceWrite` without a listener and any `ReplayableReadHook` or `ReplayableWriteHook` do, the guest records the loads and stores of general registers itself and the hooks are called afterwards, a batch at a time, which costs about what unicorn2 does. Otherwise, and for SIMD and FP and exclusive accesses, each access takes two VM exits, about 2 µs, some 7 times what a unicorn2 hook costs. Without a code hook, a store-exclusive to an address watched for writes but not reads cannot see the load-exclusive or CLREX before it: it succeeds as if the load-exclusive had just run, where after a CLREX, or with no load-exclusive, unicorn2's fails. |
-| dynarmic, kvm | Not supported. | Not supported. |
-
-On the same Mac, a KTR trace of 560,000 instructions of Telegram's aes and pbkdf2 takes 0.11 s on hypervisor and 0.23 s on unicorn2. A `traceRead` of 300,000 stack reads in pbkdf2 takes 0.32 s on hypervisor and 0.35 s on unicorn2, most of it printing; with a listener, 0.99 s on hypervisor. `traceCode` takes a VM exit per instruction on hypervisor, so when most of the run is traced with it, trace on unicorn2.
-
-## Breakpoints by Backend
-
-A breakpoint stays until it is removed and its callback is called at every hit, except on kvm, where the first hit removes it. hypervisor sets breakpoints in the few hardware breakpoint registers and throws `UnsupportedOperationException` past them. dynarmic and kvm write a `BRK` (`BKPT` in 32-bit code) over the instruction, which code and memory reads see until the breakpoint is removed.
-
-## Remote Debuggers
-
-`emulator.attach(type)` starts a debugger server on the default port of its client. The target stops at the first instruction it runs after the attach and waits there for the client, which then drives breakpoints, stepping, registers and memory.
-
-| `DebuggerType` | Client | Port | Connect with |
-|---|---|---|---|
-| `GDB_SERVER` | gdb | 1234 | `target remote :1234` |
-| `LLDB_SERVER` | lldb | 1234 | `gdb-remote 1234` |
-| `ANDROID_SERVER_V9_5` | IDA Pro 9.5 | 23946 | Remote ARM Linux/Android debugger, then attach to the process it lists |
-| `ANDROID_SERVER_V9_1` | IDA Pro 9.1 to 9.4 | 23946 | the same |
-
-```java
-emulator.attach(DebuggerType.LLDB_SERVER);
-module.callFunction(emulator, "sign", arg1, arg2); // stops at its first instruction for the client
-```
-
-- lldb reads the symbols of a module only from a file: the server writes each module to a directory of the system's temporary directory and lists it there.
-- IDA rebases a database to the module whose file name it has, so open the library under its own name (`libc.so`, not `libc64.so`). Breakpoints are software ones, and only the integer registers can be written. Terminating the process from IDA exits the JVM with code 9 once the session ends.
-
-## KernelTrace Export
-
-`emulator.traceKtr(module, file)` records every instruction executed in the module's executable segments to a [KernelTrace](https://github.com/SoyBeanMilkx/KernelTrace) `.ktr` file. Its Cortex CLI and GUI open the file for call trees, control flow, memory and taint analysis. ARM64 only; [Trace Limits by Backend](#trace-limits-by-backend) lists what each backend misses.
-
-```java
-TraceHook trace = emulator.traceKtr(module, new File("target/sign.ktr"));
-module.callFunction(emulator, "sign", arg1, arg2);
-trace.stopTrace(); // writes the trailer and closes the file
-```
-
-Each `callFunction` / JNI call is one invocation, and each emulated thread keeps its own tid. Callbacks that code outside the module makes into it are recorded too, where ktrace skips them. Q/V registers and memory snapshots are not recorded yet.
-
-## Worker Pool
-
-A thread-safe object pool for reusing emulator instances across multiple threads, avoiding the overhead of repeated initialization.
-
-- **Lazy initialization** — Workers are created on-demand only when the pool is empty, not upfront.
-- **Max limit** — Total alive workers (borrowed + idle) never exceeds the configured maximum.
-- **Idle cleanup** — Workers idle for longer than the timeout (default 10 minutes) are automatically destroyed by the management thread.
-- **Min idle** — A minimum number of workers (default 1) is always kept alive, even when idle.
-
-### 1. Implement a Worker
-
-```java
-public class MyWorker implements Worker {
-    private final AndroidEmulator emulator;
-
-    public MyWorker() {
-        emulator = AndroidEmulatorBuilder.for64Bit().build();
-        // load .so, call JNI_OnLoad, etc.
-    }
-
-    @Override
-    public void destroy() {
-        emulator.close();
-    }
-
-    public byte[] doWork(byte[] input) {
-        // call native methods and return the result
-    }
-}
-```
-
-### 2. Create Pool, Borrow, and Close
-
-```java
-// Create a worker pool (max = CPU cores, lazy-initialized)
-WorkerPool pool = WorkerPoolFactory.create(MyWorker::new);
-// Or specify max workers explicitly
-// WorkerPool pool = WorkerPoolFactory.create(MyWorker::new, 4);
-
-// Optional: customize idle timeout (default 10 minutes, minimum 1 minute)
-pool.setIdleTimeout(30); // idle workers destroyed after 30 minutes
-// Optional: customize minimum kept-alive workers (default 1, minimum 1)
-pool.setMinIdle(2); // always keep at least 2 workers alive
-// Optional: pre-create workers eagerly (default 0, fully lazy)
-pool.setInitialSize(4); // eagerly create 4 workers on startup
-
-// Concurrent invocation from multiple threads
-ExecutorService executor = Executors.newFixedThreadPool(100);
-for (int i = 0; i < 100; i++) {
-    executor.submit(() -> {
-        try (WorkerLoan<MyWorker> loan = pool.borrow(1, TimeUnit.MINUTES)) {
-            if (loan != null) {
-                byte[] result = loan.get().doWork(input);
-            }
-        } // worker is automatically returned to the pool
-    });
-}
-
-executor.shutdown();
-executor.awaitTermination(10, TimeUnit.MINUTES);
-pool.close(); // destroy all workers and release resources
-```
-
-> See [TTEncryptWorker.java](https://github.com/zhkl0228/unidbg/blob/master/unidbg-android/src/test/java/com/bytedance/frameworks/core/encrypt/TTEncryptWorker.java) for a complete example.
 
 ## Examples
 
