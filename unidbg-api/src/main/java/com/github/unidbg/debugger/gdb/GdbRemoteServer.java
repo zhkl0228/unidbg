@@ -43,7 +43,7 @@ public abstract class GdbRemoteServer extends AbstractDebugServer {
     /**
      * The only thread there is: the one that runs the code.
      */
-    private static final String THREAD_ID = "1";
+    protected static final String THREAD_ID = "1";
 
     /**
      * Packets the clients send that are left unsupported, which they are told with the empty reply.
@@ -83,6 +83,11 @@ public abstract class GdbRemoteServer extends AbstractDebugServer {
     private int checksumLength = -1;
     private boolean noAckMode;
     private volatile String lastPacket;
+
+    /**
+     * The client names the thread at the end of each register packet, as ";thread:0001;".
+     */
+    private volatile boolean threadSuffix;
 
     /**
      * Packets about the target, waiting for the emulation thread to stop and serve them, in order.
@@ -187,6 +192,7 @@ public abstract class GdbRemoteServer extends AbstractDebugServer {
         inPacket = false;
         checksumLength = -1;
         noAckMode = false;
+        threadSuffix = false;
         lastPacket = null;
         targetPackets.clear();
         resumed = false;
@@ -436,6 +442,32 @@ public abstract class GdbRemoteServer extends AbstractDebugServer {
     }
 
     /**
+     * The signal of the last stop. Called on the emulation thread.
+     */
+    protected final int getStopSignal() {
+        return stopSignal;
+    }
+
+    /**
+     * From now on the client names the thread at the end of each register packet.
+     */
+    protected final void enableThreadSuffix() {
+        threadSuffix = true;
+    }
+
+    /**
+     * The packet without the thread it names at its end, which must be the only thread there is.
+     */
+    private static String removeThreadSuffix(String packet) {
+        int index = packet.lastIndexOf(";thread:");
+        String thread = packet.substring(index + ";thread:".length(), packet.length() - 1);
+        if (Long.parseLong(thread, 16) != Long.parseLong(THREAD_ID, 16)) {
+            throw new IllegalArgumentException("Unknown thread " + thread);
+        }
+        return packet.substring(0, index);
+    }
+
+    /**
      * More pairs of a stop reply, each ending with ';'. Called on the emulation thread.
      */
     protected String stopReplyExtras() {
@@ -448,7 +480,9 @@ public abstract class GdbRemoteServer extends AbstractDebugServer {
     private boolean serveTargetPacket(String packet) {
         String reply;
         try {
-            switch (packet.charAt(0)) {
+            char kind = packet.charAt(0);
+            String command = threadSuffix && (kind == 'g' || kind == 'G' || kind == 'p' || kind == 'P') ? removeThreadSuffix(packet) : packet;
+            switch (kind) {
                 case '?':
                     reply = stopReply();
                     break;
@@ -456,15 +490,15 @@ public abstract class GdbRemoteServer extends AbstractDebugServer {
                     reply = readRegisters();
                     break;
                 case 'G':
-                    writeRegisters(packet.substring(1));
+                    writeRegisters(command.substring(1));
                     reply = "OK";
                     break;
                 case 'p':
-                    reply = readRegister(registers.get(Integer.parseInt(packet.substring(1), 16)));
+                    reply = readRegister(registers.get(Integer.parseInt(command.substring(1), 16)));
                     break;
                 case 'P': {
-                    int equals = packet.indexOf('=');
-                    writeRegister(registers.get(Integer.parseInt(packet.substring(1, equals), 16)), packet.substring(equals + 1));
+                    int equals = command.indexOf('=');
+                    writeRegister(registers.get(Integer.parseInt(command.substring(1, equals), 16)), command.substring(equals + 1));
                     reply = "OK";
                     break;
                 }
@@ -532,7 +566,10 @@ public abstract class GdbRemoteServer extends AbstractDebugServer {
         }
     }
 
-    private String readRegister(Register register) {
+    /**
+     * The value of the register as the register packets send it: hex in the target's byte order.
+     */
+    protected final String readRegister(Register register) {
         long value = emulator.getBackend().reg_read(register.regId).longValue();
         byte[] bytes = new byte[register.bitSize / 8];
         for (int i = 0; i < bytes.length; i++) { // In the target's order: little-endian

@@ -3,6 +3,8 @@ package com.github.unidbg.debugger.gdb;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Family;
 import com.github.unidbg.Module;
+import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.spi.LibraryFile;
@@ -12,6 +14,8 @@ import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import unicorn.Arm64Const;
+import unicorn.ArmConst;
 import unicorn.UnicornConst;
 
 import java.io.File;
@@ -50,15 +54,11 @@ public final class LldbServer extends GdbRemoteServer {
 
     static {
         Collections.addAll(UNSUPPORTED_PACKETS,
-                "QThreadSuffixSupported", // Without it lldb selects the thread with Hg
-                "QListThreadsInStopReply",
                 "qVAttachOrWaitSupported",
                 "QEnableErrorStrings",
                 "qStructuredDataPlugins",
                 "qShlibInfoAddr", // The modules come from the library list
-                "x0,0", // Without binary memory reads lldb reads with m
-                "jThreadsInfo",
-                "jThreadExtendedInfo:",
+                "jThreadExtendedInfo:", // The dispatch queues of Darwin threads
                 "qSymbol::",
                 "qOffsets");
     }
@@ -66,6 +66,8 @@ public final class LldbServer extends GdbRemoteServer {
     private static final Logger log = LoggerFactory.getLogger(LldbServer.class);
 
     private static final String MEMORY_REGION_INFO = "qMemoryRegionInfo:";
+
+    private static final String THREADS_INFO = "jThreadsInfo";
     private static final String ALLOCATE_MEMORY = "_M";
 
     private static final File MODULE_DIR = new File(System.getProperty("java.io.tmpdir"), "unidbg-lldb");
@@ -99,6 +101,11 @@ public final class LldbServer extends GdbRemoteServer {
      * The client knows the modules of {@link #reportedModules}: a new client knows none.
      */
     private volatile boolean modulesReported;
+
+    /**
+     * The client asked for the threads and their pcs in each stop reply (QListThreadsInStopReply).
+     */
+    private volatile boolean listThreadsInStopReply;
 
     public LldbServer(Emulator<?> emulator) {
         super(emulator, DEFAULT_PORT);
@@ -137,21 +144,38 @@ public final class LldbServer extends GdbRemoteServer {
     protected void onDebuggerConnected() {
         super.onDebuggerConnected();
         modulesReported = false;
+        listThreadsInStopReply = false;
     }
 
     /**
-     * Tells the client when the modules changed since it was last told, which then reads their list.
+     * Lists the threads and their pcs when the client asked for them, which spares it qfThreadInfo and reading pc, and
+     * tells it when the modules changed since it was last told, which then reads their list.
      */
     @Override
     protected String stopReplyExtras() {
+        StringBuilder builder = new StringBuilder();
+        if (listThreadsInStopReply) {
+            builder.append("threads:").append(THREAD_ID).append(";thread-pcs:").append(programCounter()).append(';');
+        }
         Set<Module> modules = Collections.newSetFromMap(new IdentityHashMap<>());
         modules.addAll(emulator.getMemory().getLoadedModules());
-        if (modulesReported && modules.equals(reportedModules)) {
-            return "";
+        if (!modulesReported || !modules.equals(reportedModules)) {
+            reportedModules = modules;
+            modulesReported = true;
+            builder.append("library:;");
         }
-        reportedModules = modules;
-        modulesReported = true;
-        return "library:;";
+        return builder.toString();
+    }
+
+    /**
+     * The pc as thread-pcs lists it: a hex number of the width of the register.
+     */
+    private String programCounter() {
+        Backend backend = emulator.getBackend();
+        if (emulator.is32Bit()) {
+            return String.format("%08x", backend.reg_read(ArmConst.UC_ARM_REG_PC).intValue() & 0xffffffffL);
+        }
+        return String.format("%016x", backend.reg_read(Arm64Const.UC_ARM64_REG_PC).longValue());
     }
 
     /**
@@ -178,6 +202,12 @@ public final class LldbServer extends GdbRemoteServer {
             return "E01";
         }
         switch (packet) {
+            case "QThreadSuffixSupported": // Each register packet names its thread, so lldb sends no Hg before
+                enableThreadSuffix();
+                return "OK";
+            case "QListThreadsInStopReply":
+                listThreadsInStopReply = true;
+                return "OK";
             case "qHostInfo":
                 return "triple:" + hex(triple) + ";ptrsize:" + emulator.getPointerSize() + ";endian:little;";
             case "qProcessInfo":
@@ -190,11 +220,17 @@ public final class LldbServer extends GdbRemoteServer {
 
     @Override
     protected boolean isExtraTargetPacket(String packet) {
-        return packet.startsWith(MEMORY_REGION_INFO) || packet.startsWith(librariesRead);
+        return packet.charAt(0) == 'x' || THREADS_INFO.equals(packet) || packet.startsWith(MEMORY_REGION_INFO) || packet.startsWith(librariesRead);
     }
 
     @Override
     protected String serveExtraTargetPacket(String packet) {
+        if (packet.charAt(0) == 'x') {
+            return readMemoryBinary(packet.substring(1));
+        }
+        if (THREADS_INFO.equals(packet)) {
+            return threadsInfo();
+        }
         if (packet.startsWith(MEMORY_REGION_INFO)) {
             return memoryRegionInfo(Long.parseUnsignedLong(packet.substring(MEMORY_REGION_INFO.length()), 16));
         }
@@ -202,6 +238,42 @@ public final class LldbServer extends GdbRemoteServer {
             return readXfer(libraryList(), packet.substring(librariesRead.length()));
         }
         return super.serveExtraTargetPacket(packet);
+    }
+
+    /**
+     * Reads memory for the x packet: the bytes as they are, which sendPacket escapes. A read of no bytes, by which lldb
+     * learns that x is supported, is answered OK.
+     */
+    private String readMemoryBinary(String args) {
+        int comma = args.indexOf(',');
+        long address = Long.parseUnsignedLong(args.substring(0, comma), 16);
+        int length = Integer.parseInt(args.substring(comma + 1), 16);
+        if (length == 0) {
+            return "OK";
+        }
+        try {
+            return new String(emulator.getBackend().mem_read(address, length), StandardCharsets.ISO_8859_1);
+        } catch (BackendException e) { // Not mapped: the client tells its user it cannot access the memory
+            return "E14";
+        }
+    }
+
+    /**
+     * The only thread, as jThreadsInfo describes the threads: its id, the signal it stopped by, and all its registers by
+     * their numbers, with values in the encoding of the register packets, so that lldb reads none of them apart. Like
+     * the stop reply, it gives no reason: lldb takes SIGTRAP at a breakpoint site for the breakpoint, and after a step
+     * for the step.
+     */
+    private String threadsInfo() {
+        StringBuilder builder = new StringBuilder("[{\"tid\":").append(Long.parseLong(THREAD_ID, 16));
+        builder.append(",\"signal\":").append(getStopSignal()).append(",\"registers\":{");
+        for (int i = 0; i < registers.size(); i++) {
+            if (i > 0) {
+                builder.append(',');
+            }
+            builder.append('"').append(i).append("\":\"").append(readRegister(registers.get(i))).append('"');
+        }
+        return builder.append("}}]").toString();
     }
 
     /**
