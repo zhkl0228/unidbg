@@ -32,6 +32,14 @@ public class DynarmicBackend32 extends DynarmicBackend {
         interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_SWI, swi);
     }
 
+    /**
+     * As unicorn reads them: zero-extended to a long, whose longValue is the unsigned value.
+     */
+    @Override
+    protected boolean recordsSteps() {
+        return false;
+    }
+
     @Override
     public Number reg_read(int regId) throws BackendException {
         try {
@@ -49,15 +57,15 @@ public class DynarmicBackend32 extends DynarmicBackend {
                 case ArmConst.UC_ARM_REG_R10:
                 case ArmConst.UC_ARM_REG_R11:
                 case ArmConst.UC_ARM_REG_R12:
-                    return dynarmic.reg_read32(regId - ArmConst.UC_ARM_REG_R0);
+                    return dynarmic.reg_read32(regId - ArmConst.UC_ARM_REG_R0) & 0xffffffffL;
                 case ArmConst.UC_ARM_REG_SP:
-                    return dynarmic.reg_read32(13);
+                    return dynarmic.reg_read32(13) & 0xffffffffL;
                 case ArmConst.UC_ARM_REG_LR:
-                    return dynarmic.reg_read32(14);
+                    return dynarmic.reg_read32(14) & 0xffffffffL;
                 case ArmConst.UC_ARM_REG_PC:
-                    return dynarmic.reg_read32(15);
+                    return dynarmic.reg_read32(15) & 0xffffffffL;
                 case ArmConst.UC_ARM_REG_CPSR:
-                    return dynarmic.reg_read_cpsr();
+                    return dynarmic.reg_read_cpsr() & 0xffffffffL;
                 default:
                     throw new DynarmicException("regId=" + regId);
             }
@@ -107,12 +115,25 @@ public class DynarmicBackend32 extends DynarmicBackend {
 
     @Override
     public byte[] reg_read_vector(int regId) throws BackendException {
-        return null;
+        checkVectorRegId(regId, false);
+        try {
+            return dynarmic.reg_read_vector(regId - ArmConst.UC_ARM_REG_D0);
+        } catch (DynarmicException e) {
+            throw new BackendException(e);
+        }
     }
 
     @Override
     public void reg_write_vector(int regId, byte[] vector) throws BackendException {
-        throw new UnsupportedOperationException();
+        if (vector.length != 16) {
+            throw new IllegalStateException("Invalid vector size");
+        }
+        checkVectorRegId(regId, false);
+        try {
+            dynarmic.reg_set_vector(regId - ArmConst.UC_ARM_REG_D0, vector);
+        } catch (DynarmicException e) {
+            throw new BackendException(e);
+        }
     }
 
     @Override

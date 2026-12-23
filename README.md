@@ -18,7 +18,7 @@ Use it at your own risk !
 - iOS [fishhook](https://github.com/facebook/fishhook) and substrate and [whale](https://github.com/asLody/whale) hook.
 - The default [unicorn2](https://github.com/unicorn-engine/unicorn) backend supports simple console debugger, [remote debugging](#remote-debuggers) with gdb, lldb and IDA Pro, instruction trace, memory read/write trace.
 - Support iOS objc and swift runtime.
-- Support [dynarmic](https://github.com/MerryMage/dynarmic) fast backend.
+- Support [dynarmic](https://github.com/zhkl0228/yuzu-dynarmic) fast backend, with instruction trace and single step.
 - Support Apple M1 hypervisor, the fastest ARM64 backend.
 - Support Linux KVM backend with Raspberry Pi B4.
 - Memory leak detection for emulated native code with guest backtrace and host stack trace.
@@ -89,13 +89,14 @@ Instruction traces (`traceCode`, `traceKtr`) and memory traces (`traceRead`, `tr
 |---|---|---|
 | unicorn2 (default) | Every instruction after the trace starts. Started inside a hook or breakpoint callback, it misses the rest of the running basic block, so start it before calling the function. | `traceRead` started inside a hook or breakpoint callback misses the reads of the rest of the running basic block. |
 | hypervisor | Single-steps the traced range. A code hook that only reads registers, a `ReplayableCodeHook` like the one `traceKtr` adds, costs about 0.1 µs per instruction: the guest records each step itself and the hook is called afterwards, a batch at a time. Any other code hook, `traceCode` included, takes a VM exit per instruction, about 1.4 µs, some 13 times what a unicorn2 hook costs. Code outside the range runs at full speed. One instruction trace or code hook at a time. While code outside the range runs, a callback into the first or last page of the range is missed when the range covers that page only partly. | Each range takes one of the few hardware watchpoints and must lie in one aligned block of at most 2 GB, so the whole address space cannot be traced. While every read / write hook only looks, as `traceRead` and `traceWrite` without a listener and any `ReplayableReadHook` or `ReplayableWriteHook` do, the guest records the loads and stores of general registers itself and the hooks are called afterwards, a batch at a time, which costs about what unicorn2 does. Otherwise, and for SIMD and FP and exclusive accesses, each access takes two VM exits, about 2 µs, some 7 times what a unicorn2 hook costs. Without a code hook, a store-exclusive to an address watched for writes but not reads cannot see the load-exclusive or CLREX before it: it succeeds as if the load-exclusive had just run, where after a CLREX, or with no load-exclusive, unicorn2's fails. |
-| dynarmic, kvm | Not supported. | Not supported. |
+| dynarmic | Steps the traced range an instruction at a time, the hooks called before each, as unicorn2 calls them: a Thumb instruction an IT block skips is not seen. Code outside the range runs at full speed. A code hook costs about 0.16 µs per instruction, against about 0.09 µs on unicorn2, most of it the call into Java. On ARM64 a `ReplayableCodeHook`, like the one `traceKtr` adds, costs about 0.05 µs: the native code records the steps and the hook is called afterwards, a batch at a time. `traceCode` costs what it does on unicorn2, nearly all of it disassembling and printing. | Not supported. |
+| kvm | Not supported. | Not supported. |
 
-On the same Mac, a KTR trace of 560,000 instructions of Telegram's aes and pbkdf2 takes 0.11 s on hypervisor and 0.23 s on unicorn2. A `traceRead` of 300,000 stack reads in pbkdf2 takes 0.32 s on hypervisor and 0.35 s on unicorn2, most of it printing; with a listener, 0.99 s on hypervisor. `traceCode` takes a VM exit per instruction on hypervisor, so when most of the run is traced with it, trace on unicorn2.
+On the same Mac, a KTR trace of 560,000 instructions of Telegram's aes and pbkdf2 takes 0.07 s on dynarmic, 0.09 s on hypervisor and 0.23 s on unicorn2. A `traceRead` of 300,000 stack reads in pbkdf2 takes 0.32 s on hypervisor and 0.35 s on unicorn2, most of it printing; with a listener, 0.99 s on hypervisor. `traceCode` takes a VM exit per instruction on hypervisor, so when most of the run is traced with it, trace on unicorn2 or dynarmic.
 
 ## Breakpoints by Backend
 
-A breakpoint stays until it is removed and its callback is called at every hit, except on kvm, where the first hit removes it. hypervisor sets breakpoints in the few hardware breakpoint registers and throws `UnsupportedOperationException` past them. dynarmic and kvm write a `BRK` (`BKPT` in 32-bit code) over the instruction, which code and memory reads see until the breakpoint is removed.
+A breakpoint stays until it is removed and its callback is called at every hit, except on kvm, where the first hit removes it. hypervisor sets breakpoints in the few hardware breakpoint registers and throws `UnsupportedOperationException` past them. dynarmic and kvm write a `BRK` (`BKPT` in 32-bit code) over the instruction, which the guest's own reads of its code see until the breakpoint is removed; reads from Java, the debuggers' included, see the instruction.
 
 ## Remote Debuggers
 
@@ -284,7 +285,7 @@ Execution tools (`continue_execution`, the step tools, custom tools) wait for th
 | `continue_execution` | Resume execution, and return the stop it comes to |
 | `step_over` / `step_into` / `step_out` | Step over, into (N instructions), or out of function, and return the stop |
 | `next_block` | Break at next basic block (Unicorn only) |
-| `step_until_mnemonic` | Break at next instruction matching mnemonic, e.g. `bl`, `ret` (Unicorn only) |
+| `step_until_mnemonic` | Break at next instruction matching mnemonic, e.g. `bl`, `ret` (Unicorn and Dynarmic only) |
 | `poll_events` | Poll for trace events, and for the stop after a tool returned "still running" |
 
 **Tracing**
@@ -396,8 +397,7 @@ Once the MCP server is started, AI can call these tools via MCP to run emulation
 ## Examples
 
 Simple tests under src/test directory:
-- [TTEncrypt.java](https://github.com/zhkl0228/unidbg/blob/master/unidbg-android/src/test/java/com/bytedance/frameworks/core/encrypt/TTEncrypt.java)  
-
+- [TTEncrypt.java](https://github.com/zhkl0228/unidbg/blob/master/unidbg-android/src/test/java/com/bytedance/frameworks/core/encrypt/TTEncrypt.java)
 ![](assets/TTEncrypt.gif)
 ***
 - [JniDispatch32.java](https://github.com/zhkl0228/unidbg/blob/master/unidbg-android/src/test/java/com/sun/jna/JniDispatch32.java)  
@@ -421,7 +421,7 @@ More tests:
 
 ## Thanks
 - [unicorn](https://github.com/unicorn-engine/unicorn)
-- [dynarmic](https://github.com/MerryMage/dynarmic)
+- [dynarmic](https://github.com/zhkl0228/yuzu-dynarmic)
 - [HookZz](https://github.com/jmpews/Dobby)
 - [xHook](https://github.com/iqiyi/xHook)
 - [AndroidNativeEmu](https://github.com/AeonLucid/AndroidNativeEmu)

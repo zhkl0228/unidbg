@@ -347,8 +347,8 @@ public class McpTools {
 
     private static String getBackendCapabilities(String backendClass) {
         if (backendClass.contains("Unicorn")) return "FULL";
-        if (backendClass.contains("Hypervisor")) return "PARTIAL";
-        if (backendClass.contains("Dynarmic") || backendClass.contains("Kvm")) return "MINIMAL";
+        if (backendClass.contains("Hypervisor") || backendClass.contains("Dynarmic")) return "PARTIAL";
+        if (backendClass.contains("Kvm")) return "MINIMAL";
         return "unknown";
     }
 
@@ -1049,9 +1049,9 @@ public class McpTools {
             return Outcome.of(errorResult(NOT_IN_CODE));
         }
         String backendClass = emulator.getBackend().getClass().getSimpleName();
-        if (backendClass.contains("Hypervisor") || backendClass.contains("Dynarmic") || backendClass.contains("Kvm")) {
+        if (backendClass.contains("Hypervisor") || backendClass.contains("Kvm")) {
             return Outcome.of(errorResult("step_until_mnemonic is not supported on " + backendClass +
-                    " backend. Only Unicorn/Unicorn2 backends support per-instruction hook (setFastDebug)."));
+                    " backend. Only Unicorn/Unicorn2 and Dynarmic backends support per-instruction hook (setFastDebug)."));
         }
         loop.stepUntilMnemonic(mnemonic);
         return Outcome.RESUMED;

@@ -1,10 +1,12 @@
 #include <array>
+#include <atomic>
 #include <csetjmp>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <iostream>
 #include <string>
+#include <type_traits>
 
 #include <stdlib.h>
 #include <unistd.h>
@@ -58,6 +60,9 @@ static jmethodID callSVC = NULL;
 static jmethodID handleInterpreterFallback = NULL;
 static jmethodID handleExceptionRaised = NULL;
 static jmethodID breakPointStepped = NULL;
+static jmethodID onStep = NULL;
+static jmethodID hookCode = NULL;
+static jmethodID onSteps = NULL;
 static jmethodID handleMemoryReadFailed = NULL;
 static jmethodID handleMemoryWriteFailed = NULL;
 static jclass cDynarmicException = NULL;
@@ -81,6 +86,81 @@ static inline void *get_memory(u64 vaddr, size_t num_page_table_entries, void **
 
 // The halt to step the instruction under a soft breakpoint, after its hit: see run_loop
 static const Dynarmic::HaltReason STEP_OVER = Dynarmic::HaltReason::UserDefined2;
+// The halt of emu_stop, and of a Java exception a callback threw
+static const Dynarmic::HaltReason EMU_STOP = Dynarmic::HaltReason::UserDefined1;
+// The halt at code a code hook covers, or for the single step of the debugger: run_loop then steps
+static const Dynarmic::HaltReason STEP_CODE = Dynarmic::HaltReason::UserDefined3;
+
+// The words of a record of the step ring, and of what reg_read_batch64 reads: x0-x30, sp, pc and pstate
+static const size_t STEP_RECORD_WORDS = 34;
+
+/*
+ * The code the code hooks of Java cover, and the single step of the debugger: run_loop runs them by steps, an
+ * instruction at a time, with Java called before each. The translated blocks end before the code the hooks cover, so
+ * that a run reaching it halts: see MemoryReadCode.
+ */
+struct step_state {
+    // As unicorn has them: end is inclusive, and begin > end covers every address
+    std::vector<std::pair<u64, u64>> ranges;
+    // The debugger single-steps: every instruction runs by a step
+    bool single_step = false;
+    // A step runs: MemoryReadCode reads the code the hooks cover, which the step translates
+    bool stepping = false;
+    // A run, not a step, runs: a halt makes it stop for the steps
+    bool running = false;
+    // The run halted at code it could not translate, which the next step runs: see NoExecuteFault
+    bool force_step = false;
+    // Java asked the run to stop, by emu_stop, which another thread may call: see run_loop for one in an IT block
+    std::atomic<bool> stop{false};
+    // The step ring of set_step_ring, null when Java calls the hooks before each step: an A64 instance's only. Its
+    // records, ring_count of them, are the steps run since Java last saw them, as each instruction saw the registers
+    u64 *ring = NULL;
+    u32 ring_capacity = 0;
+    u32 ring_count = 0;
+    // The step that runs has a record: see ExceptionRaised
+    bool recording = false;
+    // The next step runs without a record, with Java called before it: see ExceptionRaised
+    bool redo = false;
+
+    // Whether a step of code the hooks cover is recorded, for Java to call them after it: not while the debugger
+    // single-steps
+    bool records() const {
+        return ring && !single_step && !redo;
+    }
+
+    /*
+     * Has Java call the hooks for the steps recorded, which comes before any other call into Java that the run goes on
+     * after. False when a hook threw.
+     */
+    bool flush(JNIEnv *env, jobject callback) {
+        if(ring_count == 0) {
+            return true;
+        }
+        jint count = (jint) ring_count;
+        ring_count = 0;
+        env->CallVoidMethod(callback, onSteps, count);
+        return !env->ExceptionCheck();
+    }
+
+    bool covers(u64 pc) const {
+        for(const auto &range : ranges) {
+            if(range.first > range.second || (pc >= range.first && pc <= range.second)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Whether the code word at vaddr, as the translator reads it, has a byte the hooks cover
+    bool covers_word(u64 vaddr) const {
+        for(const auto &range : ranges) {
+            if(range.first > range.second || (vaddr <= range.second && vaddr + 3 >= range.first)) {
+                return true;
+            }
+        }
+        return false;
+    }
+};
 
 class DynarmicCallbacks32 final : public Dynarmic::A32::UserCallbacks {
 private:
@@ -99,6 +179,13 @@ public:
 //        u32 idx;
 //        return mem_map && (idx = vaddr >> DYN_PAGE_BITS) < num_page_table_entries && mem_map[idx] & PAGE_EXISTS_BIT && (mem_map[idx] & UC_PROT_WRITE) == 0;
         return false;
+    }
+
+    std::optional<std::uint32_t> MemoryReadCode(u32 vaddr) override {
+        if(!steps.stepping && steps.covers_word(vaddr)) {
+            return std::nullopt; // Ends the block before code a hook covers: the run halts there, see NoExecuteFault
+        }
+        return MemoryRead32(vaddr);
     }
 
 #ifndef DYNARMIC_MASTER
@@ -281,6 +368,12 @@ public:
     }
 
     void ExceptionRaised(u32 pc, Dynarmic::A32::Exception exception) override {
+        if(exception == Dynarmic::A32::Exception::NoExecuteFault) { // Code a hook covers, which run_loop steps
+            cpu->Regs()[15] = pc;
+            steps.force_step = true;
+            cpu->HaltExecution(STEP_CODE);
+            return;
+        }
         bool isBkpt = exception == Dynarmic::A32::Exception::Breakpoint;
         if(!isBkpt) {
             std::optional<std::uint32_t> code = MemoryReadCode(pc);
@@ -334,6 +427,7 @@ public:
     jobject callback = NULL;
     Dynarmic::A32::Jit *cpu;
     bool step_over = false;
+    step_state steps;
     std::shared_ptr<DynarmicCP15> cp15;
 };
 
@@ -355,6 +449,9 @@ public:
     }
 
     std::optional<std::uint32_t> MemoryReadCode(u64 vaddr) override {
+        if(!steps.stepping && steps.covers_word(vaddr)) {
+            return std::nullopt; // Ends the block before code a hook covers: the run halts there, see NoExecuteFault
+        }
         u32 code = MemoryRead32(vaddr);
 //        printf("MemoryReadCode[%s->%s:%d]: vaddr=0x%llx, code=0x%08x\n", __FILE__, __func__, __LINE__, vaddr, code);
         return code;
@@ -542,6 +639,22 @@ public:
     }
 
     void ExceptionRaised(u64 pc, Dynarmic::A64::Exception exception) override {
+        if(exception == Dynarmic::A64::Exception::NoExecuteFault) { // Code a hook covers, which run_loop steps
+            cpu->SetPC(pc);
+            steps.force_step = true;
+            cpu->HaltExecution(STEP_CODE);
+            return;
+        }
+        if(exception == Dynarmic::A64::Exception::Breakpoint && steps.recording) {
+            // A brk, as a soft breakpoint is, in a recorded step: its record goes, and it runs again by a step without
+            // one, before which Java lifts the breakpoint for the hooks to see the instruction under it, or reports the
+            // brk of the guest after them
+            steps.ring_count--;
+            steps.redo = true;
+            cpu->SetPC(pc);
+            cpu->HaltExecution(STEP_CODE);
+            return;
+        }
         bool isBrk = false;
         switch (exception) {
             case Dynarmic::A64::Exception::Yield:
@@ -564,7 +677,8 @@ public:
         }
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
-        bool breakpoint = env->CallBooleanMethod(callback, handleExceptionRaised, pc, exception) == JNI_TRUE;
+        bool breakpoint = steps.flush(env, callback) &&
+                          env->CallBooleanMethod(callback, handleExceptionRaised, pc, exception) == JNI_TRUE;
         if (env->ExceptionCheck()) {
             cpu->HaltExecution();
         }
@@ -581,7 +695,9 @@ public:
     void CallSVC(u32 swi) override {
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
-        env->CallVoidMethod(callback, callSVC, cpu->GetPC(), swi);
+        if(steps.flush(env, callback)) { // The hooks see the svc, recorded, before its callback
+            env->CallVoidMethod(callback, callSVC, cpu->GetPC(), swi);
+        }
         if (env->ExceptionCheck()) {
             cpu->HaltExecution();
         }
@@ -607,6 +723,7 @@ public:
     jobject callback = NULL;
     Dynarmic::A64::Jit *cpu;
     bool step_over = false;
+    step_state steps;
 };
 
 typedef struct dynarmic {
@@ -656,32 +773,291 @@ static void append_guest_context(std::string &msg) {
 }
 
 #ifdef __cplusplus
+static u64 current_pc(Dynarmic::A64::Jit *jit) {
+  return jit->GetPC();
+}
+
+static u64 current_pc(Dynarmic::A32::Jit *jit) {
+  return jit->Regs()[15];
+}
+
+static int instruction_size(DynarmicCallbacks64 *, Dynarmic::A64::Jit *, u64) {
+  return 4;
+}
+
 /*
- * Runs until a halt other than the two the run goes on after: a cache invalidation, which Run has done by its return,
- * and the step over a soft breakpoint. That runs the instruction under the breakpoint alone, by a step, then has Java
- * put the breakpoint back: when the run stops first, the breakpoint goes back before the instruction.
+ * The size of the instruction at the pc: a 32-bit Thumb one begins with a halfword of 0b11101, 0b11110 or 0b11111.
+ */
+static int instruction_size(DynarmicCallbacks32 *cb, Dynarmic::A32::Jit *jit, u64 pc) {
+  if((jit->Cpsr() & 0x20) == 0) {
+    return 4;
+  }
+  return cb->MemoryRead16((u32) pc) >= 0xe800 ? 4 : 2;
+}
+
+static bool in_it_block(Dynarmic::A64::Jit *) {
+  return false;
+}
+
+static bool skipped_by_it(Dynarmic::A64::Jit *) {
+  return false;
+}
+
+/*
+ * The ITSTATE of the cpsr: IT[7:2] in CPSR[15:10], IT[1:0] in CPSR[26:25]. Its low 4 bits are not 0 in an IT block,
+ * whose condition is its high 4.
+ */
+static u32 it_state(u32 cpsr) {
+  return ((cpsr >> 8) & 0xfc) | ((cpsr >> 25) & 0x3);
+}
+
+/*
+ * Whether the instruction at the pc is one of a Thumb IT block.
+ */
+static bool in_it_block(Dynarmic::A32::Jit *jit) {
+  return (it_state(jit->Cpsr()) & 0xf) != 0;
+}
+
+/*
+ * Whether the condition of the cpsr's flags holds: cond as the instructions encode it.
+ */
+static bool condition_passed(u32 cond, u32 cpsr) {
+  bool n = (cpsr >> 31) & 1, z = (cpsr >> 30) & 1, c = (cpsr >> 29) & 1, v = (cpsr >> 28) & 1;
+  bool result;
+  switch(cond >> 1) {
+    case 0: result = z; break; // EQ, NE
+    case 1: result = c; break; // CS, CC
+    case 2: result = n; break; // MI, PL
+    case 3: result = v; break; // VS, VC
+    case 4: result = c && !z; break; // HI, LS
+    case 5: result = n == v; break; // GE, LT
+    case 6: result = n == v && !z; break; // GT, LE
+    default: return true; // AL: 0b1110 and 0b1111
+  }
+  return (cond & 1) ? !result : result;
+}
+
+/*
+ * Whether the instruction at the pc is one of a Thumb IT block whose condition fails: unicorn skips it before its code
+ * hooks, which then do not see it, where it calls them for any other instruction whose condition fails.
+ */
+static bool skipped_by_it(Dynarmic::A32::Jit *jit) {
+  u32 cpsr = jit->Cpsr();
+  u32 it = it_state(cpsr);
+  if((it & 0xf) == 0) {
+    return false;
+  }
+  return !condition_passed(it >> 4, cpsr);
+}
+
+/*
+ * As unicorn, which does not stop in an IT block, has an emu_stop there take effect after the block: the instruction
+ * at the pc then runs, though the stop halted the step before it.
+ */
+template <typename Jit>
+static void defer_stop_in_it_block(Jit *jit, step_state &steps) {
+  if(steps.stop && in_it_block(jit)) {
+    jit->ClearHalt(EMU_STOP);
+  }
+}
+
+/*
+ * Runs one instruction, whose code MemoryReadCode then reads even where a hook covers it.
+ */
+template <typename Jit, typename Callbacks>
+static Dynarmic::HaltReason step(Jit *jit, Callbacks *cb) {
+  cb->steps.stepping = true;
+  Dynarmic::HaltReason hr = jit->Step();
+  cb->steps.stepping = false;
+  return hr;
+}
+
+/*
+ * Reads x0-x30, sp, pc and pstate, laid out as a record of the step ring.
+ */
+static void read_registers(Dynarmic::A64::Jit *jit, u64 *out) {
+  std::array<u64, 31> regs = jit->GetRegisters();
+  memcpy(out, regs.data(), sizeof(regs));
+  out[31] = jit->GetSP();
+  out[32] = jit->GetPC();
+  out[33] = jit->GetPstate();
+}
+
+/*
+ * Records the step about to run, with the registers as the instruction at the pc sees them. Only an A64 instance has a
+ * ring: see set_step_ring.
+ */
+template <typename Jit>
+static void record_step(Jit *jit, step_state &steps) {
+  if constexpr (std::is_same_v<Jit, Dynarmic::A64::Jit>) {
+    read_registers(jit, steps.ring + (size_t) steps.ring_count * STEP_RECORD_WORDS);
+    steps.ring_count++;
+  }
+}
+
+/*
+ * Has Java put back the soft breakpoint it lifted. Java code is not run with an exception pending: one pending is
+ * thrown again after.
+ */
+static void breakpoint_stepped(JNIEnv *env, jobject callback) {
+  jthrowable pending = env->ExceptionOccurred();
+  env->ExceptionClear();
+  env->CallVoidMethod(callback, breakPointStepped);
+  if(pending) {
+    env->Throw(pending);
+  }
+}
+
+/*
+ * Runs until a halt other than those the run goes on after: a cache invalidation, which Run has done by its return;
+ * the step over a soft breakpoint; and the halt for steps.
+ *
+ * The step over a soft breakpoint runs the instruction under the breakpoint alone, by a step, then has Java put the
+ * breakpoint back: when the run stops first, the breakpoint goes back before the instruction.
+ *
+ * Code a code hook covers, and every instruction while the debugger single-steps, runs by steps, with onStep called
+ * before each: there Java runs the hooks and the debugger, and may lift a soft breakpoint for them to see the
+ * instruction under it, which the step then runs, as in the step over. The run halts on reaching such code, as its
+ * blocks end before it (see MemoryReadCode), or as the debugger asks for the single step (see set_single_step).
+ *
+ * An emu_stop in a Thumb IT block takes effect after the block, as in unicorn: the rest of it runs by steps, with the
+ * hooks called, and the run stops before the instruction after it.
+ *
+ * With a step ring, the steps of the code the hooks cover are recorded instead, and Java calls the hooks for them a
+ * ring at a time: when the ring is full, before any other call into Java that the run goes on after, and when the run
+ * ends. See set_step_ring.
+ */
+template <typename Jit, typename Callbacks>
+static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
+  const Dynarmic::HaltReason resume = Dynarmic::HaltReason::CacheInvalidation | STEP_OVER | STEP_CODE | Dynarmic::HaltReason::Step;
+  step_state &steps = cb->steps;
+  // A run before that a Java exception or a failed assertion ended can leave these set
+  steps.stepping = false;
+  steps.running = false;
+  steps.force_step = false;
+  steps.stop = false;
+  steps.ring_count = 0;
+  steps.recording = false;
+  steps.redo = false;
+  for(;;) {
+    Dynarmic::HaltReason hr;
+    u64 pc = current_pc(jit);
+    bool hooked = steps.single_step || steps.covers(pc);
+    if(hooked && steps.records()) {
+      steps.force_step = false;
+      record_step(jit, steps);
+      steps.recording = true;
+      hr = step(jit, cb);
+      steps.recording = false;
+      if(!Dynarmic::Has(hr, Dynarmic::HaltReason::Step)) { // A halt was pending: the step did not run
+        steps.ring_count--;
+      }
+      if(steps.ring_count == steps.ring_capacity && !steps.flush(env, cb->callback)) {
+        return;
+      }
+    } else if(hooked || steps.force_step || steps.stop) { // A stop that went on is in an IT block, which runs by steps
+      steps.force_step = false;
+      steps.redo = false;
+      bool lifted = false;
+      if(hooked && !skipped_by_it(jit)) {
+        if(steps.flush(env, cb->callback)) { // The hooks see the steps recorded before this one
+          lifted = env->CallBooleanMethod(cb->callback, onStep, (jlong) pc, (jint) instruction_size(cb, jit, pc)) == JNI_TRUE;
+        }
+        if(env->ExceptionCheck()) {
+          return;
+        }
+      }
+      defer_stop_in_it_block(jit, steps);
+      hr = step(jit, cb);
+      if(lifted) {
+        breakpoint_stepped(env, cb->callback);
+      }
+    } else {
+      steps.running = true;
+      hr = jit->Run();
+      steps.running = false;
+    }
+    if(cb->step_over) { // A soft breakpoint the run or the step hit, which Java lifted
+      cb->step_over = false;
+      if(!Dynarmic::Has(hr, ~resume)) {
+        pc = current_pc(jit);
+        if(steps.covers(pc) && !skipped_by_it(jit)) { // Hooked while stopped at the breakpoint: only the code hooks see it
+          env->CallVoidMethod(cb->callback, hookCode, (jlong) pc, (jint) instruction_size(cb, jit, pc));
+        }
+        if(!env->ExceptionCheck()) {
+          defer_stop_in_it_block(jit, steps);
+          hr = step(jit, cb);
+        }
+      }
+      breakpoint_stepped(env, cb->callback);
+    }
+    if(env->ExceptionCheck() || Dynarmic::Has(hr, ~(resume | EMU_STOP))) {
+      return;
+    }
+    if(steps.stop) {
+      if(!in_it_block(jit)) {
+        return;
+      }
+    } else if(!Dynarmic::Has(hr, resume) || Dynarmic::Has(hr, EMU_STOP)) {
+      return;
+    }
+  }
+}
+
+/*
+ * Runs as run_steps, and has Java call the hooks for the steps recorded last before it goes on: when nothing threw, as
+ * otherwise the ring is empty.
  */
 template <typename Jit, typename Callbacks>
 static void run_loop(JNIEnv *env, Jit *jit, Callbacks *cb) {
-  const Dynarmic::HaltReason resume = Dynarmic::HaltReason::CacheInvalidation | STEP_OVER | Dynarmic::HaltReason::Step;
-  for(;;) {
-    Dynarmic::HaltReason hr = jit->Run();
-    if(cb->step_over) {
-      cb->step_over = false;
-      if(!Dynarmic::Has(hr, ~resume)) {
-        hr = jit->Step();
-      }
-      // Java code is not run with an exception pending: one from the step is thrown again after
-      jthrowable pending = env->ExceptionOccurred();
-      env->ExceptionClear();
-      env->CallVoidMethod(cb->callback, breakPointStepped);
-      if(pending) {
-        env->Throw(pending);
-      }
-    }
-    if(!Dynarmic::Has(hr, resume) || Dynarmic::Has(hr, ~resume)) {
+  run_steps(env, jit, cb);
+  if(!env->ExceptionCheck()) {
+    cb->steps.flush(env, cb->callback);
+  }
+}
+
+/*
+ * Drops the code translated from the ranges: blocks that run into code the hooks now cover, or that end before code
+ * they no longer cover.
+ */
+template <typename Jit>
+static void invalidate_ranges(Jit *jit, const std::vector<std::pair<u64, u64>> &ranges) {
+  for(const auto &range : ranges) {
+    size_t length = range.second - range.first + 1;
+    if(range.first > range.second || length == 0) { // Every address, or all 2^64 of them
+      jit->ClearCache();
       return;
     }
+    jit->InvalidateCacheRange(range.first, length);
+  }
+}
+
+template <typename Jit>
+static void set_code_ranges(Jit *jit, step_state &steps, std::vector<std::pair<u64, u64>> &ranges) {
+  invalidate_ranges(jit, steps.ranges);
+  steps.ranges.swap(ranges);
+  invalidate_ranges(jit, steps.ranges);
+}
+
+/*
+ * Installs the step ring, a direct buffer of Java, or takes it away for null: see run_steps. Java installs it while only
+ * hooks that just look at the registers cover code, which it calls a ring of steps at a time.
+ */
+static void set_step_ring(JNIEnv *env, step_state &steps, jobject ring) {
+  if(ring) {
+    steps.ring = (u64 *) env->GetDirectBufferAddress(ring);
+    steps.ring_capacity = (u32) (env->GetDirectBufferCapacity(ring) / (STEP_RECORD_WORDS * sizeof(u64)));
+  } else {
+    steps.ring = NULL;
+    steps.ring_capacity = 0;
+  }
+}
+
+template <typename Jit>
+static void set_single_step(Jit *jit, step_state &steps, bool single_step) {
+  steps.single_step = single_step;
+  if(single_step && steps.running) { // Asked in a callback of the run, which then stops for the steps
+    jit->HaltExecution(STEP_CODE);
   }
 }
 
@@ -1031,6 +1407,75 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
 
 /*
  * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    set_code_ranges
+ * Signature: (J[J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_set_1code_1ranges
+  (JNIEnv *env, jclass clazz, jlong handle, jlongArray ranges) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  std::vector<std::pair<u64, u64>> list;
+  jsize length = env->GetArrayLength(ranges);
+  jlong *elements = env->GetLongArrayElements(ranges, NULL);
+  for(jsize i = 0; i < length; i += 2) { // begin, end pairs
+    list.emplace_back((u64) elements[i], (u64) elements[i + 1]);
+  }
+  env->ReleaseLongArrayElements(ranges, elements, JNI_ABORT);
+  if(dynarmic->is64Bit) {
+    set_code_ranges(dynarmic->jit64, dynarmic->cb64->steps, list);
+  } else {
+    set_code_ranges(dynarmic->jit32, dynarmic->cb32->steps, list);
+  }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    set_single_step
+ * Signature: (JZ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_set_1single_1step
+  (JNIEnv *env, jclass clazz, jlong handle, jboolean single_step) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(dynarmic->is64Bit) {
+    set_single_step(dynarmic->jit64, dynarmic->cb64->steps, single_step == JNI_TRUE);
+  } else {
+    set_single_step(dynarmic->jit32, dynarmic->cb32->steps, single_step == JNI_TRUE);
+  }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    set_step_ring
+ * Signature: (JLjava/nio/ByteBuffer;)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_set_1step_1ring
+  (JNIEnv *env, jclass clazz, jlong handle, jobject ring) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(!dynarmic->is64Bit) {
+    env->ThrowNew(cDynarmicException, "set_step_ring: not 64-bit mode");
+    return;
+  }
+  set_step_ring(env, dynarmic->cb64->steps, ring);
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    reg_read_batch64
+ * Signature: (J[J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_1read_1batch64
+  (JNIEnv *env, jclass clazz, jlong handle, jlongArray values) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(!dynarmic->is64Bit) {
+    env->ThrowNew(cDynarmicException, "reg_read_batch64: not 64-bit mode");
+    return;
+  }
+  u64 registers[STEP_RECORD_WORDS];
+  read_registers(dynarmic->jit64, registers);
+  env->SetLongArrayRegion(values, 0, STEP_RECORD_WORDS, (const jlong *) registers);
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
  * Method:    invalidate_cache_range
  * Signature: (JJI)V
  */
@@ -1072,6 +1517,28 @@ JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmi
     dest += len;
   }
   return bytes;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    mem_read_value
+ * Signature: (JJI)J
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_1read_1value
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jint size) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  u64 value = 0;
+  for(jint i = 0; i < size; i++) { // A byte at a time, as the value may cross a page: little-endian
+    u8 *byte = (u8 *) get_memory(address + i, dynarmic->num_page_table_entries, dynarmic->page_table, dynarmic->far_pages);
+    if(byte == NULL) {
+      char msg[256];
+      snprintf(msg, sizeof(msg), "mem_read_value failed: address=%p, size=%d", (void*)address, size);
+      env->ThrowNew(cDynarmicException, msg);
+      return 0;
+    }
+    value |= (u64) *byte << (i * 8);
+  }
+  return (jlong) value;
 }
 
 /*
@@ -1223,7 +1690,14 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_
       return 1;
     }
   } else {
-    return -1;
+    Dynarmic::A32::Jit *jit = dynarmic->jit32;
+    if(jit) { // The D register of the index, from the first 8 bytes, as unicorn writes it
+      jbyte *bytes = env->GetByteArrayElements(vector, NULL);
+      memcpy(&jit->ExtRegs()[index * 2], bytes, 8);
+      env->ReleaseByteArrayElements(vector, bytes, JNI_ABORT);
+    } else {
+      return 1;
+    }
   }
   return 0;
 }
@@ -1247,8 +1721,16 @@ JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmi
     } else {
       return NULL;
     }
+  } else {
+    Dynarmic::A32::Jit *jit = dynarmic->jit32;
+    if(jit) { // The D register of the index in the first 8 of 16 bytes, as unicorn reads it
+      jbyteArray bytes = env->NewByteArray(16);
+      env->SetByteArrayRegion(bytes, 0, 8, (jbyte *) &jit->ExtRegs()[index * 2]);
+      return bytes;
+    } else {
+      return NULL;
+    }
   }
-  return NULL;
 }
 
 /*
@@ -1433,10 +1915,13 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_emu_
   } else {
     Dynarmic::A32::Jit *jit = dynarmic->jit32;
     if(jit) {
+      // As unicorn writes the pc: its bit 0 sets the T bit, and the N Z C V Q, GE and IT bits stay, which a task resumed
+      // after context_restore needs
+      u32 kept = jit->Cpsr() & 0xfe0ffc00;
       if(pc & 1) {
-        jit->SetCpsr(0x00000030); // Thumb user mode
+        jit->SetCpsr(kept | 0x000001f0); // Thumb user mode, A I F masked as on unicorn
       } else {
-        jit->SetCpsr(0x000001d0); // Arm user mode
+        jit->SetCpsr(kept | 0x000001d0); // Arm user mode, A I F masked as on unicorn
       }
       jit->Regs()[15] = (u32) (pc & ~1);
       run_loop(env, jit, dynarmic->cb32);
@@ -1461,14 +1946,16 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_emu_
   if(dynarmic->is64Bit) {
     Dynarmic::A64::Jit *jit = dynarmic->jit64;
     if(jit) {
-      jit->HaltExecution();
+      dynarmic->cb64->steps.stop = true;
+      jit->HaltExecution(EMU_STOP);
     } else {
       return 1;
     }
   } else {
     Dynarmic::A32::Jit *jit = dynarmic->jit32;
     if(jit) {
-      jit->HaltExecution();
+      dynarmic->cb32->steps.stop = true;
+      jit->HaltExecution(EMU_STOP);
     } else {
       return 1;
     }
@@ -1640,6 +2127,9 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   handleInterpreterFallback = env->GetMethodID(cDynarmicCallback, "handleInterpreterFallback", "(JI)Z");
   handleExceptionRaised = env->GetMethodID(cDynarmicCallback, "handleExceptionRaised", "(JI)Z");
   breakPointStepped = env->GetMethodID(cDynarmicCallback, "breakPointStepped", "()V");
+  onStep = env->GetMethodID(cDynarmicCallback, "onStep", "(JI)Z");
+  hookCode = env->GetMethodID(cDynarmicCallback, "hookCode", "(JI)V");
+  onSteps = env->GetMethodID(cDynarmicCallback, "onSteps", "(I)V");
   handleMemoryReadFailed = env->GetMethodID(cDynarmicCallback, "handleMemoryReadFailed", "(JI)V");
   handleMemoryWriteFailed = env->GetMethodID(cDynarmicCallback, "handleMemoryWriteFailed", "(JI)V");
   cachedJVM = vm;

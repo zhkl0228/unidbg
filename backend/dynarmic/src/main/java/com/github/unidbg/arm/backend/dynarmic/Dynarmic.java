@@ -4,10 +4,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.Closeable;
+import java.nio.ByteBuffer;
 
 public class Dynarmic implements Closeable {
 
     private static final Logger log = LoggerFactory.getLogger(Dynarmic.class);
+
+    /**
+     * A record of the step ring, in the native byte order, and what {@link #reg_read_batch64(long[])} reads: x0-x30,
+     * sp, pc and pstate, a long each.
+     */
+    public static final int STEP_RECORD_WORDS = 34;
+    public static final int STEP_RECORD_SIZE = STEP_RECORD_WORDS * 8;
+    public static final int STEP_RECORD_PC = 32 * 8;
 
     private static native int setDynarmicCallback(long handle, DynarmicCallback callback);
 
@@ -20,7 +29,12 @@ public class Dynarmic implements Closeable {
 
     private static native int mem_write(long handle, long address, byte[] bytes);
     private static native void invalidate_cache_range(long handle, long address, int size);
+    private static native void set_code_ranges(long handle, long[] ranges);
+    private static native void set_single_step(long handle, boolean singleStep);
+    private static native void set_step_ring(long handle, ByteBuffer ring);
+    private static native void reg_read_batch64(long handle, long[] values);
     private static native byte[] mem_read(long handle, long address, int size);
+    private static native long mem_read_value(long handle, long address, int size);
 
     private static native long reg_read_pc64(long handle);
     private static native int reg_set_sp64(long handle, long value);
@@ -298,6 +312,46 @@ public class Dynarmic implements Closeable {
      */
     public void invalidate_cache_range(long address, int size) {
         invalidate_cache_range(nativeHandle, address, size);
+    }
+
+    /**
+     * The code the code hooks cover, as begin and end pairs: it runs by steps, with {@link DynarmicCallback#onStep}
+     * called before each. As unicorn has them, end is inclusive and begin > end covers every address.
+     */
+    public void set_code_ranges(long[] ranges) {
+        set_code_ranges(nativeHandle, ranges);
+    }
+
+    /**
+     * Whether every instruction runs by a step, with {@link DynarmicCallback#onStep} called before each: for the single
+     * step of the debugger.
+     */
+    public void set_single_step(boolean singleStep) {
+        set_single_step(nativeHandle, singleStep);
+    }
+
+    /**
+     * Has the steps of the code the code hooks cover recorded in the ring, a direct buffer, and
+     * {@link DynarmicCallback#onSteps(int)} called for them a ring at a time, in place of
+     * {@link DynarmicCallback#onStep} before each; null for that again. The debugger's single step is not recorded.
+     * ARM64 only.
+     */
+    public void set_step_ring(ByteBuffer ring) {
+        set_step_ring(nativeHandle, ring);
+    }
+
+    /**
+     * Reads x0-x30, sp, pc and pstate, laid out as a record of the step ring. ARM64 only.
+     */
+    public void reg_read_batch64(long[] values) {
+        reg_read_batch64(nativeHandle, values);
+    }
+
+    /**
+     * The value of size bytes at the address, little-endian: a read without the array of {@link #mem_read(long, int)}.
+     */
+    public long mem_read_value(long address, int size) {
+        return mem_read_value(nativeHandle, address, size);
     }
 
     public byte[] mem_read(long address, int size) {

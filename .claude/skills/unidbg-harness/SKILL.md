@@ -31,7 +31,7 @@ Unicorn2 is the default when no backend factory is added. Backends trade hook su
 | Backend | Factory | Host | Notes |
 |---|---|---|---|
 | Unicorn2 | `Unicorn2Factory` | any | Full support: code and block hooks, read/write traces, single step. Use it while patching the environment. |
-| Dynarmic | `DynarmicFactory` | any | Faster. No code, block or memory hooks, so no traces. |
+| Dynarmic | `DynarmicFactory` | any | Faster. Code hooks, `traceCode`, `traceKtr` and single step work by stepping the hooked range; no block or memory hooks, so no `traceRead` or `traceWrite`. |
 | Hypervisor | `HypervisorFactory` | macOS on Apple Silicon | 64-bit only, one per process. Fastest on a Mac. Traces work but slowly (single step, watchpoints); no block hooks. |
 | KVM | `KvmFactory` | Linux on arm64 with `/dev/kvm` | No hooks and no traces. 32-bit needs a host CPU that still runs AArch32. |
 

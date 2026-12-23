@@ -658,7 +658,8 @@ public class McpServer {
                 "## Backend Capabilities\n" +
                 "- Unicorn/Unicorn2: FULL (all tools)\n" +
                 "- Hypervisor: PARTIAL (limited hw breakpoints, 1 code trace, no next_block/step_until_mnemonic)\n" +
-                "- Dynarmic/KVM: MINIMAL (breakpoints only, no trace/step)\n\n" +
+                "- Dynarmic: PARTIAL (code trace and step, no memory trace/next_block)\n" +
+                "- KVM: MINIMAL (breakpoints only, no trace/step)\n\n" +
                 "## Tips\n" +
                 "- Prefer add_breakpoint_by_symbol/add_breakpoint_by_offset over find_symbol + add_breakpoint.\n" +
                 "- Use read_string/read_std_string/read_typed/read_pointer for structured data.\n" +

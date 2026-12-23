@@ -67,6 +67,38 @@ abstract class FastBackend extends AbstractBackend {
     protected abstract byte[] addSoftBreakPoint(long address, int svcNumber, boolean thumb);
 
     /**
+     * Puts the code the soft breakpoints replaced back into bytes read from memory at the address: reads from Java see
+     * the code, as on unicorn, and only the guest runs into the breakpoints.
+     */
+    protected final byte[] hideBreakPoints(long address, byte[] data) {
+        for (SoftBreakPoint breakPoint : softBreakpointMap.values()) {
+            for (int i = 0; i < breakPoint.backup.length; i++) {
+                long offset = breakPoint.address + i - address;
+                if (offset >= 0 && offset < data.length) {
+                    data[(int) offset] = breakPoint.backup[i];
+                }
+            }
+        }
+        return data;
+    }
+
+    /**
+     * As {@link #hideBreakPoints(long, byte[])}, for the value of size bytes read at the address, little-endian.
+     */
+    protected final long hideBreakPoints(long address, int size, long value) {
+        for (SoftBreakPoint breakPoint : softBreakpointMap.values()) {
+            for (int i = 0; i < breakPoint.backup.length; i++) {
+                long offset = breakPoint.address + i - address;
+                if (offset >= 0 && offset < size) {
+                    int shift = (int) offset * 8;
+                    value = (value & ~(0xffL << shift)) | ((breakPoint.backup[i] & 0xffL) << shift);
+                }
+            }
+        }
+        return value;
+    }
+
+    /**
      * Whether the backend runs the instruction under a soft breakpoint and keeps the breakpoint, as unicorn does: see
      * {@link #liftBreakPoint(long)}. Otherwise every soft breakpoint is temporary, removed by its hit.
      */
@@ -136,7 +168,7 @@ abstract class FastBackend extends AbstractBackend {
     }
 
     @Override
-    public final void setFastDebug(boolean fastDebug) {
+    public void setFastDebug(boolean fastDebug) {
     }
 
 }

@@ -82,7 +82,10 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
      * takes no VM exit per instruction: the guest records the steps and the hook is called afterwards.
      * While code outside the range runs, a callback into the first or last page of the range is missed when
      * the range covers that page only partly.</li>
-     * <li>dynarmic and kvm have no instruction hooks.</li>
+     * <li>dynarmic: it steps the traced range an instruction at a time, the code outside at full speed, and misses
+     * nothing. A {@link com.github.unidbg.arm.backend.ReplayableCodeHook} on ARM64 is called afterwards, for a batch
+     * of steps the native code recorded, which spares a call into Java per instruction.</li>
+     * <li>kvm has no instruction hooks.</li>
      * </ul>
      */
     TraceHook traceCode();
