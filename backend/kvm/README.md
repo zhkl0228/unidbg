@@ -1,6 +1,10 @@
 # KVM backend
 
-KVM-based ARM64 emulator backend for Linux ARM64 hosts (e.g. Raspberry Pi 4B). Uses the Linux KVM hypervisor to run guest ARM64 code natively.
+KVM-based ARM64 emulator backend for Linux ARM64 hosts (e.g. Raspberry Pi 4B). Uses the Linux KVM hypervisor to run guest ARM64 code natively, and 32-bit ARM code on a CPU that runs AArch32 at EL0 (the Cortex-A72 of the Raspberry Pi 4B does, Apple silicon does not).
+
+It needs neither a kernel module nor a patched kernel: any ARM64 Linux kernel with KVM (`/dev/kvm`) runs it.
+
+The guest's own page tables map each page with the permissions unidbg gives it, so a write to read-only memory or a jump into memory that is not executable stops the run as it does with unicorn, and an access to unmapped memory reports its address, size and value to the memory hooks on every kernel.
 
 ## Supported Platforms
 
@@ -17,31 +21,22 @@ KVM-based ARM64 emulator backend for Linux ARM64 hosts (e.g. Raspberry Pi 4B). U
 ### Native Build
 
 - Linux ARM64 host (e.g. Raspberry Pi 4B with CentOS-7-aarch64)
-- GCC
+- GCC and CMake 2.8.12 or later
 - JDK (`JAVA_HOME` environment variable must be set)
 
-### Kernel Setup (Raspberry Pi 4B)
+### Host Setup
 
-Tested on [CentOS-7-aarch64](https://mirrors.bfsu.edu.cn/centos-altarch/7.9.2009/isos/aarch64/images/CentOS-Userland-7-aarch64-RaspberryPI-Minimal-4-2009-sda.raw.xz) with Raspberry Pi 4B.
+Tested on:
+
+- Raspberry Pi 4B with [CentOS-7-aarch64](https://mirrors.bfsu.edu.cn/centos-altarch/7.9.2009/isos/aarch64/images/CentOS-Userland-7-aarch64-RaspberryPI-Minimal-4-2009-sda.raw.xz) and the kernel it comes with (5.4.72, which has KVM built in), 64-bit and 32-bit code.
+- Ubuntu 26.10, kernel 7.3, in a [Lima](https://lima-vm.io/) VM with nested virtualization on Apple M5, 64-bit code.
+
+For the Raspberry Pi 4B:
 
 1. Download [CentOS-7](https://mirrors.bfsu.edu.cn/centos-altarch/7.9.2009/isos/aarch64/images/CentOS-Userland-7-aarch64-RaspberryPI-Minimal-4-2009-sda.raw.xz) and flash to TF card.
 2. Boot Raspberry Pi 4B into CentOS-7 with root password `centos`.
 3. Resize/Expand the RootFS for the whole SD Card.
-4. Compile kernel with KVM support:
-
-```bash
-yum install -y make gcc gcc-c++ flex bison openssl-devel java-1.8.0-openjdk-devel maven git
-git clone https://github.com/zhkl0228/linux
-cd linux && git checkout rpi-5.4.y
-make bcm2711_defconfig
-make -j4
-make Image modules dtbs
-make modules_install
-cp arch/arm64/boot/dts/broadcom/bcm2711-rpi-4-b.dtb /boot/
-cp -f arch/arm64/boot/dts/overlays/*.dtb* /boot/overlays/
-cp arch/arm64/boot/Image /boot/kernel8.img
-reboot
-```
+4. Install the tools: `yum install -y make gcc cmake java-1.8.0-openjdk-devel maven git`
 
 ## Build
 

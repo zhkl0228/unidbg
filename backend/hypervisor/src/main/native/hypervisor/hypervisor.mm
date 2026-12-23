@@ -1505,6 +1505,16 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    mem_mapped
+ * Signature: (JJ)Z
+ */
+JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1mapped
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address) {
+  return get_memory_page((t_hypervisor) handle, (uint64_t) address) != nullptr;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    reg_write
  * Signature: (JIJ)I
  */

@@ -38,15 +38,14 @@ build_docker() {
 build_native() {
     echo "=== Building for linux_arm64 (native) ==="
 
-    JAVA_INC="$(realpath "$JAVA_HOME"/include)"
-    JAVA_PLATFORM_INC="$(dirname "$(find "$JAVA_INC" -name jni_md.h)")"
-
-    gcc -o libkvm.so -fPIC -shared -O2 \
-      kvm.c \
-      -I "$JAVA_INC" -I "$JAVA_PLATFORM_INC"
+    # The flags of the Docker build, which CMakeLists.txt holds
+    rm -rf build
+    mkdir build
+    (cd build && cmake .. && make)
 
     mkdir -p "$RESOURCES_DIR/linux_arm64"
-    mv libkvm.so "$RESOURCES_DIR/linux_arm64/"
+    mv build/libkvm.so "$RESOURCES_DIR/linux_arm64/"
+    rm -rf build
 
     echo "Done: $RESOURCES_DIR/linux_arm64/libkvm.so"
     ls -l "$RESOURCES_DIR/linux_arm64/libkvm.so"

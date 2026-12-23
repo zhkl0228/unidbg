@@ -163,20 +163,21 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
             this.type = type;
             this.user = user;
         }
-        public void notifyDataAbort(boolean isWrite, int size, long address) {
-            if (isWrite) {
-                if ((type & UnicornConst.UC_HOOK_MEM_WRITE_UNMAPPED) != 0) {
-                    callback.hook(HypervisorBackend.this, address, size, 0L, user, EventMemHook.UnmappedType.Write);
-                }
-            } else {
-                if ((type & UnicornConst.UC_HOOK_MEM_READ_UNMAPPED) != 0) {
-                    callback.hook(HypervisorBackend.this, address, size, 0L, user, EventMemHook.UnmappedType.Read);
-                }
+        public void notify(EventMemHook.UnmappedType unmappedType, long address, int size, long value) {
+            int hookType;
+            switch (unmappedType) {
+                case Read:
+                    hookType = UnicornConst.UC_HOOK_MEM_READ_UNMAPPED;
+                    break;
+                case Write:
+                    hookType = UnicornConst.UC_HOOK_MEM_WRITE_UNMAPPED;
+                    break;
+                default:
+                    hookType = UnicornConst.UC_HOOK_MEM_FETCH_UNMAPPED;
+                    break;
             }
-        }
-        public void notifyInsnAbort(long address) {
-            if ((type & UnicornConst.UC_HOOK_MEM_FETCH_UNMAPPED) != 0) {
-                callback.hook(HypervisorBackend.this, address, 4, 0L, user, EventMemHook.UnmappedType.Fetch);
+            if ((type & hookType) != 0) {
+                callback.hook(HypervisorBackend.this, address, size, value, user, unmappedType);
             }
         }
     }

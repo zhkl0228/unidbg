@@ -65,7 +65,7 @@ public abstract class AbstractBackend implements Backend {
                 throw new UnsupportedOperationException("regId=" + regId);
             }
         } else {
-            if (regId < ArmConst.UC_ARM_REG_D0 || regId > ArmConst.UC_ARM_REG_D15) {
+            if (regId < ArmConst.UC_ARM_REG_D0 || regId > ArmConst.UC_ARM_REG_D31) {
                 throw new UnsupportedOperationException("regId=" + regId);
             }
         }

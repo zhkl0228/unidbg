@@ -5,7 +5,6 @@ import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.DebugHook;
 import com.github.unidbg.arm.backend.KvmBackend;
-import com.github.unidbg.pointer.UnidbgPointer;
 import keystone.Keystone;
 import keystone.KeystoneArchitecture;
 import keystone.KeystoneEncoded;
@@ -13,10 +12,6 @@ import keystone.KeystoneMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.ArmConst;
-import unicorn.UnicornConst;
-
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 
 public class KvmBackend32 extends KvmBackend {
 
@@ -30,25 +25,8 @@ public class KvmBackend32 extends KvmBackend {
     }
 
     @Override
-    public void onInitialize() {
-        super.onInitialize();
-
-        mem_map(REG_VBAR_EL1, getPageSize(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC);
-        ByteBuffer buffer = ByteBuffer.allocate(getPageSize());
-        buffer.order(ByteOrder.LITTLE_ENDIAN);
-        while (buffer.hasRemaining()) {
-            if (buffer.position() == 0x600) {
-                buffer.putInt(0x390003e0); // strb w0, [sp]
-            } else {
-                buffer.putInt(0x390003e1); // strb w1, [sp]
-            }
-            if (buffer.hasRemaining()) {
-                buffer.putInt(0xd69f03e0); // eret
-            }
-        }
-        UnidbgPointer ptr = UnidbgPointer.pointer(emulator, REG_VBAR_EL1);
-        assert ptr != null;
-        ptr.write(buffer.array());
+    protected int getSynchronousVector() {
+        return 0x600; // lower EL using AArch32
     }
 
     @Override
@@ -69,8 +47,15 @@ public class KvmBackend32 extends KvmBackend {
                 interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_BKPT, bkpt);
                 return true;
             }
+            case EC_UNKNOWN: // unicorn reports an undefined instruction as EXCP_UDEF, which the handler throws for
+                interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_UDEF, 0);
+                return true;
+            case EC_INSNABORT:
+            case EC_DATAABORT:
+                throw handleAbort(ec, esr, far);
             default:
-                throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec));
+                throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +
+                        ", far=0x" + Long.toHexString(far) + ", pc=0x" + Long.toHexString(elr));
         }
     }
 
@@ -164,14 +149,40 @@ public class KvmBackend32 extends KvmBackend {
         }
     }
 
+    /**
+     * Dn in the first 8 bytes of 16, the others 0, as unicorn gives it: D(2n) and D(2n+1) are the halves of Vn.
+     */
     @Override
     public byte[] reg_read_vector(int regId) throws BackendException {
-        return null;
+        checkVectorRegId(regId, false);
+        int d = regId - ArmConst.UC_ARM_REG_D0;
+        try {
+            byte[] v = kvm.reg_read_vector(d >> 1);
+            byte[] vector = new byte[16];
+            System.arraycopy(v, (d & 1) * 8, vector, 0, 8);
+            return vector;
+        } catch (KvmException e) {
+            throw new BackendException(e);
+        }
     }
 
+    /**
+     * Dn from the first 8 bytes of the 16 of vector, as unicorn takes it.
+     */
     @Override
     public void reg_write_vector(int regId, byte[] vector) throws BackendException {
-        throw new UnsupportedOperationException();
+        if (vector.length != 16) {
+            throw new IllegalStateException("Invalid vector size");
+        }
+        checkVectorRegId(regId, false);
+        int d = regId - ArmConst.UC_ARM_REG_D0;
+        try {
+            byte[] v = kvm.reg_read_vector(d >> 1);
+            System.arraycopy(vector, 0, v, (d & 1) * 8, 8);
+            kvm.reg_write_vector(d >> 1, v);
+        } catch (KvmException e) {
+            throw new BackendException(e);
+        }
     }
 
     @Override

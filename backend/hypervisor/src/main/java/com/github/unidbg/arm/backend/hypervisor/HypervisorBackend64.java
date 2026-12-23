@@ -124,28 +124,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
 
     @Override
     public void handleUnknownException(int ec, long esr, long far, long virtualAddress) {
-        switch (ec) {
-            case EC_DATAABORT:
-                boolean isv = (esr & ARM_EL_ISV) != 0;
-                boolean isWrite = ((esr >> 6) & 1) != 0;
-                int sas = (int) ((esr >> 22) & 3);
-                int accessSize = isv ? 1 << sas : 0;
-                if (log.isDebugEnabled()) {
-                    log.debug("handleDataAbort isWrite={}, accessSize={}, virtualAddress=0x{}", isWrite, accessSize, Long.toHexString(virtualAddress));
-                }
-                if (eventMemHookNotifier != null) {
-                    eventMemHookNotifier.notifyDataAbort(isWrite, accessSize, virtualAddress);
-                }
-                break;
-            case EC_INSNABORT:
-                if (eventMemHookNotifier != null) {
-                    eventMemHookNotifier.notifyInsnAbort(virtualAddress);
-                }
-                break;
-            default:
-                log.warn("handleUnknownException ec=0x{}, virtualAddress=0x{}, esr=0x{}, far=0x{}", Integer.toHexString(ec), Long.toHexString(virtualAddress), Long.toHexString(esr), Long.toHexString(far));
-                break;
-        }
+        log.warn("handleUnknownException ec=0x{}, virtualAddress=0x{}, esr=0x{}, far=0x{}", Integer.toHexString(ec), Long.toHexString(virtualAddress), Long.toHexString(esr), Long.toHexString(far));
     }
 
     private long lastHitPointAddress = -1;
@@ -367,16 +346,21 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 lastHitPointAddress = elr;
                 handleBreakpoint(esr, elr);
                 return true;
+            case EC_UNKNOWN: // unicorn reports an undefined instruction as EXCP_UDEF, which the handler throws for
+                notifyInterruptHook(ARMEmulator.EXCP_UDEF, 0);
+                return true;
             case EC_INSNABORT:
-                return steppingHandler instanceof CodeHookEscaper &&
-                        ((CodeHookEscaper) steppingHandler).onInsnAbort(elr);
+                if (steppingHandler instanceof CodeHookEscaper && ((CodeHookEscaper) steppingHandler).onInsnAbort(elr)) {
+                    return true;
+                }
+                throw handleAbort(ec, esr, far, elr);
             case EC_DATAABORT:
-                return handleDataAbort(ec, esr, far, elr);
+                throw handleAbort(ec, esr, far, elr);
             case EC_SYSTEMREGISTERTRAP:
                 return handleSystemRegisterTrap(esr, elr);
             default:
-                log.warn("handleException ec=0x{}", Integer.toHexString(ec));
-                throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec));
+                throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +
+                        ", far=0x" + Long.toHexString(far) + ", elr=0x" + Long.toHexString(elr) + ", cpsr=0x" + Long.toHexString(cpsr));
         }
     }
 
@@ -393,22 +377,52 @@ public class HypervisorBackend64 extends HypervisorBackend {
         }
     }
 
-    private boolean handleDataAbort(int ec, long esr, long far, long elr) {
-        boolean isv = (esr & ARM_EL_ISV) != 0;
-        boolean isWrite = ((esr >> 6) & 1) != 0;
-        int sas = (int) ((esr >> 22) & 3);
-        int dfsc = (int) (esr & 0x3f);
-        int accessSize = isv ? 1 << sas : 0;
-        if (log.isDebugEnabled()) {
-            boolean s1ptw = ((esr >> 7) & 1) != 0;
-            int len = 1 << sas;
-            int srt = (int) ((esr >> 16) & 0x1f);
-            log.debug("handle EC_DATAABORT ec=0x{}, isv={}, isWrite={}, s1ptw={}, len={}, srt={}, dfsc=0x{}, vaddr=0x{}, elr=0x{}", Integer.toHexString(ec), isv, isWrite, s1ptw, len, srt, Integer.toHexString(dfsc), Long.toHexString(far), Long.toHexString(elr));
+    private static final int FSC_TRANSLATION = 0x04;
+    private static final int FSC_PERMISSION = 0x0c;
+
+    /**
+     * An abort of an access EL0 made at far, to memory no page maps, which is reported as unicorn reports an access to
+     * unmapped memory, to the {@link EventMemHook}, or to a page whose permissions do not allow it, which unicorn reports
+     * to no such hook. Gives the exception to throw, the run stopped at the instruction. Either is a translation fault at
+     * stage 2, the permissions hv_vm_protect leaves included, or a permission fault at stage 1 at the vector page, which
+     * only EL1 reaches and unidbg does not map.
+     */
+    private HypervisorException handleAbort(int ec, long esr, long far, long pc) {
+        int fsc = (int) (esr & 0x3c); // the fault status code, without the level
+        if (fsc != FSC_TRANSLATION && fsc != FSC_PERMISSION) {
+            throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +
+                    ", far=0x" + Long.toHexString(far) + ", pc=0x" + Long.toHexString(pc));
+        }
+        EventMemHook.UnmappedType type;
+        if (ec == EC_INSNABORT) {
+            type = EventMemHook.UnmappedType.Fetch;
+        } else {
+            type = ((esr >> 6) & 1) != 0 ? EventMemHook.UnmappedType.Write : EventMemHook.UnmappedType.Read; // ISS.WnR
+        }
+        boolean vectorPage = far >= Hypervisor.REG_VBAR_EL1 && far < Hypervisor.REG_VBAR_EL1 + getPageSize();
+        if (hypervisor.mem_mapped(far) && !vectorPage) {
+            String where = ": address=0x" + Long.toHexString(far) + ", pc=0x" + Long.toHexString(pc);
+            switch (type) {
+                case Read:
+                    return new HypervisorException("Read from non-readable memory" + where);
+                case Write:
+                    return new HypervisorException("Write to write-protected memory" + where);
+                default:
+                    return new HypervisorException("Fetch from non-executable memory" + where);
+            }
+        }
+        int size = 4;
+        long value = 0;
+        if (ec != EC_INSNABORT) {
+            DataAccess access = DataAccess.of(this, true, esr, far, pc);
+            size = access.size;
+            value = access.value;
         }
         if (eventMemHookNotifier != null) {
-            eventMemHookNotifier.notifyDataAbort(isWrite, accessSize, far);
+            eventMemHookNotifier.notify(type, far, size, value);
         }
-        return false;
+        return new HypervisorException("Invalid memory " + type.name().toLowerCase(Locale.ROOT) + ": address=0x" + Long.toHexString(far) +
+                ", size=" + size + ", pc=0x" + Long.toHexString(pc));
     }
 
     /**

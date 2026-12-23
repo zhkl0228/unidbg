@@ -31,12 +31,15 @@ public class Kvm implements Closeable {
     private static native long reg_read_pc64(long handle);
     private static native long reg_read_nzcv(long handle);
     private static native void enable_comm_page(long handle);
+    private static native void invalidate_tlb(long handle);
 
     private static native int mem_write(long handle, long address, byte[] bytes);
     private static native byte[] mem_read(long handle, long address, int size);
 
     private static native int reg_write(long handle, int index, long value);
     private static native long reg_read(long handle, int index);
+    private static native byte[] reg_read_vector(long handle, int index);
+    private static native void reg_write_vector(long handle, int index, byte[] vector);
 
     private static native int emu_start(long handle, long pc);
     private static native int emu_stop(long handle);
@@ -125,6 +128,13 @@ public class Kvm implements Closeable {
      */
     public void enable_comm_page() {
         enable_comm_page(nativeHandle);
+    }
+
+    /**
+     * The stage 1 tables changed what they mapped: the guest invalidates its TLB before it runs again.
+     */
+    public void invalidate_tlb() {
+        invalidate_tlb(nativeHandle);
     }
 
     public long reg_read_sp64() {
@@ -232,6 +242,17 @@ public class Kvm implements Closeable {
             log.debug("reg_read64 index={}", index);
         }
         return reg_read(nativeHandle, index);
+    }
+
+    /**
+     * V0 to V31, little-endian: an AArch32 guest has D(2n) and D(2n+1) in the low and high halves of Vn.
+     */
+    public byte[] reg_read_vector(int index) {
+        return reg_read_vector(nativeHandle, index);
+    }
+
+    public void reg_write_vector(int index, byte[] vector) {
+        reg_write_vector(nativeHandle, index, vector);
     }
 
     public void emu_start(long begin) {

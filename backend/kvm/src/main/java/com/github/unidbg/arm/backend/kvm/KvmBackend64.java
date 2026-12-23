@@ -7,14 +7,9 @@ import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.DebugHook;
 import com.github.unidbg.arm.backend.KvmBackend;
-import com.github.unidbg.pointer.UnidbgPointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
-import unicorn.UnicornConst;
-
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 
 public class KvmBackend64 extends KvmBackend {
 
@@ -25,6 +20,11 @@ public class KvmBackend64 extends KvmBackend {
 
     private static final long DARWIN_KERNEL_BASE = 0xffffff80001f0000L;
 
+    /**
+     * The flags of the pstate of EL0 in SPSR_EL1, which also holds its mode and its masks.
+     */
+    private static final long NZCV_MASK = 0xf0000000L;
+
     public KvmBackend64(Emulator<?> emulator, Kvm kvm) throws BackendException {
         super(emulator, kvm);
 
@@ -34,25 +34,8 @@ public class KvmBackend64 extends KvmBackend {
     }
 
     @Override
-    public void onInitialize() {
-        super.onInitialize();
-
-        mem_map(REG_VBAR_EL1, getPageSize(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC);
-        ByteBuffer buffer = ByteBuffer.allocate(getPageSize());
-        buffer.order(ByteOrder.LITTLE_ENDIAN);
-        while (buffer.hasRemaining()) {
-            if (buffer.position() == 0x400) {
-                buffer.putInt(0x390003e0); // strb w0, [sp]
-            } else {
-                buffer.putInt(0x390003e1); // strb w1, [sp]
-            }
-            if (buffer.hasRemaining()) {
-                buffer.putInt(0xd69f03e0); // eret
-            }
-        }
-        UnidbgPointer ptr = UnidbgPointer.pointer(emulator, REG_VBAR_EL1);
-        assert ptr != null;
-        ptr.write(buffer.array());
+    protected int getSynchronousVector() {
+        return 0x400; // lower EL using AArch64
     }
 
     @Override
@@ -72,21 +55,15 @@ public class KvmBackend64 extends KvmBackend {
                 interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_BKPT, bkpt);
                 return true;
             }
-            case EC_DATAABORT: {
-                boolean isv = (esr & ARM_EL_ISV) != 0;
-                boolean isWrite = ((esr >> 6) & 1) != 0;
-                boolean s1ptw = ((esr >> 7) & 1) != 0;
-                int sas = (int) ((esr >> 22) & 3);
-                int len = 1 << sas;
-                int srt = (int) ((esr >> 16) & 0x1f);
-                int dfsc = (int) (esr & 0x3f);
-                if (log.isDebugEnabled()) {
-                    log.debug("handle EC_DATAABORT isv={}, isWrite={}, s1ptw={}, len={}, srt={}, dfsc=0x{}, vaddr=0x{}", isv, isWrite, s1ptw, len, srt, Integer.toHexString(dfsc), Long.toHexString(far));
-                }
-                throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", dfsc=0x" + Integer.toHexString(dfsc));
-            }
+            case EC_UNKNOWN: // unicorn reports an undefined instruction as EXCP_UDEF, which the handler throws for
+                interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_UDEF, 0);
+                return true;
+            case EC_INSNABORT:
+            case EC_DATAABORT:
+                throw handleAbort(ec, esr, far);
             default:
-                throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec));
+                throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +
+                        ", far=0x" + Long.toHexString(far) + ", pc=0x" + Long.toHexString(elr));
         }
     }
 
@@ -185,7 +162,7 @@ public class KvmBackend64 extends KvmBackend {
                 case Arm64Const.UC_ARM64_REG_LR:
                     return kvm.reg_read64(30);
                 case Arm64Const.UC_ARM64_REG_NZCV:
-                    return kvm.reg_read_nzcv();
+                    return kvm.reg_read_nzcv() & NZCV_MASK;
                 default:
                     throw new KvmException("regId=" + regId);
             }
@@ -281,7 +258,7 @@ public class KvmBackend64 extends KvmBackend {
                     kvm.reg_set_tpidrro_el0(value.longValue());
                     break;
                 case Arm64Const.UC_ARM64_REG_NZCV:
-                    kvm.reg_set_nzcv(value.longValue());
+                    kvm.reg_set_nzcv(kvm.reg_read_nzcv() & ~NZCV_MASK | value.longValue() & NZCV_MASK);
                     break;
                 default:
                     throw new KvmException("regId=" + regId);
@@ -293,12 +270,22 @@ public class KvmBackend64 extends KvmBackend {
 
     @Override
     public byte[] reg_read_vector(int regId) throws BackendException {
-        throw new UnsupportedOperationException();
+        checkVectorRegId(regId, true);
+        try {
+            return kvm.reg_read_vector(regId - Arm64Const.UC_ARM64_REG_Q0);
+        } catch (KvmException e) {
+            throw new BackendException(e);
+        }
     }
 
     @Override
     public void reg_write_vector(int regId, byte[] vector) throws BackendException {
-        throw new UnsupportedOperationException();
+        checkVectorRegId(regId, true);
+        try {
+            kvm.reg_write_vector(regId - Arm64Const.UC_ARM64_REG_Q0, vector);
+        } catch (KvmException e) {
+            throw new BackendException(e);
+        }
     }
 
     @Override

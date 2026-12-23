@@ -63,7 +63,8 @@ public abstract class AbstractARM64Emulator<T extends NewFileIO> extends Abstrac
         backend.hook_add_new(new EventMemHook() {
             @Override
             public boolean hook(Backend backend, long address, int size, long value, Object user, UnmappedType unmappedType) {
-                log.warn("{} memory failed: address=0x{}, size={}, value=0x{}", unmappedType, Long.toHexString(address), size, Long.toHexString(value));
+                RegisterContext context = getContext();
+                log.warn("{} memory failed: address=0x{}, size={}, value=0x{}, PC={}, LR={}", unmappedType, Long.toHexString(address), size, Long.toHexString(value), context.getPCPointer(), context.getLRPointer());
                 if (LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
                     attach().debug(unmappedType + " memory failed: address=0x" + Long.toHexString(address) + ", size=" + size);
                 }

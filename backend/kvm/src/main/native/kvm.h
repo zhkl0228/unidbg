@@ -10,6 +10,8 @@
 #define MMIO_TRAP_ADDRESS 0x76543210LL
 // The stage 1 tables KvmBackend writes, the level 1 table first
 #define STAGE1_TABLE_ADDRESS (REG_VBAR_EL1 + 0x10000)
+// Past the vector table: TLBI VMALLE1IS, DSB ISH, ISB, ERET, see KvmBackend
+#define TLBI_STUB_ADDRESS (REG_VBAR_EL1 + 0x800)
 
 #define PAGE_TABLE_ADDRESS_SPACE_BITS 36
 #define PAGE_BITS 12 // 4k
@@ -148,7 +150,8 @@ hv_return_t hv_vcpu_set_simd_fp_reg(hv_vcpu_t vcpu, hv_simd_fp_reg_t reg, hv_sim
 #define PSR_AA32_A_BIT          0x00000100
 #define PSR_AA32_E_BIT          0x00000200
 
-typedef struct context64 {
+// The registers of a task, of either guest: an AArch32 one has its registers in the low ones of an AArch64 one
+typedef struct context {
     uint64_t registers[31];
     hv_simd_fp_uchar16_t fp_registers[32];
     uint64_t pc;
@@ -156,10 +159,13 @@ typedef struct context64 {
     uint64_t fpcr;
     uint64_t fpsr;
     uint64_t cpsr;
+    // The pc and the pstate of EL0, where its last exception left them, which emu_start and Java read
+    uint64_t elr_el1;
+    uint64_t spsr_el1;
     uint64_t cpacr_el1;
     uint64_t tpidr_el0;
     uint64_t tpidrro_el0;
-} *t_context64;
+} *t_context;
 
 /*
 typedef struct {

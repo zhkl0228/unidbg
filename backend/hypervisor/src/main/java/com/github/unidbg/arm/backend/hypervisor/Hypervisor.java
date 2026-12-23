@@ -22,6 +22,7 @@ public class Hypervisor implements Closeable {
     private static native int mem_unmap(long handle, long address, long size);
     private static native int mem_map(long handle, long address, long size, int perms);
     private static native int mem_protect(long handle, long address, long size, int perms);
+    private static native boolean mem_mapped(long handle, long address);
 
     private static native int reg_write(long handle, int index, long value);
     private static native int reg_set_sp64(long handle, long value);
@@ -187,6 +188,13 @@ public class Hypervisor implements Closeable {
             log.trace("mem_map address=0x{}, size=0x{}, perms=0b{}, offset={}ms", Long.toHexString(address), Long.toHexString(size), Integer.toBinaryString(perms), System.currentTimeMillis() - start);
         }
         checkReturnCode(ret);
+    }
+
+    /**
+     * Whether a page maps the address, of whatever permissions.
+     */
+    public boolean mem_mapped(long address) {
+        return mem_mapped(nativeHandle, address);
     }
 
     public void mem_protect(long address, long size, int perms) {

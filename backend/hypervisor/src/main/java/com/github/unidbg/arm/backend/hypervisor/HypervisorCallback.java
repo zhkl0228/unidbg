@@ -2,6 +2,7 @@ package com.github.unidbg.arm.backend.hypervisor;
 
 public interface HypervisorCallback {
 
+    int EC_UNKNOWN = 0x00; // an undefined instruction, at EL0
     /** SVC instruction execution in AArch64 state */
     int EC_AA64_SVC = 0x15;
     /** Trapped access to system register (MRS/MSR) */
