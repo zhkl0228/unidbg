@@ -429,6 +429,9 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
     }
 
     private int handleEmuException(RuntimeException e, Pointer pointer, long start) {
+        if (debugger instanceof com.github.unidbg.arm.AbstractARMDebugger) {
+            ((com.github.unidbg.arm.AbstractARMDebugger) debugger).notifyEmulateFailed(e);
+        }
         boolean enterDebug = log.isDebugEnabled();
         if (enterDebug || !log.isWarnEnabled()) {
             e.printStackTrace(System.out);

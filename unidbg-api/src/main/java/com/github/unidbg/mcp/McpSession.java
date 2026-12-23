@@ -47,12 +47,22 @@ public class McpSession {
         sendSseEvent("message", notification.toJSONString());
     }
 
-    private synchronized void sendSseEvent(String event, String data) {
+    /**
+     * An SSE comment, which clients ignore: writing it finds out a client gone, and closes the session.
+     */
+    public void sendKeepAlive() {
+        write(": keep-alive\n\n");
+    }
+
+    private void sendSseEvent(String event, String data) {
+        write("event: " + event + "\ndata: " + data + "\n\n");
+    }
+
+    private synchronized void write(String payload) {
         if (closed || sseOutput == null) {
             return;
         }
         try {
-            String payload = "event: " + event + "\ndata: " + data + "\n\n";
             sseOutput.write(payload.getBytes(StandardCharsets.UTF_8));
             sseOutput.flush();
         } catch (IOException e) {

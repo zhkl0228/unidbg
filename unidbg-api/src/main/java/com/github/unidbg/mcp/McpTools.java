@@ -14,6 +14,7 @@ import com.github.unidbg.arm.Cpsr;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.Debugger;
+import com.github.unidbg.mcp.McpServer.Outcome;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.memory.MemoryMap;
@@ -34,11 +35,14 @@ import keystone.exceptions.OpenFailedKeystoneException;
 import keystone.natives.DirectMappingKeystoneNative;
 import org.apache.commons.codec.DecoderException;
 import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.io.output.NullOutputStream;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 import unicorn.UnicornConst;
 
+import java.io.PrintStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -54,6 +58,12 @@ public class McpTools {
     private TraceHook activeTraceCode;
     private TraceHook activeTraceRead;
     private TraceHook activeTraceWrite;
+
+    /**
+     * The last emulation that ended with an exception, which a function call returns as -1: set on the debugger
+     * thread, by {@link #emulateFailed}.
+     */
+    private RuntimeException emulateFailure;
 
     private static class Allocation {
         final MemoryBlock block;
@@ -79,14 +89,14 @@ public class McpTools {
         JSONArray tools = new JSONArray();
         tools.add(toolSchema("check_connection", "Check emulator status: architecture, backend, mode, state, modules. Call first."));
         tools.add(toolSchema("read_memory", "Read memory at address and return hex dump",
-                param("address", "string", "Hex address, e.g. 0x40001000"),
-                param("size", "integer", "Number of bytes to read, default 0x70")));
+                required("address", "string", "Hex address, e.g. 0x40001000"),
+                param("size", "integer", "Number of bytes to read, default 0x70, at most 0x10000")));
         tools.add(toolSchema("write_memory", "Write hex-encoded bytes to memory at address.",
-                param("address", "string", "Hex address"),
+                required("address", "string", "Hex address"),
                 param("hex_bytes", "string", "Hex-encoded bytes, e.g. \"48656c6c6f\". Also accepts: data, hex_data, bytes.")));
         tools.add(toolSchema("list_memory_map", "List all memory mapped regions with base, size and permissions"));
-        tools.add(toolSchema("search_memory", "Search memory for hex pattern (with ?? wildcards) or text string.",
-                param("pattern", "string", "Hex bytes with optional ?? wildcards, or text if type='string'"),
+        tools.add(toolSchema("search_memory", "Search memory for hex pattern (with ?? wildcards) or text string. Searches the mapped memory in the range.",
+                required("pattern", "string", "Hex bytes with optional ?? wildcards, or text if type='string'"),
                 param("type", "string", "Optional. 'hex' (default) or 'string'"),
                 param("module_name", "string", "Optional. Limit search to this module"),
                 param("start", "string", "Optional. Hex start address"),
@@ -97,56 +107,60 @@ public class McpTools {
 
         tools.add(toolSchema("get_registers", "Read all general purpose registers"));
         tools.add(toolSchema("get_register", "Read a specific register by name",
-                param("name", "string", "Register name, e.g. X0, R0, SP, PC, LR")));
-        tools.add(toolSchema("set_register", "Write a value to a specific register",
-                param("name", "string", "Register name"),
-                param("value", "string", "Hex value to write")));
+                required("name", "string", "Register name, e.g. X0, R0, SP, PC, LR")));
+        tools.add(toolSchema("set_register", "Write a value to a specific register. ARM32 PC: an even value keeps the current instruction set, an odd one is Thumb.",
+                required("name", "string", "Register name"),
+                required("value", "string", "Hex value to write")));
 
-        tools.add(toolSchema("disassemble", "Disassemble instructions at address. Branch targets auto-annotated with symbol names.",
-                param("address", "string", "Hex address"),
+        tools.add(toolSchema("disassemble", "Disassemble instructions at address. Branch targets auto-annotated with symbol names. ARM32: an odd address is Thumb.",
+                required("address", "string", "Hex address"),
                 param("count", "integer", "Number of instructions, default 10")));
-        tools.add(toolSchema("assemble", "Assemble instruction text to machine code hex (does not write to memory)",
-                param("assembly", "string", "Assembly instruction text, e.g. 'mov x0, #1'"),
+        tools.add(toolSchema("assemble", "Assemble instruction text to machine code hex (does not write to memory). ARM32: an odd address is Thumb.",
+                required("assembly", "string", "Assembly instruction text, e.g. 'mov x0, #1'"),
                 param("address", "string", "Hex address for PC-relative encoding, default 0")));
-        tools.add(toolSchema("patch", "Assemble instruction and write to memory at address",
-                param("address", "string", "Hex address to patch"),
-                param("assembly", "string", "Assembly instruction text")));
-        tools.add(toolSchema("add_breakpoint", "Add breakpoint at address.",
-                param("address", "string", "Hex address"),
+        tools.add(toolSchema("patch", "Assemble instruction and write to memory at address. ARM32: an odd address is Thumb.",
+                required("address", "string", "Hex address to patch"),
+                required("assembly", "string", "Assembly instruction text")));
+        tools.add(toolSchema("add_breakpoint", "Add breakpoint at address. A breakpoint already there is kept, with its callback.",
+                required("address", "string", "Hex address"),
                 param("temporary", "boolean", "Auto-remove after first hit. Default false.")));
         tools.add(toolSchema("remove_breakpoint", "Remove breakpoint at address.",
-                param("address", "string", "Hex address")));
+                required("address", "string", "Hex address")));
         tools.add(toolSchema("list_breakpoints", "List all breakpoints with address, module info and disassembly."));
         tools.add(toolSchema("add_breakpoint_by_symbol", "Add breakpoint at module symbol (preferred over find_symbol + add_breakpoint).",
-                param("module_name", "string", "Module name"),
-                param("symbol_name", "string", "Symbol name, e.g. JNI_OnLoad"),
+                required("module_name", "string", "Module name"),
+                required("symbol_name", "string", "Symbol name, e.g. JNI_OnLoad"),
                 param("temporary", "boolean", "Auto-remove after first hit. Default false.")));
         tools.add(toolSchema("add_breakpoint_by_offset", "Add breakpoint at module base + offset (for IDA/Ghidra offsets).",
-                param("module_name", "string", "Module name"),
-                param("offset", "string", "Hex offset, e.g. 0x1234"),
+                required("module_name", "string", "Module name"),
+                required("offset", "string", "Hex offset, e.g. 0x1234"),
                 param("temporary", "boolean", "Auto-remove after first hit. Default false.")));
-        tools.add(toolSchema("continue_execution", "Resume execution from current PC."));
-        tools.add(toolSchema("step_over", "Step over current instruction (skip function calls)."));
-        tools.add(toolSchema("step_into", "Execute N instructions then stop.",
+        tools.add(toolSchema("continue_execution", "Resume execution from current PC, and return the stop it comes to."));
+        tools.add(toolSchema("step_over", "Step over current instruction (skip function calls), and return the stop."));
+        tools.add(toolSchema("step_into", "Execute N instructions then stop, and return the stop.",
                 param("count", "integer", "Number of instructions. Default 1.")));
-        tools.add(toolSchema("step_out", "Run until current function returns (bp at LR)."));
-        tools.add(toolSchema("next_block", "Break at next basic block start. Unicorn only."));
-        tools.add(toolSchema("step_until_mnemonic", "Break when specified mnemonic executes. Unicorn only.",
-                param("mnemonic", "string", "e.g. 'bl', 'ret'. Lowercase.")));
-        tools.add(toolSchema("poll_events", "Poll runtime events (breakpoint_hit, execution_completed, trace_code/read/write). Call after execution tools.",
+        tools.add(toolSchema("step_out", "Run until the function returns to the address in LR, and return the stop. " +
+                "Right only before the function makes a call, which overwrites LR: at its entry, or in a leaf function."));
+        tools.add(toolSchema("next_block", "Break at next basic block start, and return the stop. Unicorn only."));
+        tools.add(toolSchema("step_until_mnemonic", "Break when specified mnemonic executes, and return the stop. Unicorn only.",
+                required("mnemonic", "string", "e.g. 'bl', 'ret'. Lowercase.")));
+        tools.add(toolSchema("poll_events", "Poll runtime events: trace_code/read/write, execution_started, emulate_error, and the stops " +
+                        "(breakpoint_hit, tool_completed, execution_completed). At most " + McpServer.MAX_POLLED_EVENTS + " per call. " +
+                        "For trace events, or for the stop after a tool returned 'still running'.",
                 param("timeout_ms", "integer", "Max ms to wait. Default 10000. 0=no wait.")));
 
-        tools.add(toolSchema("trace_read", "Trace memory reads in address range. Events via poll_events. Auto-removed on bp/step/finish.",
-                param("begin", "string", "Hex start address"),
-                param("end", "string", "Hex end address"),
+        tools.add(toolSchema("trace_read", "Trace memory reads in address range, until the next stop. Events via poll_events.",
+                required("begin", "string", "Hex start address"),
+                required("end", "string", "Hex end address"),
                 param("break_on", "string", "Optional. Hex address to pause on when hit.")));
-        tools.add(toolSchema("trace_write", "Trace memory writes in address range. Events via poll_events. Auto-removed on bp/step/finish.",
-                param("begin", "string", "Hex start address"),
-                param("end", "string", "Hex end address"),
+        tools.add(toolSchema("trace_write", "Trace memory writes in address range, until the next stop. Events via poll_events.",
+                required("begin", "string", "Hex start address"),
+                required("end", "string", "Hex end address"),
                 param("break_on", "string", "Optional. Hex address to pause on when hit.")));
-        tools.add(toolSchema("trace_code", "Trace instruction execution in range. Events include regs_read (before) and prev_write (after previous insn) for data flow tracking.",
-                param("begin", "string", "Hex start address"),
-                param("end", "string", "Hex end address"),
+        tools.add(toolSchema("trace_code", "Trace instruction execution in range, until the next stop. Events include regs_read (before) and " +
+                        "prev_write (the registers the previous instruction wrote, when it ran right before) for data flow tracking.",
+                required("begin", "string", "Hex start address"),
+                required("end", "string", "Hex end address"),
                 param("break_on", "string", "Optional. Hex PC to pause on when reached.")));
         tools.add(toolSchema("get_callstack", "Get call stack (backtrace) with PC, module, offset and nearest symbol."));
         tools.add(toolSchema("find_symbol", "Find symbol by name in module, or find nearest symbol to an address.",
@@ -154,36 +168,36 @@ public class McpTools {
                 param("symbol_name", "string", "Optional. Symbol name"),
                 param("address", "string", "Optional. Hex address to find nearest symbol for")));
         tools.add(toolSchema("read_string", "Read null-terminated C string (UTF-8) from memory.",
-                param("address", "string", "Hex address"),
+                required("address", "string", "Hex address"),
                 param("max_length", "integer", "Max bytes. Default 256.")));
         tools.add(toolSchema("read_std_string", "Read C++ std::string (libc++ layout, auto-detects SSO/heap).",
-                param("address", "string", "Hex address of std::string object")));
+                required("address", "string", "Hex address of std::string object")));
         tools.add(toolSchema("read_pointer", "Read pointer(s) at address, optionally follow chain (isa, vtable, etc).",
-                param("address", "string", "Hex address"),
+                required("address", "string", "Hex address"),
                 param("depth", "integer", "Optional. Chain depth. Default 1."),
                 param("offset", "integer", "Optional. Byte offset at each dereference. Default 0.")));
         tools.add(toolSchema("read_typed", "Read memory as typed values: int8/16/32/64, uint8/16/32/64, float, double, pointer.",
-                param("address", "string", "Hex address"),
-                param("type", "string", "Data type"),
+                required("address", "string", "Hex address"),
+                required("type", "string", "Data type"),
                 param("count", "integer", "Optional. Number of elements. Default 1.")));
         tools.add(toolSchema("call_function", "Call native function at address. Requires isRunning=false. Arg format in instructions. " +
                         "Traces set before this call remain active. Returns function result with auto pointer preview.",
-                param("address", "string", "Hex address of function"),
+                required("address", "string", "Hex address of function"),
                 argsParam(),
                 param("preview_size", "integer", "Optional. Hex preview bytes at return pointer. Default 64. 0=disable.")));
 
         tools.add(toolSchema("call_symbol", "Call exported function by module+symbol name. Requires isRunning=false. Same arg format as call_function.",
-                param("module_name", "string", "Module name, e.g. 'libc.so'"),
-                param("symbol_name", "string", "Symbol name, e.g. 'malloc'"),
+                required("module_name", "string", "Module name, e.g. 'libc.so'"),
+                required("symbol_name", "string", "Symbol name, e.g. 'malloc'"),
                 argsParam(),
                 param("preview_size", "integer", "Optional. Default 64. 0=disable.")));
 
         tools.add(toolSchema("list_modules", "List loaded modules with name, base and size.",
                 param("filter", "string", "Optional. Case-insensitive name filter.")));
         tools.add(toolSchema("get_module_info", "Get module details: base, size, exports count, dependencies.",
-                param("module_name", "string", "Module name")));
+                required("module_name", "string", "Module name")));
         tools.add(toolSchema("list_exports", "List exported symbols of a module with addresses and demangled names.",
-                param("module_name", "string", "Module name"),
+                required("module_name", "string", "Module name"),
                 param("filter", "string", "Optional. Case-insensitive name filter.")));
         tools.add(toolSchema("get_threads", "List all threads/tasks with IDs and status."));
         tools.add(toolSchema("allocate_memory", "Allocate RW memory. See instructions for malloc vs mmap strategy.",
@@ -191,60 +205,76 @@ public class McpTools {
                 param("data", "string", "Optional. Hex bytes to fill immediately."),
                 param("runtime", "boolean", "Optional. true=mmap, false=malloc. Auto-selected based on state.")));
         tools.add(toolSchema("free_memory", "Free memory allocated via allocate_memory.",
-                param("address", "string", "Hex address to free")));
+                required("address", "string", "Hex address to free")));
         tools.add(toolSchema("list_allocations", "List active allocations from allocate_memory."));
 
         if (emulator.getFamily() == Family.iOS) {
             tools.add(toolSchema("inspect_objc_msg", "Show current objc_msgSend: receiver class + selector from X0/X1. Pure memory parsing, no state change."));
             tools.add(toolSchema("get_objc_class_name", "Get ObjC class name of object. Pure memory parsing, no state change.",
-                    param("address", "string", "Hex address of ObjC object")));
+                    required("address", "string", "Hex address of ObjC object")));
             tools.add(toolSchema("dump_objc_class", "Dump ObjC class definition (properties, methods, ivars). Requires isRunning=false. Modifies registers/stack.",
-                    param("class_name", "string", "Exact ObjC class name, e.g. 'NSString'")));
+                    required("class_name", "string", "Exact ObjC class name, e.g. 'NSString'")));
         }
 
         if (emulator.getFamily() == Family.iOS && emulator.is64Bit()) {
             tools.add(toolSchema("dump_gpb_protobuf", "Dump GPB protobuf message schema as .proto. iOS 64-bit only. Requires isRunning=false. Modifies registers/stack.",
-                    param("class_name", "string", "GPBMessage subclass name, e.g. 'GPBStruct', 'MyApp_SearchRequest'")));
+                    required("class_name", "string", "GPBMessage subclass name, e.g. 'GPBStruct', 'MyApp_SearchRequest'")));
         }
 
         for (CustomTool ct : customTools) {
             JSONObject schema = new JSONObject(true);
             schema.put("name", ct.name);
-            schema.put("description", "[Custom] " + ct.description + ". Triggers target function execution (library already loaded). Set breakpoints/traces BEFORE calling, then poll_events for results.");
+            schema.put("description", "[Custom] " + ct.description + ". Runs the target (library already loaded), and returns when the run ends or pauses at a breakpoint. " +
+                    "Set breakpoints/traces BEFORE calling.");
             schema.put("inputSchema", buildInputSchema(ct.paramNames));
             tools.add(schema);
         }
         return tools;
     }
 
-    public JSONObject callTool(String name, JSONObject args) {
-        if (isExecutionTool(name)) {
-            return dispatchTool(name, args);
+    /**
+     * Calls a tool: check_connection and poll_events answer at once, the others run on the debugger thread while it
+     * is paused.
+     */
+    public JSONObject callTool(String name, JSONObject args) throws InterruptedException {
+        switch (name) {
+            case "check_connection": return checkConnection();
+            case "poll_events": return pollEvents(args);
         }
-        if (!server.isDebugIdle()) {
-            return errorResult("Emulator is not in debug idle state. Tools can only be called when emulator is stopped at a breakpoint.");
+        if (!isKnownTool(name)) {
+            throw new McpServer.JsonRpcException(-32602, "Unknown tool: " + name);
         }
-        return server.runOnDebuggerThread(() -> dispatchTool(name, args));
+        return server.submit(name, args, loop -> dispatchTool(name, args, loop));
     }
 
-    private boolean isExecutionTool(String name) {
-        if ("continue_execution".equals(name)) return true;
-        if ("step_over".equals(name)) return true;
-        if ("step_into".equals(name)) return true;
-        if ("step_out".equals(name)) return true;
-        if ("next_block".equals(name)) return true;
-        if ("step_until_mnemonic".equals(name)) return true;
-        if ("poll_events".equals(name)) return true;
-        if ("check_connection".equals(name)) return true;
-        for (CustomTool ct : customTools) {
-            if (ct.name.equals(name)) return true;
+    private boolean isKnownTool(String name) {
+        for (Object schema : getToolSchemas()) {
+            if (name.equals(((JSONObject) schema).getString("name"))) {
+                return true;
+            }
         }
         return false;
     }
 
-    private JSONObject dispatchTool(String name, JSONObject args) {
+    private Outcome dispatchTool(String name, JSONObject args, DebuggerLoop loop) throws Exception {
         switch (name) {
-            case "check_connection": return checkConnection();
+            case "continue_execution": return continueExecution(loop);
+            case "step_over": return stepOver(loop);
+            case "step_into": return stepInto(args, loop);
+            case "step_out": return stepOut(loop);
+            case "next_block": return nextBlock(loop);
+            case "step_until_mnemonic": return stepUntilMnemonic(args, loop);
+        }
+        for (CustomTool ct : customTools) {
+            if (ct.name.equals(name)) {
+                return runCustomTool(ct, args, loop);
+            }
+        }
+        return Outcome.of(inspect(name, args));
+    }
+
+    private JSONObject inspect(String name, JSONObject args) {
+        switch (name) {
             case "read_memory": return readMemory(args);
             case "write_memory": return writeMemory(args);
             case "list_memory_map": return listMemoryMap();
@@ -260,13 +290,6 @@ public class McpTools {
             case "add_breakpoint_by_offset": return addBreakpointByOffset(args);
             case "remove_breakpoint": return removeBreakpoint(args);
             case "list_breakpoints": return listBreakpoints();
-            case "continue_execution": return continueExecution();
-            case "step_over": return stepOver();
-            case "step_into": return stepInto(args);
-            case "step_out": return stepOut();
-            case "next_block": return nextBlock();
-            case "step_until_mnemonic": return stepUntilMnemonic(args);
-            case "poll_events": return pollEvents(args);
             case "trace_read": return traceRead(args);
             case "trace_write": return traceWrite(args);
             case "trace_code": return traceCode(args);
@@ -290,12 +313,7 @@ public class McpTools {
             case "dump_objc_class": return dumpObjcClass(args);
             case "dump_gpb_protobuf": return dumpGpbProtobuf(args);
             default:
-                for (CustomTool ct : customTools) {
-                    if (ct.name.equals(name)) {
-                        return executeCustomTool(ct, args);
-                    }
-                }
-                return errorResult("Unknown tool: " + name);
+                throw new IllegalStateException("Tool listed without an implementation: " + name);
         }
     }
 
@@ -334,9 +352,17 @@ public class McpTools {
         return "unknown";
     }
 
+    /**
+     * Bytes read_memory reads at most: past it the dump floods the client, and the read can run out of heap.
+     */
+    private static final int MAX_READ_SIZE = 0x10000;
+
     private JSONObject readMemory(JSONObject args) {
         long address = parseAddress(args.getString("address"));
         int size = args.containsKey("size") ? args.getIntValue("size") : 0x70;
+        if (size > MAX_READ_SIZE) {
+            return errorResult("size 0x" + Integer.toHexString(size) + " is over 0x" + Integer.toHexString(MAX_READ_SIZE) + ": read in parts.");
+        }
         try {
             byte[] data = emulator.getBackend().mem_read(address, size);
             return textResult(hexDump(data, address));
@@ -345,14 +371,16 @@ public class McpTools {
         }
     }
 
+    private static final char[] HEX_DIGITS = "0123456789ABCDEF".toCharArray();
+
     private static String hexDump(byte[] data, long baseAddr) {
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder(data.length * 5);
         for (int i = 0; i < data.length; i += 16) {
             sb.append(String.format("%08x: ", baseAddr + i));
             int end = Math.min(i + 16, data.length);
             for (int j = i; j < i + 16; j++) {
                 if (j < end) {
-                    sb.append(String.format("%02X ", data[j]));
+                    sb.append(HEX_DIGITS[(data[j] >> 4) & 0xf]).append(HEX_DIGITS[data[j] & 0xf]).append(' ');
                 } else {
                     sb.append("   ");
                 }
@@ -499,7 +527,11 @@ public class McpTools {
         List<String> results = new ArrayList<>();
         int chunkSize = 0x10000;
 
+        List<long[]> mappedRanges = new ArrayList<>();
         for (long[] range : ranges) {
+            mappedRanges.addAll(mappedParts(range[0], range[1]));
+        }
+        for (long[] range : mappedRanges) {
             long rangeStart = range[0];
             long rangeEnd = range[1];
             long overlap = patternBytes.length - 1;
@@ -507,12 +539,7 @@ public class McpTools {
 
             for (long addr = rangeStart; addr < rangeEnd && results.size() < maxResults; addr += step) {
                 int readSize = (int) Math.min(chunkSize, rangeEnd - addr);
-                byte[] chunk;
-                try {
-                    chunk = backend.mem_read(addr, readSize);
-                } catch (Exception e) {
-                    continue;
-                }
+                byte[] chunk = backend.mem_read(addr, readSize);
                 for (int i = 0; i <= chunk.length - patternBytes.length && results.size() < maxResults; i++) {
                     if (matchPattern(chunk, i, patternBytes, maskBytes)) {
                         long matchAddr = addr + i;
@@ -542,6 +569,61 @@ public class McpTools {
             sb.append(r).append('\n');
         }
         return textResult(sb.toString());
+    }
+
+    /**
+     * The memory mapped, in the order of the base: the maps, and the main stack, which is mapped apart from them.
+     */
+    private List<long[]> mappedRegions() {
+        List<long[]> regions = new ArrayList<>();
+        Memory memory = emulator.getMemory();
+        for (MemoryMap map : memory.getMemoryMap()) {
+            regions.add(new long[]{map.base, map.base + map.size});
+        }
+        regions.add(new long[]{Memory.STACK_BASE - memory.getStackSize(), Memory.STACK_BASE});
+        regions.sort((a, b) -> Long.compareUnsigned(a[0], b[0]));
+        return regions;
+    }
+
+    /**
+     * The parts of the range that memory is mapped at: a read across a gap fails whole.
+     */
+    private List<long[]> mappedParts(long begin, long end) {
+        List<long[]> parts = new ArrayList<>();
+        for (long[] region : mappedRegions()) {
+            long partBegin = Math.max(begin, region[0]);
+            long partEnd = Math.min(end, region[1]);
+            if (partBegin < partEnd) {
+                parts.add(new long[]{partBegin, partEnd});
+            }
+        }
+        return parts;
+    }
+
+    /**
+     * The end of the memory mapped from the address on, across regions that follow one another; the address itself
+     * when nothing is mapped there.
+     */
+    private long mappedEnd(long address) {
+        long end = address;
+        for (long[] region : mappedRegions()) {
+            if (region[0] <= end && end < region[1]) {
+                end = region[1];
+            }
+        }
+        return end;
+    }
+
+    /**
+     * Reads up to maxLength bytes, stopping where the memory mapped at the address ends; null when nothing is mapped
+     * there. For reads of a length not known, such as a string, which one read past the mapping would fail.
+     */
+    private byte[] readMapped(long address, int maxLength) {
+        long end = mappedEnd(address);
+        if (end == address) {
+            return null;
+        }
+        return emulator.getBackend().mem_read(address, (int) Math.min(maxLength, end - address));
     }
 
     private static boolean matchPattern(byte[] data, int offset, byte[] pattern, byte[] mask) {
@@ -632,7 +714,11 @@ public class McpTools {
         long value = parseAddress(args.getString("value"));
         try {
             int regId = resolveRegister(name);
-            emulator.getBackend().reg_write(regId, value);
+            Backend backend = emulator.getBackend();
+            if (emulator.is32Bit() && regId == ArmConst.UC_ARM_REG_PC && ARM.isThumb(backend)) {
+                value |= 1; // Unicorn takes bit 0 of the PC written for the Thumb state, and get_register gives the PC even
+            }
+            backend.reg_write(regId, value);
             return textResult(name + " set to 0x" + Long.toHexString(value));
         } catch (Exception e) {
             return errorResult("Failed to set register " + name + ": " + exMsg(e));
@@ -644,8 +730,9 @@ public class McpTools {
         int count = args.containsKey("count") ? args.getIntValue("count") : 10;
         try {
             int size = count * 4;
+            boolean thumb = isThumbAt(address);
+            address = codeAddress(address);
             byte[] code = emulator.getBackend().mem_read(address, size);
-            boolean thumb = emulator.is32Bit() && ARM.isThumb(emulator.getBackend());
             Instruction[] insns = emulator.disassemble(address, code, thumb, count);
             Memory memory = emulator.getMemory();
             GccDemangler demangler = DemanglerFactory.createDemangler();
@@ -667,21 +754,17 @@ public class McpTools {
         }
     }
 
-    private static final java.util.regex.Pattern IMM_ADDR_PATTERN = java.util.regex.Pattern.compile("#0x([0-9a-fA-F]+)");
-
     private String resolveInsnTargetSymbol(Instruction insn, Memory memory, GccDemangler demangler) {
         String mnemonic = insn.getMnemonic().toLowerCase();
         if (!isBranchMnemonic(mnemonic)) {
             return null;
         }
-        java.util.regex.Matcher m = IMM_ADDR_PATTERN.matcher(insn.getOpStr());
-        long target = -1;
-        while (m.find()) {
-            try {
-                target = Long.parseUnsignedLong(m.group(1), 16);
-            } catch (NumberFormatException ignored) {
-            }
+        String opStr = insn.getOpStr();
+        int index = opStr.lastIndexOf("#0x"); // The target of a branch comes last
+        if (index == -1) {
+            return null;
         }
+        long target = Long.parseUnsignedLong(opStr.substring(index + 3), 16);
         if (target <= 0) {
             return null;
         }
@@ -690,9 +773,9 @@ public class McpTools {
             return null;
         }
         Symbol symbol = module.findClosestSymbolByAddress(target, false);
-        if (symbol != null && target - symbol.getAddress() <= Unwinder.SYMBOL_SIZE) {
+        if (symbol != null && target - symbolStart(symbol) <= Unwinder.SYMBOL_SIZE) {
             String name = demangler.demangle(symbol.getName());
-            long offset = target - symbol.getAddress();
+            long offset = target - symbolStart(symbol);
             if (offset == 0) {
                 return name;
             }
@@ -701,22 +784,54 @@ public class McpTools {
         return module.name + "+0x" + Long.toHexString(target - module.base);
     }
 
+    private static final List<String> CONDITIONS = Arrays.asList(
+            "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al");
+
+    /**
+     * Branches, with their condition and width suffixes: b, bl, blx, bx, br, blr, cbz, cbnz, tbz, tbnz, b.eq, bne.w.
+     */
     private static boolean isBranchMnemonic(String mnemonic) {
-        switch (mnemonic) {
-            case "b": case "bl": case "br": case "blr":
+        String m = mnemonic.endsWith(".w") || mnemonic.endsWith(".n") ? mnemonic.substring(0, mnemonic.length() - 2) : mnemonic;
+        switch (m) {
+            case "b": case "bl": case "blx": case "bx": case "br": case "blr":
             case "cbz": case "cbnz": case "tbz": case "tbnz":
-            case "bx": case "blx":
                 return true;
-            default:
-                if (mnemonic.startsWith("b.")) return true;
-                if (mnemonic.startsWith("bl") && mnemonic.length() <= 5) return true;
-                return mnemonic.startsWith("b") && mnemonic.length() <= 4
-                        && !mnemonic.startsWith("bic") && !mnemonic.startsWith("bfi") && !mnemonic.startsWith("bfc");
         }
+        if (m.startsWith("b.")) {
+            return CONDITIONS.contains(m.substring(2));
+        }
+        for (String base : new String[]{"blx", "bl", "bx", "b"}) {
+            if (m.startsWith(base) && CONDITIONS.contains(m.substring(base.length()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether code at the address is Thumb: on ARM32 an odd address is, and an even one takes the current
+     * instruction set.
+     */
+    private boolean isThumbAt(long address) {
+        return emulator.is32Bit() && ((address & 1) != 0 || ARM.isThumb(emulator.getBackend()));
+    }
+
+    /**
+     * The address code is at, without the Thumb bit.
+     */
+    private long codeAddress(long address) {
+        return emulator.is32Bit() ? address & ~1L : address;
+    }
+
+    /**
+     * Where the symbol starts: an ARM32 symbol has the Thumb bit set for a Thumb function.
+     */
+    private static long symbolStart(Symbol symbol) {
+        return symbol.getAddress() & ~1L;
     }
 
     private JSONObject assemble(JSONObject args) {
-        long address = parseAddress(args.getString("address"));
+        long address = args.containsKey("address") ? parseAddress(args.getString("address")) : 0;
         String assembly = args.getString("assembly");
         if (assembly == null) {
             return errorResult("Missing required parameter 'assembly'.");
@@ -737,6 +852,7 @@ public class McpTools {
         }
         try {
             byte[] code = assemble(assembly, address);
+            address = codeAddress(address);
             emulator.getBackend().mem_write(address, code);
             return textResult("Patched " + code.length + " bytes at 0x" + Long.toHexString(address) +
                     ": " + Hex.encodeHexString(code));
@@ -749,15 +865,28 @@ public class McpTools {
         long address = parseAddress(args.getString("address"));
         boolean temporary = args.containsKey("temporary") && args.getBooleanValue("temporary");
         try {
-            BreakPoint bp = emulator.attach().addBreakPoint(address);
-            if (temporary) {
-                bp.setTemporary(true);
-            }
-            String type = temporary ? "Temporary breakpoint" : "Breakpoint";
-            return textResult(type + " added at 0x" + Long.toHexString(address));
+            return textResult(setBreakpoint(address, temporary));
         } catch (Exception e) {
             return errorResult("Failed to add breakpoint: " + exMsg(e));
         }
+    }
+
+    /**
+     * Sets a breakpoint, or keeps the one at the address, which adding again would replace and lose its callback:
+     * a temporary one becomes permanent when asked, a permanent one stays.
+     */
+    private String setBreakpoint(long address, boolean temporary) {
+        Debugger debugger = emulator.attach();
+        BreakPoint existing = debugger.getBreakPoints().get(address & ~1L);
+        if (existing != null) {
+            if (!temporary) {
+                existing.setTemporary(false);
+            }
+            return (existing.isTemporary() ? "Temporary breakpoint" : "Breakpoint") + " already at 0x" + Long.toHexString(address & ~1L);
+        }
+        BreakPoint bp = debugger.addBreakPoint(address);
+        bp.setTemporary(temporary);
+        return (temporary ? "Temporary breakpoint" : "Breakpoint") + " added at 0x" + Long.toHexString(address);
     }
 
     private JSONObject addBreakpointBySymbol(JSONObject args) {
@@ -769,24 +898,12 @@ public class McpTools {
             if (module == null) {
                 return errorResult("Module not found: " + moduleName);
             }
-            Debugger debugger = emulator.attach();
-            BreakPoint bp = debugger.addBreakPoint(module, symbolName);
-            if (bp == null) {
+            Symbol symbol = findSymbolByName(module, symbolName);
+            if (symbol == null) {
                 return errorResult("Symbol '" + symbolName + "' not found in " + moduleName);
             }
-            if (temporary) {
-                bp.setTemporary(true);
-            }
-            long addr = 0;
-            for (Map.Entry<Long, BreakPoint> entry : debugger.getBreakPoints().entrySet()) {
-                if (entry.getValue() == bp) {
-                    addr = entry.getKey();
-                    break;
-                }
-            }
-            String typeStr = temporary ? "Temporary breakpoint" : "Breakpoint";
-            return textResult(typeStr + " added at " + symbolName + " (0x" + Long.toHexString(addr) +
-                    ", " + moduleName + "+0x" + Long.toHexString(addr - module.base) + ")");
+            long address = module.base + symbol.getValue();
+            return textResult(setBreakpoint(address, temporary) + " for " + symbol.getName() + " (" + moduleName + "+0x" + Long.toHexString(address - module.base) + ")");
         } catch (Exception e) {
             return errorResult("Failed to add breakpoint by symbol: " + exMsg(e));
         }
@@ -801,17 +918,21 @@ public class McpTools {
             if (module == null) {
                 return errorResult("Module not found: " + moduleName);
             }
-            BreakPoint bp = emulator.attach().addBreakPoint(module, offset);
-            if (temporary) {
-                bp.setTemporary(true);
-            }
-            long addr = module.base + offset;
-            String typeStr = temporary ? "Temporary breakpoint" : "Breakpoint";
-            return textResult(typeStr + " added at " + moduleName + "+0x" + Long.toHexString(offset) +
-                    " (0x" + Long.toHexString(addr) + ")");
+            return textResult(setBreakpoint(module.base + offset, temporary) + " for " + moduleName + "+0x" + Long.toHexString(offset));
         } catch (Exception e) {
             return errorResult("Failed to add breakpoint by offset: " + exMsg(e));
         }
+    }
+
+    /**
+     * Finds the symbol, or one named with a leading underscore, as C names are in Mach-O.
+     */
+    private static Symbol findSymbolByName(Module module, String name) {
+        Symbol symbol = module.findSymbolByName(name, false);
+        if (symbol == null) {
+            symbol = module.findSymbolByName("_" + name, false);
+        }
+        return symbol;
     }
 
     private JSONObject listBreakpoints() {
@@ -839,9 +960,7 @@ public class McpTools {
                 sb.append(String.format("0x%x  %s%s", addr, location, temp));
                 try {
                     byte[] code = backend.mem_read(addr, 4);
-                    boolean thumb = emulator.is32Bit() && (addr & 1) != 0;
-                    long disAddr = thumb ? (addr & ~1L) : addr;
-                    Instruction[] insns = emulator.disassemble(disAddr, code, thumb, 1);
+                    Instruction[] insns = emulator.disassemble(addr, code, bp.isThumb(), 1);
                     if (insns.length > 0) {
                         sb.append(String.format("  ; %s %s", insns[0].getMnemonic(), insns[0].getOpStr()));
                     }
@@ -869,95 +988,127 @@ public class McpTools {
         }
     }
 
-    private JSONObject continueExecution() {
-        server.injectCommand("c");
-        return textResult("Resumed.");
+    private static final String NOT_IN_CODE = "Not paused in the code: the run of the custom tools has ended. " +
+            "Call a custom tool to run again, with a breakpoint set to pause in it.";
+
+    private Outcome continueExecution(DebuggerLoop loop) {
+        if (loop.isBetweenRuns()) {
+            return Outcome.of(errorResult(NOT_IN_CODE));
+        }
+        return Outcome.RESUMED;
     }
 
-
-    private JSONObject stepOver() {
-        server.injectCommand("n");
-        return textResult("Stepping over.");
+    private Outcome stepOver(DebuggerLoop loop) {
+        if (loop.isBetweenRuns()) {
+            return Outcome.of(errorResult(NOT_IN_CODE));
+        }
+        if (!loop.stepOver()) {
+            return Outcome.of(errorResult("The address of the next instruction is not known here: use step_into."));
+        }
+        return Outcome.RESUMED;
     }
 
-    private JSONObject stepInto(JSONObject args) {
+    private Outcome stepInto(JSONObject args, DebuggerLoop loop) {
+        if (loop.isBetweenRuns()) {
+            return Outcome.of(errorResult(NOT_IN_CODE));
+        }
         int count = args.containsKey("count") ? args.getIntValue("count") : 1;
-        if (count <= 1) {
-            server.injectCommand("s");
-        } else {
-            server.injectCommand("s" + count);
-        }
-        return textResult("Stepping " + count + " insn.");
+        loop.stepInto(count <= 1 ? 1 : count);
+        return Outcome.RESUMED;
     }
 
-    private JSONObject stepOut() {
-        if (!server.isDebugIdle()) {
-            return errorResult("Emulator is not in debug idle state.");
+    private Outcome stepOut(DebuggerLoop loop) {
+        if (loop.isBetweenRuns()) {
+            return Outcome.of(errorResult(NOT_IN_CODE));
         }
-        try {
-            JSONObject result = server.runOnDebuggerThread(() -> {
-                Backend backend = emulator.getBackend();
-                int lrReg = emulator.is64Bit() ? Arm64Const.UC_ARM64_REG_LR : ArmConst.UC_ARM_REG_LR;
-                long lr = backend.reg_read(lrReg).longValue();
-                if (emulator.is32Bit()) {
-                    lr &= 0xffffffffL;
-                }
-                BreakPoint bp = emulator.attach().addBreakPoint(lr);
-                bp.setTemporary(true);
-                return textResult("Temporary breakpoint set at LR=0x" + Long.toHexString(lr));
-            });
-            if (result.containsKey("isError")) {
-                return result;
-            }
-            server.injectCommand("c");
-            String text = result.getJSONArray("content").getJSONObject(0).getString("text");
-            return textResult(text + "\nResumed, will break at LR.");
-        } catch (Exception e) {
-            return errorResult("Step out failed: " + exMsg(e));
-        }
+        Backend backend = emulator.getBackend();
+        long lr = emulator.is64Bit() ? backend.reg_read(Arm64Const.UC_ARM64_REG_LR).longValue() :
+                backend.reg_read(ArmConst.UC_ARM_REG_LR).intValue() & 0xffffffffL;
+        setBreakpoint(lr, true);
+        return Outcome.RESUMED;
     }
 
-    private JSONObject nextBlock() {
-        if (!server.isDebugIdle()) {
-            return errorResult("Emulator is not in debug idle state.");
+    private Outcome nextBlock(DebuggerLoop loop) {
+        if (loop.isBetweenRuns()) {
+            return Outcome.of(errorResult(NOT_IN_CODE));
         }
         String backendClass = emulator.getBackend().getClass().getSimpleName();
         if (backendClass.contains("Hypervisor") || backendClass.contains("Dynarmic") || backendClass.contains("Kvm")) {
-            return errorResult("next_block is not supported on " + backendClass + " backend. Only Unicorn/Unicorn2 backends support BlockHook.");
+            return Outcome.of(errorResult("next_block is not supported on " + backendClass + " backend. Only Unicorn/Unicorn2 backends support BlockHook."));
         }
-        server.injectCommand("nb");
-        return textResult("Resuming, break at next block.");
+        loop.stepToNextBlock();
+        return Outcome.RESUMED;
     }
 
-    private JSONObject stepUntilMnemonic(JSONObject args) {
+    private Outcome stepUntilMnemonic(JSONObject args, DebuggerLoop loop) {
         String mnemonic = args.getString("mnemonic");
         if (mnemonic == null || mnemonic.isEmpty()) {
-            return errorResult("mnemonic parameter is required.");
+            return Outcome.of(errorResult("mnemonic parameter is required."));
         }
-        if (!server.isDebugIdle()) {
-            return errorResult("Emulator is not in debug idle state.");
+        if (loop.isBetweenRuns()) {
+            return Outcome.of(errorResult(NOT_IN_CODE));
         }
         String backendClass = emulator.getBackend().getClass().getSimpleName();
         if (backendClass.contains("Hypervisor") || backendClass.contains("Dynarmic") || backendClass.contains("Kvm")) {
-            return errorResult("step_until_mnemonic is not supported on " + backendClass +
-                    " backend. Only Unicorn/Unicorn2 backends support per-instruction hook (setFastDebug).");
+            return Outcome.of(errorResult("step_until_mnemonic is not supported on " + backendClass +
+                    " backend. Only Unicorn/Unicorn2 backends support per-instruction hook (setFastDebug)."));
         }
-        server.injectCommand("s" + mnemonic);
-        return textResult("Resuming, break on '" + mnemonic + "'.");
+        loop.stepUntilMnemonic(mnemonic);
+        return Outcome.RESUMED;
     }
 
-    private JSONObject pollEvents(JSONObject args) {
+    private JSONObject pollEvents(JSONObject args) throws InterruptedException {
         long timeoutMs = args.containsKey("timeout_ms") ? args.getLongValue("timeout_ms") : 10000;
-        java.util.List<JSONObject> events = server.pollEvents(timeoutMs);
-        if (events.isEmpty()) {
+        List<JSONObject> events = server.pollEvents(timeoutMs);
+        long dropped = server.takeDroppedEvents();
+        int remaining = server.getPendingEventCount();
+        if (events.isEmpty() && dropped == 0) {
             return textResult("No events received within timeout.");
         }
         StringBuilder sb = new StringBuilder();
-        sb.append(String.format("%d event(s):%n", events.size()));
+        sb.append(events.size()).append(" event(s)");
+        if (remaining > 0) {
+            sb.append(", ").append(remaining).append(" more queued");
+        }
+        if (dropped > 0) {
+            sb.append(", ").append(dropped).append(" trace event(s) dropped: the queue was full");
+        }
+        sb.append(":\n");
         for (JSONObject event : events) {
             sb.append(event.toJSONString()).append('\n');
         }
         return textResult(sb.toString());
+    }
+
+    /**
+     * Ends the traces, which last until the next stop.
+     */
+    void stopTraces() {
+        if (activeTraceCode != null) {
+            activeTraceCode.stopTrace();
+            activeTraceCode = null;
+        }
+        if (activeTraceRead != null) {
+            activeTraceRead.stopTrace();
+            activeTraceRead = null;
+        }
+        if (activeTraceWrite != null) {
+            activeTraceWrite.stopTrace();
+            activeTraceWrite = null;
+        }
+        lastTraceInsn = null;
+    }
+
+    /**
+     * An emulation ended with an exception: a function call gives -1 for it, so the call tools report it, and so does
+     * an emulate_error event.
+     */
+    void emulateFailed(RuntimeException e) {
+        emulateFailure = e;
+        JSONObject event = new JSONObject(true);
+        event.put("event", "emulate_error");
+        event.put("error", e.toString());
+        server.publishEvent(event);
     }
 
     private JSONObject traceRead(JSONObject args) {
@@ -989,7 +1140,7 @@ public class McpTools {
             if (breakOn != -1) {
                 msg.append(", will break on address 0x").append(Long.toHexString(breakOn));
             }
-            msg.append(".");
+            msg.append(". It lasts until the next stop.");
             return textResult(msg.toString());
         } catch (Exception e) {
             return errorResult("Failed to start trace read: " + e.getClass().getName() + ": " + exMsg(e));
@@ -1025,14 +1176,16 @@ public class McpTools {
             if (breakOn != -1) {
                 msg.append(", will break on address 0x").append(Long.toHexString(breakOn));
             }
-            msg.append(".");
+            msg.append(". It lasts until the next stop.");
             return textResult(msg.toString());
         } catch (Exception e) {
             return errorResult("Failed to start trace write: " + e.getClass().getName() + ": " + exMsg(e));
         }
     }
 
-    private short[] lastTraceWriteRegs;
+    /**
+     * The instruction traced before, whose written registers the next event shows when it follows that one directly.
+     */
     private Instruction lastTraceInsn;
 
     private String formatRegValues(Instruction insn, short[] regs) {
@@ -1089,64 +1242,53 @@ public class McpTools {
         long begin = parseAddress(args.getString("begin"));
         long end = parseAddress(args.getString("end"));
         String breakOnStr = args.getString("break_on");
-        final long breakOn = breakOnStr != null ? parseAddress(breakOnStr) : -1;
+        final long breakOn = breakOnStr != null ? codeAddress(parseAddress(breakOnStr)) : -1;
         try {
             if (activeTraceCode != null) {
                 activeTraceCode.stopTrace();
                 activeTraceCode = null;
             }
-            lastTraceWriteRegs = null;
             lastTraceInsn = null;
             activeTraceCode = emulator.traceCode(begin, end, (emu, address, insn) -> {
                 JSONObject event = new JSONObject(true);
                 event.put("event", "trace_code");
                 event.put("address", "0x" + Long.toHexString(address));
-                if (insn != null) {
-                    event.put("mnemonic", insn.getMnemonic());
-                    event.put("operands", insn.getOpStr());
-                    event.put("size", insn.getSize());
-                }
+                event.put("mnemonic", insn.getMnemonic());
+                event.put("operands", insn.getOpStr());
+                event.put("size", insn.getSize());
                 Module module = emu.getMemory().findModuleByAddress(address);
                 if (module != null) {
                     event.put("module", module.name);
                     event.put("offset", "0x" + Long.toHexString(address - module.base));
                 }
-                if (lastTraceWriteRegs != null && lastTraceInsn != null) {
-                    String writeValues = formatRegValues(lastTraceInsn, lastTraceWriteRegs);
+                Instruction last = lastTraceInsn;
+                // The registers it wrote still hold what it wrote only when this instruction comes right after it:
+                // not after a branch, nor after code outside the range ran in between
+                if (last != null && address == last.getAddress() + last.getSize() && !isBranchMnemonic(last.getMnemonic().toLowerCase())) {
+                    String writeValues = formatRegValues(last, last.regsAccess().getRegsWrite());
                     if (writeValues != null) {
                         event.put("prev_write", writeValues);
                     }
                 }
-                if (insn != null) {
-                    RegsAccess regsAccess = insn.regsAccess();
-                    if (regsAccess != null) {
-                        String readValues = formatRegValues(insn, regsAccess.getRegsRead());
-                        if (readValues != null) {
-                            event.put("regs_read", readValues);
-                        }
-                        short[] regsWrite = regsAccess.getRegsWrite();
-                        if (regsWrite != null && regsWrite.length > 0) {
-                            lastTraceWriteRegs = regsWrite;
-                            lastTraceInsn = insn;
-                        } else {
-                            lastTraceWriteRegs = null;
-                            lastTraceInsn = null;
-                        }
-                    } else {
-                        lastTraceWriteRegs = null;
-                        lastTraceInsn = null;
+                RegsAccess regsAccess = insn.regsAccess();
+                if (regsAccess != null) {
+                    String readValues = formatRegValues(insn, regsAccess.getRegsRead());
+                    if (readValues != null) {
+                        event.put("regs_read", readValues);
                     }
                 }
+                lastTraceInsn = regsAccess != null && regsAccess.getRegsWrite().length > 0 ? insn : null;
                 server.queueEvent(event);
                 if (breakOn != -1 && address == breakOn) {
                     emu.attach().debug("trace_code break_on address hit: 0x" + Long.toHexString(address));
                 }
             });
+            activeTraceCode.setRedirect(new PrintStream(NullOutputStream.INSTANCE)); // The events take the trace, not the console
             StringBuilder msg = new StringBuilder("Trace code started: 0x" + Long.toHexString(begin) + " - 0x" + Long.toHexString(end));
             if (breakOn != -1) {
                 msg.append(", will break on PC 0x").append(Long.toHexString(breakOn));
             }
-            msg.append(".");
+            msg.append(". It lasts until the next stop.");
             return textResult(msg.toString());
         } catch (Exception e) {
             return errorResult("Failed to start trace code: " + e.getClass().getName() + ": " + exMsg(e));
@@ -1158,21 +1300,24 @@ public class McpTools {
         try {
             Unwinder unwinder = emulator.getUnwinder();
             Memory memory = emulator.getMemory();
-            java.util.List<Frame> frames = unwinder.getFrames(50);
-            if (frames.isEmpty()) {
-                return textResult("No call stack frames available.");
+            Backend backend = emulator.getBackend();
+            List<Long> pcs = new ArrayList<>();
+            pcs.add(emulator.is64Bit() ? backend.reg_read(Arm64Const.UC_ARM64_REG_PC).longValue() :
+                    backend.reg_read(ArmConst.UC_ARM_REG_PC).intValue() & 0xffffffffL);
+            for (Frame frame : unwinder.getFrames(50)) { // From the caller on: the unwinder starts at LR
+                pcs.add(frame.ip.peer);
             }
             StringBuilder sb = new StringBuilder();
             GccDemangler demangler = DemanglerFactory.createDemangler();
-            for (int i = 0; i < frames.size(); i++) {
-                long pc = frames.get(i).ip.peer;
+            for (int i = 0; i < pcs.size(); i++) {
+                long pc = pcs.get(i);
                 Module module = memory.findModuleByAddress(pc);
                 sb.append(String.format("#%-3d 0x%x", i, pc));
                 if (module != null) {
                     sb.append(String.format("  %s+0x%x", module.name, pc - module.base));
                     Symbol symbol = module.findClosestSymbolByAddress(pc, false);
-                    if (symbol != null && pc - symbol.getAddress() <= Unwinder.SYMBOL_SIZE) {
-                        sb.append(String.format("  (%s+0x%x)", demangler.demangle(symbol.getName()), pc - symbol.getAddress()));
+                    if (symbol != null && pc - symbolStart(symbol) <= Unwinder.SYMBOL_SIZE) {
+                        sb.append(String.format("  (%s+0x%x)", demangler.demangle(symbol.getName()), pc - symbolStart(symbol)));
                     }
                 }
                 sb.append('\n');
@@ -1195,21 +1340,21 @@ public class McpTools {
                     return errorResult("No module found at address 0x" + Long.toHexString(address));
                 }
                 Symbol symbol = module.findClosestSymbolByAddress(address, false);
-                if (symbol == null || address - symbol.getAddress() > Unwinder.SYMBOL_SIZE) {
+                if (symbol == null || address - symbolStart(symbol) > Unwinder.SYMBOL_SIZE) {
                     return textResult("No symbol found near 0x" + Long.toHexString(address) +
                             " (in " + module.name + "+0x" + Long.toHexString(address - module.base) + ")");
                 }
                 GccDemangler demangler = DemanglerFactory.createDemangler();
                 return textResult("0x" + Long.toHexString(address) + " = " +
                         module.name + "!" + demangler.demangle(symbol.getName()) +
-                        "+0x" + Long.toHexString(address - symbol.getAddress()));
+                        "+0x" + Long.toHexString(address - symbolStart(symbol)));
             }
             if (moduleName != null && symbolName != null) {
                 Module module = emulator.getMemory().findModule(moduleName);
                 if (module == null) {
                     return errorResult("Module not found: " + moduleName);
                 }
-                Symbol symbol = module.findSymbolByName(symbolName, false);
+                Symbol symbol = findSymbolByName(module, symbolName);
                 if (symbol == null) {
                     return errorResult("Symbol '" + symbolName + "' not found in " + moduleName);
                 }
@@ -1228,7 +1373,10 @@ public class McpTools {
         long address = parseAddress(args.getString("address"));
         int maxLength = args.containsKey("max_length") ? args.getIntValue("max_length") : 256;
         try {
-            byte[] data = emulator.getBackend().mem_read(address, maxLength);
+            byte[] data = readMapped(address, maxLength);
+            if (data == null) {
+                return errorResult("No memory mapped at 0x" + Long.toHexString(address));
+            }
             int len = 0;
             while (len < data.length && data[len] != 0) {
                 len++;
@@ -1237,6 +1385,8 @@ public class McpTools {
             String result = "\"" + str + "\" (" + len + "B)";
             if (len == maxLength) {
                 result += " [truncated]";
+            } else if (len == data.length) {
+                result += " [no NUL before the mapped memory ends]";
             }
             return textResult(result);
         } catch (Exception e) {
@@ -1270,7 +1420,7 @@ public class McpTools {
         if (module != null) {
             sb.append(String.format("  (%s+0x%x)", module.name, address - module.base));
             Symbol symbol = module.findClosestSymbolByAddress(address, false);
-            if (symbol != null && address - symbol.getAddress() <= Unwinder.SYMBOL_SIZE) {
+            if (symbol != null && address - symbolStart(symbol) <= Unwinder.SYMBOL_SIZE) {
                 sb.append(String.format("  <%s>", demangler.demangle(symbol.getName())));
             }
         }
@@ -1407,10 +1557,7 @@ public class McpTools {
         if (module == null) {
             return errorResult("Module not found: " + moduleName);
         }
-        Symbol symbol = module.findSymbolByName(symbolName, false);
-        if (symbol == null) {
-            symbol = module.findSymbolByName("_" + symbolName, false);
-        }
+        Symbol symbol = findSymbolByName(module, symbolName);
         if (symbol == null) {
             return errorResult("Symbol '" + symbolName + "' not found in " + moduleName +
                     ". Use list_exports to see available symbols.");
@@ -1440,8 +1587,13 @@ public class McpTools {
         int previewSize = args.containsKey("preview_size") ? args.getIntValue("preview_size") : 64;
 
         try {
+            emulateFailure = null;
             Number result = Module.emulateFunction(emulator, address, funcArgs);
-            long retVal = result.longValue();
+            if (emulateFailure != null) { // The call returns -1 for it
+                return errorResult("Call FAILED: the emulation ended with " + emulateFailure + "\nThe console log shows where.");
+            }
+            // On ARM32 the result holds R1 above R0, for a function returning 64 bits: most return R0 alone
+            long retVal = emulator.is64Bit() ? result.longValue() : result.intValue() & 0xffffffffL;
             sb.append("ret=0x").append(Long.toHexString(retVal));
             if (retVal != 0 && retVal < 0x100000) {
                 sb.append(" (").append(retVal).append(')');
@@ -1453,19 +1605,16 @@ public class McpTools {
                 GccDemangler demangler = DemanglerFactory.createDemangler();
                 sb.append(' ').append(retModule.name).append("+0x").append(Long.toHexString(retVal - retModule.base));
                 Symbol sym = retModule.findClosestSymbolByAddress(retVal, false);
-                if (sym != null && retVal - sym.getAddress() <= Unwinder.SYMBOL_SIZE) {
+                if (sym != null && retVal - symbolStart(sym) <= Unwinder.SYMBOL_SIZE) {
                     sb.append(" <").append(demangler.demangle(sym.getName())).append('>');
                 }
             }
 
-            if (retVal > 0x1000 && previewSize > 0) {
-                try {
-                    byte[] previewData = emulator.getBackend().mem_read(retVal, previewSize);
-                    String str = tryPrintableString(previewData);
-                    if (str != null) {
-                        sb.append(" \"").append(str).append('"');
-                    }
-                } catch (Exception ignored) {
+            byte[] previewData = retVal > 0x1000 && previewSize > 0 ? readMapped(retVal, previewSize) : null;
+            if (previewData != null) {
+                String str = tryPrintableString(previewData);
+                if (str != null) {
+                    sb.append(" \"").append(str).append('"');
                 }
             }
             sb.append('\n');
@@ -1490,7 +1639,11 @@ public class McpTools {
         if (argStr.startsWith("b:")) {
             return Hex.decodeHex(argStr.substring(2).toCharArray());
         }
-        return parseAddress(argStr);
+        long value = parseAddress(argStr);
+        if (emulator.is64Bit()) {
+            return value;
+        }
+        return (int) value; // On ARM32 a Long argument takes a register pair
     }
 
     private JSONObject listModules(JSONObject args) {
@@ -1535,17 +1688,22 @@ public class McpTools {
         return textResult(sb.toString());
     }
 
-    private JSONObject executeCustomTool(CustomTool tool, JSONObject args) {
-        StringBuilder cmd = new StringBuilder("run ");
-        cmd.append(tool.name);
-        for (String pn : tool.paramNames) {
-            String val = args.getString(pn);
-            if (val != null) {
-                cmd.append(' ').append(val);
-            }
+    /**
+     * Runs the target through the custom tool, with the arguments by position: one left out is null, and a value
+     * keeps its spaces.
+     */
+    private Outcome runCustomTool(CustomTool tool, JSONObject args, DebuggerLoop loop) throws Exception {
+        String[] runArgs = new String[tool.paramNames.length + 1];
+        runArgs[0] = tool.name;
+        for (int i = 0; i < tool.paramNames.length; i++) {
+            runArgs[i + 1] = args.getString(tool.paramNames[i]);
         }
-        server.injectCommand(cmd.toString());
-        return textResult("Emulation started: " + tool.name);
+        emulateFailure = null;
+        loop.runTool(runArgs);
+        if (emulateFailure != null) {
+            return Outcome.of(errorResult(tool.name + " ran, but an emulation in it failed, and returned -1: " + emulateFailure));
+        }
+        return Outcome.of(textResult(tool.name + " completed."));
     }
 
     private static final int MAX_EXPORT_LINES = 200;
@@ -1746,14 +1904,11 @@ public class McpTools {
             }
 
             String selector = null;
-            if (x1 != 0) {
-                try {
-                    byte[] selData = backend.mem_read(x1, 256);
-                    int len = 0;
-                    while (len < selData.length && selData[len] != 0) len++;
-                    selector = new String(selData, 0, len, java.nio.charset.StandardCharsets.UTF_8);
-                } catch (Exception ignored) {
-                }
+            byte[] selData = x1 != 0 ? readMapped(x1, 256) : null;
+            if (selData != null) {
+                int len = 0;
+                while (len < selData.length && selData[len] != 0) len++;
+                selector = new String(selData, 0, len, java.nio.charset.StandardCharsets.UTF_8);
             }
 
             if (className != null && selector != null) {
@@ -1786,12 +1941,10 @@ public class McpTools {
                     if (module != null) {
                         sb.append("  (").append(module.name).append("+0x").append(Long.toHexString(val - module.base)).append(')');
                     } else if (val > 0x1000) {
-                        try {
-                            String s = tryPrintableString(backend.mem_read(val, 64));
-                            if (s != null) {
-                                sb.append("  \"").append(s).append('"');
-                            }
-                        } catch (Exception ignored) {
+                        byte[] data = readMapped(val, 64);
+                        String s = data == null ? null : tryPrintableString(data);
+                        if (s != null) {
+                            sb.append("  \"").append(s).append('"');
                         }
                     }
                     sb.append('\n');
@@ -1860,22 +2013,21 @@ public class McpTools {
     }
 
     private static int resolvePermission(String permission) {
-        if (permission == null || permission.isEmpty() || "write".equalsIgnoreCase(permission)) {
+        if (permission == null) {
             return UnicornConst.UC_PROT_WRITE;
         }
-        if ("read".equalsIgnoreCase(permission)) {
-            return UnicornConst.UC_PROT_READ;
+        switch (permission.toLowerCase()) {
+            case "read": return UnicornConst.UC_PROT_READ;
+            case "write": return UnicornConst.UC_PROT_WRITE;
+            case "execute": return UnicornConst.UC_PROT_EXEC;
+            default: throw new IllegalArgumentException("Unknown permission '" + permission + "': read, write or execute");
         }
-        if ("execute".equalsIgnoreCase(permission)) {
-            return UnicornConst.UC_PROT_EXEC;
-        }
-        return UnicornConst.UC_PROT_WRITE;
     }
 
     /**
      * Assembles code located at the address, which goes to ks_asm whole: Keystone.assemble takes it as an int, which
      * sign-extends one from 0x80000000 up, such as the stack, and there Keystone assembles Thumb code to no bytes.
-     * Throws for no bytes, which Keystone reports as a success.
+     * Throws for no bytes, which Keystone reports as a success. On ARM32 an odd address assembles Thumb code.
      */
     private byte[] assemble(String assembly, long address) {
         KeystoneArchitecture architecture;
@@ -1885,7 +2037,8 @@ public class McpTools {
             mode = KeystoneMode.LittleEndian;
         } else {
             architecture = KeystoneArchitecture.Arm;
-            mode = ARM.isThumb(emulator.getBackend()) ? KeystoneMode.ArmThumb : KeystoneMode.Arm;
+            mode = isThumbAt(address) ? KeystoneMode.ArmThumb : KeystoneMode.Arm;
+            address &= ~1L;
         }
         PointerByReference engineReference = new PointerByReference();
         KeystoneError openResult = DirectMappingKeystoneNative.ks_open(architecture, mode, engineReference);
@@ -1965,7 +2118,6 @@ public class McpTools {
     }
 
     private static long parseAddress(String address) {
-        if (address == null) return 0;
         address = address.trim();
         if (address.startsWith("0x") || address.startsWith("0X")) {
             return Long.parseUnsignedLong(address.substring(2), 16);
@@ -1979,7 +2131,7 @@ public class McpTools {
                 ((prot & 4) != 0 ? "x" : "-");
     }
 
-    private static JSONObject textResult(String text) {
+    static JSONObject textResult(String text) {
         JSONObject result = new JSONObject(true);
         JSONArray content = new JSONArray();
         JSONObject item = new JSONObject(true);
@@ -2021,11 +2173,18 @@ public class McpTools {
         inputSchema.put("type", "object");
         if (params.length > 0) {
             JSONObject properties = new JSONObject(true);
+            JSONArray required = new JSONArray();
             for (JSONObject p : params) {
-                properties.put(p.getString("_name"), p);
-                p.remove("_name");
+                String paramName = (String) p.remove("_name");
+                if (Boolean.TRUE.equals(p.remove("_required"))) {
+                    required.add(paramName);
+                }
+                properties.put(paramName, p);
             }
             inputSchema.put("properties", properties);
+            if (!required.isEmpty()) {
+                inputSchema.put("required", required);
+            }
         }
         schema.put("inputSchema", inputSchema);
         return schema;
@@ -2062,6 +2221,12 @@ public class McpTools {
         p.put("_name", name);
         p.put("type", type);
         p.put("description", description);
+        return p;
+    }
+
+    private static JSONObject required(String name, String type, String description) {
+        JSONObject p = param(name, type, description);
+        p.put("_required", true);
         return p;
     }
 

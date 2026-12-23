@@ -55,17 +55,21 @@ toolkit.addTool(new McpTool() {
 toolkit.run(emulator.attach());
 ```
 
-When the debugger breaks, type `mcp` (or `mcp 9239` to specify port) in the console. Then add to Cursor MCP settings:
+When the debugger breaks, type `mcp` (or `mcp 9239` to specify port) in the console. The server speaks Streamable HTTP at `/mcp`; add it to the MCP settings of Cursor and other clients:
 
 ```json
 {
   "mcpServers": {
     "unidbg-mcp-server": {
-      "url": "http://localhost:9239/sse"
+      "url": "http://localhost:9239/mcp"
     }
   }
 }
 ```
+
+For Claude Code: `claude mcp add --transport http unidbg-mcp-server http://localhost:9239/mcp`. Clients of the older HTTP+SSE transport connect to `http://localhost:9239/sse`.
+
+Execution tools (`continue_execution`, the step tools, custom tools) wait for the stop they lead to and return it: a `breakpoint_hit`, or a `tool_completed` when a tool that a breakpoint paused finishes later. After 20 seconds they return "still running", and `poll_events` waits for the stop.
 
 ### Available MCP Tools
 
@@ -107,18 +111,18 @@ When the debugger breaks, type `mcp` (or `mcp 9239` to specify port) in the cons
 |------|-------------|
 | `add_breakpoint` / `add_breakpoint_by_symbol` / `add_breakpoint_by_offset` | Add breakpoints by address, symbol, or module+offset |
 | `remove_breakpoint` / `list_breakpoints` | Remove or list breakpoints (with disassembly) |
-| `continue_execution` | Resume execution. Use poll_events to wait for breakpoint_hit or execution_completed |
-| `step_over` / `step_into` / `step_out` | Step over, into (N instructions), or out of function |
+| `continue_execution` | Resume execution, and return the stop it comes to |
+| `step_over` / `step_into` / `step_out` | Step over, into (N instructions), or out of function, and return the stop |
 | `next_block` | Break at next basic block (Unicorn only) |
 | `step_until_mnemonic` | Break at next instruction matching mnemonic, e.g. `bl`, `ret` (Unicorn only) |
-| `poll_events` | Poll for breakpoint_hit, execution_completed, trace events |
+| `poll_events` | Poll for trace events, and for the stop after a tool returned "still running" |
 
 **Tracing**
 
 | Tool | Description |
 |------|-------------|
-| `trace_code` | Trace instructions with register read/write values (regs_read, prev_write) |
-| `trace_read` / `trace_write` | Trace memory reads/writes in address range |
+| `trace_code` | Trace instructions with register read/write values (regs_read, prev_write), until the next stop |
+| `trace_read` / `trace_write` | Trace memory reads/writes in address range, until the next stop |
 
 **Function Calls**
 

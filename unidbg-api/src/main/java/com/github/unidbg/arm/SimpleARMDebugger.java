@@ -5,22 +5,14 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 
 import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.arm.backend.BackendException;
-import com.github.unidbg.debugger.DebugRunnable;
 import com.github.unidbg.debugger.Debugger;
 import com.github.unidbg.debugger.FunctionCallListener;
-
-
-import com.github.unidbg.thread.RunnableTask;
 
 import keystone.Keystone;
 import keystone.KeystoneArchitecture;
 import keystone.KeystoneMode;
-import org.apache.commons.codec.DecoderException;
 
 import unicorn.ArmConst;
-
-import java.util.Scanner;
 
 class SimpleARMDebugger extends AbstractARMDebugger implements Debugger {
 
@@ -35,59 +27,6 @@ class SimpleARMDebugger extends AbstractARMDebugger implements Debugger {
         long begin = module == null ? 1 : module.base;
         long end = module == null ? 0 : module.base + module.size;
         backend.hook_add_new(hook, begin, end, emulator);
-    }
-
-    @Override
-    protected final void loop(Emulator<?> emulator, long address, int size, DebugRunnable<?> runnable) throws Exception {
-        Backend backend = emulator.getBackend();
-        boolean thumb = ARM.isThumb(backend);
-        long nextAddress = 0;
-
-        try {
-            if (address != -1) {
-                RunnableTask runningTask = emulator.getThreadDispatcher().getRunningTask();
-                System.out.println("debugger break at: 0x" + Long.toHexString(address) + (runningTask == null ? "" : (" @ " + runningTask)));
-                emulator.showRegs();
-            }
-            if (address > 0) {
-                nextAddress = disassemble(emulator, address, size, thumb);
-            }
-        } catch (BackendException e) {
-            e.printStackTrace(System.err);
-        }
-
-        Scanner scanner = new Scanner(System.in);
-        String line;
-        while ((line = scanner.nextLine()) != null) {
-            line = line.trim();
-            try {
-                if ("d".equals(line) || "dis".equals(line)) {
-                    emulator.showRegs();
-                    disassemble(emulator, address, size, thumb);
-                    continue;
-                }
-                if (line.startsWith("d0x")) {
-                    if (line.endsWith("L")) {
-                        line = line.substring(0, line.length() - 1);
-                    }
-                    long da = Long.parseLong(line.substring(3), 16);
-                    disassembleBlock(emulator, da & 0xfffffffeL,(da & 1) == 1);
-                    continue;
-                }
-                if (handleWriteCommand(backend, line)) {
-                    continue;
-                }
-                if(handleCommon(backend, line, address, size, nextAddress, runnable)) {
-                    break;
-                }
-                if (scannerNeedsRefresh) {
-                    scanner = new Scanner(System.in);
-                    scannerNeedsRefresh = false;
-                }
-            } catch (RuntimeException | DecoderException e) {
-                e.printStackTrace(System.err);
-            }
-        }
     }
 
     @Override
