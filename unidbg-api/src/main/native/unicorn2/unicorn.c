@@ -51,16 +51,6 @@ static void untrack_hook(t_unicorn unicorn, struct new_hook *nh) {
   }
 }
 
-static void free_deleted_hooks(t_unicorn unicorn) {
-  struct new_hook *nh = unicorn->deleted_hooks;
-  while (nh) {
-    struct new_hook *next = nh->next;
-    free(nh);
-    nh = next;
-  }
-  unicorn->deleted_hooks = NULL;
-}
-
 static void update_bps(t_unicorn unicorn) {
   int n = kh_size(unicorn->bps_map);
   if (n <= SEARCH_BPS_COUNT) {
@@ -215,9 +205,6 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_reg_1w
 
 static void cb_hookintr_new(uc_engine *eng, uint32_t intno, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
-  if (nh->deleted) {
-    return;
-  }
   int need_detach;
   JNIEnv *env = jni_env_attach(&need_detach);
   (*env)->CallVoidMethod(env, nh->hook, onInterrupt, (int)intno);
@@ -227,9 +214,6 @@ static void cb_hookintr_new(uc_engine *eng, uint32_t intno, void *user_data) {
 static bool cb_eventmem_new(uc_engine *eng, uc_mem_type type,
                         uint64_t address, int size, int64_t value, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
-  if (nh->deleted) {
-    return false;
-  }
   int need_detach;
   JNIEnv *env = jni_env_attach(&need_detach);
   jboolean res = (*env)->CallBooleanMethod(env, nh->hook, onMemEvent, (int)type, (jlong)address, (int)size, (jlong)value);
@@ -237,22 +221,45 @@ static bool cb_eventmem_new(uc_engine *eng, uc_mem_type type,
   return res;
 }
 
+/*
+ * Whether the hook is called for the instruction at address: not when a code hook callback added it for the instruction
+ * that callback was for. A hook a code hook callback adds is called from the next instruction on, as on kvm and dynarmic;
+ * one the debugger's callbacks add, from that instruction on.
+ */
+static bool hook_skips(struct new_hook *nh, uint64_t address) {
+  if (nh->skip_armed) {
+    nh->skip_armed = 0;
+    return address == nh->skip_address;
+  }
+  return false;
+}
+
+static void arm_skip(t_unicorn unicorn, struct new_hook *nh) {
+  if (unicorn->code_callbacks) {
+    nh->skip_armed = 1;
+    nh->skip_address = unicorn->code_callback_address;
+  }
+}
+
 static void cb_hookcode_new(uc_engine *eng, uint64_t address, uint32_t size, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
-  if (nh->deleted) {
+  if (hook_skips(nh, address)) {
     return;
   }
+  t_unicorn u = nh->unicorn;
+  uint64_t enclosing = u->code_callback_address;
+  u->code_callbacks++;
+  u->code_callback_address = address;
   int need_detach;
   JNIEnv *env = jni_env_attach(&need_detach);
   (*env)->CallVoidMethod(env, nh->hook, onCode, (jlong)address, (int)size);
   jni_env_detach(need_detach);
+  u->code_callbacks--;
+  u->code_callback_address = enclosing;
 }
 
 static void cb_hookblock_new(uc_engine *eng, uint64_t address, uint32_t size, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
-  if (nh->deleted) {
-    return;
-  }
   int need_detach;
   JNIEnv *env = jni_env_attach(&need_detach);
   (*env)->CallVoidMethod(env, nh->hook, onBlock, (jlong)address, (int)size);
@@ -262,9 +269,6 @@ static void cb_hookblock_new(uc_engine *eng, uint64_t address, uint32_t size, vo
 static void cb_hookmem_new(uc_engine *eng, uc_mem_type type,
         uint64_t address, int size, int64_t value, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
-  if (nh->deleted) {
-    return;
-  }
   int need_detach;
   JNIEnv *env = jni_env_attach(&need_detach);
   switch (type) {
@@ -319,6 +323,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_regis
 
   switch (type) {
     case UC_HOOK_CODE:
+      arm_skip(unicorn, nh);
       err = uc_hook_add(eng, &hh, (uc_hook_type)type, cb_hookcode_new, nh, begin, end);
       break;
     case UC_HOOK_BLOCK:
@@ -349,9 +354,6 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_regis
 
 static void hook_count_cb(uc_engine *eng, uint64_t address, uint32_t size, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
-  if (nh->deleted) {
-    return;
-  }
   nh->unicorn->emu_counter++;
 
   if (nh->unicorn->emu_counter > nh->unicorn->emu_count) {
@@ -532,11 +534,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_emu_1s
   t_unicorn unicorn = (t_unicorn) handle;
   uc_engine *eng = unicorn->uc;
   unicorn->emu_counter = 0;
-  unicorn->running++;
   uc_err err = uc_emu_start(eng, (uint64_t)begin, (uint64_t)until, (uint64_t)timeout, (size_t)count);
-  if (--unicorn->running == 0) { // No translated block runs that may call the hooks deleted meanwhile
-    free_deleted_hooks(unicorn);
-  }
   if (err != UC_ERR_OK) {
     throwException(env, err);
   }
@@ -606,7 +604,6 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_native
     nh = next;
   }
 
-  free_deleted_hooks(unicorn);
   uc_err err = uc_close(eng);
   kh_destroy(64, unicorn->bps_map);
   free(unicorn);
@@ -627,14 +624,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_hook_1
   uc_engine *eng = unicorn->uc;
   untrack_hook(unicorn, nh);
   (*env)->DeleteGlobalRef(env, nh->hook);
+  // Deleted in its own callback, it is called no more: unicorn calls no hook it deleted, nor reads its user data
   uc_err err = uc_hook_del(eng, nh->hh);
-  if (unicorn->running) { // Called from a callback: see new_hook.deleted
-    nh->deleted = 1;
-    nh->next = unicorn->deleted_hooks;
-    unicorn->deleted_hooks = nh;
-  } else {
-    free(nh);
-  }
+  free(nh);
   if (err != UC_ERR_OK) {
     throwException(env, err);
   }
@@ -738,7 +730,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_reg_1w
 
 static void cb_debugger(uc_engine *eng, uint64_t address, uint32_t size, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
-  if (nh->deleted) {
+  if (hook_skips(nh, address)) {
     return;
   }
   t_unicorn u = nh->unicorn;
@@ -777,6 +769,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_regis
   nh->hook = (*env)->NewGlobalRef(env, hook);
   nh->unicorn = unicorn;
   nh->next = NULL;
+  arm_skip(unicorn, nh);
 
   uc_err err = uc_hook_add(eng, &hh, UC_HOOK_CODE, cb_debugger, nh, begin, end);
   if (err != UC_ERR_OK) {
