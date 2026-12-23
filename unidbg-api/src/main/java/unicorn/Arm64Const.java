@@ -306,7 +306,12 @@ public interface Arm64Const {
    int UC_ARM64_REG_VBAR_EL1 = 287;
    int UC_ARM64_REG_VBAR_EL2 = 288;
    int UC_ARM64_REG_VBAR_EL3 = 289;
-   int UC_ARM64_REG_ENDING = 290;
+   int UC_ARM64_REG_CP_REG = 290;
+
+// floating point control and status registers
+   int UC_ARM64_REG_FPCR = 291;
+   int UC_ARM64_REG_FPSR = 292;
+   int UC_ARM64_REG_ENDING = 293;
 
 // alias registers
    int UC_ARM64_REG_IP0 = 215;

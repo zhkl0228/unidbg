@@ -5,11 +5,6 @@ public interface DynarmicCallback {
     void callSVC(long pc, int swi);
 
     /**
-     * 返回<code>false</code>表示未处理的指令
-     */
-    boolean handleInterpreterFallback(long pc, int num_instructions);
-
-    /**
      * @return <code>true</code> for a soft breakpoint at pc: the native code runs the instruction under it next, by a
      * step, and then calls {@link #breakPointStepped()}
      */

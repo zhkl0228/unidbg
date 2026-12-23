@@ -66,6 +66,8 @@ public class DynarmicBackend32 extends DynarmicBackend {
                     return dynarmic.reg_read32(15) & 0xffffffffL;
                 case ArmConst.UC_ARM_REG_CPSR:
                     return dynarmic.reg_read_cpsr() & 0xffffffffL;
+                case ArmConst.UC_ARM_REG_FPSCR:
+                    return dynarmic.reg_read_fp(Dynarmic.FP_FPSCR);
                 default:
                     throw new DynarmicException("regId=" + regId);
             }
@@ -101,6 +103,9 @@ public class DynarmicBackend32 extends DynarmicBackend {
                     break;
                 case ArmConst.UC_ARM_REG_C13_C0_3:
                     dynarmic.reg_write_c13_c0_3(value.intValue());
+                    break;
+                case ArmConst.UC_ARM_REG_FPSCR:
+                    dynarmic.reg_write_fp(Dynarmic.FP_FPSCR, value.longValue());
                     break;
                 case ArmConst.UC_ARM_REG_CPSR:
                     dynarmic.reg_write_cpsr(value.intValue());

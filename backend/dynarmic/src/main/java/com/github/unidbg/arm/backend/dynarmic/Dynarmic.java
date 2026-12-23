@@ -52,6 +52,16 @@ public class Dynarmic implements Closeable {
     private static native int reg_write_cpsr(long handle, int value);
     private static native int reg_write_c13_c0_3(long handle, int value);
 
+    /**
+     * The floating-point status and control registers of {@link #reg_read_fp(int)}: FPSR and FPCR on A64, FPSCR on A32.
+     */
+    public static final int FP_FPSR = 0;
+    public static final int FP_FPCR = 1;
+    public static final int FP_FPSCR = 0;
+
+    private static native long reg_read_fp(long handle, int reg);
+    private static native void reg_write_fp(long handle, int reg, long value);
+
     private static native int emu_start(long handle, long pc);
     private static native int emu_stop(long handle);
 
@@ -284,6 +294,14 @@ public class Dynarmic implements Closeable {
         if (ret != 0) {
             throw new DynarmicException("ret=" + ret);
         }
+    }
+
+    public long reg_read_fp(int reg) {
+        return reg_read_fp(nativeHandle, reg);
+    }
+
+    public void reg_write_fp(int reg, long value) {
+        reg_write_fp(nativeHandle, reg, value);
     }
 
     public long reg_read64(int index) {

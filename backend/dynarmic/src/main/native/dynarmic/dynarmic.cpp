@@ -57,7 +57,6 @@ namespace mcl::detail {
 
 static JavaVM* cachedJVM = NULL;
 static jmethodID callSVC = NULL;
-static jmethodID handleInterpreterFallback = NULL;
 static jmethodID handleExceptionRaised = NULL;
 static jmethodID breakPointStepped = NULL;
 static jmethodID onStep = NULL;
@@ -354,17 +353,51 @@ public:
         return true;
     }
 
+    /*
+     * The code of the instruction at the pc: a Thumb one by halfwords, as they are in memory.
+     */
+    std::string instruction_at(u32 pc) {
+        if((cpu->Cpsr() & 0x20) == 0) {
+            return fmt::format("{:08x}", MemoryRead32(pc));
+        }
+        u16 first = MemoryRead16(pc);
+        if(first < 0xe800) {
+            return fmt::format("{:04x}", first);
+        }
+        return fmt::format("{:04x} {:04x}", first, MemoryRead16(pc + 2));
+    }
+
+    /*
+     * Stops the run at the instruction at the pc with a DynarmicException that tells what is wrong with it, after the
+     * hooks saw the steps recorded; not when a Java exception is pending already.
+     */
+    void fail_at(JNIEnv *env, u32 pc, const std::string &what) {
+        cpu->Regs()[15] = pc;
+        if(!env->ExceptionCheck() && steps.flush(env, callback)) {
+            std::string msg = fmt::format("{} at pc=0x{:x} ({}): {}", what, pc, (cpu->Cpsr() & 0x20) ? "thumb" : "arm", instruction_at(pc));
+            env->ThrowNew(cDynarmicException, msg.c_str());
+        }
+        cpu->HaltExecution(EMU_STOP);
+    }
+
     void InterpreterFallback(u32 pc, std::size_t num_instructions) override {
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
-        env->CallBooleanMethod(callback, handleInterpreterFallback, pc, num_instructions);
-        cpu->HaltExecution();
+        fail_at(env, pc, "Dynarmic cannot decode the instruction");
         cachedJVM->DetachCurrentThread();
-        std::optional<std::uint32_t> code = MemoryReadCode(pc);
-        if(code) {
-            fprintf(stderr, "Unicorn fallback @ 0x%x for %lu instructions (instr = 0x%08X)", pc, num_instructions, *code);
+    }
+
+    static std::string exception_name(Dynarmic::A32::Exception exception) {
+        switch(exception) {
+            case Dynarmic::A32::Exception::UndefinedInstruction:
+                return "UndefinedInstruction";
+            case Dynarmic::A32::Exception::UnpredictableInstruction:
+                return "UnpredictableInstruction";
+            case Dynarmic::A32::Exception::DecodeError:
+                return "DecodeError";
+            default:
+                return fmt::format("exception {}", static_cast<int>(exception));
         }
-        abort();
     }
 
     void ExceptionRaised(u32 pc, Dynarmic::A32::Exception exception) override {
@@ -375,27 +408,21 @@ public:
             return;
         }
         bool isBkpt = exception == Dynarmic::A32::Exception::Breakpoint;
-        if(!isBkpt) {
-            std::optional<std::uint32_t> code = MemoryReadCode(pc);
-            if(code) {
-                printf("ExceptionRaised[%s->%s:%d]: pc=0x%x, exception=%d, code=0x%08X\n", __FILE__, __func__, __LINE__, pc, exception, *code);
-            }
-        }
-        // The PC is after the BKPT: the hooks see it at the BKPT, as on A64
+        // The PC is after the instruction: the hooks see it at the instruction, as on A64
         u32 next = cpu->Regs()[15];
-        if(isBkpt) {
-            cpu->Regs()[15] = pc;
-        }
+        cpu->Regs()[15] = pc;
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
         bool breakpoint = env->CallBooleanMethod(callback, handleExceptionRaised, pc, exception) == JNI_TRUE;
+        if(!isBkpt) { // The debugger saw it: the run stops there
+            fail_at(env, pc, "Dynarmic raised " + exception_name(exception) + " for the instruction");
+            cachedJVM->DetachCurrentThread();
+            return;
+        }
         if (env->ExceptionCheck()) {
             cpu->HaltExecution();
         }
         cachedJVM->DetachCurrentThread();
-        if(!isBkpt) {
-            abort();
-        }
         if(breakpoint) { // The PC is at the instruction under the breakpoint, which run_loop steps
             step_over = true;
             cpu->HaltExecution(STEP_OVER);
@@ -625,17 +652,37 @@ public:
         return true;
     }
 
+    /*
+     * Stops the run at the instruction at the pc with a DynarmicException that tells what is wrong with it, after the
+     * hooks saw the steps recorded; not when a Java exception is pending already.
+     */
+    void fail_at(JNIEnv *env, u64 pc, const std::string &what) {
+        cpu->SetPC(pc);
+        if(!env->ExceptionCheck() && steps.flush(env, callback)) {
+            std::string msg = fmt::format("{} at pc=0x{:x}: {:08x}", what, pc, MemoryRead32(pc));
+            env->ThrowNew(cDynarmicException, msg.c_str());
+        }
+        cpu->HaltExecution(EMU_STOP);
+    }
+
     void InterpreterFallback(u64 pc, std::size_t num_instructions) override {
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
-        env->CallBooleanMethod(callback, handleInterpreterFallback, pc, num_instructions);
-        cpu->HaltExecution();
+        fail_at(env, pc, "Dynarmic cannot decode the instruction");
         cachedJVM->DetachCurrentThread();
-        std::optional<std::uint32_t> code = MemoryReadCode(pc);
-        if(code) {
-            fprintf(stderr, "Unicorn fallback @ 0x%llx for %lu instructions (instr = 0x%08X)", pc, num_instructions, *code);
+    }
+
+    static std::string exception_name(Dynarmic::A64::Exception exception) {
+        switch(exception) {
+            case Dynarmic::A64::Exception::UnallocatedEncoding:
+                return "UnallocatedEncoding";
+            case Dynarmic::A64::Exception::ReservedValue:
+                return "ReservedValue";
+            case Dynarmic::A64::Exception::UnpredictableInstruction:
+                return "UnpredictableInstruction";
+            default:
+                return fmt::format("exception {}", static_cast<int>(exception));
         }
-        abort();
     }
 
     void ExceptionRaised(u64 pc, Dynarmic::A64::Exception exception) override {
@@ -669,23 +716,19 @@ public:
                 break;
         }
         cpu->SetPC(pc);
-        if(!isBrk) {
-            std::optional<std::uint32_t> code = MemoryReadCode(pc);
-            if(code) {
-                printf("ExceptionRaised[%s->%s:%d]: pc=0x%llx, exception=%d, code=0x%08X\n", __FILE__, __func__, __LINE__, pc, exception, *code);
-            }
-        }
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
         bool breakpoint = steps.flush(env, callback) &&
                           env->CallBooleanMethod(callback, handleExceptionRaised, pc, exception) == JNI_TRUE;
+        if(!isBrk) { // The debugger saw it: the run stops there
+            fail_at(env, pc, "Dynarmic raised " + exception_name(exception) + " for the instruction");
+            cachedJVM->DetachCurrentThread();
+            return;
+        }
         if (env->ExceptionCheck()) {
             cpu->HaltExecution();
         }
         cachedJVM->DetachCurrentThread();
-        if(!isBrk) {
-            abort();
-        }
         if(breakpoint) { // The PC is at the instruction under the breakpoint, which run_loop steps
             step_over = true;
             cpu->HaltExecution(STEP_OVER);
@@ -1853,6 +1896,39 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_
 }
 
 /*
+ * The floating-point status and control: FPSR (0) and FPCR (1) on A64, FPSCR (0) on A32.
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_1read_1fp
+  (JNIEnv *env, jclass clazz, jlong handle, jint reg) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(dynarmic->is64Bit && reg == 0) {
+    return dynarmic->jit64->GetFpsr();
+  }
+  if(dynarmic->is64Bit && reg == 1) {
+    return dynarmic->jit64->GetFpcr();
+  }
+  if(!dynarmic->is64Bit && reg == 0) {
+    return dynarmic->jit32->Fpscr();
+  }
+  env->ThrowNew(cDynarmicException, fmt::format("reg_read_fp: reg={} is64Bit={}", reg, dynarmic->is64Bit).c_str());
+  return 0;
+}
+
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_1write_1fp
+  (JNIEnv *env, jclass clazz, jlong handle, jint reg, jlong value) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(dynarmic->is64Bit && reg == 0) {
+    dynarmic->jit64->SetFpsr((u32) value);
+  } else if(dynarmic->is64Bit && reg == 1) {
+    dynarmic->jit64->SetFpcr((u32) value);
+  } else if(!dynarmic->is64Bit && reg == 0) {
+    dynarmic->jit32->SetFpscr((u32) value);
+  } else {
+    env->ThrowNew(cDynarmicException, fmt::format("reg_write_fp: reg={} is64Bit={}", reg, dynarmic->is64Bit).c_str());
+  }
+}
+
+/*
  * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
  * Method:    reg_write_c13_c0_3
  * Signature: (JI)I
@@ -2124,7 +2200,6 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     return JNI_ERR;
   }
   callSVC = env->GetMethodID(cDynarmicCallback, "callSVC", "(JI)V");
-  handleInterpreterFallback = env->GetMethodID(cDynarmicCallback, "handleInterpreterFallback", "(JI)Z");
   handleExceptionRaised = env->GetMethodID(cDynarmicCallback, "handleExceptionRaised", "(JI)Z");
   breakPointStepped = env->GetMethodID(cDynarmicCallback, "breakPointStepped", "()V");
   onStep = env->GetMethodID(cDynarmicCallback, "onStep", "(JI)Z");

@@ -98,6 +98,10 @@ On the same Mac, a KTR trace of 560,000 instructions of Telegram's aes and pbkdf
 
 A breakpoint stays until it is removed and its callback is called at every hit, except on kvm, where the first hit removes it. hypervisor sets breakpoints in the few hardware breakpoint registers and throws `UnsupportedOperationException` past them. dynarmic and kvm write a `BRK` (`BKPT` in 32-bit code) over the instruction, which the guest's own reads of its code see until the breakpoint is removed; reads from Java, the debuggers' included, see the instruction.
 
+## Unsupported Instructions
+
+An instruction the backend cannot run ends the emulation with an exception that gives its address and encoding, such as `Dynarmic cannot decode the instruction at pc=0x12000000: 9ac23020`; where the backend reports it as an exception, the debugger opens on it first. On unicorn2 and dynarmic, pointer authentication runs as with no key enabled: `PACIA`, `AUTIA`, `XPACI` and the like leave the register as it is, and `RETAA`, `BRAA` and `LDRAA` use the address unchanged. `PACGA` runs on neither.
+
 ## Remote Debuggers
 
 `emulator.attach(type)` starts a debugger server on the default port of its client. The target stops at the first instruction it runs after the attach and waits there for the client, which then drives breakpoints, stepping, registers and memory.

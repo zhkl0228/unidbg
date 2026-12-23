@@ -160,6 +160,10 @@ public class DynarmicBackend64 extends DynarmicBackend {
                     return dynarmic.reg_read_pc64();
                 case Arm64Const.UC_ARM64_REG_NZCV:
                     return dynarmic.reg_read_nzcv();
+                case Arm64Const.UC_ARM64_REG_FPSR:
+                    return dynarmic.reg_read_fp(Dynarmic.FP_FPSR);
+                case Arm64Const.UC_ARM64_REG_FPCR:
+                    return dynarmic.reg_read_fp(Dynarmic.FP_FPCR);
                 default:
                     throw new DynarmicException("regId=" + regId);
             }
@@ -221,6 +225,12 @@ public class DynarmicBackend64 extends DynarmicBackend {
                     break;
                 case Arm64Const.UC_ARM64_REG_NZCV:
                     dynarmic.reg_set_nzcv(value.longValue());
+                    break;
+                case Arm64Const.UC_ARM64_REG_FPSR:
+                    dynarmic.reg_write_fp(Dynarmic.FP_FPSR, value.longValue());
+                    break;
+                case Arm64Const.UC_ARM64_REG_FPCR:
+                    dynarmic.reg_write_fp(Dynarmic.FP_FPCR, value.longValue());
                     break;
                 default:
                     throw new DynarmicException("regId=" + regId);

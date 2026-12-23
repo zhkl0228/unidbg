@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.12)
+cmake_minimum_required(VERSION 3.13)
 project(dynarmic_jni CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -22,6 +22,9 @@ target_include_directories(dynarmic PRIVATE
 
 target_compile_definitions(dynarmic PRIVATE DYNARMIC_MASTER)
 target_compile_options(dynarmic PRIVATE -O2)
+
+# Only the JNI entry points are exported and the symbol table is stripped: that halves the library
+target_link_options(dynarmic PRIVATE -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map -s)
 
 target_link_libraries(dynarmic PRIVATE
     ${DYNARMIC_BUILD}/src/dynarmic/libdynarmic.a

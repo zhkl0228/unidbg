@@ -33,6 +33,9 @@ if [ -n "$BOOST_INCLUDE_DIR" ]; then
     OSX_CMAKE_ARGS+=("-DBoost_INCLUDE_DIR=$BOOST_INCLUDE_DIR")
 fi
 
+# Only the JNI entry points are exported; the code they do not reach and the local symbols are left out
+OSX_LINK_ARGS=(-Wl,-exported_symbol,_Java_* -Wl,-exported_symbol,_JNI_OnLoad -Wl,-dead_strip -Wl,-x)
+
 build_dynarmic_lib() {
     local build_dir="$1"
     local deployment_target="$2"
@@ -75,7 +78,7 @@ build_osx_arm64() {
     BUILD_DIR="$DYNARMIC_HOME/build_arm64"
 
     xcrun -sdk macosx clang++ -arch arm64 -o libdynarmic.dylib -shared -std=c++20 -O2 \
-      -mmacosx-version-min=13.0 \
+      -mmacosx-version-min=13.0 "${OSX_LINK_ARGS[@]}" \
       -I "$DYNARMIC_HOME/src" \
       -I "$DYNARMIC_HOME/externals/fmt/include" \
       -I "$JAVA_INC" -I "$JAVA_PLATFORM_INC" \
@@ -103,7 +106,7 @@ build_osx_64() {
     BUILD_DIR="$DYNARMIC_HOME/build_x86_64"
 
     xcrun -sdk macosx clang++ -arch x86_64 -o libdynarmic.dylib -shared -std=c++20 -O2 \
-      -mmacosx-version-min=10.15 \
+      -mmacosx-version-min=10.15 "${OSX_LINK_ARGS[@]}" \
       -I "$DYNARMIC_HOME/src" \
       -I "$DYNARMIC_HOME/externals/fmt/include" \
       -I "$JAVA_INC" -I "$JAVA_PLATFORM_INC" \
