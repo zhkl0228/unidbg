@@ -18,8 +18,13 @@ public enum  DebuggerType {
     LLDB_SERVER,
 
     /**
-     * ida android server v7.x
+     * The remote ARM Linux/Android debugger server of IDA Pro 9.5
      */
-    ANDROID_SERVER_V7
+    ANDROID_SERVER_V9_5,
+
+    /**
+     * The remote ARM Linux/Android debugger server of IDA Pro 9.1 to 9.4
+     */
+    ANDROID_SERVER_V9_1
 
 }

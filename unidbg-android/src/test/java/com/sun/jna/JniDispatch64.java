@@ -143,7 +143,7 @@ public class JniDispatch64 {
         DvmObject<?> checksum = cNative.callStaticJniMethodObject(emulator, "getAPIChecksum()Ljava/lang/String;");
         System.out.println("getAPIChecksum checksum=" + checksum.getValue() + ", offset=" + (System.currentTimeMillis() - start) + "ms");
 
-//        emulator.attach(DebuggerType.ANDROID_SERVER_V7);
+//        emulator.attach(DebuggerType.ANDROID_SERVER_V9_5);
         ret = cNative.callStaticJniMethodInt(emulator, "sizeof(I)I", 0);
         System.out.println("sizeof POINTER_SIZE=" + ret.intValue() + ", offset=" + (System.currentTimeMillis() - start) + "ms");
     }

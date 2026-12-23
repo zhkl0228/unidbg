@@ -6,7 +6,6 @@ import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.ReadHook;
 import com.github.unidbg.arm.backend.WriteHook;
 import com.github.unidbg.arm.context.RegisterContext;
-import com.github.unidbg.debugger.DebugServer;
 import com.github.unidbg.debugger.Debugger;
 import com.github.unidbg.debugger.DebuggerType;
 import com.github.unidbg.debugger.gdb.GdbStub;
@@ -178,8 +177,11 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
             case LLDB_SERVER:
                 debugger = new LldbServer(this);
                 break;
-            case ANDROID_SERVER_V7:
-                debugger = new AndroidServer(this, DebugServer.IDA_PROTOCOL_VERSION_V7);
+            case ANDROID_SERVER_V9_5:
+                debugger = new AndroidServer(this, AndroidServer.IDA_PROTOCOL_VERSION_V9_5);
+                break;
+            case ANDROID_SERVER_V9_1:
+                debugger = new AndroidServer(this, AndroidServer.IDA_PROTOCOL_VERSION_V9_1);
                 break;
             case CONSOLE:
             default:
