@@ -10,4 +10,6 @@ target_include_directories(kvm PRIVATE
     ${JNI_INCLUDE_DIRS}
 )
 
-target_compile_options(kvm PRIVATE -std=gnu99 -O2)
+# Only the JNI entry points are exported, and the symbol table is stripped
+target_compile_options(kvm PRIVATE -std=gnu99 -O2 -fvisibility=hidden)
+set_target_properties(kvm PROPERTIES LINK_FLAGS "-s")
