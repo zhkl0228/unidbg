@@ -297,31 +297,119 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     private MachOModule loadInternalPhase(LibraryFile libraryFile, ByteBuffer buffer,
                                           boolean loadNeeded, boolean checkBootstrap, Collection<String> parentRpath) throws IOException {
         MachO machO = new MachO(new ByteBufferKaitaiStream(buffer));
+        if (machO.magic() == MachO.MagicType.FAT_BE) {
+            return loadInternalPhase(libraryFile, sliceFatArch(machO, buffer), loadNeeded, checkBootstrap, parentRpath);
+        }
+        checkHeader(libraryFile, machO);
+
+        final boolean isExecutable = machO.header().filetype() == MachO.FileType.EXECUTE;
+        final boolean isPositionIndependent = (machO.header().flags() & MH_PIE) != 0;
+
+        if (checkBootstrap && !isExecutable && executableModule == null) {
+            loadBootstrap(libraryFile);
+        }
+
+        long start = System.currentTimeMillis();
+        ImageLayout layout = scanLoadCommands(libraryFile, machO);
+        layout.rpathSet.addAll(parentRpath);
+        final String dyId = layout.dyId;
+
+        final long loadBase = isExecutable ? 0 : mmapBaseAddress;
+        if (isExecutable) {
+            long end = loadBase + layout.size;
+            if (end >= mmapBaseAddress) {
+                setMMapBaseAddress(end);
+            }
+        } else {
+            setMMapBaseAddress(loadBase + layout.size);
+        }
+
+        if (log.isDebugEnabled()) {
+            log.debug(Inspector.inspectString(layout.uuid, "start map dyid=" + dyId + ", base=0x" + Long.toHexString(loadBase) + ", size=0x" + Long.toHexString(layout.size) + ", rpath=" + layout.rpathSet + ", uuid=" + Utils.toUUID(layout.uuid)));
+        }
+
+        MappedImage image = new MappedImage(libraryFile, buffer, loadBase, dyId);
+        if (checkBootstrap && isExecutable) {
+            image.neededList.add(new NeedLibrary("/System/Library/Frameworks/UIKit.framework/UIKit", false, false));
+        }
+        mapImage(image, machO);
+
+        Logger log = LoggerFactory.getLogger("com.github.unidbg.ios." + dyId);
+        if (!log.isDebugEnabled()) {
+            log = MachOLoader.log;
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("load dyId={}, base=0x{}, dyldInfoCommand={}, loadNeeded={}, regions={}, isPositionIndependent={}", dyId, Long.toHexString(loadBase), layout.dyldInfoCommand, loadNeeded, image.regions, isPositionIndependent);
+        }
+
+        Set<String> rpathSet = layout.rpathSet;
+        if (rpathSet.isEmpty()) {
+            rpathSet.add(FilenameUtils.getFullPath(layout.dylibPath));
+        }
+        Map<String, Module> exportModules = loadExportModules(log, libraryFile, dyId, image.exportDylibs, rpathSet);
+
+        Map<String, MachOModule> neededLibraries = new LinkedHashMap<>();
+        Map<String, Module> upwardLibraries = new LinkedHashMap<>();
+        final List<NeedLibrary> lazyLoadNeededList = loadNeeded ? loadNeededLibraries(log, libraryFile, dyId, image.neededList, rpathSet, neededLibraries) : image.neededList;
+
+        if (log.isDebugEnabled()) {
+            log.debug("load dyId={}, base=0x{}, neededLibraries={}, upwardLibraries={}", dyId, Long.toHexString(loadBase), neededLibraries, upwardLibraries);
+        }
+
+        InitFunctionFilter initFunctionFilter = libraryResolver instanceof InitFunctionFilter ? (InitFunctionFilter) libraryResolver : null;
+        MachOModule module = new MachOModule(machO, dyId, loadBase, layout.size, new HashMap<>(neededLibraries), image.regions,
+                image.symtabCommand, image.dysymtabCommand, buffer, lazyLoadNeededList, upwardLibraries, exportModules, layout.dylibPath, emulator,
+                layout.dyldInfoCommand, layout.chainedFixups, null, null, vars, image.machHeader, isExecutable, this, hookListeners, image.ordinalList,
+                image.fEHFrameSection, image.fUnwindInfoSection, image.objcSections, image.segments.toArray(new Segment[0]), libraryFile, initFunctionFilter);
+        addModule(module, layout.dylibPath, isExecutable, layout.subModule);
+        processRebase(log, module);
+        onSystemModuleLoaded(module);
+
+        if (image.entryPointCommand != null) {
+            module.setEntryPoint(image.entryPointCommand.entryOff());
+        }
+
+        if (log.isDebugEnabled()) {
+            log.debug("Load library {} offset={}ms", dyId, System.currentTimeMillis() - start);
+        }
+        notifyModuleLoaded(module);
+        return module;
+    }
+
+    /**
+     * The slice of a fat file for the CPU of the emulator, armv7 first.
+     */
+    private ByteBuffer sliceFatArch(MachO machO, ByteBuffer buffer) {
+        Map<Long, MachO.FatArch> archMap = new HashMap<>();
+        for (MachO.FatArch arch : machO.fatHeader().fatArchs()) {
+            if ((arch.cputype() == MachO.CpuType.ARM && emulator.is32Bit()) || (arch.cputype() == MachO.CpuType.ARM64 && emulator.is64Bit())) {
+                archMap.put(arch.cpusubtype(), arch);
+            }
+        }
+        MachO.FatArch arch = archMap.get(CPU_SUBTYPE_ARM_V7);
+        if (arch == null) {
+            Iterator<MachO.FatArch> iterator = archMap.values().iterator();
+            if (iterator.hasNext()) {
+                arch = iterator.next();
+            }
+        }
+        if (arch == null) {
+            throw new IllegalArgumentException("find arch failed");
+        }
+        buffer.limit((int) (arch.offset() + arch.size()));
+        buffer.position((int) arch.offset());
+        if (log.isDebugEnabled()) {
+            log.debug("loadFatArch={}, cpuSubType={}", arch.cputype(), arch.cpusubtype());
+        }
+        return buffer.slice();
+    }
+
+    /**
+     * Checks that the image is a dylib or an executable for the CPU of the emulator.
+     */
+    private void checkHeader(LibraryFile libraryFile, MachO machO) {
         MachO.MagicType magic = machO.magic();
         switch (magic) {
-            case FAT_BE:
-                Map<Long, MachO.FatArch> archMap = new HashMap<>();
-                for (MachO.FatArch arch : machO.fatHeader().fatArchs()) {
-                    if ((arch.cputype() == MachO.CpuType.ARM && emulator.is32Bit()) || (arch.cputype() == MachO.CpuType.ARM64 && emulator.is64Bit())) {
-                        archMap.put(arch.cpusubtype(), arch);
-                    }
-                }
-                MachO.FatArch arch = archMap.get(CPU_SUBTYPE_ARM_V7); // 优先加载armv7
-                if (arch == null) {
-                    Iterator<MachO.FatArch> iterator = archMap.values().iterator();
-                    if (iterator.hasNext()) {
-                        arch = iterator.next();
-                    }
-                }
-                if (arch != null) {
-                    buffer.limit((int) (arch.offset() + arch.size()));
-                    buffer.position((int) arch.offset());
-                    if (log.isDebugEnabled()) {
-                        log.debug("loadFatArch={}, cpuSubType={}", arch.cputype(), arch.cpusubtype());
-                    }
-                    return loadInternalPhase(libraryFile, buffer.slice(), loadNeeded, checkBootstrap, parentRpath);
-                }
-                throw new IllegalArgumentException("find arch failed");
             case MACHO_LE_X86: // ARM
                 if (machO.header().cputype() != MachO.CpuType.ARM) {
                     throw new UnsupportedOperationException("cpuType=" + machO.header().cputype());
@@ -349,128 +437,66 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             default:
                 throw new UnsupportedOperationException("fileType=" + machO.header().filetype());
         }
+    }
 
-        final boolean isExecutable = machO.header().filetype() == MachO.FileType.EXECUTE;
-        final boolean isPositionIndependent = (machO.header().flags() & MH_PIE) != 0;
-
-        if (checkBootstrap && !isExecutable && executableModule == null) {
-            URL url = getClass().getResource(objcRuntime ? "/ios/bootstrap_objc" : "/ios/bootstrap");
-            String path = "unidbg_bootstrap";
-            if (libraryFile instanceof DarwinLibraryFile) {
-                path = ((DarwinLibraryFile) libraryFile).resolveBootstrapPath();
-            }
-            loadInternal(new URLibraryFile(url, path, null), false, false);
+    private void loadBootstrap(LibraryFile libraryFile) throws IOException {
+        URL url = getClass().getResource(objcRuntime ? "/ios/bootstrap_objc" : "/ios/bootstrap");
+        String path = "unidbg_bootstrap";
+        if (libraryFile instanceof DarwinLibraryFile) {
+            path = ((DarwinLibraryFile) libraryFile).resolveBootstrapPath();
         }
+        loadInternal(new URLibraryFile(url, path, null), false, false);
+    }
 
-        long start = System.currentTimeMillis();
-        long size = 0;
-        String dyId = libraryFile.getName();
-        MachO.DyldInfoCommand dyldInfoCommand = null;
-        MachO.LinkeditDataCommand chainedFixups = null;
-        MachOModule subModule = null;
-        boolean finalSegment = false;
-        Set<String> rpathSet = new LinkedHashSet<>(2);
-        byte[] uuid = null;
-        String dylibPath = FilenameUtils.normalize(libraryFile.getPath(), true);
+    /**
+     * What the load commands tell before the image is mapped.
+     */
+    private static final class ImageLayout {
+        final Set<String> rpathSet = new LinkedHashSet<>(2);
+        String dyId;
+        String dylibPath;
+        long size;
+        boolean finalSegment;
+        MachO.DyldInfoCommand dyldInfoCommand;
+        MachO.LinkeditDataCommand chainedFixups;
+        MachOModule subModule;
+        byte[] uuid;
 
+        ImageLayout(String dyId, String dylibPath) {
+            this.dyId = dyId;
+            this.dylibPath = dylibPath;
+        }
+    }
+
+    private ImageLayout scanLoadCommands(LibraryFile libraryFile, MachO machO) {
+        ImageLayout layout = new ImageLayout(libraryFile.getName(), FilenameUtils.normalize(libraryFile.getPath(), true));
         for (MachO.LoadCommand command : machO.loadCommands()) {
-            if (command == null) {
-                throw new NullPointerException();
-            }
-
             switch (command.type()) {
                 case DYLD_INFO:
                 case DYLD_INFO_ONLY:
-                    if (dyldInfoCommand != null) {
-                        throw new IllegalStateException("dyldInfoCommand=" + dyldInfoCommand);
+                    if (layout.dyldInfoCommand != null) {
+                        throw new IllegalStateException("dyldInfoCommand=" + layout.dyldInfoCommand);
                     }
-                    dyldInfoCommand = (MachO.DyldInfoCommand) command.body();
+                    layout.dyldInfoCommand = (MachO.DyldInfoCommand) command.body();
                     break;
                 case DYLD_CHAINED_FIXUPS:
-                    if (chainedFixups != null) {
-                        throw new IllegalStateException("chainedFixups=" + chainedFixups);
+                    if (layout.chainedFixups != null) {
+                        throw new IllegalStateException("chainedFixups=" + layout.chainedFixups);
                     }
-                    chainedFixups = (MachO.LinkeditDataCommand) command.body();
+                    layout.chainedFixups = (MachO.LinkeditDataCommand) command.body();
                     break;
                 case SEGMENT: {
-                    MachO.SegmentCommand segmentCommand = (MachO.SegmentCommand) command.body();
-                    if ("__PAGEZERO".equals(segmentCommand.segname())) {
-                        break;
-                    }
-                    if (segmentCommand.filesize() > segmentCommand.vmsize()) {
-                        throw new IllegalStateException(String.format("malformed mach-o image: segment load command %s filesize is larger than vmsize", command.type()));
-                    }
-                    if (finalSegment) {
-                        throw new IllegalStateException("finalSegment");
-                    }
-                    if (((segmentCommand.vmaddr() + segmentCommand.vmsize()) % emulator.getPageAlign()) != 0) {
-                        finalSegment = true;
-                    }
-                    if (segmentCommand.vmaddr() % emulator.getPageAlign() != 0) {
-                        throw new IllegalArgumentException("vmaddr not page aligned");
-                    }
-
-                    if (segmentCommand.vmsize() == 0) {
-                        break;
-                    }
-                    if (segmentCommand.vmsize() < segmentCommand.filesize()) {
-                        throw new IllegalStateException(String.format("malformed mach-o image: segment %s has vmsize < filesize", command.type()));
-                    }
-                    long vmsize = ARM.alignSize(segmentCommand.vmsize(), emulator.getPageAlign());
-                    long high = segmentCommand.vmaddr() + vmsize;
-                    if (size < high) {
-                        size = high;
-                    }
+                    MachO.SegmentCommand segment = (MachO.SegmentCommand) command.body();
+                    scanSegment(layout, segment.segname(), segment.vmaddr(), segment.vmsize(), segment.filesize());
                     break;
                 }
                 case SEGMENT_64: {
-                    MachO.SegmentCommand64 segmentCommand64 = (MachO.SegmentCommand64) command.body();
-                    if ("__PAGEZERO".equals(segmentCommand64.segname())) {
-                        break;
-                    }
-                    if (segmentCommand64.filesize() > segmentCommand64.vmsize()) {
-                        throw new IllegalStateException(String.format("malformed mach-o image: segment load command %s filesize is larger than vmsize", command.type()));
-                    }
-                    if (finalSegment) {
-                        throw new IllegalStateException("finalSegment");
-                    }
-                    if (((segmentCommand64.vmaddr() + segmentCommand64.vmsize()) % emulator.getPageAlign()) != 0) {
-                        finalSegment = true;
-                    }
-                    if (segmentCommand64.vmaddr() % emulator.getPageAlign() != 0) {
-                        throw new IllegalArgumentException("vmaddr not page aligned");
-                    }
-
-                    if (segmentCommand64.vmsize() == 0) {
-                        break;
-                    }
-                    if (segmentCommand64.vmsize() < segmentCommand64.filesize()) {
-                        throw new IllegalStateException(String.format("malformed mach-o image: segment %s has vmsize < filesize", command.type()));
-                    }
-                    long vmsize = ARM.alignSize(segmentCommand64.vmsize(), emulator.getPageAlign());
-                    long high = segmentCommand64.vmaddr() + vmsize;
-                    if (size < high) {
-                        size = high;
-                    }
+                    MachO.SegmentCommand64 segment = (MachO.SegmentCommand64) command.body();
+                    scanSegment(layout, segment.segname(), segment.vmaddr(), segment.vmsize(), segment.filesize());
                     break;
                 }
                 case ID_DYLIB:
-                    MachO.DylibCommand dylibCommand = (MachO.DylibCommand) command.body();
-                    String dylibName = dylibCommand.name();
-                    if (loader != null && loader.isPayloadModule(dylibPath)) {
-                        dylibPath = dylibPath.replace("@executable_path/", "");
-                    } else if (dylibName.startsWith("/")) {
-                        dylibPath = dylibName;
-                    }
-                    int index = dylibPath.indexOf('/'); // unidbg build frameworks
-                    if (index != -1) {
-                        String first = dylibPath.substring(0, index);
-                        String second = dylibPath.substring(index + 1);
-                        if (first.equals(second)) {
-                            dylibPath = "/System/Library/Frameworks/" + first + ".framework/" + first;
-                        }
-                    }
-                    dyId = FilenameUtils.getName(dylibName);
+                    scanDylibId(layout, (MachO.DylibCommand) command.body());
                     break;
                 case LOAD_DYLIB:
                 // case LOAD_WEAK_DYLIB:
@@ -487,8 +513,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                     }
                     break;
                 case UUID:
-                    MachO.UuidCommand uuidCommand = (MachO.UuidCommand) command.body();
-                    uuid = uuidCommand.uuid();
+                    layout.uuid = ((MachO.UuidCommand) command.body()).uuid();
                     break;
                 case FUNCTION_STARTS:
                 case DATA_IN_CODE:
@@ -507,196 +532,215 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 case DYLD_EXPORTS_TRIE:
                     break;
                 case SUB_CLIENT:
-                    MachO.SubCommand subCommand = (MachO.SubCommand) command.body();
-                    String name = subCommand.name().value();
+                    String name = ((MachO.SubCommand) command.body()).name().value();
                     MachOModule module = (MachOModule) findModule(name);
                     if (module == null) {
                         log.debug("Find sub client failed: {}", name);
                     } else {
-                        subModule = module;
+                        layout.subModule = module;
                     }
                     break;
                 case RPATH:
-                    MachO.RpathCommand rpathCommand = (MachO.RpathCommand) command.body();
-                    String rpath = rpathCommand.path();
+                    String rpath = ((MachO.RpathCommand) command.body()).path();
                     if (!rpath.contains("@loader_path/")) {
-                        rpathSet.add(rpath);
+                        layout.rpathSet.add(rpath);
                     }
                     break;
                 default:
-                    log.info("Not handle loadCommand={}, dylibPath={}", command.type(), dylibPath);
+                    log.info("Not handle loadCommand={}, dylibPath={}", command.type(), layout.dylibPath);
                     break;
             }
         }
-        rpathSet.addAll(parentRpath);
+        return layout;
+    }
 
-        final long loadBase = isExecutable ? 0 : mmapBaseAddress;
-        long machHeader = -1;
-        if (isExecutable) {
-            long end = loadBase + size;
-            if (end >= mmapBaseAddress) {
-                setMMapBaseAddress(end);
+    /**
+     * Checks a segment of the image, and grows the size of the image to the end of it.
+     */
+    private void scanSegment(ImageLayout layout, String segname, long vmaddr, long vmsize, long filesize) {
+        if ("__PAGEZERO".equals(segname)) {
+            return;
+        }
+        if (filesize > vmsize) {
+            throw new IllegalStateException(String.format("malformed mach-o image: segment %s filesize is larger than vmsize", segname));
+        }
+        if (layout.finalSegment) {
+            throw new IllegalStateException("finalSegment");
+        }
+        if (((vmaddr + vmsize) % emulator.getPageAlign()) != 0) {
+            layout.finalSegment = true;
+        }
+        if (vmaddr % emulator.getPageAlign() != 0) {
+            throw new IllegalArgumentException("vmaddr not page aligned");
+        }
+        if (vmsize == 0) {
+            return;
+        }
+        long high = vmaddr + ARM.alignSize(vmsize, emulator.getPageAlign());
+        if (layout.size < high) {
+            layout.size = high;
+        }
+    }
+
+    private void scanDylibId(ImageLayout layout, MachO.DylibCommand dylibCommand) {
+        String dylibName = dylibCommand.name();
+        String dylibPath = layout.dylibPath;
+        if (loader != null && loader.isPayloadModule(dylibPath)) {
+            dylibPath = dylibPath.replace("@executable_path/", "");
+        } else if (dylibName.startsWith("/")) {
+            dylibPath = dylibName;
+        }
+        int index = dylibPath.indexOf('/'); // unidbg build frameworks
+        if (index != -1) {
+            String first = dylibPath.substring(0, index);
+            String second = dylibPath.substring(index + 1);
+            if (first.equals(second)) {
+                dylibPath = "/System/Library/Frameworks/" + first + ".framework/" + first;
             }
-        } else {
-            setMMapBaseAddress(loadBase + size);
         }
+        layout.dylibPath = dylibPath;
+        layout.dyId = FilenameUtils.getName(dylibName);
+    }
 
-        if (log.isDebugEnabled()) {
-            log.debug(Inspector.inspectString(uuid, "start map dyid=" + dyId + ", base=0x" + Long.toHexString(loadBase) + ", size=0x" + Long.toHexString(size) + ", rpath=" + rpathSet + ", uuid=" + Utils.toUUID(uuid)));
-        }
-
+    /**
+     * An image being mapped: where it goes, and what its module is made of.
+     */
+    private static final class MappedImage {
+        final LibraryFile libraryFile;
+        final ByteBuffer buffer;
+        final long loadBase;
+        final String dyId;
         final List<NeedLibrary> neededList = new ArrayList<>();
-        if (checkBootstrap && isExecutable) {
-            neededList.add(new NeedLibrary("/System/Library/Frameworks/UIKit.framework/UIKit", false, false));
-        }
         final List<MemRegion> regions = new ArrayList<>(5);
         final List<MachO.DylibCommand> exportDylibs = new ArrayList<>();
-        MachO.SymtabCommand symtabCommand = null;
-        MachO.DysymtabCommand dysymtabCommand = null;
-        MachO.EntryPointCommand entryPointCommand = null;
-        List<String> ordinalList = new ArrayList<>();
-        Section fEHFrameSection = null;
-        Section fUnwindInfoSection = null;
-        Map<String, MachO.SegmentCommand64.Section64> objcSections = new HashMap<>();
-        List<Segment> segments = new ArrayList<>(10);
+        final List<String> ordinalList = new ArrayList<>();
+        final Map<String, MachO.SegmentCommand64.Section64> objcSections = new HashMap<>();
+        final List<Segment> segments = new ArrayList<>(10);
+        long machHeader = -1;
+        MachO.SymtabCommand symtabCommand;
+        MachO.DysymtabCommand dysymtabCommand;
+        MachO.EntryPointCommand entryPointCommand;
+        Section fEHFrameSection;
+        Section fUnwindInfoSection;
+
+        MappedImage(LibraryFile libraryFile, ByteBuffer buffer, long loadBase, String dyId) {
+            this.libraryFile = libraryFile;
+            this.buffer = buffer;
+            this.loadBase = loadBase;
+            this.dyId = dyId;
+        }
+
+        void addNeeded(MachO.DylibCommand dylibCommand, boolean upward, boolean weak) {
+            ordinalList.add(dylibCommand.name());
+            neededList.add(new NeedLibrary(dylibCommand.name(), upward, weak));
+        }
+    }
+
+    /**
+     * Maps the segments of the image, and collects the rest of what its load commands give.
+     */
+    private void mapImage(MappedImage image, MachO machO) {
         for (MachO.LoadCommand command : machO.loadCommands()) {
             switch (command.type()) {
                 case SEGMENT: {
-                    MachO.SegmentCommand segmentCommand = (MachO.SegmentCommand) command.body();
-                    long begin = loadBase + segmentCommand.vmaddr();
-                    if ("__PAGEZERO".equals(segmentCommand.segname())) {
-                        segments.add(new Segment(segmentCommand.vmaddr(), segmentCommand.vmsize(), segmentCommand.fileoff(), segmentCommand.filesize()));
-                        regions.add(new MemRegion(begin, begin, begin + segmentCommand.vmsize(), 0, libraryFile, segmentCommand.vmaddr()));
-                        break;
+                    MachO.SegmentCommand segment = (MachO.SegmentCommand) command.body();
+                    for (MachO.SegmentCommand.Section section : segment.sections()) {
+                        checkSection(image.dyId, segment.segname(), section.sectName());
                     }
-
-                    segments.add(new Segment(segmentCommand.vmaddr(), segmentCommand.vmsize(), segmentCommand.fileoff(), segmentCommand.filesize()));
-                    boolean isTextSeg = "__TEXT".equals(segmentCommand.segname());
-                    for (MachO.SegmentCommand.Section section : segmentCommand.sections()) {
-                        String sectName = section.sectName();
-                        checkSection(dyId, segmentCommand.segname(), sectName);
-                    }
-
-                    if (segmentCommand.vmsize() == 0) {
-                        regions.add(new MemRegion(begin, begin, begin, 0, libraryFile, segmentCommand.vmaddr()));
-                        break;
-                    }
-                    int prot = get_segment_protection(segmentCommand.initprot());
-                    if (prot == UnicornConst.UC_PROT_NONE) {
-                        prot = UnicornConst.UC_PROT_ALL;
-                    }
-
-                    if (machHeader == -1 && isTextSeg) {
-                        machHeader = begin;
-                    }
-                    Alignment alignment = this.mem_map(begin, segmentCommand.vmsize(), prot, dyId, emulator.getPageAlign());
-                    write_mem((int) segmentCommand.fileoff(), (int) segmentCommand.filesize(), begin, buffer);
-
-                    regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, libraryFile, segmentCommand.vmaddr()));
+                    mapSegment(image, segment.segname(), new Segment(segment.vmaddr(), segment.vmsize(), segment.fileoff(), segment.filesize()), segment.initprot());
                     break;
                 }
                 case SEGMENT_64: {
-                    MachO.SegmentCommand64 segmentCommand64 = (MachO.SegmentCommand64) command.body();
-                    long begin = loadBase + segmentCommand64.vmaddr();
-                    if ("__PAGEZERO".equals(segmentCommand64.segname())) {
-                        segments.add(new Segment(segmentCommand64.vmaddr(), segmentCommand64.vmsize(), segmentCommand64.fileoff(), segmentCommand64.filesize()));
-                        regions.add(new MemRegion(begin, begin, begin + segmentCommand64.vmsize(), 0, libraryFile, segmentCommand64.vmaddr()));
-                        break;
-                    }
-
-                    segments.add(new Segment(segmentCommand64.vmaddr(), segmentCommand64.vmsize(), segmentCommand64.fileoff(), segmentCommand64.filesize()));
-                    boolean isTextSeg = "__TEXT".equals(segmentCommand64.segname());
-                    for (MachO.SegmentCommand64.Section64 section : segmentCommand64.sections()) {
-                        String sectName = section.sectName();
-                        if (isTextSeg && "__eh_frame".equals(sectName)) {
-                            fEHFrameSection = new Section(section.addr(), section.size());
-                            continue;
-                        }
-                        if (isTextSeg && "__unwind_info".equals(sectName)) {
-                            fUnwindInfoSection = new Section(section.addr(), section.size());
-                            continue;
-                        }
-                        if (sectName.startsWith("__objc_")) {
-                            objcSections.put(sectName, section);
-                            continue;
-                        }
-
-                        checkSection(dyId, segmentCommand64.segname(), sectName);
-                    }
-
-                    if (segmentCommand64.vmsize() == 0) {
-                        regions.add(new MemRegion(begin, begin, begin, 0, libraryFile, segmentCommand64.vmaddr()));
-                        break;
-                    }
-                    int prot = get_segment_protection(segmentCommand64.initprot());
-                    if (prot == UnicornConst.UC_PROT_NONE) {
-                        prot = UnicornConst.UC_PROT_ALL;
-                    }
-
-                    if (machHeader == -1 && isTextSeg) {
-                        machHeader = begin;
-                    }
-                    Alignment alignment = this.mem_map(begin, segmentCommand64.vmsize(), prot, dyId, emulator.getPageAlign());
-                    if (log.isDebugEnabled()) {
-                        log.debug("mem_map address=0x{}, size=0x{}", Long.toHexString(alignment.address), Long.toHexString(alignment.size));
-                    }
-                    write_mem((int) segmentCommand64.fileoff(), (int) segmentCommand64.filesize(), begin, buffer);
-
-                    regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, libraryFile, segmentCommand64.vmaddr()));
+                    MachO.SegmentCommand64 segment = (MachO.SegmentCommand64) command.body();
+                    scanSections(image, segment);
+                    mapSegment(image, segment.segname(), new Segment(segment.vmaddr(), segment.vmsize(), segment.fileoff(), segment.filesize()), segment.initprot());
                     break;
                 }
-                case LOAD_DYLIB: {
-                    MachO.DylibCommand dylibCommand = (MachO.DylibCommand) command.body();
-                    ordinalList.add(dylibCommand.name());
-                    neededList.add(new NeedLibrary(dylibCommand.name(), false, false));
+                case LOAD_DYLIB:
+                    image.addNeeded((MachO.DylibCommand) command.body(), false, false);
                     break;
-                }
-                case LOAD_WEAK_DYLIB: {
-                    MachO.DylibCommand dylibCommand = (MachO.DylibCommand) command.body();
-                    ordinalList.add(dylibCommand.name());
-                    neededList.add(new NeedLibrary(dylibCommand.name(), true, true));
+                case LOAD_WEAK_DYLIB:
+                    image.addNeeded((MachO.DylibCommand) command.body(), true, true);
                     break;
-                }
+                case LOAD_UPWARD_DYLIB:
+                    image.addNeeded((MachO.DylibCommand) command.body(), true, false);
+                    break;
                 case REEXPORT_DYLIB: {
                     MachO.DylibCommand dylibCommand = (MachO.DylibCommand) command.body();
-                    ordinalList.add(dylibCommand.name());
-                    exportDylibs.add((MachO.DylibCommand) command.body());
+                    image.ordinalList.add(dylibCommand.name());
+                    image.exportDylibs.add(dylibCommand);
                     break;
                 }
-                case LAZY_LOAD_DYLIB: {
-                    MachO.DylibCommand dylibCommand = (MachO.DylibCommand) command.body();
-                    ordinalList.add(dylibCommand.name());
-                    break;
-                }
-                case LOAD_UPWARD_DYLIB:
-                    MachO.DylibCommand dylibCommand = (MachO.DylibCommand) command.body();
-                    ordinalList.add(dylibCommand.name());
-                    neededList.add(new NeedLibrary(dylibCommand.name(), true, false));
+                case LAZY_LOAD_DYLIB:
+                    image.ordinalList.add(((MachO.DylibCommand) command.body()).name());
                     break;
                 case SYMTAB:
-                    symtabCommand = (MachO.SymtabCommand) command.body();
+                    image.symtabCommand = (MachO.SymtabCommand) command.body();
                     break;
                 case DYSYMTAB:
-                    dysymtabCommand = (MachO.DysymtabCommand) command.body();
+                    image.dysymtabCommand = (MachO.DysymtabCommand) command.body();
                     break;
                 case MAIN:
-                    entryPointCommand = (MachO.EntryPointCommand) command.body();
+                    image.entryPointCommand = (MachO.EntryPointCommand) command.body();
                     break;
             }
         }
-        Logger log = LoggerFactory.getLogger("com.github.unidbg.ios." + dyId);
-        if (!log.isDebugEnabled()) {
-            log = MachOLoader.log;
+    }
+
+    /**
+     * Picks the unwind and the ObjC sections out of a 64-bit segment.
+     */
+    private void scanSections(MappedImage image, MachO.SegmentCommand64 segment) {
+        boolean isTextSeg = "__TEXT".equals(segment.segname());
+        for (MachO.SegmentCommand64.Section64 section : segment.sections()) {
+            String sectName = section.sectName();
+            if (isTextSeg && "__eh_frame".equals(sectName)) {
+                image.fEHFrameSection = new Section(section.addr(), section.size());
+            } else if (isTextSeg && "__unwind_info".equals(sectName)) {
+                image.fUnwindInfoSection = new Section(section.addr(), section.size());
+            } else if (sectName.startsWith("__objc_")) {
+                image.objcSections.put(sectName, section);
+            } else {
+                checkSection(image.dyId, segment.segname(), sectName);
+            }
         }
+    }
+
+    /**
+     * Maps a segment of the image; __PAGEZERO and an empty segment only take their place among the regions.
+     */
+    private void mapSegment(MappedImage image, String segname, Segment segment, MachO.VmProt initprot) {
+        image.segments.add(segment);
+        long begin = image.loadBase + segment.vmAddr;
+        if ("__PAGEZERO".equals(segname)) {
+            image.regions.add(new MemRegion(begin, begin, begin + segment.vmSize, 0, image.libraryFile, segment.vmAddr));
+            return;
+        }
+        if (segment.vmSize == 0) {
+            image.regions.add(new MemRegion(begin, begin, begin, 0, image.libraryFile, segment.vmAddr));
+            return;
+        }
+        int prot = get_segment_protection(initprot);
+        if (prot == UnicornConst.UC_PROT_NONE) {
+            prot = UnicornConst.UC_PROT_ALL;
+        }
+        if (image.machHeader == -1 && "__TEXT".equals(segname)) {
+            image.machHeader = begin;
+        }
+        Alignment alignment = this.mem_map(begin, segment.vmSize, prot, image.dyId, emulator.getPageAlign());
         if (log.isDebugEnabled()) {
-            log.debug("load dyId={}, base=0x{}, dyldInfoCommand={}, loadNeeded={}, regions={}, isPositionIndependent={}", dyId, Long.toHexString(loadBase), dyldInfoCommand, loadNeeded, regions, isPositionIndependent);
+            log.debug("mem_map address=0x{}, size=0x{}", Long.toHexString(alignment.address), Long.toHexString(alignment.size));
         }
+        write_mem((int) segment.fileOffset, (int) segment.fileSize, begin, image.buffer);
+        image.regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, image.libraryFile, segment.vmAddr));
+    }
 
+    /**
+     * Loads the libraries the image re-exports, without their own dependencies.
+     */
+    private Map<String, Module> loadExportModules(Logger log, LibraryFile libraryFile, String dyId, List<MachO.DylibCommand> exportDylibs,
+                                                  Set<String> rpathSet) throws IOException {
         Map<String, Module> exportModules = new LinkedHashMap<>();
-
-        if (rpathSet.isEmpty()) {
-            rpathSet.add(FilenameUtils.getFullPath(dylibPath));
-        }
         for (MachO.DylibCommand dylibCommand : exportDylibs) {
             String neededLibrary = dylibCommand.name();
             if (log.isDebugEnabled()) {
@@ -714,86 +758,83 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 MachOModule needed = loadInternalPhase(neededLibraryFile, false, false, rpathSet);
                 needed.addReferenceCount();
                 exportModules.put(FilenameUtils.getBaseName(needed.name), needed);
-            } else if(log.isDebugEnabled()) {
+            } else if (log.isDebugEnabled()) {
                 log.debug("{} load export dependency {} failed", dyId, neededLibrary);
             }
         }
+        return exportModules;
+    }
 
-        Map<String, MachOModule> neededLibraries = new LinkedHashMap<>();
-        Map<String, Module> upwardLibraries = new LinkedHashMap<>();
-        final List<NeedLibrary> lazyLoadNeededList;
-        if (loadNeeded) {
-            lazyLoadNeededList = new ArrayList<>();
-            for (NeedLibrary library : neededList) {
-                String neededLibrary = library.path;
-                if (log.isDebugEnabled()) {
-                    log.debug("{} need dependency {}", dyId, neededLibrary);
-                }
-
-                MachOModule loaded = modules.get(FilenameUtils.getName(neededLibrary));
-                if (loaded != null) {
-                    loaded.addReferenceCount();
-                    neededLibraries.put(FilenameUtils.getBaseName(loaded.name), loaded);
-                    continue;
-                }
-                if (library.upward) {
-                    lazyLoadNeededList.add(library);
-                    continue;
-                }
-                LibraryFile neededLibraryFile = resolveLibrary(libraryFile, neededLibrary, rpathSet);
-                if (neededLibraryFile != null) {
-                    MachOModule needed = loadInternalPhase(neededLibraryFile, true, false, rpathSet);
-                    needed.addReferenceCount();
-                    neededLibraries.put(FilenameUtils.getBaseName(needed.name), needed);
-                } else if(!library.weak) {
-                    if ("/usr/lib/libnetwork.dylib".equals(neededLibrary)) {
-                        continue;
-                    }
-                    log.info("Module \"{}\" load dependency \"{}\" failed: rpath={}", dyId, neededLibrary, rpathSet);
-                }
+    /**
+     * Loads the libraries the image needs into neededLibraries, and gives the upward ones, which load lazily.
+     */
+    private List<NeedLibrary> loadNeededLibraries(Logger log, LibraryFile libraryFile, String dyId, List<NeedLibrary> neededList,
+                                                  Set<String> rpathSet, Map<String, MachOModule> neededLibraries) throws IOException {
+        List<NeedLibrary> lazyLoadNeededList = new ArrayList<>();
+        for (NeedLibrary library : neededList) {
+            String neededLibrary = library.path;
+            if (log.isDebugEnabled()) {
+                log.debug("{} need dependency {}", dyId, neededLibrary);
             }
-        } else {
-            lazyLoadNeededList = neededList;
-        }
 
-        if (log.isDebugEnabled()) {
-            log.debug("load dyId={}, base=0x{}, neededLibraries={}, upwardLibraries={}", dyId, Long.toHexString(loadBase), neededLibraries, upwardLibraries);
+            MachOModule loaded = modules.get(FilenameUtils.getName(neededLibrary));
+            if (loaded != null) {
+                loaded.addReferenceCount();
+                neededLibraries.put(FilenameUtils.getBaseName(loaded.name), loaded);
+                continue;
+            }
+            if (library.upward) {
+                lazyLoadNeededList.add(library);
+                continue;
+            }
+            LibraryFile neededLibraryFile = resolveLibrary(libraryFile, neededLibrary, rpathSet);
+            if (neededLibraryFile != null) {
+                MachOModule needed = loadInternalPhase(neededLibraryFile, true, false, rpathSet);
+                needed.addReferenceCount();
+                neededLibraries.put(FilenameUtils.getBaseName(needed.name), needed);
+            } else if (!library.weak) {
+                if ("/usr/lib/libnetwork.dylib".equals(neededLibrary)) {
+                    continue;
+                }
+                log.info("Module \"{}\" load dependency \"{}\" failed: rpath={}", dyId, neededLibrary, rpathSet);
+            }
         }
+        return lazyLoadNeededList;
+    }
 
-        final long loadSize = size;
-        InitFunctionFilter initFunctionFilter = null;
-        if (libraryResolver instanceof InitFunctionFilter) {
-            initFunctionFilter = (InitFunctionFilter) libraryResolver;
-        }
-        MachOModule module = new MachOModule(machO, dyId, loadBase, loadSize, new HashMap<>(neededLibraries), regions,
-                symtabCommand, dysymtabCommand, buffer, lazyLoadNeededList, upwardLibraries, exportModules, dylibPath, emulator,
-                dyldInfoCommand, chainedFixups, null, null, vars, machHeader, isExecutable, this, hookListeners, ordinalList,
-                fEHFrameSection, fUnwindInfoSection, objcSections, segments.toArray(new Segment[0]), libraryFile, initFunctionFilter);
+    /**
+     * Makes the module known to the loader, to the modules loaded before it and to the module it is a sub client of.
+     */
+    private void addModule(MachOModule module, String dylibPath, boolean isExecutable, MachOModule subModule) {
         if (isExecutable) {
             setExecuteModule(module);
         }
-        for(MachOModule mm : modules.values()) {
+        for (MachOModule mm : modules.values()) {
             mm.onLoadNewModule(module);
         }
-        modules.put(dyId, module);
+        modules.put(module.name, module);
         path_modules.put(dylibPath, module);
         if (subModule != null) {
             subModule.exportModules.put(FilenameUtils.getBaseName(module.name), module);
         }
 
-        if (maxDylibName == null || dyId.length() > maxDylibName.length()) {
-            maxDylibName = dyId;
+        if (maxDylibName == null || module.name.length() > maxDylibName.length()) {
+            maxDylibName = module.name;
         }
-        if (loadSize > maxSizeOfDylib) {
-            maxSizeOfDylib = loadSize;
+        if (module.size > maxSizeOfDylib) {
+            maxSizeOfDylib = module.size;
         }
+        resolveLazyLoadNeeded();
+    }
 
+    /**
+     * Moves each library a module waits for lazily, once loaded, to the needed or the upward libraries of that module.
+     */
+    private void resolveLazyLoadNeeded() {
         for (MachOModule export : modules.values()) {
             for (Iterator<NeedLibrary> iterator = export.lazyLoadNeededList.iterator(); iterator.hasNext(); ) {
                 NeedLibrary library = iterator.next();
-                String neededLibrary = library.path;
-
-                String name = FilenameUtils.getName(neededLibrary);
+                String name = FilenameUtils.getName(library.path);
                 MachOModule loaded = modules.get(name);
                 if (loaded != null) {
                     if (library.upward) {
@@ -805,50 +846,47 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 }
             }
         }
-        processRebase(log, module);
+    }
 
-        if ("libsystem_malloc.dylib".equals(dyId)) {
+    /**
+     * Picks up what the loader uses of the system libraries.
+     */
+    private void onSystemModuleLoaded(MachOModule module) {
+        if ("libsystem_malloc.dylib".equals(module.name)) {
             malloc = module.findSymbolByName("_malloc", false);
             free = module.findSymbolByName("_free", false);
-        } else if ("Foundation".equals(dyId)) {
-            Symbol _NSSetLogCStringFunction = module.findSymbolByName("__NSSetLogCStringFunction", false);
-            if (_NSSetLogCStringFunction == null) {
-                throw new IllegalStateException("__NSSetLogCStringFunction is null");
-            } else {
-                Svc svc = emulator.is32Bit() ? new ArmHook() {
-                    @Override
-                    protected HookStatus hook(Emulator<?> emulator) {
-                        Arm32RegisterContext context = emulator.getContext();
-                        Pointer message = context.getR0Pointer();
-                        int length = context.getR1Int();
-                        boolean withSysLogBanner = context.getR2Int() != 0;
-                        __NSSetLogCStringFunction(message, length, withSysLogBanner);
-                        return HookStatus.LR(emulator, 0);
-                    }
-                } : new Arm64Hook() {
-                    @Override
-                    protected HookStatus hook(Emulator<?> emulator) {
-                        Arm64RegisterContext context = emulator.getContext();
-                        Pointer message = context.getXPointer(0);
-                        int length = context.getXInt(1);
-                        boolean withSysLogBanner = context.getXInt(2) != 0;
-                        __NSSetLogCStringFunction(message, length, withSysLogBanner);
-                        return HookStatus.LR(emulator, 0);
-                    }
-                };
-                _NSSetLogCStringFunction.call(emulator, emulator.getSvcMemory().registerSvc(svc));
+        } else if ("Foundation".equals(module.name)) {
+            hookNSSetLogCStringFunction(module);
+        }
+    }
+
+    private void hookNSSetLogCStringFunction(MachOModule foundation) {
+        Symbol _NSSetLogCStringFunction = foundation.findSymbolByName("__NSSetLogCStringFunction", false);
+        if (_NSSetLogCStringFunction == null) {
+            throw new IllegalStateException("__NSSetLogCStringFunction is null");
+        }
+        Svc svc = emulator.is32Bit() ? new ArmHook() {
+            @Override
+            protected HookStatus hook(Emulator<?> emulator) {
+                Arm32RegisterContext context = emulator.getContext();
+                Pointer message = context.getR0Pointer();
+                int length = context.getR1Int();
+                boolean withSysLogBanner = context.getR2Int() != 0;
+                __NSSetLogCStringFunction(message, length, withSysLogBanner);
+                return HookStatus.LR(emulator, 0);
             }
-        }
-
-        if (entryPointCommand != null) {
-            module.setEntryPoint(entryPointCommand.entryOff());
-        }
-
-        if (log.isDebugEnabled()) {
-            log.debug("Load library {} offset={}ms", dyId, System.currentTimeMillis() - start);
-        }
-        notifyModuleLoaded(module);
-        return module;
+        } : new Arm64Hook() {
+            @Override
+            protected HookStatus hook(Emulator<?> emulator) {
+                Arm64RegisterContext context = emulator.getContext();
+                Pointer message = context.getXPointer(0);
+                int length = context.getXInt(1);
+                boolean withSysLogBanner = context.getXInt(2) != 0;
+                __NSSetLogCStringFunction(message, length, withSysLogBanner);
+                return HookStatus.LR(emulator, 0);
+            }
+        };
+        _NSSetLogCStringFunction.call(emulator, emulator.getSvcMemory().registerSvc(svc));
     }
 
     private static final String RPATH = "@rpath";
