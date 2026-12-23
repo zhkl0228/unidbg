@@ -24,7 +24,7 @@ public abstract class AbstractBackend implements Backend {
         }
         @Override
         public void setTemporary(boolean temporary) {
-            this.isTemporary = true;
+            this.isTemporary = temporary;
         }
         @Override
         public boolean isTemporary() {
