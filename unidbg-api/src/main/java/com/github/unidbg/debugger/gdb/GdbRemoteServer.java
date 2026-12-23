@@ -661,11 +661,6 @@ public abstract class GdbRemoteServer extends AbstractDebugServer {
     }
 
     @Override
-    protected final void onHitBreakPoint(Emulator<?> emulator, long address) {
-        throw new IllegalStateException("Stops are served by loop");
-    }
-
-    @Override
     protected final boolean onDebuggerExit() {
         if (isDebuggerConnected()) {
             sendPacket("W00");

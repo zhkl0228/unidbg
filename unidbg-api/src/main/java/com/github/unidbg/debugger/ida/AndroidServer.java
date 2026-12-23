@@ -877,11 +877,6 @@ public class AndroidServer extends AbstractDebugServer {
         sendData(buffer.array());
     }
 
-    @Override
-    protected final void onHitBreakPoint(Emulator<?> emulator, long address) {
-        throw new IllegalStateException("Stops are served by loop");
-    }
-
     /**
      * The emulator closes: an attached client learns that the process exited, and the session ends before the
      * server stops.

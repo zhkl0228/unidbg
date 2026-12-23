@@ -19,7 +19,6 @@ import java.util.ArrayDeque;
 import java.util.Iterator;
 import java.util.Queue;
 import java.util.Scanner;
-import java.util.concurrent.Semaphore;
 
 public abstract class AbstractDebugServer extends AbstractARMDebugger implements DebugServer {
 
@@ -141,7 +140,6 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
         com.alibaba.fastjson.util.IOUtils.close(selector);
         selector = null;
         closeSocketChannel();
-        resumeRun();
     }
 
     protected abstract void onServerStart();
@@ -276,39 +274,16 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
         }
     }
 
-    private Semaphore semaphore;
-
     /**
-     * Waits until the client resumes: the server thread serves the client meanwhile and calls {@link #resumeRun()}.
+     * Serves the client on the emulation thread while the target is stopped, until the client resumes it or the
+     * server stops.
      */
     @Override
-    protected void loop(Emulator<?> emulator, long address, int size, DebugRunnable<?> runnable) throws Exception {
-        if (address <= 0) {
-            return;
-        }
-
-        semaphore = new Semaphore(0);
-
-        onHitBreakPoint(emulator, address);
-        semaphore.acquire();
-    }
+    protected abstract void loop(Emulator<?> emulator, long address, int size, DebugRunnable<?> runnable) throws Exception;
 
     @Override
     public <T> T run(DebugRunnable<T> runnable) {
         throw new UnsupportedOperationException();
-    }
-
-    protected abstract void onHitBreakPoint(Emulator<?> emulator, long address);
-
-    public final void resumeRun() {
-        if (semaphore != null) {
-            semaphore.release();
-        }
-    }
-
-    public final void singleStep() {
-        setSingleStep(1);
-        resumeRun();
     }
 
     @Override
