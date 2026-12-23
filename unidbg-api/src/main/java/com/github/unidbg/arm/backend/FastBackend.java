@@ -55,6 +55,7 @@ abstract class FastBackend extends AbstractBackend {
 
     @Override
     public BreakPoint addBreakPoint(long address, BreakPointCallback callback, boolean thumb) {
+        removeBreakPoint(address); // or the new one would back up the old one's trap instead of the code
         int svcNumber = ++this.svcNumber; // begin with 2
         byte[] code = addSoftBreakPoint(address, svcNumber, thumb);
         byte[] backup = mem_read(address, code.length);
