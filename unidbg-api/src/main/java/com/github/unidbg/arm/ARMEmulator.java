@@ -48,6 +48,7 @@ public interface ARMEmulator<T extends NewFileIO> extends Emulator<T> {
 
     int EXCP_UDEF = 1; /* undefined instruction */
     int EXCP_SWI = 2; /* software interrupt */
+    int EXCP_DATA_ABORT = 4; /* which unicorn raises for an exclusive access that is not aligned */
     int EXCP_BKPT = 7; /* software breakpoint */
 
 }

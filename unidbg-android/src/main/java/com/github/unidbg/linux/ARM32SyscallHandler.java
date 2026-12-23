@@ -86,6 +86,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         if (intno == ARMEmulator.EXCP_UDEF) {
             throw undefinedInstruction(emulator, backend, pc);
         }
+        if (intno == ARMEmulator.EXCP_DATA_ABORT) {
+            throw dataAbort(emulator, backend, pc);
+        }
 
         if (intno != ARMEmulator.EXCP_SWI) {
             throw new BackendException("intno=" + intno);

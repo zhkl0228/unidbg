@@ -59,10 +59,19 @@ public class Unicorn {
         }
     }
 
+    /**
+     * The native side of a hook does not look for a Java exception: the run would go on, the exception pending, and an
+     * exception that leaves the instruction where it was, such as one of the interrupt hook, would raise it again for
+     * ever. The run stops instead, and emu_start throws the exception.
+     */
     private class NewHook extends Tuple {
 
         public NewHook(Hook f, Object d) {
             super(f, d);
+        }
+
+        private void stop() {
+            emu_stop(nativeHandle);
         }
 
         /**
@@ -70,7 +79,12 @@ public class Unicorn {
          */
         void onBlock(long address, int size) {
             BlockHook hook = (BlockHook) function;
-            hook.hook(Unicorn.this, address, size, data);
+            try {
+                hook.hook(Unicorn.this, address, size, data);
+            } catch (Throwable t) {
+                stop();
+                throw t;
+            }
         }
 
         /**
@@ -78,7 +92,12 @@ public class Unicorn {
          */
         void onCode(long address, int size) {
             CodeHook hook = (CodeHook) function;
-            hook.hook(Unicorn.this, address, size, data);
+            try {
+                hook.hook(Unicorn.this, address, size, data);
+            } catch (Throwable t) {
+                stop();
+                throw t;
+            }
         }
 
         /**
@@ -86,7 +105,12 @@ public class Unicorn {
          */
         void onBreak(long address, int size) {
             DebugHook hook = (DebugHook) function;
-            hook.onBreak(Unicorn.this, address, size, data);
+            try {
+                hook.onBreak(Unicorn.this, address, size, data);
+            } catch (Throwable t) {
+                stop();
+                throw t;
+            }
         }
 
         /**
@@ -94,7 +118,12 @@ public class Unicorn {
          */
         void onRead(long address, int size) {
             ReadHook hook = (ReadHook) function;
-            hook.hook(Unicorn.this, address, size, data);
+            try {
+                hook.hook(Unicorn.this, address, size, data);
+            } catch (Throwable t) {
+                stop();
+                throw t;
+            }
         }
 
         /**
@@ -102,7 +131,12 @@ public class Unicorn {
          */
         void onWrite(long address, int size, long value) {
             WriteHook hook = (WriteHook) function;
-            hook.hook(Unicorn.this, address, size, value, data);
+            try {
+                hook.hook(Unicorn.this, address, size, value, data);
+            } catch (Throwable t) {
+                stop();
+                throw t;
+            }
         }
 
         /**
@@ -110,7 +144,12 @@ public class Unicorn {
          */
         void onInterrupt(int intno) {
             InterruptHook hook = (InterruptHook) function;
-            hook.hook(Unicorn.this, intno, data);
+            try {
+                hook.hook(Unicorn.this, intno, data);
+            } catch (Throwable t) {
+                stop();
+                throw t;
+            }
         }
 
         /**
@@ -118,7 +157,12 @@ public class Unicorn {
          */
         boolean onMemEvent(int type, long address, int size, long value) {
             EventMemHook hook = (EventMemHook) function;
-            return hook.hook(Unicorn.this, address, size, value, data);
+            try {
+                return hook.hook(Unicorn.this, address, size, value, data);
+            } catch (Throwable t) {
+                stop();
+                throw t;
+            }
         }
     }
 

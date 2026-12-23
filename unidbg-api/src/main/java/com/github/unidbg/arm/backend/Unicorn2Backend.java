@@ -5,6 +5,8 @@ import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.unicorn.Unicorn;
 import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.BreakPointCallback;
+import unicorn.Arm64Const;
+import unicorn.ArmConst;
 import unicorn.UnicornConst;
 import unicorn.UnicornException;
 
@@ -22,10 +24,14 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         this.emulator = emulator;
         this.is64Bit = is64Bit;
         try {
+            // QEMU holds Z as ZF == 0, which its reset leaves at 0: the flags start clear instead, as on the hardware
+            // backends and as Linux starts a process
             if (is64Bit) {
                 this.unicorn = new Unicorn(UnicornConst.UC_ARCH_ARM64, UnicornConst.UC_MODE_ARM);
+                unicorn.reg_write(Arm64Const.UC_ARM64_REG_NZCV, 0);
             } else {
                 this.unicorn = new Unicorn(UnicornConst.UC_ARCH_ARM, UnicornConst.UC_MODE_ARM);
+                unicorn.reg_write(ArmConst.UC_ARM_REG_CPSR, unicorn.reg_read(ArmConst.UC_ARM_REG_CPSR) & ~0xf8000000L); // NZCVQ
             }
         } catch (UnicornException e) {
             throw new BackendException(e);

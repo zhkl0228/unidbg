@@ -93,16 +93,28 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     protected final BackendException undefinedInstruction(Emulator<?> emulator, Backend backend, UnidbgPointer pc) {
         createBreaker(emulator).debug("Undefined instruction (EXCP_UDEF) at " + pc);
         backend.emu_stop();
-        String code;
+        return new BackendException("Undefined instruction at " + pc + ": " + instruction(emulator, backend, pc));
+    }
+
+    /**
+     * Unicorn raises EXCP_DATA_ABORT for an LDXR or an LDREX of an address that is not aligned, with the pc at the
+     * instruction, where it runs other loads that are not: as for EXCP_UDEF, the run stops after the debugger.
+     */
+    protected final BackendException dataAbort(Emulator<?> emulator, Backend backend, UnidbgPointer pc) {
+        createBreaker(emulator).debug("Data abort (EXCP_DATA_ABORT) at " + pc);
+        backend.emu_stop();
+        return new BackendException("Data abort at " + pc + ": " + instruction(emulator, backend, pc));
+    }
+
+    private static String instruction(Emulator<?> emulator, Backend backend, UnidbgPointer pc) {
         if (emulator.is64Bit()) {
-            code = String.format("%08x", pc.getInt(0));
+            return String.format("%08x", pc.getInt(0));
         } else if (ARM.isThumb(backend)) {
             int first = pc.getShort(0) & 0xffff;
-            code = first >= 0xe800 ? String.format("%04x %04x (thumb)", first, pc.getShort(2) & 0xffff) : String.format("%04x (thumb)", first);
+            return first >= 0xe800 ? String.format("%04x %04x (thumb)", first, pc.getShort(2) & 0xffff) : String.format("%04x (thumb)", first);
         } else {
-            code = String.format("%08x (arm)", pc.getInt(0));
+            return String.format("%08x (arm)", pc.getInt(0));
         }
-        return new BackendException("Undefined instruction at " + pc + ": " + code);
     }
 
     protected int getMinFd() {

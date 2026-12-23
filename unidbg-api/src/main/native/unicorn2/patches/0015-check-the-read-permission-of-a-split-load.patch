@@ -1,0 +1,18 @@
+diff --git a/qemu/accel/tcg/cputlb.c b/qemu/accel/tcg/cputlb.c
+--- a/qemu/accel/tcg/cputlb.c
++++ b/qemu/accel/tcg/cputlb.c
+@@ -1700,7 +1700,14 @@
+             tlb_addr = code_read ? entry->addr_code : entry->addr_read;
+             tlb_addr &= ~TLB_INVALID_MASK;
+         }
++    }
+ 
++    if (!code_read) {
++        /*
++         * Unicorn: the read permission of every part of a split load, as of
++         * the second page of an unaligned load across two: the callbacks
++         * above alone are of the whole load.
++         */
+         // callback on non-readable memory
+         if (mr != NULL && !(mr->perms & UC_PROT_READ)) {  //non-readable
+             handled = false;
