@@ -18,6 +18,8 @@ typedef struct unicorn {
   uint64_t emu_count;
   uint64_t emu_counter;
   struct new_hook *hook_list;
+  int running; // emu_start calls in progress, nested ones included
+  struct new_hook *deleted_hooks; // Hooks deleted while running, freed when the outermost emu_start returns
 } *t_unicorn;
 
 struct new_hook {
@@ -25,4 +27,7 @@ struct new_hook {
     jobject hook;
     t_unicorn unicorn;
     struct new_hook *next;
+    // Deleted while running: unicorn still calls the callback in the rest of the translated block running, which
+    // inlines the call when the hook is the only one of its type, so the callbacks return at once
+    int deleted;
 };

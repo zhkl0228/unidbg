@@ -51,6 +51,16 @@ static void untrack_hook(t_unicorn unicorn, struct new_hook *nh) {
   }
 }
 
+static void free_deleted_hooks(t_unicorn unicorn) {
+  struct new_hook *nh = unicorn->deleted_hooks;
+  while (nh) {
+    struct new_hook *next = nh->next;
+    free(nh);
+    nh = next;
+  }
+  unicorn->deleted_hooks = NULL;
+}
+
 static void update_bps(t_unicorn unicorn) {
   int n = kh_size(unicorn->bps_map);
   if (n <= SEARCH_BPS_COUNT) {
@@ -205,6 +215,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_reg_1w
 
 static void cb_hookintr_new(uc_engine *eng, uint32_t intno, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
+  if (nh->deleted) {
+    return;
+  }
   int need_detach;
   JNIEnv *env = jni_env_attach(&need_detach);
   (*env)->CallVoidMethod(env, nh->hook, onInterrupt, (int)intno);
@@ -214,6 +227,9 @@ static void cb_hookintr_new(uc_engine *eng, uint32_t intno, void *user_data) {
 static bool cb_eventmem_new(uc_engine *eng, uc_mem_type type,
                         uint64_t address, int size, int64_t value, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
+  if (nh->deleted) {
+    return false;
+  }
   int need_detach;
   JNIEnv *env = jni_env_attach(&need_detach);
   jboolean res = (*env)->CallBooleanMethod(env, nh->hook, onMemEvent, (int)type, (jlong)address, (int)size, (jlong)value);
@@ -223,6 +239,9 @@ static bool cb_eventmem_new(uc_engine *eng, uc_mem_type type,
 
 static void cb_hookcode_new(uc_engine *eng, uint64_t address, uint32_t size, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
+  if (nh->deleted) {
+    return;
+  }
   int need_detach;
   JNIEnv *env = jni_env_attach(&need_detach);
   (*env)->CallVoidMethod(env, nh->hook, onCode, (jlong)address, (int)size);
@@ -231,6 +250,9 @@ static void cb_hookcode_new(uc_engine *eng, uint64_t address, uint32_t size, voi
 
 static void cb_hookblock_new(uc_engine *eng, uint64_t address, uint32_t size, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
+  if (nh->deleted) {
+    return;
+  }
   int need_detach;
   JNIEnv *env = jni_env_attach(&need_detach);
   (*env)->CallVoidMethod(env, nh->hook, onBlock, (jlong)address, (int)size);
@@ -240,6 +262,9 @@ static void cb_hookblock_new(uc_engine *eng, uint64_t address, uint32_t size, vo
 static void cb_hookmem_new(uc_engine *eng, uc_mem_type type,
         uint64_t address, int size, int64_t value, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
+  if (nh->deleted) {
+    return;
+  }
   int need_detach;
   JNIEnv *env = jni_env_attach(&need_detach);
   switch (type) {
@@ -287,7 +312,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_regis
   uint64_t begin = (uint64_t) arg1;
   uint64_t end = (uint64_t) arg2;
 
-  struct new_hook *nh = malloc(sizeof(struct new_hook));
+  struct new_hook *nh = calloc(1, sizeof(struct new_hook));
   nh->hook = (*env)->NewGlobalRef(env, hook);
   nh->unicorn = unicorn;
   nh->next = NULL;
@@ -324,6 +349,9 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_regis
 
 static void hook_count_cb(uc_engine *eng, uint64_t address, uint32_t size, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
+  if (nh->deleted) {
+    return;
+  }
   nh->unicorn->emu_counter++;
 
   if (nh->unicorn->emu_counter > nh->unicorn->emu_count) {
@@ -347,7 +375,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_regis
   unicorn->emu_count = emu_count;
 
   if (emu_count > 0 && unicorn->count_hook == 0) {
-    struct new_hook *nh = malloc(sizeof(struct new_hook));
+    struct new_hook *nh = calloc(1, sizeof(struct new_hook));
     nh->hook = (*env)->NewGlobalRef(env, hook);
     nh->unicorn = unicorn;
     nh->next = NULL;
@@ -379,7 +407,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_regis
   uc_hook hh = 0;
   uc_err err = UC_ERR_OK;
 
-  struct new_hook *nh = malloc(sizeof(struct new_hook));
+  struct new_hook *nh = calloc(1, sizeof(struct new_hook));
   nh->hook = (*env)->NewGlobalRef(env, hook);
   nh->unicorn = unicorn;
   nh->next = NULL;
@@ -504,7 +532,11 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_emu_1s
   t_unicorn unicorn = (t_unicorn) handle;
   uc_engine *eng = unicorn->uc;
   unicorn->emu_counter = 0;
+  unicorn->running++;
   uc_err err = uc_emu_start(eng, (uint64_t)begin, (uint64_t)until, (uint64_t)timeout, (size_t)count);
+  if (--unicorn->running == 0) { // No translated block runs that may call the hooks deleted meanwhile
+    free_deleted_hooks(unicorn);
+  }
   if (err != UC_ERR_OK) {
     throwException(env, err);
   }
@@ -574,6 +606,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_native
     nh = next;
   }
 
+  free_deleted_hooks(unicorn);
   uc_err err = uc_close(eng);
   kh_destroy(64, unicorn->bps_map);
   free(unicorn);
@@ -595,7 +628,13 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_hook_1
   untrack_hook(unicorn, nh);
   (*env)->DeleteGlobalRef(env, nh->hook);
   uc_err err = uc_hook_del(eng, nh->hh);
-  free(nh);
+  if (unicorn->running) { // Called from a callback: see new_hook.deleted
+    nh->deleted = 1;
+    nh->next = unicorn->deleted_hooks;
+    unicorn->deleted_hooks = nh;
+  } else {
+    free(nh);
+  }
   if (err != UC_ERR_OK) {
     throwException(env, err);
   }
@@ -699,6 +738,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_reg_1w
 
 static void cb_debugger(uc_engine *eng, uint64_t address, uint32_t size, void *user_data) {
   struct new_hook *nh = (struct new_hook *) user_data;
+  if (nh->deleted) {
+    return;
+  }
   t_unicorn u = nh->unicorn;
 
   bool hit_single_step = u->singleStep > 0 && --u->singleStep == 0;
@@ -731,7 +773,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_regis
   uint64_t begin = (uint64_t) arg1;
   uint64_t end = (uint64_t) arg2;
 
-  struct new_hook *nh = malloc(sizeof(struct new_hook));
+  struct new_hook *nh = calloc(1, sizeof(struct new_hook));
   nh->hook = (*env)->NewGlobalRef(env, hook);
   nh->unicorn = unicorn;
   nh->next = NULL;
