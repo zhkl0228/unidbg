@@ -1,0 +1,271 @@
+# iOS targets
+
+Read [SKILL.md](SKILL.md) first: the patching loop and its rules apply here.
+
+unidbg emulates arm64 iOS on the system libraries of iOS 7.1.2, with stub `UIKit`, `Security` and other frameworks, and implements the BSD syscalls and Mach traps itself. 32-bit iOS is barely usable: the ObjC bootstrap, the hook library and the class dumper exist only for arm64. Use 64-bit.
+
+## Choose how to load
+
+- **The IPA** (`IpaLoader64`): the app executable with its frameworks, Info.plist, bundle and home directory, and its initializers run as on launch. Use it when the target is in the app executable or needs the app's own frameworks and bundle.
+- **One binary** (`DarwinEmulatorBuilder`): a dylib, a framework binary or a command-line executable on its own. Faster to set up; the target sees no app bundle.
+
+## Scaffold: an IPA
+
+```java
+package com.example;
+
+import com.github.unidbg.Emulator;
+import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.ios.MachOModule;
+import com.github.unidbg.ios.ipa.*;
+import com.github.unidbg.ios.objc.ObjC;
+import com.github.unidbg.ios.struct.objc.ObjcClass;
+
+import java.io.File;
+
+public class FooHarness implements EmulatorConfigurator {
+
+    private final Emulator<DarwinFileIO> emulator;
+    private final ObjC objc;
+
+    FooHarness() {
+        IpaLoader loader = new IpaLoader64(new File("unidbg-ios/src/test/resources/com/example/Foo.ipa"), new File("target/rootfs/foo"));
+        LoadedIpa ipa = loader.load(this);
+        emulator = ipa.getEmulator();
+        ipa.callEntry();                  // main(): the stub UIApplicationMain; see below
+        objc = ObjC.getInstance(emulator);
+    }
+
+    @Override
+    public void configure(Emulator<DarwinFileIO> emulator, String executableBundlePath, File rootDir, String bundleIdentifier) {
+        // Before any library loads: file resolvers, hook listeners, switches.
+        emulator.getSyscallHandler().setEnableThreadDispatcher(true);
+        emulator.getSyscallHandler().setVerbose(true);  // logs file opens and stats, Mach port operations
+    }
+
+    @Override
+    public void onExecutableLoaded(Emulator<DarwinFileIO> emulator, MachOModule executable) {
+        // The app is mapped and bound; its own initializers have not run yet.
+    }
+
+    String sign(String input) {
+        ObjcClass signer = objc.getClass("FooSigner");
+        return signer.callObjc("signWithString:", objc.newString(input)).toNSString().getString();
+    }
+
+    public static void main(String[] args) throws Exception {
+        FooHarness harness = new FooHarness();
+        System.out.println(harness.sign("reference input"));
+        harness.emulator.close();
+    }
+}
+```
+
+- The app is found as the first `Payload/<name>.app/` in the IPA. The root directory is `rootDir/<CFBundleVersion>`; the bundle lives at `/var/containers/Bundle/Application/<UUID>/<name>.app` and the home directory at `/var/mobile/Containers/Data/Application/<UUID>`, with UUIDs derived from the bundle, so they stay the same from run to run.
+- `loader.useOverrideResolver()` (before `load`) loads a newer `libobjc` and the Swift runtime from the `override` libraries: try it for Swift apps and apps that fail inside `libobjc`.
+- `callEntry()` runs `main()`. The stub `UIApplicationMain` creates the app delegate, and calls `application:didFinishLaunchingWithOptions:` only after `ipa.setCallFinishLaunchingWithOptions(true)`. Skip `callEntry()` when the target does not depend on what launching sets up.
+- Device values the stub `UIDevice` reports reach the app through `callEntry`: `ipa.setSystemVersion("16.6")`, `setModel`, `setName`, `setIdentifierForVendor`, `setAdvertisingIdentifier`, `setCarrierName`, called before `callEntry()`.
+- A custom syscall handler needs a subclass of `IpaLoader64` overriding `createEmulator` (see "Syscalls and Mach traps").
+
+## Scaffold: one binary
+
+```java
+Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit()
+        .addEnv("CFFIXED_USER_HOME=/var/mobile")      // addEnv first: the setters below return the base builder
+        .setProcessName("Foo")
+        .setRootDir(new File("target/rootfs/foo"))
+        .build();
+Memory memory = emulator.getMemory();
+memory.setLibraryResolver(new DarwinResolver());     // before anything loads
+emulator.getSyscallHandler().setEnableThreadDispatcher(true);
+emulator.getSyscallHandler().setVerbose(true);
+memory.addHookListener(new SymbolResolver(emulator)); // functions newer binaries import that iOS 7.1 lacks
+((MachOLoader) memory).setObjcRuntime(true);          // start the ObjC runtime with Foundation and UIKit
+Module module = emulator.loadLibrary(new File("unidbg-ios/src/test/resources/com/example/libfoo.dylib"));
+```
+
+A dylib is loaded behind a small bootstrap executable; `setObjcRuntime(true)` picks the one that links Foundation, UIKit, CoreFoundation, Security and the other common frameworks. An executable (`MH_EXECUTE`) loads as itself. For a `.framework` directory there is also `BundleLoader`.
+
+## Call
+
+```java
+Number ret = module.findSymbolByName("_foo_encrypt").call(emulator, "input", 5); // C: Mach-O names start with "_"
+
+ObjC objc = ObjC.getInstance(emulator);
+ObjcClass cls = objc.getClass("FooSigner");                    // throws when missing; objc.lookUpClass returns null
+ObjcObject signer = cls.callObjc("alloc").callObjc("initWithKey:", objc.newString("k"));  // or cls.callObjc("sharedInstance")
+String out = signer.callObjc("signWithString:", objc.newString("input")).toNSString().getString();
+byte[] raw = signer.callObjc("signData:", objc.newData(bytes)).toNSData().getBytes();
+long count = signer.callObjcLong("count");                     // integers and BOOL: callObjcInt / callObjcLong
+```
+
+- A Java `String` argument is a C string (`char *`), not an `NSString`: wrap it with `objc.newString`. `objc.newData(bytes)` makes an `NSData`.
+- `objc.newString` / `objc.newData` return argument wrappers. To send one of them a message, wrap its pointer: `ObjcObject.create(emulator, string.getPointer()).callObjc("uppercaseString")`.
+- There is no `NSDictionary` wrapper: build one with `objc.getClass("NSMutableDictionary").callObjc("dictionary")` and `call("setObject:forKey:", value, key)`, read it with `callObjc("objectForKey:", key)`.
+- Results come from the integer register: methods returning `float`, `double` or a struct are not read correctly this way.
+- **Variadic functions and methods** (`stringWithFormat:`, `NSLog`, `printf`) cannot be called from the harness: on arm64 Apple platforms variadic arguments go on the stack, and the harness passes them in registers. `[NSString stringWithFormat:@"%@-%@", a, b]` called this way gives `(null)-(null)`.
+- Selectors and ivars of a class: `ClassDumper.getInstance(emulator).dumpClass("FooSigner")` prints its definition.
+
+## The environment
+
+### ObjC methods
+
+The target asks the system or the app through ObjC: `UIDevice`, `NSBundle`, `NSUserDefaults`, `NSProcessInfo`, its own classes. Trace every message the emulated code sends, with the caller (the ObjC counterpart of Android's verbose JNI log):
+
+```java
+HookLoader.load(emulator).hookObjcMsgSend((emu, systemClass, className, cmd, lr) -> {
+    System.out.printf("[%s %s] from %s%n", className, cmd, lr); // className can be null
+    return false; // false: send it; true: skip it
+});
+```
+
+`systemClass` tells a system class from the app's; filter on `lr` (the module in it) to keep only the target's messages. An exception thrown in such a callback shows as a WARN with a non-zero `svcNumber`, followed by the exception.
+
+Replace one with Substrate. The return value is a pointer, so create the object first, owned (`alloc` + `init...`), outside the hook:
+
+```java
+ISubstrate substrate = Substrate.getInstance(emulator);
+ObjcObject version = objc.getClass("NSString").callObjc("alloc").callObjc("initWithUTF8String:", "16.6"); // [UIDevice currentDevice].systemVersion on the device
+substrate.hookMessageEx(objc.getClass("UIDevice"), objc.registerName("systemVersion"), new ReplaceCallback() {
+    @Override
+    public HookStatus onCall(Emulator<?> emulator, HookContext context, long originFunction) {
+        return HookStatus.LR(emulator, UnidbgPointer.nativeValue(version.getPointer())); // return without running the original
+    }
+});
+```
+
+For a class method (`+[Foo sharedInstance]`) hook `cls.getMeta()`. `HookStatus.RET(emulator, originFunction)` runs the original after you read the arguments (`context.getPointerArg(2)` is the first argument after `self` and `_cmd`).
+
+The stub frameworks answer with fixed values unless replaced: `UIDevice` reports iOS "7.1", model "iPhone", an all-zero `identifierForVendor`; the advertising identifier is `00000000-1111-0000-1111-000000000000`; `NSProcessInfo.operatingSystemVersion` is 7.1.2. Give the ones the target reads the device's values.
+
+### C functions
+
+```java
+ISubstrate substrate = Substrate.getInstance(emulator);
+substrate.hookFunction(module.findSymbolByName("_SecItemCopyMatching"), new ReplaceCallback() { ... });  // inline, every caller
+
+IFishHook fishHook = FishHook.getInstance(emulator);
+fishHook.rebindSymbolImage(module, "_sysctlbyname", new ReplaceCallback() { ... });   // only the calls of one image
+```
+
+### Files
+
+`emulator.getSyscallHandler().setVerbose(true)` prints opens and stats:
+
+```
+File opened '/etc/master.passwd' with oflags=0x0 from RX@0x100481230[libsystem_kernel.dylib]0x19230
+File stat '/var/mobile/Documents/__ignore.unidbg_keychain.plist' errno is 2 from RX@0x1020127b8[CoreServicesInternal]0x127b8
+```
+
+An `IOResolver<DarwinFileIO>`, registered in `configure` (or before loading), answers them; it works as on Android (see [android.md](android.md), "Files"), with the classes of `com.github.unidbg.ios.file`: `ByteArrayFileIO(oflags, path, bytes)`, `SimpleFileIO(oflags, file, path)`, `DirectoryFileIO(oflags, path, dir)`. Files placed under the root directory at the same path are served too.
+
+- **`NSUserDefaults`** of the app: `emulator.getSyscallHandler().addIOResolver(new NSUserDefaultsResolver(bundleIdentifier, map))` serves `Library/Preferences/<bundle id>.plist` from a `Map<String, Object>` (dump the device's with Frida, below).
+- **The iOS version** in `/System/Library/CoreServices/SystemVersion.plist` is 7.1.2: answer that path with the device's file when the target reads it.
+- **The keychain** of the stub `Security` framework is the file `Documents/__ignore.unidbg_keychain.plist` in the home directory.
+
+### Syscalls and Mach traps
+
+An unhandled one is a WARN with `svcNumber=0x80`:
+
+```
+WARN [com.github.unidbg.ios.ARM64SyscallHandler] - handleInterrupt intno=2, NR=<n>, svcNumber=0x80, PC=..., syscall=null
+```
+
+`NR` comes from `x16`: a positive one is a BSD syscall (xnu's `syscalls.master`), a negative one a Mach trap (`-31` is `mach_msg_trap`). An unknown `sysctl` name is an INFO `sysctl CTL_UNSPEC ...` and fails with -1; an unknown Mach message is a WARN `mach_msg_trap header=...`.
+
+The iOS handlers never call `handleUnknownSyscall`: override `handleSyscall`, which runs before the built-in ones. Write the result to `x0` and return `true`; for an error, set the carry flag (`Cpsr.getArm64(backend).setCarry(true)`) and put the errno in `x0`. The `sysctl` values have their own methods (`getHwMachine()` "iPhone6,2", `getKernelOsRelease()`, `getBuildVersion()`, `getHwNcpu()` and more):
+
+```java
+class FooSyscallHandler extends ARM64SyscallHandler {   // com.github.unidbg.ios.ARM64SyscallHandler
+    FooSyscallHandler(SvcMemory svcMemory) {
+        super(svcMemory);
+    }
+
+    @Override
+    protected String getHwMachine() {
+        return "iPhone14,5"; // sysctl hw.machine on the device
+    }
+
+    @Override
+    protected boolean handleSyscall(Emulator<?> emulator, int NR) {
+        Backend backend = emulator.getBackend();
+        switch (NR) {
+            case 372: { // a syscall the target makes: answer as the device does
+                backend.reg_write(Arm64Const.UC_ARM64_REG_X0, 0);
+                return true;
+            }
+        }
+        return super.handleSyscall(emulator, NR);
+    }
+}
+```
+
+Plug it in through the emulator, which the builder cannot do:
+
+```java
+Emulator<DarwinFileIO> emulator = new DarwinARM64Emulator("Foo", new File("target/rootfs/foo"), Collections.emptyList(), "CFFIXED_USER_HOME=/var/mobile") {
+    @Override
+    protected UnixSyscallHandler<DarwinFileIO> createSyscallHandler(SvcMemory svcMemory) {
+        return new FooSyscallHandler(svcMemory); // runs in the super constructor: no fields of the harness yet
+    }
+};
+```
+
+For an IPA, override `createEmulator` in a subclass of `IpaLoader64` and return such an emulator, passing `executableBundlePath` as the process name and `getEnvs(rootDir)` as the environment. `hw.model` is fixed to "N53AP" in the handler: change it by intercepting `sysctl` (NR 202) in `handleSyscall`.
+
+### Threads and dispatch queues
+
+Keep `setEnableThreadDispatcher(true)`: without it a thread the target starts never runs. Blocks sent to dispatch queues can be steered:
+
+```java
+HookLoader.load(emulator).hookDispatchAsync((emu, dq, fun, isBarrierAsync) -> DispatchAsyncCallback.Result.direct_run);
+```
+
+`direct_run` runs the block at once, `thread_run` on a thread of its own, `skip` drops it (a timer, analytics, networking the target does not need for the result).
+
+## Capturing values with Frida
+
+Every value a patch returns should come from the device. Ask the device the same question, in the same app:
+
+```bash
+frida -U -f com.example.app -l capture.js   # spawn the app with the script
+frida -U -n Foo -l capture.js               # or attach to the running app
+```
+
+Frida 17 dropped the static `Module.findExportByName(lib, name)`: use `Process.getModuleByName(lib).getExportByName(name)`. The `frida` CLI still provides the `ObjC` bridge.
+
+**The reference sample**: the method's input and output (`args[0]` is `self`, `args[1]` `_cmd`, `args[2]` the first argument):
+
+```js
+const method = ObjC.classes.FooSigner["- signWithString:"];
+Interceptor.attach(method.implementation, {
+  onEnter(args) { this.input = new ObjC.Object(args[2]).toString(); },
+  onLeave(ret) { console.log(JSON.stringify({ input: this.input, out: new ObjC.Object(ret).toString() })); }
+});
+```
+
+**System values** the target reads, from the REPL or a script:
+
+```js
+console.log(ObjC.classes.UIDevice.currentDevice().systemVersion().toString());
+console.log(ObjC.classes.UIDevice.currentDevice().identifierForVendor().UUIDString().toString());
+console.log(ObjC.classes.NSUserDefaults.standardUserDefaults().dictionaryRepresentation().toString());
+```
+
+**A file the target opens**: hook `open` with a caller filter, then read the file inside the app:
+
+```js
+const open = Process.getModuleByName("libsystem_kernel.dylib").getExportByName("open");
+Interceptor.attach(open, {
+  onEnter(args) {
+    const m = Process.findModuleByAddress(this.returnAddress);
+    console.log("open", args[0].readUtf8String(), "from", m === null ? this.returnAddress : m.name);
+  }
+});
+const data = ObjC.classes.NSData.dataWithContentsOfFile_("/path/from/the/log");
+console.log(data.base64EncodedStringWithOptions_(0).toString());
+```
+
+**A C function or `sysctl`**: `Interceptor.attach` on its export (`sysctlbyname` in `libsystem_c.dylib`), logging the name on enter and the buffer on leave; for an internal function, `Process.getModuleByName("Foo").base.add(offset)`.
+
+**Time and randomness**: if the output changes from run to run, capture what the target reads (`[NSDate date]`, `gettimeofday`, `arc4random`, `SecRandomCopyBytes`) in the same session as the reference sample, and return those values from the harness.

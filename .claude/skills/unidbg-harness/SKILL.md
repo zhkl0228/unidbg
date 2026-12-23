@@ -1,0 +1,88 @@
+---
+name: unidbg-harness
+description: Scaffold a unidbg harness that loads an Android .so or an iOS Mach-O/dylib/IPA and calls a native function, then patch the emulated environment (补环境) until it returns what the real device returns. Use when asked to emulate, call or "黑盒调用" a native function with unidbg, to write a unidbg harness or test for a target binary, or to fix a unidbg run that fails on a missing JNI method (UnsupportedOperationException with a signature), a file the target opens, a system property, a library function, an unhandled syscall, an ObjC message or an invalid memory access.
+---
+
+# unidbg harness and environment
+
+Two jobs, in order:
+
+1. **Scaffold**: a harness that builds the emulator, loads the target and calls one function with a real input.
+2. **Patch the environment**: run, read the first failure, supply the one thing it asks for with a value taken from the real device, run again, until the output equals the device's output for the same input.
+
+Platform details live in separate files. Read the one for the target before writing code:
+
+- Android `.so` (ELF), from an APK or alone: [android.md](android.md)
+- iOS Mach-O executable, dylib, framework or IPA: [ios.md](ios.md)
+
+## Before writing code: collect the facts
+
+Ask for, or find, each of these. Do not guess them.
+
+- **Platform and ABI.** `file libfoo.so` / `file Foo`. An APK's `lib/arm64-v8a` means 64-bit, `lib/armeabi-v7a` 32-bit; when both exist prefer 64-bit. iOS targets are almost always arm64.
+- **The entry point.** One of: a JNI method (static `Java_...` export, or registered in `JNI_OnLoad` with `RegisterNatives`), an exported C symbol, an internal function at an offset, an ObjC method. Get the exact Java or ObjC signature from jadx / class-dump.
+- **A reference sample.** At least one real input and the output the device produced for it, captured with Frida (see the platform file). This is the acceptance test: without it "it returned something" is not success.
+- **Dependencies.** `readelf -d` (DT_NEEDED) or `otool -L` (LC_LOAD_DYLIB). System libraries come from the resolver; the app's own libraries must be loaded too.
+
+## Choose the backend
+
+Unicorn2 is the default when no backend factory is added. Backends trade hook support for speed:
+
+| Backend | Factory | Host | Notes |
+|---|---|---|---|
+| Unicorn2 | `Unicorn2Factory` | any | Full support: code and block hooks, read/write traces, single step. Use it while patching the environment. |
+| Dynarmic | `DynarmicFactory` | any | Faster. No code, block or memory hooks, so no traces. |
+| Hypervisor | `HypervisorFactory` | macOS on Apple Silicon | 64-bit only, one per process. Fastest on a Mac. Traces work but slowly (single step, watchpoints); no block hooks. |
+| KVM | `KvmFactory` | Linux on arm64 with `/dev/kvm` | No hooks and no traces. 32-bit needs a host CPU that still runs AArch32. |
+
+Each factory takes `fallbackUnicorn`: `true` goes on to the next factory, and finally Unicorn2, when this one cannot be created. Breakpoints work on every backend. Patch the environment on Unicorn2, then switch for speed once the output matches.
+
+## Where the harness goes and how to run it
+
+Put the harness in the platform module's test tree, so it compiles against the working copy: `unidbg-android/src/test/java/<package>/` or `unidbg-ios/src/test/java/<package>/`. Keep the target binaries beside it under `src/test/resources/<package>/`, and do not commit third-party binaries. Paths in the harness are relative to the repository root.
+
+Build once, export the classpath, then run with `java` from the repository root (shown for Android; use `unidbg-ios` for iOS):
+
+```bash
+mvn -q -pl unidbg-android -am test-compile dependency:build-classpath \
+    -Dmdep.includeScope=test -Dmdep.outputFile="$PWD/target/cp-android.txt"
+java -cp "unidbg-android/target/test-classes:unidbg-android/target/classes:$(cat target/cp-android.txt)" \
+    com.example.FooHarness < /dev/null
+```
+
+After changing only the harness, rerun the `mvn` line (it recompiles what changed) and the `java` line. `-pl unidbg-android` without `-am` resolves `unidbg-api` from `~/.m2`, which is usually an older release, so keep `-am`. `< /dev/null` stops a forgotten debugger from waiting for console input forever.
+
+## The patching loop
+
+1. Run the harness with every log on (verbose JNI, verbose syscalls, file-open logging: see the platform file).
+2. Read the **first** failure or the first suspicious line, not the last stack trace. Later errors are usually consequences. A failed emulation does not throw at the call: unidbg logs a WARN and the call returns -1 (or a `null` object), and the harness fails later on that.
+3. Classify it with the table below and patch that one thing.
+4. Take the value from the device, and note where it came from in a comment next to it. The usual way is Frida: hook on the phone the same thing unidbg could not answer (the Java or ObjC method, the file open, the property, the libc function) and log what the device returns. Each platform file ends with the Frida snippets. `adb shell`, a file pulled from the phone, or the output of `getprop` / `sysctl` also count.
+5. Run again. When it runs to the end, compare the output with the reference sample.
+
+| Symptom in the log | What is missing | Where to patch |
+|---|---|---|
+| `UnsupportedOperationException: com/x/Y->m(...)` | a Java method, field or constructor the native code calls through JNI | the `AbstractJni` subclass (Android) |
+| `handleInterrupt ...` with a non-zero `svcNumber` (not `0x80` on iOS), then an exception | Java code called from the emulation threw: a JNI patch, a hook callback | read that exception |
+| `File opened '<path>' ... errno is 2`, or a file read and then the target takes another path | a file (`/proc/...`, the APK, app data, preferences) | an `IOResolver` |
+| `handleInterrupt ... NR=<n>, svcNumber=0x0` (Android) / `svcNumber=0x80` (iOS), `syscall=null` | an unimplemented syscall (on iOS a negative `NR` is a Mach trap) | a custom syscall handler |
+| a property read that returns empty or the bundled image's value | an Android system property | `SystemPropertyHook` |
+| an ObjC message answered by a stub framework (`UIDevice`, `NSUserDefaults`) | a system value on iOS | a Substrate message hook, or a file |
+| `load dependency libX.so failed` (INFO), then a call into it fails | a system library unidbg does not ship | a virtual module, or the app's own copy (Android) |
+| a libc or framework call that returns the wrong thing | a library function | a hook that replaces it (Dobby, xHook, Substrate, FishHook) |
+| `Invalid memory read/write (UC_ERR_READ_UNMAPPED ...)` | usually a null or fake value returned earlier, now dereferenced | find which earlier answer was wrong: PC and LR in the log name the module and offset |
+| runs to the end, output differs from the sample | an answer that was plausible but not the device's: an invented value, the time, a random number | compare every value the target read with the device's (Frida), and pin time and randomness |
+
+Rules that keep the patching honest:
+
+- **Patch only what a failure asks for.** Do not pre-fill "usual" Java methods, files or properties. Each patch states that the target reads this; a patch nobody reads is a false statement and hides what the target really needs.
+- **Unknown stays loud.** In JNI overrides fall through to `super` for every signature not handled, which throws with the signature. In an `IOResolver`, return `null` for paths you do not handle. Never answer an unseen call with a placeholder (`null` object, `0`, empty string): the target takes it, goes down another path, and the failure moves somewhere unrelated or vanishes into a wrong result.
+- **Values come from the device, not from imagination.** A made-up serial, model or signature still "works", then silently changes the output. If a value cannot be captured, say so instead of inventing one.
+- **Pin time and randomness.** If the algorithm mixes in the time, a counter or random bytes, capture those in the same Frida session as the sample, and make the harness return them, so the output can be compared byte for byte.
+
+## Diagnostics
+
+- **Traces** (Unicorn2): `emulator.traceCode(begin, end)`, `emulator.traceRead(begin, end)`, `emulator.traceWrite(begin, end)` with absolute addresses (`module.base + offset`).
+- **Breakpoints**: `emulator.attach().addBreakPoint(module.base + offset)` stops in the console debugger (`bt` call stack, `mx0` / `mr0` memory at a register, `s` step, `c` continue, `help` for the rest). On 32-bit, add 1 to the offset of a Thumb function.
+- **Who called**: the WARN line of an unhandled syscall or a failed access carries `PC=` (and on Android `LR=`) with `module+offset`; verbose file lines end with `from <module+offset>`. Open that offset in IDA or another disassembler to see what the target was doing.
+- **Memory**: `UnidbgPointer.pointer(emulator, address)`, then `getByteArray`, `getString`; `Inspector.inspect(bytes, label)` prints a hex dump.
