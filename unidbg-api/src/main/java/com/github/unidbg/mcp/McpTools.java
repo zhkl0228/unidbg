@@ -711,9 +711,13 @@ public class McpTools {
     }
 
     private JSONObject assemble(JSONObject args) {
+        long address = parseAddress(args.getString("address"));
         String assembly = args.getString("assembly");
+        if (assembly == null) {
+            return errorResult("Missing required parameter 'assembly'.");
+        }
         try (Keystone keystone = createKeystone()) {
-            KeystoneEncoded encoded = keystone.assemble(assembly);
+            KeystoneEncoded encoded = keystone.assemble(assembly, (int) address);
             byte[] code = encoded.getMachineCode();
             return textResult("Machine code: " + Hex.encodeHexString(code) + " (" + code.length + " bytes)");
         } catch (Exception e) {
@@ -724,8 +728,11 @@ public class McpTools {
     private JSONObject patch(JSONObject args) {
         long address = parseAddress(args.getString("address"));
         String assembly = args.getString("assembly");
+        if (assembly == null) {
+            return errorResult("Missing required parameter 'assembly'.");
+        }
         try (Keystone keystone = createKeystone()) {
-            KeystoneEncoded encoded = keystone.assemble(assembly);
+            KeystoneEncoded encoded = keystone.assemble(assembly, (int) address);
             byte[] code = encoded.getMachineCode();
             emulator.getBackend().mem_write(address, code);
             return textResult("Patched " + code.length + " bytes at 0x" + Long.toHexString(address) +
