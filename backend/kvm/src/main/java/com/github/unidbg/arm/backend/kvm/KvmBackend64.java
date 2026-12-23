@@ -1,12 +1,5 @@
 package com.github.unidbg.arm.backend.kvm;
 
-import capstone.api.Disassembler;
-import capstone.api.DisassemblerFactory;
-import capstone.api.Instruction;
-import capstone.api.arm64.OpInfo;
-import capstone.api.arm64.OpValue;
-import capstone.api.arm64.Operand;
-import com.alibaba.fastjson.util.IOUtils;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Family;
 import com.github.unidbg.arm.ARMEmulator;
@@ -15,7 +8,6 @@ import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.DebugHook;
 import com.github.unidbg.arm.backend.KvmBackend;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -32,10 +24,13 @@ public class KvmBackend64 extends KvmBackend {
     private static final int EC_AA64_BKPT = 0x3c;
 
     private static final long DARWIN_KERNEL_BASE = 0xffffff80001f0000L;
-    private static final long _COMM_PAGE64_BASE_ADDRESS = DARWIN_KERNEL_BASE + 0xc000 /* In TTBR0 */;
 
     public KvmBackend64(Emulator<?> emulator, Kvm kvm) throws BackendException {
         super(emulator, kvm);
+
+        if (emulator.getFamily() == Family.iOS) {
+            kvm.enable_comm_page();
+        }
     }
 
     @Override
@@ -58,69 +53,6 @@ public class KvmBackend64 extends KvmBackend {
         UnidbgPointer ptr = UnidbgPointer.pointer(emulator, REG_VBAR_EL1);
         assert ptr != null;
         ptr.write(buffer.array());
-    }
-
-    private Disassembler disassembler;
-
-    private synchronized Disassembler createDisassembler() {
-        if (disassembler == null) {
-            this.disassembler = DisassemblerFactory.createArm64Disassembler();
-            this.disassembler.setDetail(true);
-        }
-        return disassembler;
-    }
-
-    private void handleCommRead(long vaddr, long elr) {
-        Pointer pointer = UnidbgPointer.pointer(emulator, vaddr);
-        assert pointer != null;
-        Pointer pc = UnidbgPointer.pointer(emulator, elr);
-        assert pc != null;
-        byte[] code = pc.getByteArray(0, 4);
-        Instruction insn = createDisassembler().disasm(code, elr, 1)[0];
-        if (log.isDebugEnabled()) {
-            log.debug("handleCommRead vaddr=0x{}, elr=0x{}, asm={}", Long.toHexString(vaddr), Long.toHexString(elr), insn);
-        }
-        OpInfo opInfo = (OpInfo) insn.getOperands();
-        if (opInfo.isUpdateFlags() || opInfo.isWriteBack() || !insn.getMnemonic().startsWith("ldr") || vaddr < _COMM_PAGE64_BASE_ADDRESS) {
-            throw new UnsupportedOperationException();
-        }
-        Operand[] op = opInfo.getOperands();
-        int offset = (int) (vaddr - _COMM_PAGE64_BASE_ADDRESS);
-        switch (offset) {
-            case 0x38: // uint64_t max memory size */
-            case 0x40:
-            case 0x58: {
-                Operand operand = op[0];
-                OpValue value = operand.getValue();
-                reg_write(insn.mapToUnicornReg(value.getReg()), 0x0L);
-                kvm.reg_set_elr_el1(elr + 4);
-                return;
-            }
-            case 0x48:
-            case 0x4c:
-            case 0x50:
-            case 0x60:
-            case 0x64:
-            case 0x90: {
-                Operand operand = op[0];
-                OpValue value = operand.getValue();
-                reg_write(insn.mapToUnicornReg(value.getReg()), 0x0);
-                kvm.reg_set_elr_el1(elr + 4);
-                return;
-            }
-            case 0x22: // uint8_t number of configured CPUs
-            case 0x34: // uint8_t number of active CPUs (hw.activecpu)
-            case 0x35: // uint8_t number of physical CPUs (hw.physicalcpu_max)
-            case 0x36: { // uint8_t number of logical CPUs (hw.logicalcpu_max)
-                Operand operand = op[0];
-                OpValue value = operand.getValue();
-                reg_write(insn.mapToUnicornReg(value.getReg()), 1);
-                kvm.reg_set_elr_el1(elr + 4);
-                return;
-            }
-            default:
-                throw new UnsupportedOperationException("vaddr=0x" + Long.toHexString(vaddr));
-        }
     }
 
     @Override
@@ -150,10 +82,6 @@ public class KvmBackend64 extends KvmBackend {
                 int dfsc = (int) (esr & 0x3f);
                 if (log.isDebugEnabled()) {
                     log.debug("handle EC_DATAABORT isv={}, isWrite={}, s1ptw={}, len={}, srt={}, dfsc=0x{}, vaddr=0x{}", isv, isWrite, s1ptw, len, srt, Integer.toHexString(dfsc), Long.toHexString(far));
-                }
-                if (dfsc == 0x00 && emulator.getFamily() == Family.iOS) {
-                    handleCommRead(far, elr);
-                    return true;
                 }
                 throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", dfsc=0x" + Integer.toHexString(dfsc));
             }
@@ -380,13 +308,5 @@ public class KvmBackend64 extends KvmBackend {
     @Override
     protected byte[] addSoftBreakPoint(long address, int svcNumber, boolean thumb) {
         return Arm64Svc.assembleBrk(svcNumber);
-    }
-
-    @Override
-    public synchronized void destroy() throws BackendException {
-        super.destroy();
-
-        IOUtils.close(disassembler);
-        disassembler = null;
     }
 }

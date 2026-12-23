@@ -256,9 +256,8 @@ typedef struct vcpu_context {
 // macOS 27: the layout moved again (control_field_0 = HCR_EL2 at 0x920, dirty flags
 // at 0xA08; for a non-EL2 VM, ELR_EL1 0x3D0, FAR 0x3D8, ESR 0x3E0, SPSR 0x428,
 // DBGBVR0 0x488, all below 0x1000). Nothing below depends on it on 27+: context_save/
-// context_restore use the register API (struct cpu_regs) and HCR_EL2 uses
-// _hv_vcpu_get/set_control_field; struct vcpu_context and vcpu_context_size() are
-// pre-27 only.
+// context_restore use the register API (struct cpu_regs); struct vcpu_context and
+// vcpu_context_size() are pre-27 only.
 //
 // For single-thread context switching on the same vCPU, we must save/restore
 // up to 0x1000 to preserve internal state modified during hv_vcpu_run.
@@ -313,8 +312,8 @@ typedef struct vcpus_v1351 {
 } *t_vcpus_v1351;
 
 // macOS 15.0+: _vcpus[] is an array of pointers to Hv::Vcpu C++ objects.
-// lookupVcpu returns &Vcpu->context (Vcpu+0x10) and cpu->cpu carries that pointer, so
-// when this struct is cast over cpu->cpu the offsets below are relative to Vcpu+0x10,
+// lookupVcpu returns &Vcpu->context (Vcpu+0x10), so when this struct is cast over what
+// it returns the offsets below are relative to Vcpu+0x10,
 // NOT the object base: trap_override at struct offset 0x100 lands on Vcpu+0x110
 // (matches Hv::Vcpu::run, which ORs *(Vcpu+0x110) into control_field_0).
 typedef struct vcpus_v1500 {
@@ -336,7 +335,7 @@ typedef struct vcpus_v1500 {
 } *t_vcpus_v1500;
 
 // macOS 15.2+: same as vcpus_v1500 but with 2 additional fields before trap_override.
-// Same anchoring as vcpus_v1500: cpu->cpu is &context (Vcpu+0x10), so the trap_override
+// Same anchoring as vcpus_v1500: lookupVcpu returns &context (Vcpu+0x10), so the trap_override
 // at struct offset 0x110 lands on Vcpu+0x120 — exactly the field Hv::Vcpu::run reads
 // (verified on macOS 15.7 both by IDA and functionally: writing Vcpu+0x120 arms
 // HCR_EL2.DC, while Vcpu+0x110 is the validated vcpu_handle slot and corrupting it
@@ -365,18 +364,9 @@ extern "C" t_vcpu_context _hv_vcpu_get_context(hv_vcpu_t vcpu);
 
 extern "C" hv_return_t _hv_vcpu_get_ext_reg(hv_vcpu_t vcpu, bool error, uint64_t *value);
 
-// weak: only called on macOS 27+, must not stop the dylib from loading on releases that lack them
-extern "C" hv_return_t _hv_vcpu_get_control_field(hv_vcpu_t vcpu, int index, uint64_t *value) __attribute__((weak_import));
-
-extern "C" hv_return_t _hv_vcpu_set_control_field(hv_vcpu_t vcpu, int index, uint64_t value) __attribute__((weak_import));
-
-// index 0 of Hv::Vcpu::{get,set}_control_field -> context control block + 0x0 (HCR_EL2)
-#define HV_CONTROL_FIELD_HCR_EL2 0
-
 typedef struct hypervisor_cpu {
   hv_vcpu_t vcpu;
   hv_vcpu_exit_t *vcpu_exit;
-  void *cpu;
   uint8_t BRPs; // Number of breakpoints
   uint8_t WRPs; // Number of watchpoints
   // SP_EL0, CPACR_EL1, TPIDR_EL0 and TPIDRRO_EL0 as this vCPU holds them, so cpu_loop writes only the ones the
@@ -399,52 +389,6 @@ typedef struct hypervisor_cpu {
   int exclusive_size;
   uint8_t exclusive_value[16];
 } *t_hypervisor_cpu;
-
-#define HCR_EL2$DC 12
-
-// Sets HCR_EL2 bits through the exported _hv_vcpu_get/set_control_field whenever the
-// weak-imported symbols resolve (verified exported on macOS 15.7: functional test read
-// HCR=0x200300001c0000 via index 0, wrote it back with HCR_EL2.DC, guest LDXR/STXR then
-// succeeded). The framework resolves the HCR_EL2 context offset itself, so no Hv::Vcpu
-// layout knowledge is needed and the value persists across hv_vcpu_run and travels with
-// context_save/restore.
-// Fallbacks (no exported symbols):
-// macOS 27+: aborts — 27 moved the trap_override field again (Vcpu+0x140), so there is
-//   no known-correct offset to write and the stage-1-off LDXR/STXR path silently breaks
-//   (DFSC 0x35) if the write misses.
-// macOS 15+: writes the trap_override field; Hv::Vcpu::run ORs it into control_field_0
-//   (context+0x698) before hv_trap, then clears it after exit. t_vcpus_v1500/v1520
-//   offsets are relative to &context (Vcpu+0x10): the 15.2+ trap_override at struct
-//   offset 0x110 lands on Vcpu+0x120.
-// Pre-15: writes directly to the canonical HCR_EL2 field in the flat _vcpus array.
-inline void set_HV_SYS_REG_HCR_EL2(t_hypervisor_cpu _cpu, const uint64_t value) {
-  if (@available(macOS 15.0.0, *)) {
-    if (_hv_vcpu_get_control_field && _hv_vcpu_set_control_field) {
-      uint64_t hcr = 0;
-      HYP_ASSERT_SUCCESS(_hv_vcpu_get_control_field(_cpu->vcpu, HV_CONTROL_FIELD_HCR_EL2, &hcr));
-      HYP_ASSERT_SUCCESS(_hv_vcpu_set_control_field(_cpu->vcpu, HV_CONTROL_FIELD_HCR_EL2, hcr | value));
-      return;
-    }
-    if (@available(macOS 27.0.0, *)) {
-      fprintf(stderr, "Hypervisor.framework does not export _hv_vcpu_get/set_control_field: get=%p, set=%p\n",
-              (void *) _hv_vcpu_get_control_field, (void *) _hv_vcpu_set_control_field);
-      abort();
-    }
-  }
-  if (@available(macOS 15.2.0, *)) {
-    const auto cpu = static_cast<t_vcpus_v1520>(_cpu->cpu);
-    cpu->hcr_el2_trap_override = value;
-  } else if (@available(macOS 15.0.0, *)) {
-    const auto cpu = static_cast<t_vcpus_v1500>(_cpu->cpu);
-    cpu->hcr_el2_trap_override = value;
-  } else if (@available(macOS 13.5.1, *)) {
-    const auto cpu = static_cast<t_vcpus_v1351>(_cpu->cpu);
-    cpu->HV_SYS_REG_HCR_EL2 = value;
-  } else {
-    const auto cpu = static_cast<t_vcpus>(_cpu->cpu);
-    cpu->HV_SYS_REG_HCR_EL2 = value;
-  }
-}
 
 static const mach_header *findHypervisorHeader(intptr_t *out_slide) {
   const mach_header *header = nullptr;

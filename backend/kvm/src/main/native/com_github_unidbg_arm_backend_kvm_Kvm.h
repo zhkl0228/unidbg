@@ -129,11 +129,11 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1nzcv
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
- * Method:    reg_set_elr_el1
- * Signature: (JJ)I
+ * Method:    enable_comm_page
+ * Signature: (J)V
  */
-JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1elr_1el1
-  (JNIEnv *, jclass, jlong, jlong);
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_enable_1comm_1page
+  (JNIEnv *, jclass, jlong);
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm

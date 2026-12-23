@@ -20,7 +20,7 @@ Use it at your own risk !
 - Support iOS objc and swift runtime.
 - Support [dynarmic](https://github.com/zhkl0228/yuzu-dynarmic) fast backend, with instruction trace and single step.
 - Support Apple M1 hypervisor, the fastest ARM64 backend.
-- Support Linux KVM backend with Raspberry Pi B4.
+- Support Linux KVM backend on arm64 Linux, such as Raspberry Pi 4, without a kernel module; 32-bit code needs a CPU that runs AArch32 at EL0.
 - Memory leak detection for emulated native code with guest backtrace and host stack trace.
 - Export ARM64 instruction traces as [KernelTrace](https://github.com/SoyBeanMilkx/KernelTrace) `.ktr` files for its Cortex analyzer.
 

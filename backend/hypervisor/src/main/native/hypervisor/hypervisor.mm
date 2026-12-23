@@ -67,6 +67,8 @@ extern "C" const uint32_t step_ring_handler_end[];
 
 // Where the handler goes in the vector page, past the vectors
 #define STEP_RING_HANDLER_OFFSET 0x800
+// The stage 1 tables HypervisorBackend writes in the vector page, past the handler, the level 1 table first
+#define STAGE1_TABLES_OFFSET 0x1000
 // The control block's page and the ring follow the vector page
 #define STEP_RING_CONTROL (com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1 + HVF_PAGE_SIZE)
 #define STEP_RING_BASE (STEP_RING_CONTROL + HVF_PAGE_SIZE)
@@ -657,8 +659,8 @@ static bool step_on(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, 
 }
 
 /*
- * The comm page iOS code reads at _COMM_PAGE64_BASE_ADDRESS. With its MMU off the guest cannot map it: the address is
- * past the IPA space, so a load from it faults with an address size fault at level 0.
+ * The comm page iOS code reads at _COMM_PAGE64_BASE_ADDRESS. The guest cannot map it: the address is in the TTBR1_EL1
+ * half, which TCR_EL1.EPD1 turns off, so a load from it faults with a translation fault at level 0.
  */
 #define DARWIN_COMM_PAGE64_BASE 0xffffff80001fc000ULL
 // The fields read so far, by offset, and the value each load gets
@@ -782,8 +784,8 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
       if (!step) { // FAR is UNKNOWN after a software step
         HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_FAR_EL1, &far));
       }
-      // An address size fault at level 0 in the comm page
-      if(guest_ec == EC_DATAABORT && hypervisor->comm_page && (esr & 0x3f) == 0 &&
+      // A translation fault at level 0 in the comm page
+      if(guest_ec == EC_DATAABORT && hypervisor->comm_page && (esr & 0x3f) == 0x04 &&
          far >= DARWIN_COMM_PAGE64_BASE && far - DARWIN_COMM_PAGE64_BASE < HVF_PAGE_SIZE) {
         return comm_page_read(env, hypervisor, cpu, elr, far);
       }
@@ -953,7 +955,16 @@ static t_hypervisor_cpu get_hypervisor_cpu(JNIEnv *env, t_hypervisor hypervisor)
     }
     vcpu_count.fetch_add(1);
     HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_VBAR_EL1, com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1));
-    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_SCTLR_EL1, 0x4c5d864));
+    // Stage 1 translates through the identity map of Normal memory HypervisorBackend writes, see Stage1Tables
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_MAIR_EL1, 0xff)); // attribute 0: Normal, write-back, allocating
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_TCR_EL1,
+        (64 - PAGE_TABLE_ADDRESS_SPACE_BITS) // T0SZ: 36-bit addresses, the walk starting at level 1
+        | 1ULL << 8 | 1ULL << 10 | 3ULL << 12 // table walks write-back and inner shareable, a 4 KB granule
+        | 1ULL << 23                          // EPD1: no walks through TTBR1_EL1
+        | 1ULL << 32));                       // IPS: 36-bit output addresses
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_TTBR0_EL1,
+        com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1 + STAGE1_TABLES_OFFSET));
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_SCTLR_EL1, 0x4c5d865)); // M on
     HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_CNTV_CVAL_EL0, 0x0));
     HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_CNTV_CTL_EL0, 0x0));
     HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_CNTKCTL_EL1, 0x303));
@@ -975,27 +986,7 @@ static t_hypervisor_cpu get_hypervisor_cpu(JNIEnv *env, t_hypervisor hypervisor)
     HYP_ASSERT_SUCCESS(hv_vcpu_set_trap_debug_reg_accesses(cpu->vcpu, false));
     assert(pthread_setspecific(hypervisor->cpu_key, cpu) == 0);
 
-    bool has_control_field_api = false;
-    if (@available(macOS 15.0.0, *)) {
-      has_control_field_api = _hv_vcpu_get_control_field && _hv_vcpu_set_control_field;
-    }
-    if (@available(macOS 27.0.0, *)) {
-      // cpu->cpu stays null: HCR_EL2 and context_save/context_restore go through the
-      // framework API, so neither the private _vcpus symbol nor the Hv::Vcpu layout is needed.
-    } else if (has_control_field_api) {
-      // macOS 15+ with the exported control-field API: same as 27 — HCR_EL2 goes through
-      // _hv_vcpu_set_control_field and context_save/restore through _hv_vcpu_get_context,
-      // so neither the private _vcpus symbol nor the Hv::Vcpu layout is needed either.
-    } else {
-      void *vcpu = lookupVcpu(cpu->vcpu);
-      assert(vcpu != nullptr);
-      cpu->cpu = vcpu;
-    }
-
-    if(hypervisor->is64Bit) {
-      uint64_t value = 1LL << HCR_EL2$DC; // set stage 1 as normal memory
-      set_HV_SYS_REG_HCR_EL2(cpu, value);
-    } else {
+    if(!hypervisor->is64Bit) {
       abort();
     }
 
@@ -1827,6 +1818,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     auto vectors = (uint8_t *) get_memory(hypervisor, com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1);
     auto control = (uint64_t *) get_memory(hypervisor, STEP_RING_CONTROL);
     size_t size = (const uint8_t *) step_ring_handler_end - (const uint8_t *) step_ring_handler;
+    assert(STEP_RING_HANDLER_OFFSET + size <= STAGE1_TABLES_OFFSET);
     memcpy(vectors + STEP_RING_HANDLER_OFFSET, step_ring_handler, size);
     // The lower EL synchronous slot branches to the handler
     *(uint32_t *) (vectors + 0x400) = 0x14000000 | ((STEP_RING_HANDLER_OFFSET - 0x400) >> 2);

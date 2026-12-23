@@ -20,6 +20,8 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
 
     private static final Logger log = LoggerFactory.getLogger(HypervisorBackend.class);
 
+    private static final int STAGE1_TABLES_OFFSET = 0x1000;
+
     protected final Hypervisor hypervisor;
     private final int pageSize;
 
@@ -34,6 +36,10 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
         }
     }
 
+    /**
+     * The vector page: the vectors, then the native step ring handler, up to 0x1000, and the stage 1 tables of the
+     * vCPU, see {@link Stage1Tables}, which only EL1 reaches as the vectors.
+     */
     @Override
     public void onInitialize() {
         super.onInitialize();
@@ -41,7 +47,7 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
         mem_map(Hypervisor.REG_VBAR_EL1, getPageSize(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC);
         ByteBuffer buffer = ByteBuffer.allocate(getPageSize());
         buffer.order(ByteOrder.LITTLE_ENDIAN);
-        while (buffer.hasRemaining()) {
+        while (buffer.position() < STAGE1_TABLES_OFFSET) {
             if (buffer.position() == 0x400) {
                 // Not hvc #0: that is an SMCCC call, and the host answers some function ids in w0 itself instead of
                 // exiting, so an svc or a step taken with such a value in x0 never reached unidbg and came back with
@@ -52,6 +58,7 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
             }
             buffer.putInt(0xd4201100); // brk #0x88
         }
+        buffer.put(Stage1Tables.identityMap(Hypervisor.REG_VBAR_EL1 + STAGE1_TABLES_OFFSET, Hypervisor.REG_VBAR_EL1, getPageSize()));
         UnidbgPointer ptr = Objects.requireNonNull(UnidbgPointer.pointer(emulator, Hypervisor.REG_VBAR_EL1));
         ptr.write(buffer.array());
     }

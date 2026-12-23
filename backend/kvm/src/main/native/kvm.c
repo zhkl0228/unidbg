@@ -15,6 +15,8 @@
 typedef struct kvm_cpu {
   int fd;
   struct kvm_run *run;
+  // 4 when the last exit was a KVM_EXIT_MMIO: the next KVM_RUN completes it and moves past the access, so
+  // emu_start starts 4 bytes before the pc it is given
   uint32_t offset;
 } *t_kvm_cpu;
 
@@ -28,6 +30,8 @@ typedef struct kvm {
   t_kvm_cpu cpu;
   jobject callback;
   volatile bool stop_request;
+  // iOS code reads the comm page, which the guest cannot map: answered by comm_page_read
+  bool comm_page;
   uint64_t sp;
   uint64_t cpacr;
   uint64_t tpidr;
@@ -38,7 +42,6 @@ typedef struct kvm {
   int gRunSize;
   int gMaxSlots;
   bool gHasPmuV3;
-  bool has32Bit;
   int hasMultiAddressSpace;
 } *t_kvm;
 
@@ -247,28 +250,26 @@ static t_kvm_cpu create_kvm_cpu(t_kvm kvm) {
   }
 
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_VBAR_EL1, REG_VBAR_EL1));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SCTLR_EL1, 0x4c5d864));
+  // Stage 1 translates through the identity map of Normal memory KvmBackend writes, see Stage1Tables
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_MAIR_EL1, 0xff)); // attribute 0: Normal, write-back, allocating
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_TCR_EL1,
+      (64 - PAGE_TABLE_ADDRESS_SPACE_BITS) // T0SZ: 36-bit addresses, the walk starting at level 1
+      | 1ULL << 8 | 1ULL << 10 | 3ULL << 12 // table walks write-back and inner shareable, a 4 KB granule
+      | 1ULL << 23                          // EPD1: no walks through TTBR1_EL1
+      | 1ULL << 32));                       // IPS: 36-bit output addresses
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_TTBR0_EL1, STAGE1_TABLE_ADDRESS));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SCTLR_EL1, 0x4c5d865)); // M on
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_CNTV_CVAL_EL0, 0x0));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_CNTV_CTL_EL0, 0x0));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_CNTKCTL_EL1, 0x0));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_MIDR_EL1, 0x410fd083));
+  // MIDR_EL1 stays the host's: KVM refuses another CPU's value unless the VM enables
+  // KVM_CAP_ARM_WRITABLE_IMP_ID_REGS, so the Cortex-A72 value the hypervisor backend sets failed on
+  // every host but a Cortex-A72 one, and nothing the guest runs reads it
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SP_EL1, MMIO_TRAP_ADDRESS));
   //HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ID_AA64MMFR0_EL1, 0x5));
   //HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ID_AA64MMFR2_EL1, 0x10000));
 
-
-  if(kvm->is64Bit) {
-//      vcpu->HV_SYS_REG_HCR_EL2 |= (1LL << HCR_EL2$DC); // set stage 1 as normal memory
-    return cpu;
-  } else {
-    if(kvm->has32Bit) {
-      return cpu;
-    } else {
-      fprintf(stderr, "KVM_CAP_ARM_EL1_32BIT unavailable\n");
-      abort();
-      return NULL;
-    }
-  }
+  return cpu;
 }
 
 /*
@@ -333,7 +334,6 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_nativeInitial
   kvm->gRunSize = ioctl(kvm_open, KVM_GET_VCPU_MMAP_SIZE, NULL);
   kvm->gMaxSlots = ioctl(kvm_open, KVM_CHECK_EXTENSION, KVM_CAP_NR_MEMSLOTS);
   kvm->hasMultiAddressSpace = ioctl(kvm_open, KVM_CHECK_EXTENSION, KVM_CAP_MULTI_ADDRESS_SPACE);
-  kvm->has32Bit = ioctl(kvm_open, KVM_CHECK_EXTENSION, KVM_CAP_ARM_EL1_32BIT) > 0;
 
   int fd = ioctl(kvm_open, KVM_CREATE_VM, KVM_VM_TYPE_ARM_IPA_SIZE(0));
   if (fd == -1) {
@@ -365,6 +365,19 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_nativeInitial
     return 0;
   }
   kvm->cpu = create_kvm_cpu(kvm);
+  if(!kvm->is64Bit) {
+    // EL1 stays AArch64, so 32-bit code runs at EL0 only, which KVM_CAP_ARM_EL1_32BIT does not tell: the Cortex-A76
+    // of a Raspberry Pi 5 runs it there, with no AArch32 EL1
+    uint64_t pfr0 = 0;
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(kvm->cpu, HV_SYS_REG_ID_AA64PFR0_EL1, &pfr0));
+    if((pfr0 & 0xf) != 2) { // EL0: AArch64 and AArch32
+      char msg[128];
+      snprintf(msg, sizeof(msg), "KVM runs no 32-bit code on this host, whose EL0 is not AArch32: ID_AA64PFR0_EL1=0x%llx", pfr0);
+      Java_com_github_unidbg_arm_backend_kvm_Kvm_nativeDestroy(env, clazz, (jlong) kvm);
+      (*env)->ThrowNew(env, cKvmException, msg);
+      return 0;
+    }
+  }
   return (jlong) kvm;
 }
 
@@ -639,15 +652,12 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1nzcv
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
- * Method:    reg_set_elr_el1
- * Signature: (JJ)I
+ * Method:    enable_comm_page
+ * Signature: (J)V
  */
-JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1elr_1el1
-  (JNIEnv *env, jclass clazz, jlong handle, jlong value) {
-  t_kvm kvm = (t_kvm) handle;
-  t_kvm_cpu cpu = kvm->cpu;
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, value));
-  return 0;
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_enable_1comm_1page
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  ((t_kvm) handle)->comm_page = true;
 }
 
 /*
@@ -837,9 +847,64 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read
   return value;
 }
 
+/*
+ * The comm page iOS code reads at _COMM_PAGE64_BASE_ADDRESS. The guest cannot map it: the address is in the TTBR1_EL1
+ * half, which TCR_EL1.EPD1 turns off, so a load from it faults with a translation fault at level 0.
+ */
+#define DARWIN_COMM_PAGE64_BASE 0xffffff80001fc000ULL
+#define DARWIN_COMM_PAGE64_SIZE 0x4000
+// The fields read so far, by offset, and the value each load gets
+static const struct {
+  uint16_t offset;
+  uint8_t value;
+} kCommPageFields[] = {
+    {0x22, 1}, // uint8_t number of configured CPUs
+    {0x34, 1}, // uint8_t number of active CPUs (hw.activecpu)
+    {0x35, 1}, // uint8_t number of physical CPUs (hw.physicalcpu_max)
+    {0x36, 1}, // uint8_t number of logical CPUs (hw.logicalcpu_max)
+    {0x38, 0}, // uint64_t max memory size
+    {0x40, 0},
+    {0x48, 0},
+    {0x4c, 0},
+    {0x50, 0},
+    {0x58, 0},
+    {0x60, 0},
+    {0x64, 0},
+    {0x90, 0},
+};
+
+/*
+ * A load from the comm page: gives its register the field's value and goes on after it. False with an exception
+ * thrown for an instruction or a field not known yet.
+ */
+static bool comm_page_read(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu, uint64_t elr, uint64_t far) {
+  uint32_t insn = *(uint32_t *) (get_memory_page(kvm, elr) + (elr & KVM_PAGE_MASK));
+  char msg[192];
+  // LDRB, LDRH or LDR of a general register, unsigned offset: size 111 0 01 01 imm12 Rn Rt
+  if((insn & 0x3fc00000) != 0x39400000) {
+    snprintf(msg, sizeof(msg), "Comm page read by an instruction not decoded yet: pc=0x%llx, address=0x%llx, insn=0x%08x", elr, far, insn);
+    (*env)->ThrowNew(env, cKvmException, msg);
+    return false;
+  }
+  uint64_t offset = far - DARWIN_COMM_PAGE64_BASE;
+  size_t i;
+  for(i = 0; i < sizeof(kCommPageFields) / sizeof(kCommPageFields[0]); i++) {
+    if(kCommPageFields[i].offset == offset) {
+      int rt = (int) (insn & 0x1f);
+      if(rt != 31) { // the zero register keeps nothing
+        HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, gprs[rt], kCommPageFields[i].value));
+      }
+      HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, elr + 4));
+      return true;
+    }
+  }
+  snprintf(msg, sizeof(msg), "Comm page field not known yet: offset=0x%llx, pc=0x%llx, insn=0x%08x", offset, elr, insn);
+  (*env)->ThrowNew(env, cKvmException, msg);
+  return false;
+}
+
 static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
   kvm->stop_request = false;
-  cpu->offset = 0;
 
   uint64_t pc = 0;
   uint64_t lr = 0;
@@ -853,6 +918,7 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
       fprintf(stderr, "KVM_RUN failed: reason=%d, cpsr=0x%llx, pc=0x%llx, err = %s(%d)\n", cpu->run->exit_reason, cpsr, pc, strerror(code), code);
       return -1;
     }
+    cpu->offset = cpu->run->exit_reason == KVM_EXIT_MMIO ? 4 : 0;
 
     HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_PC, &pc));
     switch(cpu->run->exit_reason) {
@@ -870,6 +936,14 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
           HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_FAR_EL1, &far));
           uint64_t elr = 0;
           HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_ELR_EL1, &elr));
+          // A data abort from EL0, a translation fault at level 0, in the comm page
+          if(kvm->comm_page && (esr >> 26) == 0x24 && (esr & 0x3f) == 0x04 &&
+             far >= DARWIN_COMM_PAGE64_BASE && far - DARWIN_COMM_PAGE64_BASE < DARWIN_COMM_PAGE64_SIZE) {
+            if(!comm_page_read(env, kvm, cpu, elr, far)) {
+              return -1;
+            }
+            break;
+          }
           uint64_t cpsr = 0;
           HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, &cpsr));
           jboolean handled = (*env)->CallBooleanMethod(env, kvm->callback, handleException, esr, far, elr, cpsr, pc);
@@ -893,7 +967,6 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
     }
 
     if(kvm->stop_request) {
-      cpu->offset = 4;
       break;
     }
   }

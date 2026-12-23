@@ -6,8 +6,10 @@ import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.kvm.Kvm;
 import com.github.unidbg.arm.backend.kvm.KvmCallback;
 import com.github.unidbg.arm.backend.kvm.KvmException;
+import com.github.unidbg.pointer.UnidbgPointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import unicorn.UnicornConst;
 
 import java.util.Map;
 import java.util.TreeMap;
@@ -17,6 +19,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     private static final Logger log = LoggerFactory.getLogger(KvmBackend.class);
 
     protected static final long REG_VBAR_EL1 = 0xf0000000L;
+    private static final long STAGE1_TABLES = REG_VBAR_EL1 + 0x10000;
 
     protected final Kvm kvm;
     private final int pageSize;
@@ -42,6 +45,21 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         } catch (KvmException e) {
             throw new BackendException(e);
         }
+    }
+
+    /**
+     * The stage 1 tables of the vCPU, see {@link Stage1Tables} and create_kvm_cpu: 64 KB past the vector table, beyond
+     * its page whatever the page size of the host.
+     */
+    @Override
+    public void onInitialize() {
+        super.onInitialize();
+
+        long size = (Stage1Tables.SIZE + pageSize - 1L) / pageSize * pageSize; // whole pages
+        mem_map(STAGE1_TABLES, size, UnicornConst.UC_PROT_READ);
+        UnidbgPointer pointer = UnidbgPointer.pointer(emulator, STAGE1_TABLES);
+        assert pointer != null;
+        pointer.write(Stage1Tables.identityMap(STAGE1_TABLES, REG_VBAR_EL1, pageSize));
     }
 
     private int allocateSlot() {

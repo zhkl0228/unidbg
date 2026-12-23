@@ -28,9 +28,9 @@ public class Kvm implements Closeable {
     private static native int reg_set_tpidr_el0(long handle, long value);
     private static native int reg_set_tpidrro_el0(long handle, long value);
     private static native int reg_set_nzcv(long handle, long value);
-    private static native int reg_set_elr_el1(long handle, long value);
     private static native long reg_read_pc64(long handle);
     private static native long reg_read_nzcv(long handle);
+    private static native void enable_comm_page(long handle);
 
     private static native int mem_write(long handle, long address, byte[] bytes);
     private static native byte[] mem_read(long handle, long address, int size);
@@ -120,14 +120,11 @@ public class Kvm implements Closeable {
         }
     }
 
-    public void reg_set_elr_el1(long value) {
-        if (log.isDebugEnabled()) {
-            log.debug("reg_set_elr_el1 value=0x{}", Long.toHexString(value));
-        }
-        int ret = reg_set_elr_el1(nativeHandle, value);
-        if (ret != 0) {
-            throw new KvmException("ret=" + ret);
-        }
+    /**
+     * The guest's reads of the iOS comm page, which it cannot map, get the values of its fields: see comm_page_read.
+     */
+    public void enable_comm_page() {
+        enable_comm_page(nativeHandle);
     }
 
     public long reg_read_sp64() {

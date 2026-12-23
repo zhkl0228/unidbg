@@ -1,7 +1,7 @@
 #pragma once
 #include "vcpu.h"
 
-// The page table covers the IPA space, which bounds the guest's addresses: the MMU is off, so VA = IPA
+// The page table covers the IPA space, which bounds the guest's addresses: stage 1 is an identity map, so VA = IPA
 #define PAGE_TABLE_ADDRESS_SPACE_BITS 36
 #define PAGE_BITS 14 // 16k
 #define HVF_PAGE_SIZE (1ULL << PAGE_BITS)
