@@ -10,6 +10,7 @@ import com.github.unidbg.debugger.DebugServer;
 import com.github.unidbg.debugger.Debugger;
 import com.github.unidbg.debugger.DebuggerType;
 import com.github.unidbg.debugger.gdb.GdbStub;
+import com.github.unidbg.debugger.gdb.LldbServer;
 import com.github.unidbg.debugger.ida.AndroidServer;
 import com.github.unidbg.file.FileSystem;
 import com.github.unidbg.file.NewFileIO;
@@ -173,6 +174,9 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         switch (type) {
             case GDB_SERVER:
                 debugger = new GdbStub(this);
+                break;
+            case LLDB_SERVER:
+                debugger = new LldbServer(this);
                 break;
             case ANDROID_SERVER_V7:
                 debugger = new AndroidServer(this, DebugServer.IDA_PROTOCOL_VERSION_V7);

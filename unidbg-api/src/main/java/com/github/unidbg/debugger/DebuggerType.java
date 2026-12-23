@@ -13,6 +13,11 @@ public enum  DebuggerType {
     GDB_SERVER,
 
     /**
+     * lldb server
+     */
+    LLDB_SERVER,
+
+    /**
      * ida android server v7.x
      */
     ANDROID_SERVER_V7

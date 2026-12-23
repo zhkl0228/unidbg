@@ -41,6 +41,7 @@ public class AndroidServer extends AbstractDebugServer implements ModuleListener
         super(emulator);
         this.protocolVersion = protocolVersion;
         emulator.getMemory().addModuleListener(this);
+        startServer();
     }
 
     private void notifyDebugEvent() {

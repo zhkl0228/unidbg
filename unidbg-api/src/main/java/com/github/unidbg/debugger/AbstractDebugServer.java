@@ -15,9 +15,9 @@ import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
+import java.util.ArrayDeque;
 import java.util.Iterator;
-import java.util.LinkedList;
-import java.util.List;
+import java.util.Queue;
 import java.util.Scanner;
 import java.util.concurrent.Semaphore;
 
@@ -25,27 +25,41 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
 
     private static final Logger log = LoggerFactory.getLogger(AbstractDebugServer.class);
 
-    private final List<ByteBuffer> pendingWrites;
+    /**
+     * Data for the client, written by the server thread. Debuggers send from the emulation thread too: every access
+     * holds the lock of this queue, together with the switch of the socket to and from writing.
+     */
+    private final Queue<ByteBuffer> pendingWrites;
 
     public AbstractDebugServer(Emulator<?> emulator) {
         super(emulator);
 
-        pendingWrites = new LinkedList<>();
+        pendingWrites = new ArrayDeque<>();
         input = ByteBuffer.allocate(PACKET_SIZE);
 
         setSingleStep(1); // break at attach
+    }
 
+    /**
+     * Starts the server thread. Subclasses call it last in their constructors, once every field the thread reads is
+     * set.
+     */
+    protected final void startServer() {
         Thread thread = new Thread(this, "dbgserver");
         thread.start();
     }
 
-    private Selector selector;
+    private volatile Selector selector;
     private ServerSocketChannel serverSocketChannel;
-    private SocketChannel socketChannel;
+    private volatile SocketChannel socketChannel;
     private final ByteBuffer input;
 
-    private boolean serverShutdown, closeConnection;
-    private boolean serverRunning;
+    private volatile boolean serverShutdown, closeConnection;
+    private volatile boolean serverRunning;
+
+    protected final boolean isServerRunning() {
+        return serverRunning;
+    }
 
     protected final boolean isDebuggerConnected() {
         return socketChannel != null;
@@ -97,25 +111,22 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
                 Iterator<SelectionKey> selectedKeys = selector.selectedKeys().iterator();
                 while (selectedKeys.hasNext()) {
                     SelectionKey key = selectedKeys.next();
-                    if (key.isValid()) {
-                        if (key.isAcceptable()) {
-                            onSelectAccept(key);
-                        }
-                        if (key.isReadable()) {
-                            onSelectRead(key);
-                        }
-                        if (key.isWritable()) {
-                            onSelectWrite(key);
-                        }
-                    }
                     selectedKeys.remove();
+                    // Each handler can close the connection, which cancels the key for the next ones
+                    if (key.isValid() && key.isAcceptable()) {
+                        onSelectAccept(key);
+                    }
+                    if (key.isValid() && key.isReadable()) {
+                        onSelectRead(key);
+                    }
+                    if (key.isValid() && key.isWritable()) {
+                        onSelectWrite(key);
+                    }
                 }
 
                 processInput(input);
             } catch(Throwable e) {
-                if (log.isDebugEnabled()) {
-                    log.debug("run server ex", e);
-                }
+                log.warn("Debug server failed to serve the client", e);
             }
         }
 
@@ -139,12 +150,15 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
         key.interestOps(enable ? SelectionKey.OP_ACCEPT : 0);
     }
 
+    @SuppressWarnings("resource")
     private void onSelectAccept(SelectionKey key) throws IOException {
         ServerSocketChannel ssc = (ServerSocketChannel) key.channel();
         SocketChannel sc = ssc.accept();
         if (sc != null) {
             closeConnection = false;
-            pendingWrites.clear();
+            synchronized (pendingWrites) {
+                pendingWrites.clear();
+            }
             input.clear();
             sc.configureBlocking(false);
             sc.register(key.selector(), SelectionKey.OP_READ);
@@ -158,27 +172,29 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
 
     private void onSelectWrite(SelectionKey key) throws IOException {
         SocketChannel sc = (SocketChannel) key.channel();
-        if (pendingWrites.isEmpty() && closeConnection) {
-            closeSocketChannel();
-            return;
-        }
-
-        while(!pendingWrites.isEmpty()) {
-            ByteBuffer bb = pendingWrites.get(0);
-            try {
-                sc.write(bb);
-            } catch(IOException ex) {
+        synchronized (pendingWrites) {
+            if (pendingWrites.isEmpty() && closeConnection) {
                 closeSocketChannel();
-                throw ex;
+                return;
             }
-            if (bb.remaining() > 0) {
-                break;
-            }
-            pendingWrites.remove(0);
-        }
 
-        if (pendingWrites.isEmpty() && !closeConnection) {
-            enableWrites(false);
+            ByteBuffer bb;
+            while ((bb = pendingWrites.peek()) != null) {
+                try {
+                    sc.write(bb);
+                } catch (IOException ex) {
+                    closeSocketChannel();
+                    throw ex;
+                }
+                if (bb.remaining() > 0) {
+                    break;
+                }
+                pendingWrites.remove();
+            }
+
+            if (pendingWrites.isEmpty() && !closeConnection) {
+                enableWrites(false);
+            }
         }
     }
 
@@ -198,13 +214,15 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
     }
 
     private void closeSocketChannel() {
-        if (socketChannel == null) {
+        SocketChannel sc = socketChannel;
+        if (sc == null) {
             return;
         }
-        SelectionKey key = socketChannel.keyFor(selector);
+        SelectionKey key = sc.keyFor(selector);
         if (key != null) key.cancel();
-        IOUtils.close(socketChannel);
+        IOUtils.close(sc);
         socketChannel = null;
+        onDebuggerDisconnected();
         if (!serverShutdown) {
             enableNewConnections(true);
         } else {
@@ -212,27 +230,53 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
         }
     }
 
-    private void enableWrites(boolean enable) {
-        if (socketChannel == null) {
-            return;
-        }
-        SelectionKey key = socketChannel.keyFor(selector);
-        key.interestOps(enable ? SelectionKey.OP_WRITE : SelectionKey.OP_READ);
+    /**
+     * The client went away, on its own or by a detach. Called on the server thread.
+     */
+    protected void onDebuggerDisconnected() {
     }
 
+    /**
+     * Switches the socket to writing or back to reading. Callers hold the lock of the pending writes: the switch
+     * then always agrees with the queue, whichever thread adds to it.
+     */
+    private void enableWrites(boolean enable) {
+        SocketChannel sc = socketChannel;
+        Selector selector = this.selector;
+        if (sc == null || selector == null) {
+            return;
+        }
+        SelectionKey key = sc.keyFor(selector);
+        if (key == null || !key.isValid()) { // The connection is closing
+            return;
+        }
+        key.interestOps(enable ? SelectionKey.OP_WRITE : SelectionKey.OP_READ);
+        if (enable) {
+            selector.wakeup(); // A send from the emulation thread is written now, not after the select times out
+        }
+    }
+
+    /**
+     * Queues data for the client; safe on any thread.
+     */
     protected final void sendData(byte[] data) {
         if (log.isDebugEnabled()) {
             log.debug(Inspector.inspectString(data, "sendData"));
         }
         ByteBuffer bb = ByteBuffer.wrap(data);
-        pendingWrites.add(bb);
-        enableWrites(true);
+        synchronized (pendingWrites) {
+            pendingWrites.add(bb);
+            enableWrites(true);
+        }
     }
 
     private Semaphore semaphore;
 
+    /**
+     * Waits until the client resumes: the server thread serves the client meanwhile and calls {@link #resumeRun()}.
+     */
     @Override
-    protected final void loop(Emulator<?> emulator, long address, int size, DebugRunnable<?> runnable) throws Exception {
+    protected void loop(Emulator<?> emulator, long address, int size, DebugRunnable<?> runnable) throws Exception {
         if (address <= 0) {
             return;
         }
@@ -275,12 +319,20 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
     public final void shutdownServer() {
         serverShutdown = true;
         closeConnection = true;
-        enableWrites(true);
+        synchronized (pendingWrites) {
+            if (socketChannel == null) { // No client to close first: stop now, or the server thread keeps the JVM alive
+                serverRunning = false;
+            } else {
+                enableWrites(true);
+            }
+        }
     }
 
     public final void detachServer() {
         closeConnection = true;
-        enableWrites(true);
+        synchronized (pendingWrites) {
+            enableWrites(true);
+        }
     }
 
     @Override

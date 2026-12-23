@@ -52,6 +52,13 @@ public abstract class Module {
         return libraryFile == null ? 0 : libraryFile.getFileSize();
     }
 
+    /**
+     * The file the module was loaded from; null for a module made in Java.
+     */
+    public LibraryFile getLibraryFile() {
+        return libraryFile;
+    }
+
     public long getBaseHeader() {
         return base;
     }
