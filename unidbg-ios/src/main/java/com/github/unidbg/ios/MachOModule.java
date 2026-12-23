@@ -771,6 +771,23 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     }
 
     private ObjectiveCProcessor objectiveCProcessor;
+    private boolean objectiveCProcessorLoaded;
+
+    /** Read on first use, which takes a while for a large image. Null without ObjC metadata, or when the file holds it in
+     * a form not known yet, which is warned about once: the symbol table still names what it can. */
+    private ObjectiveCProcessor getObjectiveCProcessor() {
+        if (!objectiveCProcessorLoaded) {
+            objectiveCProcessorLoaded = true;
+            if (!objcSections.isEmpty()) {
+                try {
+                    objectiveCProcessor = new CDObjectiveC2Processor(this);
+                } catch (RuntimeException e) {
+                    log.warn("Cannot read the ObjC metadata of {}", name, e);
+                }
+            }
+        }
+        return objectiveCProcessor;
+    }
 
     @Override
     public Symbol findClosestSymbolByAddress(long addr, boolean fast) {
@@ -819,9 +836,10 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
 
         Symbol symbol = null;
         if (bestSymbol != null) {
-            buffer.limit((int) (symtabCommand.strOff() + symtabCommand.strSize()));
-            buffer.position((int) symtabCommand.strOff());
-            ByteBuffer strBuffer = buffer.slice();
+            ByteBuffer strBuffer = buffer.duplicate();
+            strBuffer.limit((int) (symtabCommand.strOff() + symtabCommand.strSize()));
+            strBuffer.position((int) symtabCommand.strOff());
+            strBuffer = strBuffer.slice();
             strBuffer.position((int) bestSymbol.un());
 
             try (ByteBufferKaitaiStream io = new ByteBufferKaitaiStream(strBuffer)) {
@@ -830,40 +848,33 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
                 if (symbolName.startsWith("_")) {
                     symbolName = symbolName.substring(1);
                 }
-                symbol = new MachOSymbol(this, bestSymbol, symbolName);
-                // never return the mach_header symbol
-                if ((symbol.getAddress() & ~1) == base) {
-                    return null;
+                MachOSymbol machOSymbol = new MachOSymbol(this, bestSymbol, symbolName);
+                // The symbol of the mach header, which is all a stripped executable keeps, names no code
+                if ((machOSymbol.getAddress() & ~1) != machHeader) {
+                    symbol = machOSymbol;
                 }
             } catch (IOException e) {
                 throw new RuntimeException(e);
             }
         }
 
-        try {
-            if (!fast && objectiveCProcessor == null && objcSections != null && !objcSections.isEmpty()) {
-                objectiveCProcessor = new CDObjectiveC2Processor(this, emulator, buffer);
-            }
-            if (!fast && objectiveCProcessor != null) {
-                if (executable) {
-                    long entry = machHeader + entryPoint;
-                    if (addr >= entry && (symbol == null || entry > symbol.getAddress())) {
-                        symbol = new ExportSymbol("main", entry, this, 0, com.github.unidbg.ios.MachO.EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE);
-                    }
+        if (!fast) {
+            if (executable) {
+                long entry = machHeader + entryPoint;
+                if (addr >= entry && (symbol == null || entry > symbol.getAddress())) {
+                    symbol = new ExportSymbol("main", entry, this, 0, com.github.unidbg.ios.MachO.EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE);
                 }
-                for (int i = 0; i < allInitFunctionList.size(); i++) {
-                    InitFunction initFunction = allInitFunctionList.get(i);
-                    long address = initFunction.getAddress();
-                    if (addr >= address && (symbol == null || address > symbol.getAddress())) {
-                        symbol = new ExportSymbol("InitFunc_" + i, address, this, 0, com.github.unidbg.ios.MachO.EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE);
-                    }
-                }
-
-                symbol = objectiveCProcessor.findObjcSymbol(symbol, targetAddress, this);
             }
-        } catch (Exception e) {
-            if (LoggerFactory.getLogger(AbstractEmulator.class).isTraceEnabled()) {
-                e.printStackTrace(System.err);
+            for (int i = 0; i < allInitFunctionList.size(); i++) {
+                InitFunction initFunction = allInitFunctionList.get(i);
+                long address = initFunction.getAddress();
+                if (addr >= address && (symbol == null || address > symbol.getAddress())) {
+                    symbol = new ExportSymbol("InitFunc_" + i, address, this, 0, com.github.unidbg.ios.MachO.EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE);
+                }
+            }
+            ObjectiveCProcessor processor = getObjectiveCProcessor();
+            if (processor != null) {
+                symbol = processor.findObjcSymbol(symbol, targetAddress, this);
             }
         }
 
