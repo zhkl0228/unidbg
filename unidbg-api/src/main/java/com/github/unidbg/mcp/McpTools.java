@@ -23,10 +23,15 @@ import com.github.unidbg.unwind.Frame;
 import com.github.unidbg.unwind.Unwinder;
 import com.github.zhkl0228.demumble.DemanglerFactory;
 import com.github.zhkl0228.demumble.GccDemangler;
-import keystone.Keystone;
+import com.sun.jna.Pointer;
+import com.sun.jna.ptr.IntByReference;
+import com.sun.jna.ptr.PointerByReference;
 import keystone.KeystoneArchitecture;
-import keystone.KeystoneEncoded;
+import keystone.KeystoneError;
 import keystone.KeystoneMode;
+import keystone.exceptions.AssembleFailedKeystoneException;
+import keystone.exceptions.OpenFailedKeystoneException;
+import keystone.natives.DirectMappingKeystoneNative;
 import org.apache.commons.codec.DecoderException;
 import org.apache.commons.codec.binary.Hex;
 import unicorn.Arm64Const;
@@ -716,9 +721,8 @@ public class McpTools {
         if (assembly == null) {
             return errorResult("Missing required parameter 'assembly'.");
         }
-        try (Keystone keystone = createKeystone()) {
-            KeystoneEncoded encoded = keystone.assemble(assembly, (int) address);
-            byte[] code = encoded.getMachineCode();
+        try {
+            byte[] code = assemble(assembly, address);
             return textResult("Machine code: " + Hex.encodeHexString(code) + " (" + code.length + " bytes)");
         } catch (Exception e) {
             return errorResult("Assemble failed: " + exMsg(e));
@@ -731,9 +735,8 @@ public class McpTools {
         if (assembly == null) {
             return errorResult("Missing required parameter 'assembly'.");
         }
-        try (Keystone keystone = createKeystone()) {
-            KeystoneEncoded encoded = keystone.assemble(assembly, (int) address);
-            byte[] code = encoded.getMachineCode();
+        try {
+            byte[] code = assemble(assembly, address);
             emulator.getBackend().mem_write(address, code);
             return textResult("Patched " + code.length + " bytes at 0x" + Long.toHexString(address) +
                     ": " + Hex.encodeHexString(code));
@@ -1869,12 +1872,43 @@ public class McpTools {
         return UnicornConst.UC_PROT_WRITE;
     }
 
-    private Keystone createKeystone() {
+    /**
+     * Assembles code located at the address, which goes to ks_asm whole: Keystone.assemble takes it as an int, which
+     * sign-extends one from 0x80000000 up, such as the stack, and there Keystone assembles Thumb code to no bytes.
+     * Throws for no bytes, which Keystone reports as a success.
+     */
+    private byte[] assemble(String assembly, long address) {
+        KeystoneArchitecture architecture;
+        KeystoneMode mode;
         if (emulator.is64Bit()) {
-            return new Keystone(KeystoneArchitecture.Arm64, KeystoneMode.LittleEndian);
+            architecture = KeystoneArchitecture.Arm64;
+            mode = KeystoneMode.LittleEndian;
         } else {
-            boolean thumb = ARM.isThumb(emulator.getBackend());
-            return new Keystone(KeystoneArchitecture.Arm, thumb ? KeystoneMode.ArmThumb : KeystoneMode.Arm);
+            architecture = KeystoneArchitecture.Arm;
+            mode = ARM.isThumb(emulator.getBackend()) ? KeystoneMode.ArmThumb : KeystoneMode.Arm;
+        }
+        PointerByReference engineReference = new PointerByReference();
+        KeystoneError openResult = DirectMappingKeystoneNative.ks_open(architecture, mode, engineReference);
+        if (openResult != KeystoneError.Ok) {
+            throw new OpenFailedKeystoneException(openResult);
+        }
+        Pointer engine = engineReference.getValue();
+        try {
+            PointerByReference buffer = new PointerByReference();
+            IntByReference size = new IntByReference();
+            IntByReference statements = new IntByReference();
+            if (DirectMappingKeystoneNative.ks_asm(engine, assembly, address, buffer, size, statements) != 0) {
+                throw new AssembleFailedKeystoneException(DirectMappingKeystoneNative.ks_errno(engine), assembly);
+            }
+            Pointer code = buffer.getValue();
+            byte[] machineCode = code.getByteArray(0, size.getValue());
+            DirectMappingKeystoneNative.ks_free(code);
+            if (machineCode.length == 0) { // Keystone gives no code and no error for a Thumb branch out of range
+                throw new IllegalStateException("Assembled to no bytes at 0x" + Long.toHexString(address) + ": `" + assembly + "`");
+            }
+            return machineCode;
+        } finally {
+            DirectMappingKeystoneNative.ks_close(engine);
         }
     }
 
