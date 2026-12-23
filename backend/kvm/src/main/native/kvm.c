@@ -34,6 +34,8 @@ typedef struct kvm {
   bool comm_page;
   // Java changed a page the TLB may hold, see invalidate_tlb
   bool tlb_stale;
+  // MDSCR_EL1 as set_stepping last wrote it
+  uint64_t mdscr;
   uint64_t sp;
   uint64_t cpacr;
   uint64_t tpidr;
@@ -48,6 +50,7 @@ typedef struct kvm {
 } *t_kvm;
 
 static jmethodID handleException = NULL;
+static jmethodID onSteps = NULL;
 static jclass cKvmException = NULL;
 
 static int check_one_reg(uint64_t reg, int ret) {
@@ -268,7 +271,8 @@ static t_kvm_cpu create_kvm_cpu(t_kvm kvm) {
   // MIDR_EL1 stays the host's: KVM refuses another CPU's value unless the VM enables
   // KVM_CAP_ARM_WRITABLE_IMP_ID_REGS, so the Cortex-A72 value the hypervisor backend sets failed on
   // every host but a Cortex-A72 one, and nothing the guest runs reads it
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SP_EL1, MMIO_TRAP_ADDRESS));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SP_EL1, CONTROL_ADDRESS));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_MDSCR_EL1, 0));
   //HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ID_AA64MMFR0_EL1, 0x5));
   //HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ID_AA64MMFR2_EL1, 0x10000));
 
@@ -661,6 +665,76 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1nzcv
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    install_vectors
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_install_1vectors
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  memcpy(get_memory_page((t_kvm) handle, REG_VBAR_EL1), kvm_vectors, kvm_vectors_end - kvm_vectors);
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    memory_buffer
+ * Signature: (JJI)Ljava/nio/ByteBuffer;
+ */
+JNIEXPORT jobject JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_memory_1buffer
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jint size) {
+  return (*env)->NewDirectByteBuffer(env, get_memory_page((t_kvm) handle, address), size);
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    set_stepping
+ * Signature: (JZ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1stepping
+  (JNIEnv *env, jclass clazz, jlong handle, jboolean on) {
+  t_kvm kvm = (t_kvm) handle;
+  uint64_t mdscr = on ? kvm->mdscr | DBG_MDSCR_SS : kvm->mdscr & ~(uint64_t) DBG_MDSCR_SS;
+  if(mdscr != kvm->mdscr) {
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(kvm->cpu, HV_SYS_REG_MDSCR_EL1, mdscr));
+    kvm->mdscr = mdscr;
+  }
+}
+
+static void set_spsr_ss(t_kvm_cpu cpu, bool on) {
+  uint64_t spsr = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, &spsr));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, on ? spsr | DBG_SPSR_SS : spsr & ~(uint64_t) DBG_SPSR_SS));
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    set_spsr_ss
+ * Signature: (JZ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1spsr_1ss
+  (JNIEnv *env, jclass clazz, jlong handle, jboolean on) {
+  set_spsr_ss(((t_kvm) handle)->cpu, on);
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    invalidate_code
+ * Signature: (JJI)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_invalidate_1code
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jint size) {
+  t_kvm kvm = (t_kvm) handle;
+  for(uint64_t vaddr = address; vaddr < (uint64_t) address + size;) {
+    uint64_t end = (vaddr & ~KVM_PAGE_MASK) + KVM_PAGE_SIZE;
+    if(end > (uint64_t) address + size) {
+      end = address + size;
+    }
+    char *page = get_memory_page(kvm, vaddr);
+    __builtin___clear_cache(page + (vaddr & KVM_PAGE_MASK), page + (vaddr & KVM_PAGE_MASK) + (end - vaddr));
+    vaddr = end;
+  }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
  * Method:    enable_comm_page
  * Signature: (J)V
  */
@@ -956,6 +1030,9 @@ static bool comm_page_read(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu, uint64_t elr, 
         HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, gprs[rt], kCommPageFields[i].value));
       }
       HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, elr + 4));
+      if(kvm->mdscr & DBG_MDSCR_SS) { // the step exception of the next instruction comes first
+        set_spsr_ss(cpu, false);
+      }
       return true;
     }
   }
@@ -982,25 +1059,24 @@ static void complete_mmio(t_kvm_cpu cpu) {
 }
 
 /*
- * Has the guest invalidate its TLB before it goes on, after Java unmapped a page or changed its permissions: EL1 runs the
- * stub at TLBI_STUB_ADDRESS, whose ERET goes where ELR_EL1 and SPSR_EL1 say. In a trap they hold where it returns to,
- * past the store, which the stub takes the place of the ERET after; from emu_start, where it starts.
+ * Has the guest invalidate its TLB before it goes on, after Java unmapped a page or changed its permissions. In a trap
+ * the code after the store does it, when the control page asks for it. Otherwise, from emu_start, EL1 runs the stub at
+ * TLBI_STUB_ADDRESS, whose ERET goes where ELR_EL1 and SPSR_EL1 say: where it starts.
  */
 static void invalidate_tlb(t_kvm kvm, t_kvm_cpu cpu) {
+  kvm->tlb_stale = false;
   if(cpu->mmio_pending) {
-    complete_mmio(cpu);
+    ((uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS))[CONTROL_TLBI] = 1;
+    return;
   }
   uint64_t pstate = 0;
   HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_CPSR, &pstate));
-  if((pstate & PSR_MODE_MASK) != PSR_MODE_EL1h) {
-    uint64_t pc = 0;
-    HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_PC, &pc));
-    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, pc));
-    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, pstate));
-  }
+  uint64_t pc = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_PC, &pc));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, pc));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, pstate));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_CPSR, PSR_D_BIT | PSR_A_BIT | PSR_I_BIT | PSR_F_BIT | PSR_MODE_EL1h));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_PC, TLBI_STUB_ADDRESS));
-  kvm->tlb_stale = false;
 }
 
 static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
@@ -1009,6 +1085,8 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
   uint64_t pc = 0;
   uint64_t cpsr = 0;
   char msg[256];
+  // The vector table's entry for the synchronous exceptions of EL0, the only ones it takes
+  uint64_t synchronous = kvm->is64Bit ? 0x400 : 0x600;
   while(true) {
     if(kvm->tlb_stale) {
       invalidate_tlb(kvm, cpu);
@@ -1025,22 +1103,36 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
       return -1;
     }
 
-    HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_PC, &pc));
     switch(cpu->run->exit_reason) {
       case KVM_EXIT_MMIO: {
-        // Only the trap's store, which the vector table makes to SP_EL1: stage 1 maps no other page without a region
+        // Only the trap's store, which the vector table makes below SP_EL1: stage 1 maps no other page without a region
         if(cpu->run->mmio.phys_addr != MMIO_TRAP_ADDRESS) {
+          HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_PC, &pc));
           snprintf(msg, sizeof(msg), "MMIO outside the trap: address=0x%llx, len=%u, write=%d, pc=0x%llx", (unsigned long long) cpu->run->mmio.phys_addr, cpu->run->mmio.len, cpu->run->mmio.is_write, (unsigned long long) pc);
           (*env)->ThrowNew(env, cKvmException, msg);
           return -1;
         }
         cpu->mmio_pending = true;
-        uint64_t esr = 0;
-        HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_ESR_EL1, &esr));
-        uint64_t far = 0;
-        HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_FAR_EL1, &far));
-        uint64_t elr = 0;
-        HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_ELR_EL1, &elr));
+        // What the vector table saved, which spares a KVM_GET_ONE_REG for each
+        uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
+        uint64_t esr = control[CONTROL_ESR];
+        uint64_t far = control[CONTROL_FAR];
+        uint64_t elr = control[CONTROL_ELR];
+        cpsr = control[CONTROL_SPSR];
+        if(control[CONTROL_VECTOR] != synchronous) {
+          snprintf(msg, sizeof(msg), "Exception at vector 0x%llx: esr=0x%llx, far=0x%llx, elr=0x%llx, spsr=0x%llx", (unsigned long long) control[CONTROL_VECTOR], (unsigned long long) esr, (unsigned long long) far, (unsigned long long) elr, (unsigned long long) cpsr);
+          (*env)->ThrowNew(env, cKvmException, msg);
+          return -1;
+        }
+        // The steps recorded, which ran before this exception: the hooks see them first
+        uint64_t cur = control[CONTROL_RING_CUR];
+        if(cur > STEP_RING_ADDRESS) {
+          control[CONTROL_RING_CUR] = STEP_RING_ADDRESS;
+          (*env)->CallVoidMethod(env, kvm->callback, onSteps, (jint) ((cur - STEP_RING_ADDRESS) / STEP_RECORD_SIZE));
+          if ((*env)->ExceptionCheck(env)) {
+            return -1;
+          }
+        }
         // A data abort from EL0 in the comm page: a translation fault at level 0, or an address size fault at level 0
         // with HCR_EL2.DC
         if(kvm->comm_page && (esr >> 26) == 0x24 && ((esr & 0x3f) == 0x04 || (esr & 0x3f) == 0x00) &&
@@ -1050,8 +1142,7 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
           }
           break;
         }
-        HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, &cpsr));
-        jboolean handled = (*env)->CallBooleanMethod(env, kvm->callback, handleException, esr, far, elr, cpsr, pc);
+        jboolean handled = (*env)->CallBooleanMethod(env, kvm->callback, handleException, esr, far, elr, cpsr);
         if ((*env)->ExceptionCheck(env)) {
           return -1;
         }
@@ -1061,6 +1152,7 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
         break;
       }
       default: {
+        HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_PC, &pc));
         uint64_t elr = 0;
         HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_ELR_EL1, &elr));
         snprintf(msg, sizeof(msg), "Unexpected VM exit reason: %d, pc=0x%llx, elr=0x%llx", cpu->run->exit_reason, (unsigned long long) pc, (unsigned long long) elr);
@@ -1249,7 +1341,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   if ((*env)->ExceptionCheck(env)) {
     return JNI_ERR;
   }
-  handleException = (*env)->GetMethodID(env, cKvmCallback, "handleException", "(JJJJJ)Z");
+  handleException = (*env)->GetMethodID(env, cKvmCallback, "handleException", "(JJJJ)Z");
+  onSteps = (*env)->GetMethodID(env, cKvmCallback, "onSteps", "(I)V");
 
   jclass localKvmException = (*env)->FindClass(env, "com/github/unidbg/arm/backend/kvm/KvmException");
   if ((*env)->ExceptionCheck(env)) {

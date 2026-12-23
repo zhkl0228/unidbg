@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 2.8.12)
-project(kvm C)
+project(kvm C ASM)
 
 find_package(JNI REQUIRED)
 
-add_library(kvm SHARED kvm.c)
+add_library(kvm SHARED kvm.c vectors.S)
 
 target_include_directories(kvm PRIVATE
     ${CMAKE_SOURCE_DIR}/linux-headers

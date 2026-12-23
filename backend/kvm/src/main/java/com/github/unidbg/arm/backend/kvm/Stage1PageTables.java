@@ -6,8 +6,11 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.LongUnaryOperator;
 
 /**
  * The stage 1 translation tables of the guest, for the TCR_EL1 of create_kvm_cpu, a 4 KB granule and a T0SZ of 28: a level
@@ -16,8 +19,11 @@ import java.util.Map;
  * EL0. An access to a page nothing maps, or that its permissions do not allow, is an abort the guest's EL1 takes with the
  * address in FAR_EL1, whatever the instruction.
  * <p>
- * The TLB never holds an entry that faults: only unmapping a page or changing its permissions leaves it a stale one, which
- * the guest then invalidates before it runs again.
+ * An executable page that code run by steps is on is closed while the code does not run by steps: EL0 takes an
+ * instruction abort fetching from it, which opens it, see {@link #setClosing(long[])}.
+ * <p>
+ * The TLB never holds an entry that faults: only unmapping a page, changing its permissions, or opening or closing it
+ * leaves it a stale one, which the guest then invalidates before it runs again.
  */
 public class Stage1PageTables {
 
@@ -46,6 +52,7 @@ public class Stage1PageTables {
     private static final long PXN = 1L << 53;
     private static final long UXN = 1L << 54;
     private static final long EL0_MAPPING = 1L << 55; // a bit for software, which walks ignore: a page of mem_map
+    private static final long CLOSED = 1L << 56; // a bit for software: an executable page of mem_map, closed
 
     private static class Table {
         final long address;
@@ -64,6 +71,14 @@ public class Stage1PageTables {
     private long next;
     private long end;
     private boolean tlbStale;
+    /**
+     * The code run by steps, [begin, end] pairs with the end inclusive, as unicorn has them.
+     */
+    private long[] closing = new long[0];
+    /**
+     * The pages of that code opened since they last closed.
+     */
+    private final Set<Long> opened = new HashSet<>();
 
     /**
      * @param address the level 1 table, which TTBR0_EL1 holds, with the memory of the others after it
@@ -87,23 +102,20 @@ public class Stage1PageTables {
         return table;
     }
 
-    private Table level3(long address, boolean create) {
-        int index1 = (int) (address >>> 30);
+    /**
+     * The level 3 table of the address, allocated with its level 2 table when there is none yet. Finding one without
+     * allocating it takes {@code level3.get(address >>> 21)}: the map holds the tables of every level 2 table.
+     */
+    private Table level3(long address) {
         Table table2 = level2.get(address >>> 30);
         if (table2 == null) {
-            if (!create) {
-                return null;
-            }
             table2 = allocate();
             level2.put(address >>> 30, table2);
-            level1.entries[index1] = table2.address | VALID;
+            level1.entries[(int) (address >>> 30)] = table2.address | VALID;
             level1.dirty = true;
         }
         Table table3 = level3.get(address >>> 21);
         if (table3 == null) {
-            if (!create) {
-                return null;
-            }
             table3 = allocate();
             level3.put(address >>> 21, table3);
             table2.entries[(int) (address >>> 21) & (ENTRIES - 1)] = table3.address | VALID;
@@ -136,17 +148,83 @@ public class Stage1PageTables {
     }
 
     public void map(long address, long size, int perms) {
-        checkRange(address, size);
-        for (long page = address; page < address + size; page += GRANULE) {
-            Table table = level3(page, true);
-            int index = (int) (page >>> 12) & (ENTRIES - 1);
-            if (table.entries[index] != 0) {
-                throw new IllegalStateException("Page mapped already: address=0x" + Long.toHexString(page) + ", entry=0x" + Long.toHexString(table.entries[index]));
+        mapPages(address, size, page -> closed(page, el0Page(page, perms)));
+    }
+
+    /**
+     * The entry of a page as the code run by steps has it: closed when it is an executable page of mem_map that code is
+     * on, else as its permissions give it.
+     */
+    private long closed(long page, long entry) {
+        long open = (entry & CLOSED) != 0 ? entry & ~(UXN | CLOSED) : entry;
+        if ((open & (EL0_MAPPING | UXN)) != EL0_MAPPING) {
+            return open;
+        }
+        for (int i = 0; i < closing.length; i += 2) {
+            if (page <= closing[i + 1] && page + GRANULE > closing[i]) {
+                return open | UXN | CLOSED;
             }
-            table.entries[index] = el0Page(page, perms);
-            table.dirty = true;
+        }
+        return open;
+    }
+
+    /**
+     * The code run by steps is now that of ranges, [begin, end] pairs with the end inclusive, as unicorn has them: closes
+     * the executable pages of mem_map it is on, the opened ones included, and opens the others.
+     */
+    public void setClosing(long[] ranges) {
+        closing = ranges;
+        opened.clear();
+        for (Map.Entry<Long, Table> mapped : level3.entrySet()) {
+            long base = mapped.getKey() << 21;
+            Table table = mapped.getValue();
+            for (int i = 0; i < ENTRIES; i++) {
+                long entry = table.entries[i];
+                long closed = closed(base + (long) i * GRANULE, entry);
+                if (closed != entry) {
+                    table.entries[i] = closed;
+                    table.dirty = true;
+                    tlbStale = true;
+                }
+            }
         }
         flush();
+    }
+
+    /**
+     * Opens the page of address when it is closed: false when it is not, and the instruction abort there is one of the
+     * code's own.
+     */
+    public boolean open(long address) {
+        long page = address & -GRANULE;
+        Table table = level3.get(page >>> 21);
+        int index = (int) (page >>> 12) & (ENTRIES - 1);
+        if (table == null || (table.entries[index] & CLOSED) == 0) {
+            return false;
+        }
+        table.entries[index] &= ~(UXN | CLOSED);
+        table.dirty = true;
+        opened.add(page);
+        tlbStale = true;
+        flush();
+        return true;
+    }
+
+    /**
+     * Closes the pages opened since they last closed, which the code run by steps left.
+     */
+    public void closeOpened() {
+        for (long page : opened) {
+            Table table = level3.get(page >>> 21);
+            int index = (int) (page >>> 12) & (ENTRIES - 1);
+            table.entries[index] = closed(page, table.entries[index]);
+            table.dirty = true;
+        }
+        if (!opened.isEmpty()) {
+            opened.clear();
+            tlbStale = true;
+            flush();
+        }
     }
 
     /**
@@ -154,21 +232,25 @@ public class Stage1PageTables {
      * region maps.
      */
     public void mapEl1(long address, long size, boolean code) {
+        mapPages(address, size, page -> page | NORMAL | UXN | (code ? AP_EL1_READ : PXN) | VALID);
+    }
+
+    private void mapPages(long address, long size, LongUnaryOperator entryOf) {
         checkRange(address, size);
         for (long page = address; page < address + size; page += GRANULE) {
-            Table table = level3(page, true);
+            Table table = level3(page);
             int index = (int) (page >>> 12) & (ENTRIES - 1);
             if (table.entries[index] != 0) {
                 throw new IllegalStateException("Page mapped already: address=0x" + Long.toHexString(page) + ", entry=0x" + Long.toHexString(table.entries[index]));
             }
-            table.entries[index] = page | NORMAL | UXN | (code ? AP_EL1_READ : PXN) | VALID;
+            table.entries[index] = entryOf.applyAsLong(page);
             table.dirty = true;
         }
         flush();
     }
 
     private Table mappedTable(long page) {
-        Table table = level3(page, false);
+        Table table = level3.get(page >>> 21);
         if (table == null || (table.entries[(int) (page >>> 12) & (ENTRIES - 1)] & EL0_MAPPING) == 0) {
             throw new IllegalStateException("Page not mapped: address=0x" + Long.toHexString(page));
         }
@@ -181,6 +263,7 @@ public class Stage1PageTables {
             Table table = mappedTable(page);
             table.entries[(int) (page >>> 12) & (ENTRIES - 1)] = 0;
             table.dirty = true;
+            opened.remove(page);
         }
         tlbStale = true;
         flush();
@@ -190,8 +273,9 @@ public class Stage1PageTables {
         checkRange(address, size);
         for (long page = address; page < address + size; page += GRANULE) {
             Table table = mappedTable(page);
-            table.entries[(int) (page >>> 12) & (ENTRIES - 1)] = el0Page(page, perms);
+            table.entries[(int) (page >>> 12) & (ENTRIES - 1)] = closed(page, el0Page(page, perms));
             table.dirty = true;
+            opened.remove(page);
         }
         tlbStale = true;
         flush();
@@ -206,22 +290,29 @@ public class Stage1PageTables {
     }
 
     /**
-     * Whether EL0 may read, or write, at address: a page of mem_map whose permissions allow it.
+     * Whether EL0 may run the code at address: a page of mem_map, executable and open.
      */
-    public boolean allows(long address, boolean write) {
+    public boolean executable(long address) {
+        return (entry(address) & (EL0_MAPPING | UXN)) == EL0_MAPPING;
+    }
+
+    /**
+     * Whether EL0 faults reading, or writing, at address: no page of mem_map is there, or its permissions do not allow it.
+     */
+    public boolean denies(long address, boolean write) {
         long entry = entry(address);
         if ((entry & EL0_MAPPING) == 0) {
-            return false;
+            return true;
         }
         long ap = entry & (3L << 6);
-        return ap == AP_EL0_READ_WRITE || !write && ap == AP_EL0_READ;
+        return ap != AP_EL0_READ_WRITE && (write || ap != AP_EL0_READ);
     }
 
     private long entry(long address) {
         if (address < 0 || address >= ADDRESS_SPACE) {
             return 0;
         }
-        Table table = level3(address & ~(GRANULE - 1L), false);
+        Table table = level3.get(address >>> 21);
         return table == null ? 0 : table.entries[(int) (address >>> 12) & (ENTRIES - 1)];
     }
 

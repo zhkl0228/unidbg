@@ -129,38 +129,6 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1nzcv
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
- * Method:    enable_comm_page
- * Signature: (J)V
- */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_enable_1comm_1page
-  (JNIEnv *, jclass, jlong);
-
-/*
- * Class:     com_github_unidbg_arm_backend_kvm_Kvm
- * Method:    invalidate_tlb
- * Signature: (J)V
- */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_invalidate_1tlb
-  (JNIEnv *, jclass, jlong);
-
-/*
- * Class:     com_github_unidbg_arm_backend_kvm_Kvm
- * Method:    reg_read_vector
- * Signature: (JI)[B
- */
-JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1vector
-  (JNIEnv *, jclass, jlong, jint);
-
-/*
- * Class:     com_github_unidbg_arm_backend_kvm_Kvm
- * Method:    reg_write_vector
- * Signature: (JI[B)V
- */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1write_1vector
-  (JNIEnv *, jclass, jlong, jint, jbyteArray);
-
-/*
- * Class:     com_github_unidbg_arm_backend_kvm_Kvm
  * Method:    reg_read_pc64
  * Signature: (J)J
  */
@@ -182,6 +150,62 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1pc64
  */
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1nzcv
   (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    enable_comm_page
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_enable_1comm_1page
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    invalidate_tlb
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_invalidate_1tlb
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    install_vectors
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_install_1vectors
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    memory_buffer
+ * Signature: (JJI)Ljava/nio/ByteBuffer;
+ */
+JNIEXPORT jobject JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_memory_1buffer
+  (JNIEnv *, jclass, jlong, jlong, jint);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    set_stepping
+ * Signature: (JZ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1stepping
+  (JNIEnv *, jclass, jlong, jboolean);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    set_spsr_ss
+ * Signature: (JZ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1spsr_1ss
+  (JNIEnv *, jclass, jlong, jboolean);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    invalidate_code
+ * Signature: (JJI)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_invalidate_1code
+  (JNIEnv *, jclass, jlong, jlong, jint);
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
@@ -214,6 +238,22 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1write
  */
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read
   (JNIEnv *, jclass, jlong, jint);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    reg_read_vector
+ * Signature: (JI)[B
+ */
+JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1vector
+  (JNIEnv *, jclass, jlong, jint);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    reg_write_vector
+ * Signature: (JI[B)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1write_1vector
+  (JNIEnv *, jclass, jlong, jint, jbyteArray);
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
@@ -262,6 +302,22 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_context_1save
  */
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_context_1restore
   (JNIEnv *, jclass, jlong, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    mem_allocated_size
+ * Signature: (J)J
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_mem_1allocated_1size
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    mem_resident_size
+ * Signature: (J)J
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_mem_1resident_1size
+  (JNIEnv *, jclass, jlong);
 
 #ifdef __cplusplus
 }

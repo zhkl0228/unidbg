@@ -179,12 +179,12 @@ class AlignmentFixup {
      * start of the next page, which the word goes into.
      */
     private long blocked(long address, boolean write) {
-        if (!tables.allows(address, write)) {
+        if (tables.denies(address, write)) {
             return address;
         }
         long last = address + 3;
-        if (!tables.allows(last, write)) {
-            return last & ~(Stage1PageTables.GRANULE - 1L);
+        if (tables.denies(last, write)) {
+            return last & -Stage1PageTables.GRANULE;
         }
         return -1;
     }

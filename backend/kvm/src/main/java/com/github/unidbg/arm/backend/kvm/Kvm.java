@@ -4,6 +4,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.Closeable;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 public class Kvm implements Closeable {
 
@@ -33,6 +35,11 @@ public class Kvm implements Closeable {
     private static native long reg_read_nzcv(long handle);
     private static native void enable_comm_page(long handle);
     private static native void invalidate_tlb(long handle);
+    private static native void install_vectors(long handle);
+    private static native ByteBuffer memory_buffer(long handle, long address, int size);
+    private static native void set_stepping(long handle, boolean on);
+    private static native void set_spsr_ss(long handle, boolean on);
+    private static native void invalidate_code(long handle, long address, int size);
 
     private static native int mem_write(long handle, long address, byte[] bytes);
     private static native byte[] mem_read(long handle, long address, int size);
@@ -136,6 +143,42 @@ public class Kvm implements Closeable {
      */
     public void invalidate_tlb() {
         invalidate_tlb(nativeHandle);
+    }
+
+    /**
+     * Copies EL1's code, vectors.S, to the page of the vector table, which a memory region maps.
+     */
+    public void install_vectors() {
+        install_vectors(nativeHandle);
+    }
+
+    /**
+     * The memory of the guest at address, page aligned, which one memory region maps whole.
+     */
+    public ByteBuffer memory_buffer(long address, int size) {
+        return memory_buffer(nativeHandle, address, size).order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    /**
+     * Turns the software step on or off: MDSCR_EL1.SS.
+     */
+    public void set_stepping(boolean on) {
+        set_stepping(nativeHandle, on);
+    }
+
+    /**
+     * With the software step on, whether EL0 runs the instruction it returns to before the step exception, else the step
+     * exception comes first: SPSR_EL1.SS.
+     */
+    public void set_spsr_ss(boolean on) {
+        set_spsr_ss(nativeHandle, on);
+    }
+
+    /**
+     * The code at address changed: the instruction cache drops what it held of it, for the guest to fetch it anew.
+     */
+    public void invalidate_code(long address, int size) {
+        invalidate_code(nativeHandle, address, size);
     }
 
     public long reg_read_sp64() {

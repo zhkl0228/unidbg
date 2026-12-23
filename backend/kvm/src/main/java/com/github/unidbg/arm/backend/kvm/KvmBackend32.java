@@ -3,20 +3,15 @@ package com.github.unidbg.arm.backend.kvm;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.BackendException;
-import com.github.unidbg.arm.backend.DebugHook;
 import com.github.unidbg.arm.backend.EventMemHook;
 import com.github.unidbg.arm.backend.KvmBackend;
 import keystone.Keystone;
 import keystone.KeystoneArchitecture;
 import keystone.KeystoneEncoded;
 import keystone.KeystoneMode;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import unicorn.ArmConst;
 
 public class KvmBackend32 extends KvmBackend {
-
-    private static final Logger log = LoggerFactory.getLogger(KvmBackend32.class);
 
     private static final int EC_AA32_SVC = 0x11;
     private static final int EC_AA32_BKPT = 0x38;
@@ -42,17 +37,17 @@ public class KvmBackend32 extends KvmBackend {
     }
 
     @Override
-    protected int getSynchronousVector() {
-        return 0x600; // lower EL using AArch32
+    protected boolean stepsCode() {
+        return false;
     }
 
     @Override
-    public boolean handleException(long esr, long far, long elr, long spsr, long pc) {
-        int ec = (int) ((esr >> 26) & 0x3f);
-        if (log.isDebugEnabled()) {
-            log.debug("handleException syndrome=0x{}, far=0x{}, elr=0x{}, ec=0x{}, pc=0x{}", Long.toHexString(esr), Long.toHexString(far), Long.toHexString(elr), Integer.toHexString(ec), Long.toHexString(pc));
-        }
+    protected void stepInstruction(long pc) {
+        throw new UnsupportedOperationException("pc=0x" + Long.toHexString(pc));
+    }
 
+    @Override
+    protected boolean handleSyndrome(int ec, long esr, long far, long elr) {
         switch (ec) {
             case EC_AA32_SVC: {
                 int swi = (int) (esr & 0xffff);
@@ -204,10 +199,6 @@ public class KvmBackend32 extends KvmBackend {
         } catch (KvmException e) {
             throw new BackendException(e);
         }
-    }
-
-    @Override
-    public void debugger_add(DebugHook callback, long begin, long end, Object user_data) throws BackendException {
     }
 
     @Override

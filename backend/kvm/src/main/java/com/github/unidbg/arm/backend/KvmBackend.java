@@ -12,7 +12,7 @@ import org.slf4j.LoggerFactory;
 import unicorn.UnicornConst;
 
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
@@ -22,9 +22,39 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     private static final Logger log = LoggerFactory.getLogger(KvmBackend.class);
 
     protected static final long REG_VBAR_EL1 = 0xf0000000L;
-    private static final long STAGE1_TABLES = REG_VBAR_EL1 + 0x10000;
-    private static final long MMIO_TRAP_ADDRESS = 0x76543210L;
-    private static final int TLBI_STUB_OFFSET = 0x800; // past the vector table, see invalidate_tlb
+    /**
+     * EL1's data, where SP_EL1 points, see vectors.S. Far enough past the vector table to leave the page below it to the
+     * trap whatever the page size of the host.
+     */
+    private static final long CONTROL = REG_VBAR_EL1 + 0x20000;
+    private static final int CONTROL_WINDOW_BEGIN = 0x50;
+    private static final int CONTROL_WINDOW_END = 0x58;
+    private static final int CONTROL_RING_CUR = 0x60;
+    private static final int CONTROL_RING_LIMIT = 0x68;
+    private static final int CONTROL_STEPS_OUTSIDE = 0x70;
+    private static final int CONTROL_STEPS_OUTSIDE_LIMIT = 0x78;
+    private static final int CONTROL_EVERY_STEP = 0x80;
+    /**
+     * The trap's store, 16 bytes below SP_EL1, to a page stage 1 maps for EL1 and no region does.
+     */
+    private static final long MMIO_TRAP_ADDRESS = CONTROL - 0x10;
+    /**
+     * The step ring, see vectors.S: enough records that the exit for them costs next to nothing a step.
+     */
+    private static final long STEP_RING = REG_VBAR_EL1 + 0x100000;
+    private static final int STEP_RING_RECORDS = 1024;
+    private static final int STEP_RECORD_SIZE = 0x120;
+    private static final int STEP_RECORD_PC = 32;
+    private static final long STAGE1_TABLES = REG_VBAR_EL1 + 0x800000;
+    /**
+     * The steps outside the window before the host turns the software step off: those of a call out of it, most of the
+     * time, which cost less than the exits of turning it off and on again.
+     */
+    private static final int STEPS_OUTSIDE = 256;
+
+    private static final int EC_AA32_SVC = 0x11;
+    protected static final int EC_AA64_SVC = 0x15;
+    private static final int EC_SOFTWARE_STEP = 0x32; // from a lower EL
 
     private static final int FSC_TRANSLATION = 0x04;
     private static final int FSC_PERMISSION = 0x0c;
@@ -56,8 +86,8 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             throw new BackendException(e);
         }
 
-        // The stage 1 tables of the vCPU, see create_kvm_cpu: 64 KB past the vector table, beyond its page whatever the
-        // page size of the host, and from the first mem_map on, which comes before onInitialize
+        // The stage 1 tables of the vCPU, see create_kvm_cpu: 8 MB past the vector table, beyond EL1's other pages, and
+        // from the first mem_map on, which comes before onInitialize
         this.tables = new Stage1PageTables(new Stage1PageTables.TableMemory() {
             @Override
             public void map(long address, long size) {
@@ -73,12 +103,20 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             }
         }, STAGE1_TABLES);
         // The page the trap's store goes to, which no region maps
-        this.tables.mapEl1(MMIO_TRAP_ADDRESS & ~(Stage1PageTables.GRANULE - 1L), Stage1PageTables.GRANULE, false);
+        this.tables.mapEl1(MMIO_TRAP_ADDRESS & -Stage1PageTables.GRANULE, Stage1PageTables.GRANULE, false);
     }
 
     /**
-     * The vector table, which only EL1 reaches: each entry makes the trap's store, from w0 for the synchronous exceptions
-     * of EL0 and from w1 for the others, then returns. The stub past it invalidates the TLB, then returns as well.
+     * EL1's control page, see vectors.S.
+     */
+    private ByteBuffer control;
+    /**
+     * The step ring, see vectors.S.
+     */
+    private ByteBuffer stepRing;
+
+    /**
+     * The pages only EL1 reaches: its code, vectors.S, its data, the control page, and the step ring.
      */
     @Override
     public void onInitialize() {
@@ -86,22 +124,95 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
 
         mapRegion(REG_VBAR_EL1, pageSize);
         tables.mapEl1(REG_VBAR_EL1, pageSize, true);
-        ByteBuffer buffer = ByteBuffer.allocate(pageSize).order(ByteOrder.LITTLE_ENDIAN);
-        while (buffer.position() < TLBI_STUB_OFFSET) {
-            buffer.putInt(buffer.position() == getSynchronousVector() ? 0x390003e0 : 0x390003e1); // strb w0|w1, [sp]
-            buffer.putInt(0xd69f03e0); // eret
-        }
-        buffer.putInt(0xd508831f); // tlbi vmalle1is
-        buffer.putInt(0xd5033b9f); // dsb ish
-        buffer.putInt(0xd5033fdf); // isb
-        buffer.putInt(0xd69f03e0); // eret
-        kvm.mem_write(REG_VBAR_EL1, buffer.array());
+        kvm.install_vectors();
+        mapRegion(CONTROL, pageSize);
+        tables.mapEl1(CONTROL, pageSize, false);
+        control = kvm.memory_buffer(CONTROL, pageSize);
+        int ringSize = (STEP_RING_RECORDS * STEP_RECORD_SIZE + pageSize - 1) / pageSize * pageSize;
+        mapRegion(STEP_RING, ringSize);
+        tables.mapEl1(STEP_RING, ringSize, false);
+        stepRing = kvm.memory_buffer(STEP_RING, ringSize);
+        control.putLong(CONTROL_RING_CUR, STEP_RING);
+        control.putLong(CONTROL_STEPS_OUTSIDE_LIMIT, STEPS_OUTSIDE);
     }
 
     /**
-     * The offset in the vector table of the synchronous exceptions of EL0.
+     * Whether code hooks, the debugger's single step and breakpoints that stay run here, by the software step.
      */
-    protected abstract int getSynchronousVector();
+    protected abstract boolean stepsCode();
+
+    /**
+     * An exception EL0 took, which the trap reports: see vectors.S. With the software step on, the instruction EL0
+     * returns to then has its step exception first after an SVC, which ran, and where the handler moved the pc to.
+     * Back at the instruction an exception was for, whose step exception came before, if any, it runs first: the code
+     * hooks the handler added see it here, as with unicorn a hook a breakpoint's callback adds sees the instruction.
+     */
+    @Override
+    public final boolean handleException(long esr, long far, long elr, long spsr) {
+        try {
+            return dispatchException(esr, far, elr, spsr);
+        } finally {
+            ranStepping = stepping;
+        }
+    }
+
+    /**
+     * Whether the guest ran with the software step on up to the exception it left for: the steps replayed before it is
+     * handled, see {@link #onSteps(int)}, may have turned it off or on since.
+     */
+    private boolean ranStepping;
+
+    private boolean dispatchException(long esr, long far, long elr, long spsr) {
+        int ec = (int) ((esr >> 26) & 0x3f);
+        if (log.isDebugEnabled()) {
+            log.debug("handleException syndrome=0x{}, far=0x{}, elr=0x{}, ec=0x{}, spsr=0x{}", Long.toHexString(esr), Long.toHexString(far), Long.toHexString(elr), Integer.toHexString(ec), Long.toHexString(spsr));
+        }
+        if (ec == EC_SOFTWARE_STEP) {
+            onSoftwareStep(elr);
+            return true;
+        }
+        if (ec == EC_INSNABORT) {
+            if (tables.open(far)) { // code run by steps, coming back from outside: it runs by steps again
+                stepOn();
+                kvm.set_spsr_ss(ranStepping); // stepping, its step exception came before the fetch
+                control.putLong(CONTROL_STEPS_OUTSIDE, STEPS_OUTSIDE);
+                return true;
+            }
+            if (tables.executable(far)) { // the abort of a page closed until the steps replayed opened it: fetched again
+                if (stepping) {
+                    kvm.set_spsr_ss(ranStepping);
+                }
+                return true;
+            }
+        }
+        HookedCode[] hooks = codeHooks;
+        boolean handled = handleSyndrome(ec, esr, far, elr);
+        if (stepping) {
+            boolean reported = false;
+            if (ec != EC_AA64_SVC && ec != EC_AA32_SVC && kvm.reg_read_pc64() == elr) {
+                if (codeHooks != hooks && elr != until - 4) {
+                    callAddedCodeHooks(hooks, elr);
+                }
+                reported = true;
+            }
+            kvm.set_spsr_ss(reported);
+        }
+        return handled;
+    }
+
+    private void callAddedCodeHooks(HookedCode[] before, long pc) {
+        for (HookedCode hooked : codeHooks) {
+            if (!hooked.removed && covers(hooked.begin, hooked.end, pc) && !Arrays.asList(before).contains(hooked)) {
+                hooked.callback.hook(this, pc, 4, hooked.user);
+            }
+        }
+    }
+
+    /**
+     * An exception EL0 took other than a software step and the instruction abort of a closed page: see
+     * {@link #handleException(long, long, long, long)}.
+     */
+    protected abstract boolean handleSyndrome(int ec, long esr, long far, long elr);
 
     private int allocateSlot() {
         for (int i = slotIndex; i < slots.length; i++) {
@@ -247,6 +358,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
 
     @Override
     public final void mem_write(long address, byte[] bytes) throws BackendException {
+        checkNotReplaying("mem_write address=0x" + Long.toHexString(address));
         try {
             kvm.mem_write(address, bytes);
         } catch (KvmException e) {
@@ -294,6 +406,10 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         }
 
         this.until = until + 4;
+        if (stepping && windowBegin == windowEnd && singleStep == 0 && !rearming) { // nothing to step any more
+            stepOff();
+        }
+        ranStepping = stepping;
         try {
             kvm.emu_start(begin);
         } catch (KvmException e) {
@@ -303,6 +419,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
 
     @Override
     public final void emu_stop() throws BackendException {
+        checkNotReplaying("emu_stop");
         try {
             kvm.emu_stop();
         } catch (KvmException e) {
@@ -425,9 +542,331 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         throw new UnsupportedOperationException();
     }
 
+    /**
+     * A code hook and the code it covers.
+     */
+    private final class HookedCode implements UnHook {
+        final CodeHook callback;
+        final long begin;
+        final long end;
+        final Object user;
+        final boolean replayable;
+        boolean removed;
+
+        HookedCode(CodeHook callback, long begin, long end, Object user) {
+            this.callback = callback;
+            this.begin = begin;
+            this.end = end;
+            this.user = user;
+            this.replayable = callback instanceof ReplayableCodeHook;
+        }
+
+        @Override
+        public void unhook() {
+            if (!removed) {
+                removed = true;
+                HookedCode[] hooks = new HookedCode[codeHooks.length - 1];
+                int i = 0;
+                for (HookedCode hooked : codeHooks) {
+                    if (hooked != this) {
+                        hooks[i++] = hooked;
+                    }
+                }
+                codeHooks = hooks;
+                updateRanges();
+            }
+        }
+    }
+
+    /**
+     * As unicorn has them, end is inclusive and begin > end covers every address.
+     */
+    private static boolean covers(long begin, long end, long address) {
+        return Long.compareUnsigned(begin, end) > 0 || (Long.compareUnsigned(address, begin) >= 0 && Long.compareUnsigned(address, end) <= 0);
+    }
+
+    /**
+     * The code hooks in the order they were added. Each change makes a new array: a hook that adds or removes one
+     * changes the hooks of the next instruction.
+     */
+    private HookedCode[] codeHooks = new HookedCode[0];
+
+    private DebugHook debugHook;
+    private Object debugUser;
+    private long debugBegin;
+    private long debugEnd;
+    private boolean fastDebug = true;
+    private int singleStep;
+    /**
+     * The instruction under a breakpoint lifted runs by a step, after which the breakpoint goes back: see
+     * {@link #liftBreakPoint(long)}.
+     */
+    private boolean rearming;
+    /**
+     * The software step is on: MDSCR_EL1.SS.
+     */
+    private boolean stepping;
+    /**
+     * The window, where the steps are reported, [windowBegin, windowEnd), empty with no code to step, and every address
+     * with everywhere, but the last.
+     */
+    private long windowBegin;
+    private long windowEnd;
+    private boolean everywhere;
+
     @Override
     public void hook_add_new(CodeHook callback, long begin, long end, Object user_data) throws BackendException {
-        throw new UnsupportedOperationException();
+        if (!stepsCode()) {
+            throw new UnsupportedOperationException();
+        }
+        HookedCode hooked = new HookedCode(callback, begin, end, user_data);
+        HookedCode[] hooks = Arrays.copyOf(codeHooks, codeHooks.length + 1);
+        hooks[codeHooks.length] = hooked;
+        codeHooks = hooks;
+        updateRanges();
+        callback.onAttach(hooked);
+    }
+
+    @Override
+    public void debugger_add(DebugHook callback, long begin, long end, Object user_data) {
+        if (!stepsCode()) {
+            return;
+        }
+        debugHook = callback;
+        debugUser = user_data;
+        debugBegin = begin;
+        debugEnd = end;
+        updateRanges();
+        callback.onAttach(() -> {
+            if (debugHook == callback) {
+                debugHook = null;
+                updateRanges();
+            }
+        });
+    }
+
+    @Override
+    public void setSingleStep(int singleStep) {
+        if (!stepsCode()) {
+            return;
+        }
+        this.singleStep = singleStep;
+        updateControl();
+    }
+
+    /**
+     * With the fast debug off the debugger sees every instruction it covers, which then runs by a step.
+     */
+    @Override
+    public void setFastDebug(boolean fastDebug) {
+        if (!stepsCode()) {
+            return;
+        }
+        this.fastDebug = fastDebug;
+        updateRanges();
+    }
+
+    @Override
+    protected boolean keepsBreakPoints() {
+        return stepsCode();
+    }
+
+    @Override
+    protected void invalidateCode(long address, int size) {
+        kvm.invalidate_code(address, size);
+    }
+
+    /**
+     * The instruction a breakpoint was lifted from runs by a step, after which it goes back.
+     */
+    protected final void rearmAfterStep() {
+        rearming = true;
+        updateControl();
+    }
+
+    /**
+     * The code the code hooks cover, and the code the debugger covers while the fast debug is off, changed: it is the
+     * window, and the executable pages it is on close while the software step is off. The pages the code runs on as it
+     * goes on, opened, close too: it comes back by their instruction aborts.
+     */
+    private void updateRanges() {
+        boolean debugged = !fastDebug && debugHook != null;
+        long[] ranges = new long[(codeHooks.length + (debugged ? 1 : 0)) * 2];
+        int i = 0;
+        for (HookedCode hooked : codeHooks) {
+            ranges[i++] = hooked.begin;
+            ranges[i++] = hooked.end;
+        }
+        if (debugged) {
+            ranges[i++] = debugBegin;
+            ranges[i] = debugEnd;
+        }
+        everywhere = false;
+        long begin = -1;
+        long end = 0;
+        for (i = 0; i < ranges.length; i += 2) {
+            if (Long.compareUnsigned(ranges[i], ranges[i + 1]) > 0) {
+                everywhere = true;
+            } else {
+                begin = Long.compareUnsigned(ranges[i], begin) < 0 ? ranges[i] : begin;
+                end = Long.compareUnsigned(ranges[i + 1] + 1, end) > 0 ? ranges[i + 1] + 1 : end;
+            }
+        }
+        if (everywhere) {
+            begin = 0;
+            end = -1;
+        } else if (ranges.length == 0) {
+            begin = 0;
+        }
+        windowBegin = begin;
+        windowEnd = end;
+        control.putLong(CONTROL_WINDOW_BEGIN, begin);
+        control.putLong(CONTROL_WINDOW_END, end);
+        tables.setClosing(everywhere ? new long[0] : ranges);
+        updateControl();
+    }
+
+    /**
+     * What the guest does with a step: records it while only {@link ReplayableCodeHook}s cover the window, as the hooks
+     * are called after, a ring of steps at a time, see {@link #onSteps(int)}; leaves for every step while the debugger
+     * counts them or a breakpoint is to go back, else for each step of the window. The software step goes on when every
+     * instruction runs by a step. It goes off only where no instruction is half handled: at a step outside the window,
+     * see {@link #onSoftwareStep(long)}, or before a run starts. Turned off here, the instruction a hook unhooking itself
+     * saw would come back by the instruction abort of its page and be seen again.
+     */
+    private void updateControl() {
+        boolean everyStep = singleStep > 0 || rearming;
+        boolean replayable = !everyStep && codeHooks.length > 0 && (fastDebug || debugHook == null);
+        for (HookedCode hooked : codeHooks) {
+            replayable &= hooked.replayable;
+        }
+        control.putLong(CONTROL_RING_LIMIT, replayable ? STEP_RING + (long) (STEP_RING_RECORDS - 1) * STEP_RECORD_SIZE : 0);
+        control.putLong(CONTROL_EVERY_STEP, everyStep ? 1 : 0);
+        if (everyStep || everywhere) {
+            stepOn();
+        }
+    }
+
+    private void stepOn() {
+        if (!stepping) {
+            kvm.set_stepping(true);
+            stepping = true;
+        }
+    }
+
+    /**
+     * Turns the software step off, for the code to run outside the window, and closes the pages it opened.
+     */
+    private void stepOff() {
+        kvm.set_stepping(false);
+        stepping = false;
+        tables.closeOpened();
+    }
+
+    /**
+     * A step exception the guest left for, before the instruction at pc runs: see vectors.S. As unicorn calls its code
+     * hooks: the debugger first, which breaks when the single step runs out, then the code hooks. Unicorn stops at the
+     * address the run is until, before it runs or hooks it; here the svc there runs to stop the run, so it is left out.
+     */
+    private void onSoftwareStep(long pc) {
+        if (rearming) {
+            rearming = false;
+            rearmBreakPoint();
+            updateControl();
+        }
+        boolean inWindow = Long.compareUnsigned(pc, windowBegin) >= 0 && Long.compareUnsigned(pc, windowEnd) < 0;
+        if (pc != until - 4 && tables.isMapped(pc)) { // else the fetch faults
+            boolean stepped = singleStep > 0 && --singleStep == 0;
+            if (stepped) {
+                updateControl();
+            }
+            DebugHook debugHook = this.debugHook;
+            if (stepped && debugHook != null) {
+                debugHook.onBreak(this, pc, 4, debugUser);
+            } else if (!fastDebug && debugHook != null && covers(debugBegin, debugEnd, pc)) {
+                debugHook.hook(this, pc, 4, debugUser);
+            }
+            if (inWindow) {
+                callCodeHooks(pc);
+            }
+        }
+        if (inWindow) {
+            control.putLong(CONTROL_STEPS_OUTSIDE, STEPS_OUTSIDE);
+        }
+        if (stepping && (singleStep > 0 || rearming || everywhere || inWindow || control.getLong(CONTROL_STEPS_OUTSIDE) > 0)) {
+            stepInstruction(pc);
+        } else if (stepping) {
+            stepOff();
+        }
+    }
+
+    private void callCodeHooks(long pc) {
+        for (HookedCode hooked : codeHooks) {
+            if (!hooked.removed && covers(hooked.begin, hooked.end, pc)) {
+                hooked.callback.hook(this, pc, 4, hooked.user);
+            }
+        }
+    }
+
+    /**
+     * The instruction at pc runs, with the software step on, and the step exception after it: unless it is one the step
+     * exceptions change the running of, which runs here.
+     */
+    protected abstract void stepInstruction(long pc);
+
+    /**
+     * The offset in {@link #stepRing} of the record being replayed, -1 when none is: the registers come from it.
+     */
+    private int replayRecord = -1;
+
+    /**
+     * Calls the code hooks for the steps recorded, each as the instruction saw the registers: see
+     * {@link #recorded(int)}. A hook added meanwhile is called for the steps after, when it is a
+     * {@link ReplayableCodeHook}; otherwise for the steps after these.
+     */
+    @Override
+    public void onSteps(int count) {
+        try {
+            for (int i = 0, record = 0; i < count; i++, record += STEP_RECORD_SIZE) {
+                long pc = stepRing.getLong(record + STEP_RECORD_PC * 8);
+                if (pc == until - 4) { // as onSoftwareStep has it
+                    continue;
+                }
+                replayRecord = record;
+                for (HookedCode hooked : codeHooks) {
+                    if (hooked.replayable && !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
+                        hooked.callback.hook(this, pc, 4, hooked.user);
+                    }
+                }
+            }
+        } finally {
+            replayRecord = -1;
+        }
+    }
+
+    protected final boolean replaying() {
+        return replayRecord >= 0;
+    }
+
+    /**
+     * A register of the step being replayed, by its index in a record: x0-x30, sp_el0, pc, spsr_el1, see vectors.S.
+     */
+    protected final long recorded(int index) {
+        return stepRing.getLong(replayRecord + index * 8);
+    }
+
+    protected final String replayedPc() {
+        return "pc=0x" + Long.toHexString(recorded(STEP_RECORD_PC));
+    }
+
+    /**
+     * A {@link ReplayableCodeHook} writes no register nor memory and does not stop the emulation: the step it sees has
+     * run, and others after it.
+     */
+    protected final void checkNotReplaying(String what) {
+        if (replaying()) {
+            throw new IllegalStateException("A replayed step cannot change the state, " + what + ": " + replayedPc());
+        }
     }
 
     @Override

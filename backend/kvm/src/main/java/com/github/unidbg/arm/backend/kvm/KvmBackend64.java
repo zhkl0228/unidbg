@@ -5,17 +5,15 @@ import com.github.unidbg.Family;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.BackendException;
-import com.github.unidbg.arm.backend.DebugHook;
 import com.github.unidbg.arm.backend.KvmBackend;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
 
 public class KvmBackend64 extends KvmBackend {
 
-    private static final Logger log = LoggerFactory.getLogger(KvmBackend64.class);
-
-    private static final int EC_AA64_SVC = 0x15;
     private static final int EC_AA64_BKPT = 0x3c;
 
     private static final long DARWIN_KERNEL_BASE = 0xffffff80001f0000L;
@@ -34,16 +32,88 @@ public class KvmBackend64 extends KvmBackend {
     }
 
     @Override
-    protected int getSynchronousVector() {
-        return 0x400; // lower EL using AArch64
+    protected boolean stepsCode() {
+        return true;
+    }
+
+    /**
+     * The exclusive monitor, which the step exceptions clear, as the last load-exclusive set it: its address, -1 for
+     * none, size and the bytes it read.
+     */
+    private long exclusiveAddress = -1;
+    private int exclusiveSize;
+    private byte[] exclusiveValue;
+
+    /**
+     * A stepped store-exclusive would always fail, the monitor cleared by the step exception after its load-exclusive,
+     * and an LDXR / STXR loop retry forever: like unicorn, the monitor is kept here instead. A load-exclusive runs and
+     * sets it to its address, its size and the bytes there; CLREX runs and clears it; a store-exclusive is done here, when
+     * it stores what the monitor holds, the address and size of the load-exclusive and the bytes still there, and
+     * skipped. One that faults runs, and faults.
+     */
+    @Override
+    protected void stepInstruction(long pc) {
+        if (!tables.isMapped(pc)) { // the fetch faults
+            kvm.set_spsr_ss(true);
+            return;
+        }
+        int insn = ByteBuffer.wrap(kvm.mem_read(pc, 4)).order(ByteOrder.LITTLE_ENDIAN).getInt(); // a breakpoint as it is
+        if ((insn & 0x3f800000) == 0x08000000) { // load / store exclusive
+            int rn = (insn >>> 5) & 0x1f;
+            long address = rn == 31 ? kvm.reg_read_sp64() : kvm.reg_read64(rn);
+            int unit = 1 << (insn >>> 30);
+            boolean pair = (insn & (1 << 21)) != 0;
+            int size = pair ? unit * 2 : unit;
+            boolean aligned = (address & (size - 1)) == 0;
+            if ((insn & (1 << 22)) != 0) { // load
+                exclusiveAddress = -1;
+                if (aligned && !tables.denies(address, false)) {
+                    exclusiveAddress = address;
+                    exclusiveSize = size;
+                    exclusiveValue = kvm.mem_read(address, size);
+                }
+                kvm.set_spsr_ss(true);
+                return;
+            }
+            if (!aligned || tables.denies(address, true)) {
+                exclusiveAddress = -1;
+                kvm.set_spsr_ss(true);
+                return;
+            }
+            boolean success = address == exclusiveAddress && size == exclusiveSize && Arrays.equals(kvm.mem_read(address, size), exclusiveValue);
+            exclusiveAddress = -1;
+            if (success) {
+                ByteBuffer data = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+                data.putLong(xzr(insn & 0x1f));
+                if (pair) {
+                    data.position(unit);
+                    data.putLong(xzr((insn >>> 10) & 0x1f));
+                }
+                kvm.mem_write(address, Arrays.copyOf(data.array(), size));
+            }
+            int rs = (insn >>> 16) & 0x1f;
+            if (rs != 31) {
+                kvm.reg_write64(rs, success ? 0 : 1);
+            }
+            kvm.reg_set_pc64(pc + 4);
+            kvm.set_spsr_ss(false); // the step exception of the next instruction comes first
+            return;
+        }
+        if ((insn & 0xfffff0ff) == 0xd503305f) { // CLREX
+            exclusiveAddress = -1;
+        }
+        kvm.set_spsr_ss(true);
+    }
+
+    /**
+     * X0 to X30, and the zero register for 31.
+     */
+    private long xzr(int n) {
+        return n == 31 ? 0 : kvm.reg_read64(n);
     }
 
     @Override
-    public boolean handleException(long esr, long far, long elr, long spsr, long pc) {
-        int ec = (int) ((esr >> 26) & 0x3f);
-        if (log.isDebugEnabled()) {
-            log.debug("handleException syndrome=0x{}, far=0x{}, elr=0x{}, ec=0x{}, pc=0x{}", Long.toHexString(esr), Long.toHexString(far), Long.toHexString(elr), Integer.toHexString(ec), Long.toHexString(pc));
-        }
+    protected boolean handleSyndrome(int ec, long esr, long far, long elr) {
         switch (ec) {
             case EC_AA64_SVC: {
                 int swi = (int) (esr & 0xffff);
@@ -51,8 +121,12 @@ public class KvmBackend64 extends KvmBackend {
                 return true;
             }
             case EC_AA64_BKPT: {
+                boolean lifted = liftBreakPoint(elr);
                 int bkpt = (int) (esr & 0xffff);
                 interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_BKPT, bkpt);
+                if (lifted) {
+                    rearmAfterStep();
+                }
                 return true;
             }
             case EC_UNKNOWN: // unicorn reports an undefined instruction as EXCP_UDEF, which the handler throws for
@@ -87,6 +161,9 @@ public class KvmBackend64 extends KvmBackend {
 
     @Override
     public Number reg_read(int regId) throws BackendException {
+        if (replaying()) {
+            return recordedRegister(regId);
+        }
         try {
             switch (regId) {
                 case Arm64Const.UC_ARM64_REG_X0:
@@ -171,8 +248,35 @@ public class KvmBackend64 extends KvmBackend {
         }
     }
 
+    /**
+     * A register of the step being replayed: x0-x30, w0-w30, sp, pc and nzcv, which the records hold.
+     */
+    private Number recordedRegister(int regId) {
+        if (regId >= Arm64Const.UC_ARM64_REG_X0 && regId <= Arm64Const.UC_ARM64_REG_X28) {
+            return recorded(regId - Arm64Const.UC_ARM64_REG_X0);
+        }
+        if (regId >= Arm64Const.UC_ARM64_REG_W0 && regId <= Arm64Const.UC_ARM64_REG_W30) {
+            return (int) recorded(regId - Arm64Const.UC_ARM64_REG_W0);
+        }
+        switch (regId) {
+            case Arm64Const.UC_ARM64_REG_FP:
+                return recorded(29);
+            case Arm64Const.UC_ARM64_REG_LR:
+                return recorded(30);
+            case Arm64Const.UC_ARM64_REG_SP:
+                return recorded(31);
+            case Arm64Const.UC_ARM64_REG_PC:
+                return recorded(32);
+            case Arm64Const.UC_ARM64_REG_NZCV:
+                return recorded(33) & NZCV_MASK;
+            default:
+                throw new IllegalStateException("A replayed step reads only x0-x30, w0-w30, sp, pc and nzcv, regId=" + regId + ": " + replayedPc());
+        }
+    }
+
     @Override
     public void reg_write(int regId, Number value) throws BackendException {
+        checkNotReplaying("reg_write regId=" + regId);
         try {
             switch (regId) {
                 case Arm64Const.UC_ARM64_REG_X0:
@@ -270,6 +374,9 @@ public class KvmBackend64 extends KvmBackend {
 
     @Override
     public byte[] reg_read_vector(int regId) throws BackendException {
+        if (replaying()) {
+            throw new IllegalStateException("A replayed step reads only x0-x30, w0-w30, sp, pc and nzcv, regId=" + regId + ": " + replayedPc());
+        }
         checkVectorRegId(regId, true);
         try {
             return kvm.reg_read_vector(regId - Arm64Const.UC_ARM64_REG_Q0);
@@ -280,16 +387,13 @@ public class KvmBackend64 extends KvmBackend {
 
     @Override
     public void reg_write_vector(int regId, byte[] vector) throws BackendException {
+        checkNotReplaying("reg_write_vector regId=" + regId);
         checkVectorRegId(regId, true);
         try {
             kvm.reg_write_vector(regId - Arm64Const.UC_ARM64_REG_Q0, vector);
         } catch (KvmException e) {
             throw new BackendException(e);
         }
-    }
-
-    @Override
-    public void debugger_add(DebugHook callback, long begin, long end, Object user_data) throws BackendException {
     }
 
     @Override

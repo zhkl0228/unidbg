@@ -7,10 +7,31 @@
 #include "com_github_unidbg_arm_backend_kvm_Kvm.h"
 
 #define REG_VBAR_EL1 0xf0000000LL
-#define MMIO_TRAP_ADDRESS 0x76543210LL
+// EL1's data, where SP_EL1 points, by the index of its words: see vectors.S
+#define CONTROL_ADDRESS (REG_VBAR_EL1 + 0x20000)
+#define CONTROL_ESR 2
+#define CONTROL_FAR 3
+#define CONTROL_ELR 4
+#define CONTROL_SPSR 5
+#define CONTROL_VECTOR 6
+#define CONTROL_TLBI 7
+#define CONTROL_RING_CUR 12
+// The step ring, whose records vectors.S writes from its start
+#define STEP_RING_ADDRESS (REG_VBAR_EL1 + 0x100000)
+#define STEP_RECORD_SIZE 0x120
+// MDSCR_EL1.SS turns the software step on, which takes a step exception after the instruction EL0 returns to with
+// SPSR_EL1.SS set, and before it with SPSR_EL1.SS clear
+#define DBG_MDSCR_SS (1 << 0)
+#define DBG_SPSR_SS (1 << 21)
+
+// vectors.S
+extern const char kvm_vectors[];
+extern const char kvm_vectors_end[];
+// The trap's store, 16 bytes below SP_EL1, to a page stage 1 maps for EL1 and no region does
+#define MMIO_TRAP_ADDRESS (CONTROL_ADDRESS - 0x10)
 // The stage 1 tables KvmBackend writes, the level 1 table first
-#define STAGE1_TABLE_ADDRESS (REG_VBAR_EL1 + 0x10000)
-// Past the vector table: TLBI VMALLE1IS, DSB ISH, ISB, ERET, see KvmBackend
+#define STAGE1_TABLE_ADDRESS (REG_VBAR_EL1 + 0x800000)
+// Past the vector table: TLBI VMALLE1IS, DSB ISH, ISB, ERET, see vectors.S
 #define TLBI_STUB_ADDRESS (REG_VBAR_EL1 + 0x800)
 
 #define PAGE_TABLE_ADDRESS_SPACE_BITS 36
@@ -76,6 +97,7 @@ typedef enum {
     HV_SYS_REG_ID_AA64MMFR0_EL1 = ARM64_SYS_REG(3, 0, 0, 7, 0),
     HV_SYS_REG_ID_AA64MMFR2_EL1 = ARM64_SYS_REG(3, 0, 0, 7, 2),
     HV_SYS_REG_ID_AA64DFR0_EL1 = ARM64_SYS_REG(0, 5, 3, 0, 0),
+    HV_SYS_REG_MDSCR_EL1 = ARM64_SYS_REG(2, 0, 0, 2, 2),
     HV_SYS_REG_SCTLR_EL1 = ARM64_SYS_REG(3, 0, 1, 0, 0),
     HV_SYS_REG_TTBR0_EL1 = ARM64_SYS_REG(3, 0, 2, 0, 0),
     HV_SYS_REG_TCR_EL1 = ARM64_SYS_REG(3, 0, 2, 0, 2),
