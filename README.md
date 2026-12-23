@@ -15,7 +15,7 @@ Use it at your own risk !
 - Inline hook, thanks to [Dobby](https://github.com/jmpews/Dobby).
 - Android import hook, thanks to [xHook](https://github.com/iqiyi/xHook).
 - iOS [fishhook](https://github.com/facebook/fishhook) and substrate and [whale](https://github.com/asLody/whale) hook.
-- The default [unicorn2](https://github.com/unicorn-engine/unicorn) backend supports simple console debugger, gdb stub, instruction trace, memory read/write trace.
+- The default [unicorn2](https://github.com/unicorn-engine/unicorn) backend supports simple console debugger, [remote debugging](#remote-debuggers) with gdb, lldb and IDA Pro, instruction trace, memory read/write trace.
 - Support iOS objc and swift runtime.
 - Support [dynarmic](https://github.com/MerryMage/dynarmic) fast backend.
 - Support Apple M1 hypervisor, the fastest ARM64 backend.
@@ -278,6 +278,25 @@ On the same Mac, a KTR trace of 560,000 instructions of Telegram's aes and pbkdf
 ## Breakpoints by Backend
 
 A breakpoint stays until it is removed and its callback is called at every hit, except on kvm, where the first hit removes it. hypervisor sets breakpoints in the few hardware breakpoint registers and throws `UnsupportedOperationException` past them. dynarmic and kvm write a `BRK` (`BKPT` in 32-bit code) over the instruction, which code and memory reads see until the breakpoint is removed.
+
+## Remote Debuggers
+
+`emulator.attach(type)` starts a debugger server on port 23946. The target stops at the first instruction it runs after the attach and waits there for the client, which then drives breakpoints, stepping, registers and memory.
+
+| `DebuggerType` | Client | Connect with |
+|---|---|---|
+| `GDB_SERVER` | gdb | `target remote :23946` |
+| `LLDB_SERVER` | lldb | `gdb-remote 23946` |
+| `ANDROID_SERVER_V9_5` | IDA Pro 9.5 | Remote ARM Linux/Android debugger, port 23946, then attach to the process it lists |
+| `ANDROID_SERVER_V9_1` | IDA Pro 9.1 to 9.4 | the same |
+
+```java
+emulator.attach(DebuggerType.LLDB_SERVER);
+module.callFunction(emulator, "sign", arg1, arg2); // stops at its first instruction for the client
+```
+
+- lldb reads the symbols of a module only from a file: the server writes each module to a directory of the system's temporary directory and lists it there.
+- IDA rebases a database to the module whose file name it has, so open the library under its own name (`libc.so`, not `libc64.so`). Breakpoints are software ones, and only the integer registers can be written. Terminating the process from IDA exits the JVM with code 9 once the session ends.
 
 ## KernelTrace Export
 
