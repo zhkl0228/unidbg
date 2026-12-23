@@ -100,7 +100,7 @@ A breakpoint stays until it is removed and its callback is called at every hit, 
 
 ## Unsupported Instructions
 
-An instruction the backend cannot run ends the emulation with an exception that gives its address and encoding, such as `Dynarmic cannot decode the instruction at pc=0x12000000: 9ac23020`; where the backend reports it as an exception, the debugger opens on it first. On unicorn2 and dynarmic, pointer authentication runs as with no key enabled: `PACIA`, `AUTIA`, `XPACI` and the like leave the register as it is, and `RETAA`, `BRAA` and `LDRAA` use the address unchanged. `PACGA` runs on neither.
+An instruction the backend cannot run ends the emulation with an exception that gives its address and encoding, such as `Dynarmic cannot decode the instruction at pc=0x12000000: 2518e3e0`; where the backend reports it as an exception, the debugger opens on it first. On unicorn2 and dynarmic, pointer authentication runs as with no key enabled: `PACIA`, `AUTIA`, `XPACI` and the like leave the register as it is, and `RETAA`, `BRAA` and `LDRAA` use the address unchanged. `PACGA` computes the PAC of the ARM pseudocode, QARMA, under a zero key.
 
 ## Remote Debuggers
 
