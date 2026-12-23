@@ -201,7 +201,7 @@ public class LinuxModule extends Module {
                 symbol = new LinuxSymbol(this, elfSymbol);
             }
             long entry = base + entryPoint;
-            if (address >= entry && (symbol == null || entry > symbol.getAddress())) {
+            if (entryPoint != 0 && address >= entry && (symbol == null || entry > symbol.getAddress())) { // A library has no entry point: 0
                 symbol = new VirtualSymbol("start", this, entry);
             }
             return symbol;

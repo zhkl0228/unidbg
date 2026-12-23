@@ -259,7 +259,7 @@ public final class ElfSection implements SymbolLocator {
 	public ElfSymbol getELFSymbolByAddr(long addr) throws IOException {
 		for (int i = 0, m = getNumberOfSymbols(); i < m; i++) {
 			ElfSymbol symbol = getELFSymbol(i);
-			if (addr >= symbol.value && addr < symbol.value + symbol.size) {
+			if (symbol.matches(addr)) { // Which takes off the bit that marks a Thumb function
 				return symbol;
 			}
 		}
