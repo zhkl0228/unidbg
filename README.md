@@ -401,5 +401,5 @@ More tests:
 
 ## Stargazers over time
 
-[![Stargazers over time](https://starchart.cc/zhkl0228/unidbg.svg)](https://starchart.cc/zhkl0228/unidbg)
+[![Stargazers over time](https://api.star-history.com/svg?repos=zhkl0228/unidbg&type=Date)](https://star-history.com/#zhkl0228/unidbg&Date)
 
