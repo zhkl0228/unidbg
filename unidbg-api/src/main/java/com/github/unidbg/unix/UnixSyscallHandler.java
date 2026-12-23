@@ -3,6 +3,9 @@ package com.github.unidbg.unix;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Family;
 import com.github.unidbg.Module;
+import com.github.unidbg.arm.ARM;
+import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.UnHook;
 import com.github.unidbg.debugger.Breaker;
 import com.github.unidbg.file.FileIO;
@@ -10,6 +13,7 @@ import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.memory.MemRegion;
+import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.SyscallHandler;
 import com.github.unidbg.thread.MainTask;
 import com.github.unidbg.unix.struct.TimeVal32;
@@ -79,6 +83,26 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
 
     protected final Breaker createBreaker(Emulator<?> emulator) {
         return breaker != null ? breaker : emulator.attach();
+    }
+
+    /**
+     * Unicorn reports an instruction it does not decode, or one that traps, as EXCP_UDEF with the pc at the instruction,
+     * and resuming would raise it again: after the debugger the run stops, with the pc and the instruction in the
+     * exception to throw.
+     */
+    protected final BackendException undefinedInstruction(Emulator<?> emulator, Backend backend, UnidbgPointer pc) {
+        createBreaker(emulator).debug("Undefined instruction (EXCP_UDEF) at " + pc);
+        backend.emu_stop();
+        String code;
+        if (emulator.is64Bit()) {
+            code = String.format("%08x", pc.getInt(0));
+        } else if (ARM.isThumb(backend)) {
+            int first = pc.getShort(0) & 0xffff;
+            code = first >= 0xe800 ? String.format("%04x %04x (thumb)", first, pc.getShort(2) & 0xffff) : String.format("%04x (thumb)", first);
+        } else {
+            code = String.format("%08x (arm)", pc.getInt(0));
+        }
+        return new BackendException("Undefined instruction at " + pc + ": " + code);
     }
 
     protected int getMinFd() {

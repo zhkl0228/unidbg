@@ -35,7 +35,8 @@ RUN mkdir build && cd build && \
              -DCMAKE_TOOLCHAIN_FILE=../cmake/mingw-w64.cmake \
              -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
              -DUNICORN_ARCH="arm;aarch64" \
-             -DUNICORN_BUILD_TESTS=OFF && \
+             -DUNICORN_BUILD_TESTS=OFF \
+             "-DCMAKE_C_FLAGS=-ffunction-sections -fdata-sections" && \
     make -j$(nproc) unicorn_archive
 
 WORKDIR /build/jni
@@ -47,5 +48,5 @@ RUN JNI_INC="$(find /usr/lib/jvm -path '*/include/jni.h' -printf '%h\n' | head -
       -I "$JNI_INC" -I /build/win-jni \
       unicorn.c sample_arm.c sample_arm64.c \
       /build/unicorn/build/libunicorn.a \
-      -lws2_32 -lpthread \
+      -lws2_32 -lpthread -s -Wl,--gc-sections \
       -o unicorn.dll

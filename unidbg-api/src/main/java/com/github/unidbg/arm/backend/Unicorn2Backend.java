@@ -1,6 +1,7 @@
 package com.github.unidbg.arm.backend;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.unicorn.Unicorn;
 import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.BreakPointCallback;
@@ -338,7 +339,8 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
     public void hook_add_new(final InterruptHook callback, Object user_data) throws BackendException {
         try {
             final Unicorn.UnHook unHook = unicorn.hook_add_new((u, intno, user) -> {
-                int swi = decodeSWI(emulator, Unicorn2Backend.this, is64Bit);
+                // The svc immediate, behind the pc; the pc of the other exceptions is at their instruction
+                int swi = intno == ARMEmulator.EXCP_SWI ? decodeSWI(emulator, Unicorn2Backend.this, is64Bit) : 0;
                 callback.hook(Unicorn2Backend.this, intno, swi, user);
             }, user_data);
             callback.onAttach(unHook::unhook);

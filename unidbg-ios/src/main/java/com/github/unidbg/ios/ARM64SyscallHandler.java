@@ -152,8 +152,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             return;
         }
         if (intno == ARMEmulator.EXCP_UDEF) {
-            createBreaker(emulator).debug("Undefined instruction (EXCP_UDEF) at " + pc);
-            return;
+            throw undefinedInstruction(emulator, backend, pc);
         }
 
         if (intno != ARMEmulator.EXCP_SWI) {

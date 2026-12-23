@@ -24,11 +24,12 @@ RUN mkdir build && cd build && \
     cmake3 .. -DCMAKE_BUILD_TYPE=Release \
               -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
               -DUNICORN_ARCH="arm;aarch64" \
-              -DUNICORN_BUILD_TESTS=OFF && \
+              -DUNICORN_BUILD_TESTS=OFF \
+              "-DCMAKE_C_FLAGS=-ffunction-sections -fdata-sections" && \
     make -j$(nproc) VERBOSE=1 unicorn_archive
 
 WORKDIR /build/jni
-COPY *.c *.h CMakeLists.txt ./
+COPY *.c *.h CMakeLists.txt exports.map ./
 
 RUN mkdir build && cd build && \
     cmake3 .. -DUNICORN_HOME=/build/unicorn && \

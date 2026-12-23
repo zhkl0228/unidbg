@@ -1,0 +1,5 @@
+/* The symbols the JVM looks up: everything else, the static library included, stays local */
+{
+  global: Java_*; JNI_OnLoad;
+  local: *;
+};

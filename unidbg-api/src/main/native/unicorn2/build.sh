@@ -101,6 +101,9 @@ build_unicorn_lib() {
 
 # --- macOS native builds ---
 
+# Only the JNI entry points are exported; the code they do not reach and the local symbols are left out
+OSX_LINK_ARGS=(-Wl,-exported_symbol,_Java_* -Wl,-exported_symbol,_JNI_OnLoad -Wl,-dead_strip -Wl,-x)
+
 build_osx_arm64() {
     echo "=== Building for osx_arm64 (native) ==="
 
@@ -110,7 +113,7 @@ build_osx_arm64() {
     JAVA_PLATFORM_INC="$(dirname "$(find "$JAVA_INC" -name jni_md.h)")"
 
     xcrun -sdk macosx clang -arch arm64 -o libunicorn.dylib -shared -O3 -DNDEBUG \
-      -mmacosx-version-min=11.0 \
+      -mmacosx-version-min=11.0 "${OSX_LINK_ARGS[@]}" \
       -I "$UNICORN_HOME/include" \
       -I "$JAVA_INC" -I "$JAVA_PLATFORM_INC" \
       -fPIC -Wall -Wno-missing-braces \
@@ -135,7 +138,7 @@ build_osx_64() {
     JAVA_PLATFORM_INC="$(dirname "$(find "$JAVA_INC" -name jni_md.h)")"
 
     xcrun -sdk macosx clang -arch x86_64 -o libunicorn.dylib -shared -O3 -DNDEBUG \
-      -mmacosx-version-min=10.15 \
+      -mmacosx-version-min=10.15 "${OSX_LINK_ARGS[@]}" \
       -I "$UNICORN_HOME/include" \
       -I "$JAVA_INC" -I "$JAVA_PLATFORM_INC" \
       -fPIC -Wall -Wno-missing-braces \
