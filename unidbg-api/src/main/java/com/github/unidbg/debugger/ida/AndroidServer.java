@@ -53,6 +53,11 @@ public class AndroidServer extends AbstractDebugServer {
      */
     public static final int IDA_PROTOCOL_VERSION_V9_5 = 32;
 
+    /**
+     * The port of the debugger servers of IDA, android_server and armlinux_server included.
+     */
+    public static final int DEFAULT_PORT = 23946;
+
     private static final int DEBUGGER_ID_ARM_LINUX_USER = 11;
 
     private static final int RPC_OK = 0;
@@ -170,7 +175,7 @@ public class AndroidServer extends AbstractDebugServer {
     private byte[] lastMemoryInfo;
 
     public AndroidServer(Emulator<?> emulator, int protocolVersion) {
-        super(emulator);
+        super(emulator, DEFAULT_PORT);
         this.protocolVersion = protocolVersion;
         this.registerSet = new RegisterSet(emulator);
         this.pid = emulator.getPid();

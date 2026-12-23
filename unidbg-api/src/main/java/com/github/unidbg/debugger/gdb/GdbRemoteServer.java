@@ -107,8 +107,8 @@ public abstract class GdbRemoteServer extends AbstractDebugServer {
      */
     private final Set<Long> clientBreakPoints = new HashSet<>();
 
-    protected GdbRemoteServer(Emulator<?> emulator) {
-        super(emulator);
+    protected GdbRemoteServer(Emulator<?> emulator, int port) {
+        super(emulator, port);
 
         registers = emulator.is32Bit() ? arm32Registers() : arm64Registers();
         targetXml = createTargetXml();

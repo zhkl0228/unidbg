@@ -31,8 +31,14 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
      */
     private final Queue<ByteBuffer> pendingWrites;
 
-    public AbstractDebugServer(Emulator<?> emulator) {
+    /**
+     * The TCP port the server listens on: the default of its client.
+     */
+    private final int port;
+
+    public AbstractDebugServer(Emulator<?> emulator, int port) {
         super(emulator);
+        this.port = port;
 
         pendingWrites = new ArrayDeque<>();
         input = ByteBuffer.allocate(PACKET_SIZE);
@@ -78,7 +84,7 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
             serverSocketChannel = ServerSocketChannel.open();
             serverSocketChannel.configureBlocking(false);
 
-            serverSocketChannel.socket().bind(new InetSocketAddress(DEFAULT_PORT));
+            serverSocketChannel.socket().bind(new InetSocketAddress(port));
 
             selector = Selector.open();
             serverSocketChannel.register(selector, SelectionKey.OP_ACCEPT);
@@ -89,7 +95,7 @@ public abstract class AbstractDebugServer extends AbstractARMDebugger implements
         serverShutdown = false;
         serverRunning = true;
 
-        System.err.println("Start " + this + " server on port: " + DEFAULT_PORT);
+        System.err.println("Start " + this + " server on port: " + port);
         onServerStart();
 
         while(serverRunning) {

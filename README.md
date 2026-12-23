@@ -281,14 +281,14 @@ A breakpoint stays until it is removed and its callback is called at every hit, 
 
 ## Remote Debuggers
 
-`emulator.attach(type)` starts a debugger server on port 23946. The target stops at the first instruction it runs after the attach and waits there for the client, which then drives breakpoints, stepping, registers and memory.
+`emulator.attach(type)` starts a debugger server on the default port of its client. The target stops at the first instruction it runs after the attach and waits there for the client, which then drives breakpoints, stepping, registers and memory.
 
-| `DebuggerType` | Client | Connect with |
-|---|---|---|
-| `GDB_SERVER` | gdb | `target remote :23946` |
-| `LLDB_SERVER` | lldb | `gdb-remote 23946` |
-| `ANDROID_SERVER_V9_5` | IDA Pro 9.5 | Remote ARM Linux/Android debugger, port 23946, then attach to the process it lists |
-| `ANDROID_SERVER_V9_1` | IDA Pro 9.1 to 9.4 | the same |
+| `DebuggerType` | Client | Port | Connect with |
+|---|---|---|---|
+| `GDB_SERVER` | gdb | 1234 | `target remote :1234` |
+| `LLDB_SERVER` | lldb | 1234 | `gdb-remote 1234` |
+| `ANDROID_SERVER_V9_5` | IDA Pro 9.5 | 23946 | Remote ARM Linux/Android debugger, then attach to the process it lists |
+| `ANDROID_SERVER_V9_1` | IDA Pro 9.1 to 9.4 | 23946 | the same |
 
 ```java
 emulator.attach(DebuggerType.LLDB_SERVER);

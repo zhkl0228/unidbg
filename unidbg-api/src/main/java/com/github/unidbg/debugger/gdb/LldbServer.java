@@ -29,7 +29,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * An lldb server: connect with <code>gdb-remote 23946</code>. The target stops at the first instruction it runs
+ * An lldb server: connect with <code>gdb-remote 1234</code>. The target stops at the first instruction it runs
  * after the attach, and waits for the client there.
  * <p>
  * Besides the packets of gdb, it tells lldb the architecture of the target, the memory regions and the loaded modules.
@@ -37,6 +37,11 @@ import java.util.Set;
  * directory, named by the digest of its bytes, and listed by that path.
  */
 public final class LldbServer extends GdbRemoteServer {
+
+    /**
+     * lldb names no default port; 1234 is the one of the remote debugging guide of lldb (lldb-server g :1234).
+     */
+    public static final int DEFAULT_PORT = 1234;
 
     /**
      * Packets of lldb left unsupported, which it is told with the empty reply.
@@ -96,7 +101,7 @@ public final class LldbServer extends GdbRemoteServer {
     private volatile boolean modulesReported;
 
     public LldbServer(Emulator<?> emulator) {
-        super(emulator);
+        super(emulator, DEFAULT_PORT);
 
         // The triple names no OS. For Linux and iOS lldb follows the structures of the dynamic linker in memory, which
         // unidbg does not keep, and for iOS clears on attach the modules listed here. With no OS lldb takes the modules
