@@ -4,6 +4,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.DebugHook;
+import com.github.unidbg.arm.backend.EventMemHook;
 import com.github.unidbg.arm.backend.KvmBackend;
 import keystone.Keystone;
 import keystone.KeystoneArchitecture;
@@ -20,8 +21,24 @@ public class KvmBackend32 extends KvmBackend {
     private static final int EC_AA32_SVC = 0x11;
     private static final int EC_AA32_BKPT = 0x38;
 
+    private final AlignmentFixup alignmentFixup;
+
     public KvmBackend32(Emulator<?> emulator, Kvm kvm) throws BackendException {
         super(emulator, kvm);
+        this.alignmentFixup = new AlignmentFixup(kvm, tables, new AlignmentFixup.Faults() {
+            @Override
+            public void notifyUnmapped(EventMemHook.UnmappedType type, long address, int size, long value) {
+                KvmBackend32.this.notifyUnmapped(type, address, size, value);
+            }
+            @Override
+            public KvmException invalidAccess(EventMemHook.UnmappedType type, long address, int size, long pc) {
+                return KvmBackend.invalidAccess(type, address, size, pc);
+            }
+            @Override
+            public KvmException deniedAccess(EventMemHook.UnmappedType type, long address, long pc) {
+                return KvmBackend.deniedAccess(type, address, pc);
+            }
+        });
     }
 
     @Override
@@ -50,8 +67,12 @@ public class KvmBackend32 extends KvmBackend {
             case EC_UNKNOWN: // unicorn reports an undefined instruction as EXCP_UDEF, which the handler throws for
                 interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_UDEF, 0);
                 return true;
-            case EC_INSNABORT:
             case EC_DATAABORT:
+                if ((esr & 0x3f) == FSC_ALIGNMENT && alignmentFixup.run()) {
+                    return true;
+                }
+                throw handleAbort(ec, esr, far);
+            case EC_INSNABORT:
                 throw handleAbort(ec, esr, far);
             default:
                 throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +

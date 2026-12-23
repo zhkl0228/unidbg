@@ -29,6 +29,7 @@ public class Kvm implements Closeable {
     private static native int reg_set_tpidrro_el0(long handle, long value);
     private static native int reg_set_nzcv(long handle, long value);
     private static native long reg_read_pc64(long handle);
+    private static native void reg_set_pc64(long handle, long value);
     private static native long reg_read_nzcv(long handle);
     private static native void enable_comm_page(long handle);
     private static native void invalidate_tlb(long handle);
@@ -151,6 +152,13 @@ public class Kvm implements Closeable {
             log.debug("reg_read_pc64=0x{}", Long.toHexString(pc));
         }
         return pc;
+    }
+
+    /**
+     * Where EL0 goes on from the trap it is in: ELR_EL1, as reg_read_pc64 reads it.
+     */
+    public void reg_set_pc64(long value) {
+        reg_set_pc64(nativeHandle, value);
     }
 
     public long reg_read_nzcv() {

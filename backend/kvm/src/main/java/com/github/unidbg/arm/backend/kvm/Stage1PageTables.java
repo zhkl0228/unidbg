@@ -205,6 +205,18 @@ public class Stage1PageTables {
         return (entry(address) & EL0_MAPPING) != 0;
     }
 
+    /**
+     * Whether EL0 may read, or write, at address: a page of mem_map whose permissions allow it.
+     */
+    public boolean allows(long address, boolean write) {
+        long entry = entry(address);
+        if ((entry & EL0_MAPPING) == 0) {
+            return false;
+        }
+        long ap = entry & (3L << 6);
+        return ap == AP_EL0_READ_WRITE || !write && ap == AP_EL0_READ;
+    }
+
     private long entry(long address) {
         if (address < 0 || address >= ADDRESS_SPACE) {
             return 0;
