@@ -50,6 +50,7 @@ public class Dynarmic implements Closeable {
     private static native long reg_read(long handle, int index);
     private static native int reg_read_cpsr(long handle);
     private static native int reg_write_cpsr(long handle, int value);
+    private static native void reg_write_pc(long handle, long value);
     private static native int reg_write_c13_c0_3(long handle, int value);
 
     /**
@@ -284,6 +285,17 @@ public class Dynarmic implements Closeable {
             log.debug("reg_read_cpsr");
         }
         return reg_read_cpsr(nativeHandle);
+    }
+
+    /**
+     * Writes the pc as unicorn does: on A32 its bit 0 sets the T bit. Written in a callback of the run, by a code hook
+     * or a breakpoint's, the instruction the callback was for does not run, and the run goes on at the pc written.
+     */
+    public void reg_write_pc(long value) {
+        if (log.isDebugEnabled()) {
+            log.debug("reg_write_pc value=0x{}", Long.toHexString(value));
+        }
+        reg_write_pc(nativeHandle, value);
     }
 
     public void reg_write_cpsr(int value) {

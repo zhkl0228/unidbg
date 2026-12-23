@@ -217,6 +217,9 @@ public class DynarmicBackend64 extends DynarmicBackend {
                 case Arm64Const.UC_ARM64_REG_LR:
                     dynarmic.reg_write64(30, value.longValue());
                     break;
+                case Arm64Const.UC_ARM64_REG_PC:
+                    dynarmic.reg_write_pc(value.longValue());
+                    break;
                 case Arm64Const.UC_ARM64_REG_TPIDR_EL0:
                     dynarmic.reg_set_tpidr_el0(value.longValue());
                     break;

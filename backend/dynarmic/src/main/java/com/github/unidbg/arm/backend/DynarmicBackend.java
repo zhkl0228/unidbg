@@ -53,6 +53,11 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     }
 
     @Override
+    public boolean liftSkippedBreakPoint(long pc) {
+        return liftBreakPoint(pc);
+    }
+
+    @Override
     protected boolean keepsBreakPoints() {
         return true;
     }

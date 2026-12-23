@@ -101,6 +101,9 @@ public class DynarmicBackend32 extends DynarmicBackend {
                 case ArmConst.UC_ARM_REG_LR:
                     dynarmic.reg_write32(14, value.intValue());
                     break;
+                case ArmConst.UC_ARM_REG_PC:
+                    dynarmic.reg_write_pc(value.intValue() & 0xffffffffL);
+                    break;
                 case ArmConst.UC_ARM_REG_C13_C0_3:
                     dynarmic.reg_write_c13_c0_3(value.intValue());
                     break;

@@ -59,6 +59,7 @@ static JavaVM* cachedJVM = NULL;
 static jmethodID callSVC = NULL;
 static jmethodID handleExceptionRaised = NULL;
 static jmethodID breakPointStepped = NULL;
+static jmethodID liftSkippedBreakPoint = NULL;
 static jmethodID onStep = NULL;
 static jmethodID hookCode = NULL;
 static jmethodID onSteps = NULL;
@@ -120,6 +121,9 @@ struct step_state {
     bool recording = false;
     // The next step runs without a record, with Java called before it: see ExceptionRaised
     bool redo = false;
+    // Java wrote the pc, which was pc_written_from, as pc_value has them: see take_pc_written
+    bool pc_written = false;
+    u64 pc_written_from = 0;
 
     // Whether a step of code the hooks cover is recorded, for Java to call them after it: not while the debugger
     // single-steps
@@ -160,6 +164,65 @@ struct step_state {
         return false;
     }
 };
+
+/*
+ * The ITSTATE of the cpsr: IT[7:2] in CPSR[15:10], IT[1:0] in CPSR[26:25]. Its low 4 bits are not 0 in an IT block,
+ * whose condition is its high 4.
+ */
+static u32 it_state(u32 cpsr) {
+  return ((cpsr >> 8) & 0xfc) | ((cpsr >> 25) & 0x3);
+}
+
+/*
+ * Whether the instruction at the pc is one of a Thumb IT block.
+ */
+static bool in_it_block(Dynarmic::A32::Jit *jit) {
+  return (it_state(jit->Cpsr()) & 0xf) != 0;
+}
+
+/*
+ * Whether the condition of the cpsr's flags holds: cond as the instructions encode it.
+ */
+static bool condition_passed(u32 cond, u32 cpsr) {
+  bool n = (cpsr >> 31) & 1, z = (cpsr >> 30) & 1, c = (cpsr >> 29) & 1, v = (cpsr >> 28) & 1;
+  bool result;
+  switch(cond >> 1) {
+    case 0: result = z; break; // EQ, NE
+    case 1: result = c; break; // CS, CC
+    case 2: result = n; break; // MI, PL
+    case 3: result = v; break; // VS, VC
+    case 4: result = c && !z; break; // HI, LS
+    case 5: result = n == v; break; // GE, LT
+    case 6: result = n == v && !z; break; // GT, LE
+    default: return true; // AL: 0b1110 and 0b1111
+  }
+  return (cond & 1) ? !result : result;
+}
+
+/*
+ * Whether the instruction at the pc is one of a Thumb IT block whose condition fails: unicorn skips it before its code
+ * hooks, which then do not see it, where it calls them for any other instruction whose condition fails.
+ */
+static bool skipped_by_it(Dynarmic::A32::Jit *jit) {
+  u32 cpsr = jit->Cpsr();
+  u32 it = it_state(cpsr);
+  if((it & 0xf) == 0) {
+    return false;
+  }
+  return !condition_passed(it >> 4, cpsr);
+}
+
+// The ITSTATE bits of the cpsr: IT[1:0] in CPSR[26:25], IT[7:2] in CPSR[15:10]
+static const u32 CPSR_IT_MASK = 0x0600fc00u;
+
+/*
+ * The cpsr with its ITSTATE advanced past the instruction, as ITAdvance() of the Arm ARM does.
+ */
+static u32 advance_it(u32 cpsr) {
+  u32 it = it_state(cpsr);
+  it = (it & 0x7) == 0 ? 0 : (it & 0xe0) | ((it << 1) & 0x1f);
+  return (cpsr & ~CPSR_IT_MASK) | ((it & 0xfc) << 8) | ((it & 0x3) << 25);
+}
 
 class DynarmicCallbacks32 final : public Dynarmic::A32::UserCallbacks {
 private:
@@ -408,11 +471,29 @@ public:
             return;
         }
         bool isBkpt = exception == Dynarmic::A32::Exception::Breakpoint;
-        // The PC is after the instruction: the hooks see it at the instruction, as on A64
+        // The PC is after the instruction: the hooks see it at the instruction, as on A64. The ITSTATE is the
+        // instruction's, which the translator leaves for an exception
         u32 next = cpu->Regs()[15];
         cpu->Regs()[15] = pc;
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
+        steps.pc_written = false; // see run_steps for the step over
+        if(isBkpt && skipped_by_it(cpu)) {
+            // A BKPT runs where its IT block skips it: under a soft breakpoint, an instruction unicorn calls no hook
+            // for, which run_loop steps, as the step over does, and the step skips
+            bool lifted = env->CallBooleanMethod(callback, liftSkippedBreakPoint, (jlong) pc) == JNI_TRUE;
+            if(env->ExceptionCheck()) {
+                cpu->HaltExecution();
+                cachedJVM->DetachCurrentThread();
+                return;
+            }
+            if(lifted) {
+                step_over = true;
+                cpu->HaltExecution(STEP_OVER);
+                cachedJVM->DetachCurrentThread();
+                return;
+            }
+        }
         bool breakpoint = env->CallBooleanMethod(callback, handleExceptionRaised, pc, exception) == JNI_TRUE;
         if(!isBkpt) { // The debugger saw it: the run stops there
             fail_at(env, pc, "Dynarmic raised " + exception_name(exception) + " for the instruction");
@@ -428,6 +509,9 @@ public:
             cpu->HaltExecution(STEP_OVER);
         } else if(cpu->Regs()[15] == pc) { // A BKPT of the guest's own: on after it, unless the hooks moved the PC
             cpu->Regs()[15] = next;
+            cpu->SetCpsr(advance_it(cpu->Cpsr()));
+        } else { // Out of any IT block, as unicorn leaves it for a pc a callback wrote
+            cpu->SetCpsr(cpu->Cpsr() & ~CPSR_IT_MASK);
         }
     }
 
@@ -718,6 +802,7 @@ public:
         cpu->SetPC(pc);
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
+        steps.pc_written = false; // see run_steps for the step over
         bool breakpoint = steps.flush(env, callback) &&
                           env->CallBooleanMethod(callback, handleExceptionRaised, pc, exception) == JNI_TRUE;
         if(!isBrk) { // The debugger saw it: the run stops there
@@ -838,59 +923,54 @@ static int instruction_size(DynarmicCallbacks32 *cb, Dynarmic::A32::Jit *jit, u6
   return cb->MemoryRead16((u32) pc) >= 0xe800 ? 4 : 2;
 }
 
+/*
+ * The pc as unicorn reads it: on A32 with the T bit in bit 0.
+ */
+static u64 pc_value(Dynarmic::A64::Jit *jit) {
+  return jit->GetPC();
+}
+
+static u64 pc_value(Dynarmic::A32::Jit *jit) {
+  return jit->Regs()[15] | ((jit->Cpsr() >> 5) & 1);
+}
+
+/*
+ * Writes the pc as unicorn does: on A32 its bit 0 sets the T bit.
+ */
+static void write_pc(Dynarmic::A64::Jit *jit, u64 value) {
+  jit->SetPC(value);
+}
+
+static void write_pc(Dynarmic::A32::Jit *jit, u64 value) {
+  jit->SetCpsr((jit->Cpsr() & ~0x20u) | (u32) ((value & 1) << 5));
+  jit->Regs()[15] = (u32) (value & ~1ULL);
+}
+
+/*
+ * Whether Java wrote the pc in the callbacks since pc_written was cleared: as on unicorn, the instruction they were
+ * for then does not run, and the run goes on at the pc written, with its hooks called again if it is that
+ * instruction's; else out of any IT block, as unicorn leaves it for a pc a callback wrote.
+ */
+template <typename Jit>
+static bool take_pc_written(Jit *jit, step_state &steps) {
+  if(!steps.pc_written) {
+    return false;
+  }
+  steps.pc_written = false;
+  if constexpr (std::is_same_v<Jit, Dynarmic::A32::Jit>) {
+    if(pc_value(jit) != steps.pc_written_from) {
+      jit->SetCpsr(jit->Cpsr() & ~CPSR_IT_MASK);
+    }
+  }
+  return true;
+}
+
 static bool in_it_block(Dynarmic::A64::Jit *) {
   return false;
 }
 
 static bool skipped_by_it(Dynarmic::A64::Jit *) {
   return false;
-}
-
-/*
- * The ITSTATE of the cpsr: IT[7:2] in CPSR[15:10], IT[1:0] in CPSR[26:25]. Its low 4 bits are not 0 in an IT block,
- * whose condition is its high 4.
- */
-static u32 it_state(u32 cpsr) {
-  return ((cpsr >> 8) & 0xfc) | ((cpsr >> 25) & 0x3);
-}
-
-/*
- * Whether the instruction at the pc is one of a Thumb IT block.
- */
-static bool in_it_block(Dynarmic::A32::Jit *jit) {
-  return (it_state(jit->Cpsr()) & 0xf) != 0;
-}
-
-/*
- * Whether the condition of the cpsr's flags holds: cond as the instructions encode it.
- */
-static bool condition_passed(u32 cond, u32 cpsr) {
-  bool n = (cpsr >> 31) & 1, z = (cpsr >> 30) & 1, c = (cpsr >> 29) & 1, v = (cpsr >> 28) & 1;
-  bool result;
-  switch(cond >> 1) {
-    case 0: result = z; break; // EQ, NE
-    case 1: result = c; break; // CS, CC
-    case 2: result = n; break; // MI, PL
-    case 3: result = v; break; // VS, VC
-    case 4: result = c && !z; break; // HI, LS
-    case 5: result = n == v; break; // GE, LT
-    case 6: result = n == v && !z; break; // GT, LE
-    default: return true; // AL: 0b1110 and 0b1111
-  }
-  return (cond & 1) ? !result : result;
-}
-
-/*
- * Whether the instruction at the pc is one of a Thumb IT block whose condition fails: unicorn skips it before its code
- * hooks, which then do not see it, where it calls them for any other instruction whose condition fails.
- */
-static bool skipped_by_it(Dynarmic::A32::Jit *jit) {
-  u32 cpsr = jit->Cpsr();
-  u32 it = it_state(cpsr);
-  if((it & 0xf) == 0) {
-    return false;
-  }
-  return !condition_passed(it >> 4, cpsr);
 }
 
 /*
@@ -982,6 +1062,7 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
   steps.ring_count = 0;
   steps.recording = false;
   steps.redo = false;
+  steps.pc_written = false;
   for(;;) {
     Dynarmic::HaltReason hr;
     u64 pc = current_pc(jit);
@@ -1002,13 +1083,31 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
       steps.force_step = false;
       steps.redo = false;
       bool lifted = false;
+      bool moved = false;
       if(hooked && !skipped_by_it(jit)) {
         if(steps.flush(env, cb->callback)) { // The hooks see the steps recorded before this one
+          steps.pc_written = false;
           lifted = env->CallBooleanMethod(cb->callback, onStep, (jlong) pc, (jint) instruction_size(cb, jit, pc)) == JNI_TRUE;
+          moved = take_pc_written(jit, steps);
         }
         if(env->ExceptionCheck()) {
           return;
         }
+      }
+      if(moved) { // The instruction does not run: on at the pc written
+        if(lifted) {
+          breakpoint_stepped(env, cb->callback);
+          if(env->ExceptionCheck()) {
+            return;
+          }
+        }
+        if(steps.stop) { // No step took the halt of the stop, which takes effect there unless in an IT block
+          jit->ClearHalt(EMU_STOP);
+          if(!in_it_block(jit)) {
+            return;
+          }
+        }
+        continue;
       }
       defer_stop_in_it_block(jit, steps);
       hr = step(jit, cb);
@@ -1022,17 +1121,23 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
     }
     if(cb->step_over) { // A soft breakpoint the run or the step hit, which Java lifted
       cb->step_over = false;
-      if(!Dynarmic::Has(hr, ~resume)) {
+      // The breakpoint's callback moved the pc, or the code hooks did: the instruction does not run, as for a step
+      bool moved = take_pc_written(jit, steps);
+      if(!moved && !Dynarmic::Has(hr, ~resume)) {
         pc = current_pc(jit);
         if(steps.covers(pc) && !skipped_by_it(jit)) { // Hooked while stopped at the breakpoint: only the code hooks see it
           env->CallVoidMethod(cb->callback, hookCode, (jlong) pc, (jint) instruction_size(cb, jit, pc));
+          moved = take_pc_written(jit, steps);
         }
-        if(!env->ExceptionCheck()) {
+        if(!moved && !env->ExceptionCheck()) {
           defer_stop_in_it_block(jit, steps);
           hr = step(jit, cb);
         }
       }
       breakpoint_stepped(env, cb->callback);
+      if(moved && steps.stop) { // No step took the halt of a stop the code hooks asked for
+        jit->ClearHalt(EMU_STOP);
+      }
     }
     if(env->ExceptionCheck() || Dynarmic::Has(hr, ~(resume | EMU_STOP))) {
       return;
@@ -1874,6 +1979,34 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_
 
 /*
  * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    reg_write_pc
+ * Signature: (JJ)V
+ *
+ * Writes the pc as unicorn does, its bit 0 the T bit on A32. Written in a callback of the run, the instruction the
+ * callback was for does not run: see take_pc_written.
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_1write_1pc
+  (JNIEnv *env, jclass clazz, jlong handle, jlong value) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(dynarmic->is64Bit) {
+    step_state &steps = dynarmic->cb64->steps;
+    if(!steps.pc_written) {
+      steps.pc_written = true;
+      steps.pc_written_from = pc_value(dynarmic->jit64);
+    }
+    write_pc(dynarmic->jit64, (u64) value);
+  } else {
+    step_state &steps = dynarmic->cb32->steps;
+    if(!steps.pc_written) {
+      steps.pc_written = true;
+      steps.pc_written_from = pc_value(dynarmic->jit32);
+    }
+    write_pc(dynarmic->jit32, (u64) value);
+  }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
  * Method:    reg_write_cpsr
  * Signature: (JI)I
  */
@@ -2202,6 +2335,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   callSVC = env->GetMethodID(cDynarmicCallback, "callSVC", "(JI)V");
   handleExceptionRaised = env->GetMethodID(cDynarmicCallback, "handleExceptionRaised", "(JI)Z");
   breakPointStepped = env->GetMethodID(cDynarmicCallback, "breakPointStepped", "()V");
+  liftSkippedBreakPoint = env->GetMethodID(cDynarmicCallback, "liftSkippedBreakPoint", "(J)Z");
   onStep = env->GetMethodID(cDynarmicCallback, "onStep", "(JI)Z");
   hookCode = env->GetMethodID(cDynarmicCallback, "hookCode", "(JI)V");
   onSteps = env->GetMethodID(cDynarmicCallback, "onSteps", "(I)V");
