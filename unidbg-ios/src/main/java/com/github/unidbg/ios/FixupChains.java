@@ -56,69 +56,43 @@ final class FixupChains {
         switch (pointer_format) {
             case DYLD_CHAINED_PTR_ARM64E:
             case DYLD_CHAINED_PTR_ARM64E_USERLAND24: {
-                long dyld_chained_ptr_arm64e_auth_bind = chain.getLong(8);
-                long dyld_chained_ptr_arm64e_rebase = chain.getLong(16);
-                long dyld_chained_ptr_arm64e_bind = chain.getLong(24);
-                long dyld_chained_ptr_arm64e_bind24 = chain.getLong(32);
-                long dyld_chained_ptr_arm64e_auth_bind24 = chain.getLong(40);
-                boolean authRebase_auth = (raw64 >>> 63) != 0;
-                if (authRebase_auth) {
-                    boolean authBind_bind = (dyld_chained_ptr_arm64e_auth_bind >>> 62) != 0;
-                    if (authBind_bind) {
-                        int authBind24_ordinal = (int) (dyld_chained_ptr_arm64e_auth_bind24 & 0xffffff);
-                        int authBind_ordinal = (int) (dyld_chained_ptr_arm64e_auth_bind & 0xffff);
-                        int bindOrdinal = (pointer_format == DYLD_CHAINED_PTR_ARM64E_USERLAND24) ? authBind24_ordinal : authBind_ordinal;
-                        if ( bindOrdinal >= bindTargets.size() ) {
-                            log.warn("authBind_bind out of range bind ordinal {} (max {}): pointer_format={}", bindOrdinal, bindTargets.size(), pointer_format);
-                        } else {
-                            // authenticated bind
-                            /*BindTarget bindTarget = bindTargets.get(bindOrdinal);
-                            newValue = (void*)(bindTargets[bindOrdinal]);
-                            if (newValue != 0)  // Don't sign missing weak imports
-                                newValue = (void*)fixupLoc->arm64e.signPointer(fixupLoc, (uintptr_t)newValue);*/
-                            log.warn("Unsupported authenticated bind: bindOrdinal={}", bindOrdinal);
-                        }
-                    } else {
-                        log.warn("Unsupported authenticated rebase");
+                /*
+                 * The six dyld_chained_ptr_arm64e_* structs are views of this one 64-bit value: bit 63 is auth, bit 62 is bind.
+                 * The pointers are written unsigned: the emulated CPU runs with pointer authentication disabled
+                 * (SCTLR_EL1.EnIA/EnIB/EnDA/EnDB clear), so AUT* hands back an unsigned pointer as it is.
+                 */
+                boolean auth = raw64 < 0;
+                boolean bind = ((raw64 >>> 62) & 1) != 0;
+                if (bind) {
+                    int ordinal = (int) (raw64 & (pointer_format == DYLD_CHAINED_PTR_ARM64E_USERLAND24 ? 0xffffff : 0xffff));
+                    if (ordinal >= bindTargets.size()) {
+                        throw new IllegalStateException(String.format("out of range bind ordinal %d (max %d): pointer_format=%d, raw64=0x%016x", ordinal, bindTargets.size(), pointer_format, raw64));
                     }
-                    break;
+                    long addend = 0;
+                    if (!auth) {
+                        // addend: 19 bits at bit 32, signed
+                        addend = (raw64 << 13) >> 45;
+                    }
+                    BindTarget bindTarget = bindTargets.get(ordinal);
+                    LazyFixup lazyFixup = bindTarget.bind(emulator, mm, hookListeners, symbolsPool, new Fixup(chain, addend));
+                    if (lazyFixup != null) {
+                        mm.unbindTargets.add(lazyFixup);
+                    }
+                } else if (auth) {
+                    // dyld_chained_ptr_arm64e_auth_rebase: target is the low 32 bits, an offset from the mach header
+                    chain.setLong(0, mm.machHeader + (raw64 & 0xffffffffL));
                 } else {
-                    boolean bind_bind = (dyld_chained_ptr_arm64e_bind >>> 62) != 0;
-                    if (bind_bind) {
-                        int bind24_ordinal = (int) (dyld_chained_ptr_arm64e_bind24 & 0xffffff);
-                        int bind_ordinal = (int) (dyld_chained_ptr_arm64e_bind & 0xffff);
-                        int bindOrdinal = (pointer_format == DYLD_CHAINED_PTR_ARM64E_USERLAND24) ? bind24_ordinal : bind_ordinal;
-                        if (bindOrdinal >= bindTargets.size()) {
-                            log.warn("bind_bind out of range bind ordinal {} (max {}): pointer_format={}", bindOrdinal, bindTargets.size(), pointer_format);
-                        } else {
-                            BindTarget bindTarget = bindTargets.get(bindOrdinal);
-                            long addend19 = (dyld_chained_ptr_arm64e_bind >>> 32) & 0x7ffff;
-                            if ((addend19 & 0x40000) != 0) {
-                                addend19 |= 0xfffffffffffc0000L;
-                            }
-                            Fixup fixup = new Fixup(chain, addend19);
-                            LazyFixup lazyFixup = bindTarget.bind(emulator, mm, hookListeners, symbolsPool, fixup);
-                            if (lazyFixup != null) {
-                                mm.unbindTargets.add(lazyFixup);
-                            }
-                        }
-                        break;
+                    // dyld_chained_ptr_arm64e_rebase: target 43 bits, high8 8 bits
+                    long unpackedTarget = (((raw64 >>> 43) & 0xff) << 56) | (raw64 & 0x7ffffffffffL);
+                    if (pointer_format == DYLD_CHAINED_PTR_ARM64E) {
+                        // target is the vmaddr
+                        chain.setLong(0, unpackedTarget + mm.slide);
                     } else {
-                        if (pointer_format == DYLD_CHAINED_PTR_ARM64E) {
-                            long target = dyld_chained_ptr_arm64e_rebase & 0xfffffffffL;
-                            long high8 = (dyld_chained_ptr_arm64e_rebase >>> 36) & 0xff;
-
-                            // plain rebase (old format target is vmaddr, new format target is offset)
-                            long unpackedTarget = (high8 << 56) | target;
-                            chain.setLong(0, unpackedTarget);
-                            break;
-                        } else {
-                            log.warn("Unsupported DYLD_CHAINED_PTR_ARM64E");
-                        }
+                        // target is an offset from the mach header
+                        chain.setLong(0, mm.machHeader + unpackedTarget);
                     }
                 }
-                throw new UnsupportedOperationException("DYLD_CHAINED_PTR_ARM64E dyld_chained_ptr_arm64e_auth_rebase=0x" + Long.toHexString(raw64) +
-                        ", dyld_chained_ptr_arm64e_auth_bind=0x" + Long.toHexString(dyld_chained_ptr_arm64e_auth_bind));
+                break;
             }
             case DYLD_CHAINED_PTR_64:
             case DYLD_CHAINED_PTR_64_OFFSET:

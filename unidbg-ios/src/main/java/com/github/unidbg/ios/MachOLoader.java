@@ -1168,13 +1168,14 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             log.trace("handleChain: {}, pointer_format={}, raw64=0x{}", chain, pointer_format, Long.toHexString(raw64));
             FixupChains.handleChain(emulator, mm, hookListeners, pointer_format, chain, raw64, bindTargets, symbolsPool);
             switch (pointer_format) {
-                case FixupChains.DYLD_CHAINED_PTR_ARM64E: {
-                    long dyld_chained_ptr_arm64e_rebase = chain.getLong(16);
-                    int next = (int) ((dyld_chained_ptr_arm64e_rebase >> 51) & 0x7ff);
+                case FixupChains.DYLD_CHAINED_PTR_ARM64E:
+                case FixupChains.DYLD_CHAINED_PTR_ARM64E_USERLAND24: {
+                    // next: 11 bits at bit 51, an 8-byte stride
+                    int next = (int) ((raw64 >>> 51) & 0x7ff);
                     if (next == 0) {
                         chainEnd = true;
                     } else {
-                        chain = chain.share(next * 8);
+                        chain = chain.share(next * 8L);
                     }
                     break;
                 }
