@@ -284,6 +284,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
     final Map<Integer, ObjRef> globalObjectMap = new HashMap<>();
     final Map<Integer, ObjRef> weakGlobalObjectMap = new HashMap<>();
     final LocalRefs localRefs;
+    final ReleasedCopies releasedCopies = new ReleasedCopies();
 
     private DvmClassFactory dvmClassFactory;
 

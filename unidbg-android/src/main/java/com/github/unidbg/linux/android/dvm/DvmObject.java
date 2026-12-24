@@ -173,7 +173,7 @@ public class DvmObject<T> {
 
     /**
      * Allocates what a function like GetByteArrayElements copies the value to. As on a device every call gives memory of
-     * its own, which stays until the matching release frees it.
+     * its own, which stays until the matching release, and {@link ReleasedCopies a while longer}.
      */
     protected final UnidbgPointer allocateCopy(Emulator<?> emulator, int length) {
         MemoryBlock copy = emulator.getMemory().malloc(length, true);
@@ -187,7 +187,7 @@ public class DvmObject<T> {
     protected final void freeCopy(Pointer pointer) {
         for (int i = 0; copies != null && i < copies.size(); i++) {
             if (copies.get(i).isSame(pointer)) {
-                copies.remove(i).free();
+                vm.releasedCopies.add(copies.remove(i));
                 return;
             }
         }
@@ -200,7 +200,7 @@ public class DvmObject<T> {
     final void onDeleteRef() {
         freeMemoryBlock(null);
         if (copies != null) {
-            copies.forEach(MemoryBlock::free);
+            copies.forEach(vm.releasedCopies::add);
             copies = null;
         }
     }
