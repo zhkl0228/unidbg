@@ -1,6 +1,6 @@
 # Avoid recompiling eligible warm ARM exit blocks
 
-The `0007` engine patch avoids generating an empty translation block on an
+The engine commit *Avoid recompiling warm ARM exit blocks* avoids generating an empty translation block on an
 eligible ARM32/ARM64 emulation exit. It invokes the existing WFI helper, preserving
 its traps, pending-work behavior and longjmp handling. If that helper returns,
 ordinary translation proceeds. The fast path requires already-valid full-page

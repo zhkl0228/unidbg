@@ -1,7 +1,7 @@
 # Direct lookup of a prevalidated RAM section
 
-Patch `0008` specializes only the cached ordinary-RAM store lookup introduced by
-`0006`. Fill-time admission already proves that the section belongs to both the
+The commit *Resolve a cached RAM section in the global dispatch* specializes only the cached ordinary-RAM store
+lookup introduced by *Reuse a validated section index for the first store*. Fill-time admission already proves that the section belongs to both the
 selected CPU dispatch and the global physical memory dispatch. The store still
 requires a matching actual write TLB tag, a non-sentinel index, no snapshot and
 no write hook, before any callback. The new helper resolves that index against

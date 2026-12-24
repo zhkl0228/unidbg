@@ -1,6 +1,6 @@
 # [unicorn2](https://github.com/unicorn-engine/unicorn) backend
 
-The default ARM emulator backend, based on [Unicorn Engine 2](https://github.com/unicorn-engine/unicorn) (upstream `2.1.4` plus the patches in `patches/`). Supports emulating ARM32/ARM64 native libraries on macOS, Linux and Windows.
+The default ARM emulator backend, based on [Unicorn Engine 2](https://github.com/unicorn-engine/unicorn) (upstream `2.1.4` with unidbg's changes: the branch [`unidbg-2.1.4`](https://github.com/zhkl0228/unicorn/commits/unidbg-2.1.4) of the fork). Supports emulating ARM32/ARM64 native libraries on macOS, Linux and Windows.
 
 ## Supported Platforms
 
@@ -19,27 +19,32 @@ The default ARM emulator backend, based on [Unicorn Engine 2](https://github.com
 - Xcode Command Line Tools
 - JDK (`JAVA_HOME` environment variable must be set)
 - `pkg-config` (`brew install pkgconf`), required by unicorn's `qemu/configure`
-- Unicorn source is cloned and patched automatically by `build.sh`: the upstream tag `2.1.4` is
-  cloned into `~/git/unicorn-2.1.4` and `patches/*.patch` are applied. `build.sh` refuses to build a
-  tree that is not exactly upstream `2.1.4` plus these patches.
+- The unicorn source is the branch `unidbg-2.1.4` of [the fork](https://github.com/zhkl0228/unicorn):
+  upstream `2.1.4` and unidbg's changes to it, a commit each. `build.sh` clones it into
+  `~/git/unicorn-2.1.4` if missing and builds the commit `UNICORN_COMMIT` in `build.sh` names: it
+  refuses a tree at another commit or with changes not committed. A change to unicorn is a commit of
+  the branch, which `UNICORN_COMMIT` then names.
 
-#### Why the patch
+#### The Apple Silicon JIT change
 
-`patches/0001-apple-jit-state-for-hooks-in-foreign-runtimes.patch` only changes behaviour on Apple
-Silicon. Unicorn 2.1.x caches the per-thread `MAP_JIT` write protection, skips
-`pthread_jit_write_protect_np()` when the cache already matches, and restores the caller's state only
-when the outermost API call returns, but HotSpot toggles the same state on every JNI transition. A
-`uc_*` call made from a Java hook (e.g. `munmap` in a syscall handler, or a nested `emu_start`) then
-patches translated code with the thread still in execute mode and dies with `SIGBUS` in
-`do_tb_phys_invalidate`; and once that is avoided, the nested call returns to Java in write mode and
-the JVM faults on its own code. The patch always applies the requested state and hands the thread
-back in its entry state on every nesting level. Drop it once upstream unicorn ships an equivalent fix.
+The first commit of the branch, *Fix Apple Silicon JIT protection for hooks running in a foreign
+runtime*, only changes behaviour on Apple Silicon. Unicorn 2.1.x caches the per-thread `MAP_JIT`
+write protection, skips `pthread_jit_write_protect_np()` when the cache already matches, and restores
+the caller's state only when the outermost API call returns, but HotSpot toggles the same state on
+every JNI transition. A `uc_*` call made from a Java hook (e.g. `munmap` in a syscall handler, or a
+nested `emu_start`) then patches translated code with the thread still in execute mode and dies with
+`SIGBUS` in `do_tb_phys_invalidate`; and once that is avoided, the nested call returns to Java in
+write mode and the JVM faults on its own code. The commit always applies the requested state, and
+every API call, a nested one as well, hands the thread back in the state it was called in. Its first
+version ([unicorn#2417](https://github.com/unicorn-engine/unicorn/pull/2417)) handed the thread back
+in the state of the outermost call, which broke a nested call made from a hook unicorn calls while it
+translates code. Drop it once upstream unicorn ships an equivalent fix.
 
 ### Docker Cross-Compilation (Linux / Windows)
 
 - [Docker](https://www.docker.com/) (with `docker buildx` multi-platform support)
 
-Docker clones the upstream unicorn tag from GitHub, applies `patches/` and compiles it inside the container.
+Docker downloads the source of `UNICORN_COMMIT` from the fork on GitHub and compiles it inside the container.
 
 ## Build
 
@@ -86,11 +91,9 @@ The JNI binding provides optional scalar-memory APIs for little-endian 1, 2,
 `Unicorn.hasScalarMemoryAccess()` reports native scalar-read support (API v1),
 and `Unicorn.hasScalarMemoryWriteAccess()` reports scalar-write support (API v2).
 
-The bundled Linux x86_64 library includes both optimizations. Older native
-libraries, including other bundled platform libraries until rebuilt, remain
-compatible: the Java binding detects the optional API version and falls back to
-byte-array access for unsupported operations. Rebuilding a platform with the
-commands above enables both scalar APIs on that platform. No instruction tracing
+Every bundled library includes both optimizations. Older native libraries
+remain compatible: the Java binding detects the optional API version and falls
+back to byte-array access for unsupported operations. No instruction tracing
 or memory validation is turned off by these optimizations. System-write tracing
 and custom `onSystemWrite` observers continue receiving byte-array callbacks;
 only the unobserved default path avoids the notification allocation.
@@ -101,15 +104,14 @@ Bulk reads and writes of 1 through 4096 bytes use a per-call native stack
 buffer with JNI array-region transfers instead of an acquired array-elements
 buffer. Larger transfers retain the existing path. This avoids holding a pinned
 Java array across Unicorn operations and keeps the same guest-memory checks,
-callbacks and cache behavior. The rebuilt Linux x86_64 library includes this
-path; other platform libraries need rebuilding to enable it.
+callbacks and cache behavior. Every bundled library includes this path.
 
 The native bulk-read entry point rejects lengths outside `0..Integer.MAX_VALUE`
 before allocating a Java array, preventing truncation of the destination size.
 
 ## Read-only host/API writes
 
-The `0002` engine patch avoids rebuilding the guest memory topology for host
+The engine commit *Skip the topology rebuild for host writes to read-only RAM* avoids rebuilding the guest memory topology for host
 writes to already-readonly, ordinary root RAM mappings. It keeps full-range
 validation, FlatView/RAMBlock clipping, and pre/post TLB and jump-cache flushes.
 It does not grant guest write permission or automatically invalidate translated
@@ -119,13 +121,12 @@ pointer-backed readonly state retain the legacy path.
 This is a workload-specific optimization, not a general speed multiplier.
 Read-only-write microbenchmarks benefit strongly as mapped-region counts grow;
 complete application timings remain mixed, and individual writable-memory
-microbenchmarks can be slightly slower. The bundled Linux x86_64 library has
-been rebuilt with the patch. Other platforms must rebuild from upstream 2.1.4
-plus the complete `patches/` set; they have not been runtime-validated here.
+microbenchmarks can be slightly slower. It was runtime-validated on Linux x86_64
+alone.
 
 ## Bounded private RAM backing reuse
 
-The `0003` engine patch reuses up to 128 internally owned host RAM allocations
+The engine commit *Reuse bounded private RAM backings* reuses up to 128 internally owned host RAM allocations
 per emulator. Total admission is capped at 1 MiB, charging each payload plus one
 host page for allocator/guard overhead. Non-host-page-sized allocations retain a
 separate 64 KiB admission limit; individual payloads cannot exceed 64 KiB. Fixed
@@ -158,11 +159,11 @@ This is not an overall 20x claim. ARM32/ARM64 dense ownership/accounting, zeroin
 mixed-size reuse, permissions, unmapped accesses, executable remapping,
 caller-owned buffers, partial unmaps, memory snapshots and close/leak checks
 passed, along with the Java regression checks. Other platform binaries have not
-been rebuilt or runtime-validated here.
+been runtime-validated here.
 
 ## Stable guest-store mapping reuse
 
-The `0004` engine patch avoids a second MemoryRegion lookup within the same
+The engine commit *Reuse the stable mapping of a guest store* avoids a second MemoryRegion lookup within the same
 ordinary guest store. It reuses the first result only while the access remains
 stable: snapshots and registered write hooks disable reuse, and unmapped,
 protected, copy-on-write and watchpoint paths invalidate that decision before
@@ -187,13 +188,12 @@ ARM32/ARM64 upstream unit tests and Java regressions passed, with additional
 private differential checks for scalar/unaligned/cross-page writes, permissions,
 snapshot/COW, self-modifying guest code, MMIO and callback behavior. Remapping the
 currently written page inside its own write callback remains an observed baseline
-failure; this patch neither enables the fast path there nor repairs that case.
-Only the Linux x86_64 binary was rebuilt and runtime-validated here. Other hosts
-must rebuild from the complete patch set before using this optimization.
+failure; this change neither enables the fast path there nor repairs that case.
+Only the Linux x86_64 binary was runtime-validated here.
 
 ## Terminal page-dispatch compaction
 
-The `0005` engine patch tracks the remaining radix depth during dispatch-tree
+The engine commit *Skip the full scan of terminal page-dispatch nodes* tracks the remaining radix depth during dispatch-tree
 compaction, including already-compressed edges. A terminal node contains only
 leaf section entries; unassigned holes are leaf entries too. Its full scan
 cannot recurse or find a single child to collapse, so that scan is skipped.
@@ -227,11 +227,11 @@ ownership/permissions, 200 memory-snapshot restore/close cycles, and Java
 regressions. Leak detection was unavailable in the sanitizer environment; no
 leak-freedom claim is made. The known baseline remap-inside-write-callback
 failure remains outside this optimization. Only the Linux x86_64 binary was
-rebuilt and runtime-validated; other hosts require a rebuild and validation.
+runtime-validated.
 
 ## Validated first-store section reuse
 
-The `0006` engine patch records an existing dispatch-section index alongside a
+The engine commit *Reuse a validated section index for the first store* records an existing dispatch-section index alongside a
 TLB entry, only for ordinary RAM sections covering the complete physical page
 in the same address-space dispatch. A guest store can use that index instead of
 its first mapping query only while the original write TLB tag is valid and
@@ -267,15 +267,15 @@ ARM32/ARM64 upstream units, Java regressions and private differential checks
 passed. Additional checks covered nonidentity virtual mappings above 4 GiB,
 aliases, read-driven victim swaps followed by stores, section renumbering after
 topology changes, permissions/hooks, explicit TLB flushes, split mappings and
-memory snapshots. The complete upstream-plus-patches source sequence was also
+memory snapshots. The complete upstream-plus-changes source sequence was also
 reproduced. IOMMU/subpage paths are conservatively excluded when the eligibility
 conditions do not hold, but were not separately runtime-tested. The previously
 noted write-callback remapping failure remains unchanged. Only the bundled
-Linux x86_64 library was rebuilt and runtime-validated for this patch.
+Linux x86_64 library was runtime-validated for this change.
 
 ## Validated warm ARM exit handling
 
-Patch `0007` avoids repeatedly generating eligible empty ARM32/ARM64 exit blocks.
+The commit *Avoid recompiling warm ARM exit blocks* avoids repeatedly generating eligible empty ARM32/ARM64 exit blocks.
 It reuses the existing WFI helper only when code translations are already valid
 and special execution modes/hooks are absent; otherwise it retains translation.
 No persistent cache, SDK check or expected-result substitution is added.
@@ -289,11 +289,11 @@ exploratory Telegram ARM64 RSS increase. Earlier different-path JNA results were
 confounded by the benchmark paths, as confirmed with identical-binary A/A tests.
 See [measurement and validation details](../../../../../docs/performance/WARM_EXIT_RESULTS.md)
 for intervals, limitations, preserved adverse observations and reproduction.
-Only Linux x86_64 was rebuilt and tested. This is not an overall 20x speedup.
+Only Linux x86_64 was tested. This is not an overall 20x speedup.
 
 ## Validated direct cached-RAM section lookup
 
-Patch `0008` uses the current global physical dispatch for an already-validated
+The commit *Resolve a cached RAM section in the global dispatch* uses the current global physical dispatch for an already-validated
 RAM section index at the existing guarded store call site. It removes redundant
 attribute dispatch, without broadening eligibility, retaining raw pointers,
 adding fields or skipping permission/MMU checks. Generic I/O lookup is unchanged.
@@ -304,11 +304,11 @@ inconclusive. TT peak RSS increased approximately 2.05 MiB / 1.7% consistently,
 while other long-workload RSS intervals included neutrality. This is a small
 memory tradeoff, not a zero-growth guarantee. Cold tests show no broad startup
 gain. See [full validation and limits](../../../../../docs/performance/DIRECT_RAM_SECTION_RESULTS.md).
-Only Linux x86_64 was rebuilt/runtime-tested; overall 20x is not achieved.
+Only Linux x86_64 was runtime-tested; overall 20x is not achieved.
 
 ## Guarded AArch64 NOTDIRTY byte stores
 
-Patch `0009` narrows a common AArch64 byte-store helper path while retaining the
+The commit *Outline AArch64 NOTDIRTY byte stores* narrows a common AArch64 byte-store helper path while retaining the
 complete dirty tracking and self-modifying-code invalidation call. Other flags,
 hooks, snapshots, permissions and misses keep the original slow path. ARM32's
 cputlb machine-code text is unchanged; no SDK check or persistent cache is added.
@@ -320,12 +320,12 @@ concentrated measured benefit, not universal acceleration. Long peak RSS was
 near-neutral; a separate cold confirmation observed TT RSS about +350 KiB / 0.4%.
 Cold-start acceleration and strict nonregression are not established. See
 [full results and adverse observations](../../../../../docs/performance/AARCH64_BYTE_STORE_RESULTS.md).
-Only Linux x86_64 was rebuilt and runtime-tested. Overall 20x remains unachieved.
+Only Linux x86_64 was runtime-tested. Overall 20x remains unachieved.
 
 
 ## Guarded ARM32 word and AArch64 doubleword stores
 
-Patch `0010` adds narrow little-endian 4-byte ARM32 and 8-byte AArch64 NOTDIRTY
+The commit *Add guarded ARM32 word and AArch64 doubleword stores* adds narrow little-endian 4-byte ARM32 and 8-byte AArch64 NOTDIRTY
 store paths on 64-bit hosts, retaining alignment, mapping/permission guards and
 complete dirty/SMC handling. Other cases retain the original fallback; no new
 cache or per-engine field is added.
@@ -337,4 +337,4 @@ confirmation did not consistently reproduce initial map-memory/load regressions,
 but observed JNA startup approximately 5 ms higher on average, and cold whole-process
 intervals still allow small regressions. This is not a universal startup improvement or a
 strict nonregression guarantee. See [full results and limits](../../../../../docs/performance/GUARDED_WIDE_STORE_RESULTS.md).
-Only Linux x86_64 was rebuilt and runtime-tested. Overall 20x remains unachieved.
+Only Linux x86_64 was runtime-tested. Overall 20x remains unachieved.

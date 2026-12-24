@@ -3,9 +3,11 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 RESOURCES_DIR="$SCRIPT_DIR/../../resources/natives"
-UNICORN_VERSION="2.1.4"
-UNICORN_REPO="https://github.com/unicorn-engine/unicorn"
-UNICORN_HOME="${UNICORN_HOME:-$HOME/git/unicorn-$UNICORN_VERSION}"
+# Upstream unicorn 2.1.4 and unidbg's changes to it, a commit each, on a branch of the fork
+UNICORN_REPO="https://github.com/zhkl0228/unicorn"
+UNICORN_BRANCH="unidbg-2.1.4"
+UNICORN_COMMIT="93ed5b9f834c3311e039fcfab346eb23f76e8ded"
+UNICORN_HOME="${UNICORN_HOME:-$HOME/git/unicorn-2.1.4}"
 IMAGE_NAME="unidbg-unicorn2-builder"
 NPROC=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 
@@ -19,42 +21,28 @@ done
 
 cd "$SCRIPT_DIR"
 
-# --- Prepare upstream unicorn source ---
+# --- Prepare the unicorn source ---
 
 prepare_unicorn_source() {
     if [ ! -d "$UNICORN_HOME" ]; then
-        echo "  Cloning unicorn $UNICORN_VERSION into $UNICORN_HOME ..."
-        git clone --depth 1 -b "$UNICORN_VERSION" "$UNICORN_REPO" "$UNICORN_HOME"
+        echo "  Cloning $UNICORN_BRANCH of $UNICORN_REPO into $UNICORN_HOME ..."
+        git clone -b "$UNICORN_BRANCH" "$UNICORN_REPO" "$UNICORN_HOME"
+        git -C "$UNICORN_HOME" checkout -q "$UNICORN_COMMIT"
     fi
 
-    if ! git -C "$UNICORN_HOME" tag --points-at HEAD | grep -qx "$UNICORN_VERSION"; then
-        echo "ERROR: $UNICORN_HOME is not checked out at upstream tag $UNICORN_VERSION" >&2
-        echo "  HEAD: $(git -C "$UNICORN_HOME" log -1 --format='%h %d %s' 2>&1)" >&2
+    # The natives are built from UNICORN_COMMIT alone: a change to unicorn is a commit of the branch, which
+    # UNICORN_COMMIT then names
+    local head
+    head=$(git -C "$UNICORN_HOME" rev-parse HEAD)
+    if [ "$head" != "$UNICORN_COMMIT" ]; then
+        echo "ERROR: $UNICORN_HOME is at $head, not at $UNICORN_COMMIT of $UNICORN_BRANCH" >&2
         exit 1
     fi
-    if git -C "$UNICORN_HOME" diff --quiet HEAD; then
-        echo "  Applying patches to unicorn $UNICORN_VERSION ..."
-        git -C "$UNICORN_HOME" apply "$SCRIPT_DIR"/patches/*.patch
-    fi
-
-    # The tree must be exactly upstream + patches/: compare it against a scratch index
-    # holding HEAD with the patches applied.
-    local tmp_dir
-    tmp_dir=$(mktemp -d)
-    local patched=true
-    GIT_INDEX_FILE="$tmp_dir/index" git -C "$UNICORN_HOME" read-tree HEAD
-    GIT_INDEX_FILE="$tmp_dir/index" git -C "$UNICORN_HOME" apply --cached "$SCRIPT_DIR"/patches/*.patch || patched=false
-    if $patched; then
-        GIT_INDEX_FILE="$tmp_dir/index" git -C "$UNICORN_HOME" update-index -q --refresh || true
-        GIT_INDEX_FILE="$tmp_dir/index" git -C "$UNICORN_HOME" diff --quiet || patched=false
-    fi
-    if ! $patched; then
-        echo "ERROR: $UNICORN_HOME differs from upstream $UNICORN_VERSION + patches/:" >&2
-        GIT_INDEX_FILE="$tmp_dir/index" git -C "$UNICORN_HOME" diff --stat >&2 || true
-        rm -rf "$tmp_dir"
+    if ! git -C "$UNICORN_HOME" diff --quiet HEAD; then
+        echo "ERROR: $UNICORN_HOME has changes not committed:" >&2
+        git -C "$UNICORN_HOME" diff --stat HEAD >&2
         exit 1
     fi
-    rm -rf "$tmp_dir"
 
     # qemu/configure aborts without it (it only probes for the binary), and cmake does not
     # propagate that failure: the build would then die later on unrelated compile errors.
@@ -161,7 +149,7 @@ build_linux() {
 
     echo "=== Building for $output_dir ($platform) ==="
 
-    local docker_args="--build-arg UNICORN_VERSION=$UNICORN_VERSION"
+    local docker_args="--build-arg UNICORN_REPO=$UNICORN_REPO --build-arg UNICORN_COMMIT=$UNICORN_COMMIT"
     if $CLEAN; then
         docker_args="$docker_args --no-cache"
     fi
@@ -182,7 +170,7 @@ build_linux() {
 build_windows() {
     echo "=== Building for windows_64 (MinGW cross-compilation) ==="
 
-    local docker_args="--build-arg UNICORN_VERSION=$UNICORN_VERSION"
+    local docker_args="--build-arg UNICORN_REPO=$UNICORN_REPO --build-arg UNICORN_COMMIT=$UNICORN_COMMIT"
     if $CLEAN; then
         docker_args="$docker_args --no-cache"
     fi

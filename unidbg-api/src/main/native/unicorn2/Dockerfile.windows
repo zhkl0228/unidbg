@@ -3,7 +3,7 @@ FROM ubuntu:22.04
 RUN apt-get update && apt-get install -y \
     gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 \
     mingw-w64-x86-64-dev \
-    cmake make git pkg-config \
+    cmake make curl pkg-config \
     default-jdk-headless && \
     apt-get clean
 
@@ -23,13 +23,13 @@ typedef signed char jbyte;
 #endif
 JNIEOF
 
-ARG UNICORN_VERSION
-RUN test -n "$UNICORN_VERSION" && \
-    git clone --depth 1 -b "$UNICORN_VERSION" https://github.com/unicorn-engine/unicorn /build/unicorn
+# Upstream unicorn 2.1.4 and unidbg's changes to it, from the fork at the commit build.sh pins
+ARG UNICORN_REPO
+ARG UNICORN_COMMIT
+RUN mkdir -p /build/unicorn && \
+    curl -sSfL "$UNICORN_REPO/archive/$UNICORN_COMMIT.tar.gz" | tar xz -C /build/unicorn --strip-components=1
 
-COPY patches /build/patches
 WORKDIR /build/unicorn
-RUN git apply /build/patches/*.patch
 RUN mkdir build && cd build && \
     cmake .. -DCMAKE_BUILD_TYPE=Release \
              -DCMAKE_TOOLCHAIN_FILE=../cmake/mingw-w64.cmake \

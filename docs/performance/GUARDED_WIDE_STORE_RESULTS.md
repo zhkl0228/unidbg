@@ -2,7 +2,7 @@
 
 ## Scope and implementation
 
-Patch `0010` extends the narrow NOTDIRTY-store approach to little-endian 4-byte
+The commit *Add guarded ARM32 word and AArch64 doubleword stores* extends the narrow NOTDIRTY-store approach to little-endian 4-byte
 ARM32 stores and 8-byte AArch64 stores, on 64-bit hosts only. It does not change
 byte, big-endian or other-width helpers. No application name, fixture identifier,
 result substitution, new cache or per-engine field is introduced.
