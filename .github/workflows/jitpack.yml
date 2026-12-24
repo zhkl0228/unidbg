@@ -21,10 +21,25 @@ jobs:
           GIT_SHA=$(echo ${{ github.sha }} | cut -c1-10)
           BUILD_LOG_URL="https://jitpack.io/com/github/zhkl0228/unidbg/$GIT_SHA/build.log"
           BUILD_LOG_FILE=$(mktemp)
-          trap 'rm -f "$BUILD_LOG_FILE"' EXIT
+          # Maven Central answers 429 to runners whose shared IP is rate
+          # limited, and retrying from the same runner does not help. Take
+          # the plugins and dependencies from Google's mirror of it instead.
+          SETTINGS_FILE=$(mktemp)
+          trap 'rm -f "$BUILD_LOG_FILE" "$SETTINGS_FILE"' EXIT
+          cat > "$SETTINGS_FILE" <<'EOF'
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>google-maven-central</id>
+                <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+                <mirrorOf>central</mirrorOf>
+              </mirror>
+            </mirrors>
+          </settings>
+          EOF
           for i in $(seq 1 20); do
             echo "Attempt $i: fetching unidbg:$GIT_SHA from Jitpack..."
-            if mvn -U org.apache.maven.plugins:maven-dependency-plugin:3.9.0:get \
+            if mvn -U -s "$SETTINGS_FILE" org.apache.maven.plugins:maven-dependency-plugin:3.9.0:get \
               -DremoteRepositories=https://jitpack.io \
               -Dartifact=com.github.zhkl0228:unidbg:$GIT_SHA; then
               echo "Artifact is ready."
