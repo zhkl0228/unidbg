@@ -13,8 +13,8 @@ import com.github.unidbg.arm.context.EditableArm64RegisterContext;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.hook.HookListener;
+import com.github.unidbg.ios.MachOModule;
 import com.github.unidbg.ios.struct.DispatchSourceType;
-import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
@@ -509,16 +509,9 @@ public class SymbolResolver implements HookListener {
                     __tlv_bootstrap = svcMemory.registerSvc(emulator.is64Bit() ? new Arm64Svc("tlv_bootstrap") {
                         @Override
                         public long handle(Emulator<?> emulator) {
-                            RegisterContext context = emulator.getContext();
-                            UnidbgPointer self = context.getPointerArg(0);
-                            UnidbgPointer var = self.getPointer(8);
-                            if (var == null) {
-                                long size = self.getLong(16);
-                                MemoryBlock block = emulator.getMemory().malloc((int) size, true);
-                                var = block.getPointer();
-                                self.setPointer(8, var);
-                            }
-                            return var.peer;
+                            UnidbgPointer descriptor = emulator.getContext().getPointerArg(0);
+                            MachOModule module = (MachOModule) emulator.getMemory().findModuleByAddress(descriptor.peer);
+                            return module.getThreadLocal(descriptor);
                         }
                     } : new ArmSvc() {
                         @Override

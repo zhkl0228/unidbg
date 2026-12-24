@@ -25,6 +25,7 @@ import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.InitFunction;
 import com.github.unidbg.spi.InitFunctionFilter;
 import com.github.unidbg.spi.LibraryFile;
+import com.github.unidbg.thread.Task;
 import com.github.unidbg.utils.Inspector;
 import com.github.unidbg.virtualmodule.VirtualSymbol;
 import com.github.zhkl0228.demumble.DemanglerFactory;
@@ -49,6 +50,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
 
@@ -80,7 +82,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
 
     final boolean executable;
     final MachOLoader loader;
-    private final List<HookListener> hookListeners;
+    final List<HookListener> hookListeners;
     final List<String> ordinalList;
 
     private final Section fEHFrameSection;
@@ -104,26 +106,33 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         throw new UnsupportedOperationException("offset2Virtual address=0x" + Long.toHexString(address));
     }
 
-    public final boolean validAddress(long address) {
-        address &= ARM64E_MASK;
-        for (Segment ph : segments) {
-            if (ph.fileSize == 0) {
-                continue;
-            }
-            if (address >= ph.vmAddr && address < (ph.vmAddr + ph.vmSize)) {
-                return true;
-            }
+    private final Section threadLocalSection;
+    /** The thread local variables of each thread that used one, those of the main thread under null. */
+    private final Map<Task, UnidbgPointer> threadLocals = new WeakHashMap<>();
+
+    /**
+     * What the thunk of a thread local variable gives: its address in the current thread. The descriptor holds the thunk,
+     * a key, which is not used here, and the offset of the variable.
+     */
+    public final long getThreadLocal(UnidbgPointer descriptor) {
+        Task task = emulator.get(Task.TASK_KEY);
+        Task thread = task == null || task.isMainThread() ? null : task;
+        UnidbgPointer variables = threadLocals.get(thread);
+        if (variables == null) {
+            byte[] initial = emulator.getBackend().mem_read(base + threadLocalSection.addr, threadLocalSection.size);
+            variables = emulator.getMemory().malloc(initial.length, true).getPointer();
+            variables.write(initial);
+            threadLocals.put(thread, variables);
         }
-        return false;
+        return variables.peer + descriptor.getLong(16);
     }
 
     final List<FixupChains.LazyFixup> unbindTargets = new ArrayList<>();
 
     final void onLoadNewModule(MachOModule module) {
-        boolean containsOrdinal = ordinalList.contains(module.path);
-        if (containsOrdinal) {
-            unbindTargets.removeIf(fixup -> fixup.fixup(emulator));
-        }
+        // A dependency is found by its name too: its path may start with @rpath
+        boolean containsOrdinal = ordinalList.stream().anyMatch(path -> path.equals(module.path) || FilenameUtils.getName(path).equals(module.name));
+        unbindTargets.removeIf(fixup -> (containsOrdinal || fixup.isFlatLookup()) && fixup.fixup(emulator));
         log.debug("onLoadNewModule: {}, containsOrdinal={}, unbindTargetSize={}", module, containsOrdinal, unbindTargets.size());
     }
 
@@ -189,9 +198,9 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     MachOModule(MachO machO, String name, long base, long size, Map<String, Module> neededLibraries, List<MemRegion> regions,
                 MachO.SymtabCommand symtabCommand, MachO.DysymtabCommand dysymtabCommand, ByteBuffer buffer,
                 List<NeedLibrary> lazyLoadNeededList, Map<String, Module> upwardLibraries, Map<String, Module> exportModules,
-                String path, Emulator<?> emulator, MachO.DyldInfoCommand dyldInfoCommand, MachO.LinkeditDataCommand chainedFixups, UnidbgPointer envp, UnidbgPointer apple, UnidbgPointer vars,
+                String path, Emulator<?> emulator, MachO.DyldInfoCommand dyldInfoCommand, MachO.LinkeditDataCommand chainedFixups, MachO.LinkeditDataCommand exportsTrie, UnidbgPointer envp, UnidbgPointer apple, UnidbgPointer vars,
                 long machHeader, boolean executable, MachOLoader loader, List<HookListener> hookListeners, List<String> ordinalList,
-                Section fEHFrameSection, Section fUnwindInfoSection,
+                Section fEHFrameSection, Section fUnwindInfoSection, Section threadLocalSection,
                 Map<String, MachO.SegmentCommand64.Section64> objcSections,
                 Segment[] segments, LibraryFile libraryFile, InitFunctionFilter initFunctionFilter) {
         super(name, base, size, neededLibraries, regions, libraryFile);
@@ -217,6 +226,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         this.ordinalList = ordinalList;
         this.fEHFrameSection = fEHFrameSection;
         this.fUnwindInfoSection = fUnwindInfoSection;
+        this.threadLocalSection = threadLocalSection;
         this.objcSections = objcSections;
         this.segments = segments;
         this.initFunctionFilter = initFunctionFilter;
@@ -238,7 +248,13 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
             return;
         }
 
-        exportSymbols = processExportNode(log, dyldInfoCommand, buffer);
+        if (exportsTrie != null) {
+            exportSymbols = processExportNode(log, exportsTrie.dataOff(), exportsTrie.dataSize(), buffer);
+        } else if (dyldInfoCommand != null) {
+            exportSymbols = processExportNode(log, dyldInfoCommand.exportOff(), dyldInfoCommand.exportSize(), buffer);
+        } else {
+            exportSymbols = Collections.emptyMap();
+        }
 
         if (symtabCommand != null) {
             buffer.limit((int) (symtabCommand.strOff() + symtabCommand.strSize()));
@@ -257,8 +273,12 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
                     String symbolName = new String(io.readBytesTerm(0, false, true, true), StandardCharsets.US_ASCII);
                     MachOSymbol symbol = new MachOSymbol(this, nlist, symbolName);
                     if ((type == N_SECT || type == N_ABS) && (nlist.type() & N_STAB) == 0) {
-                        ExportSymbol exportSymbol = null;
-                        if (exportSymbols.isEmpty() || (exportSymbol = exportSymbols.remove(symbolName)) != null) {
+                        // Only an external symbol is an export: a static function may have the same name. With an exports
+                        // trie the symbols that are not exported can be found by name too. The local ones come first in
+                        // the symbol table, so an export of the same name replaces them
+                        boolean findable = exportsTrie != null || exportSymbols.isEmpty();
+                        ExportSymbol exportSymbol = (nlist.type() & N_EXT) == 0 ? null : exportSymbols.remove(symbolName);
+                        if (findable || exportSymbol != null) {
                             if (log.isDebugEnabled()) {
                                 log.debug("nlist un=0x{}, symbolName={}, type=0x{}, isWeakDef={}, isThumb={}, value=0x{}", Long.toHexString(nlist.un()), symbolName, Long.toHexString(nlist.type()), isWeakDef, isThumb, Long.toHexString(nlist.value()));
                             }
@@ -479,16 +499,12 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         }
     }
 
-    private Map<String, ExportSymbol> processExportNode(Logger log, MachO.DyldInfoCommand dyldInfoCommand, ByteBuffer buffer) {
-        if (dyldInfoCommand == null) {
-            return Collections.emptyMap();
-        }
-
+    private Map<String, ExportSymbol> processExportNode(Logger log, long offset, long size, ByteBuffer buffer) {
         Map<String, ExportSymbol> map = new HashMap<>();
-        if (dyldInfoCommand.exportSize() > 0) {
+        if (size > 0) {
             buffer = buffer.duplicate();
-            buffer.limit((int) (dyldInfoCommand.exportOff() + dyldInfoCommand.exportSize()));
-            buffer.position((int) dyldInfoCommand.exportOff());
+            buffer.limit((int) (offset + size));
+            buffer.position((int) offset);
             processExportNode(log, buffer.slice(), new byte[0x4000], 0, map);
         }
         return map;
@@ -953,8 +969,8 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
                 Collections.emptyList(),
                 Collections.emptyMap(),
                 Collections.emptyMap(),
-                name, emulator, null, null, null, null, null, 0L, false, null,
-                Collections.emptyList(), Collections.emptyList(), null, null, null, null, null,
+                name, emulator, null, null, null, null, null, null, 0L, false, null,
+                Collections.emptyList(), Collections.emptyList(), null, null, null, null, null, null,
                 null) {
             @Override
             public Symbol findSymbolByName(String name, boolean withDependencies) {

@@ -157,11 +157,17 @@ final class FixupChains {
             } else {
                 switch (libraryOrdinal) {
                     case BIND_SPECIAL_DYLIB_SELF:
-                        throw new UnsupportedOperationException("BIND_SPECIAL_DYLIB_SELF: symbolName=" + symbolName);
+                        return loader.findSymbolInternal(mm, symbolName);
                     case BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE:
-                        throw new UnsupportedOperationException("BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE: symbolName=" + symbolName);
+                        return loader.findSymbolInternal(loader.executableModule, symbolName);
                     case BIND_SPECIAL_DYLIB_FLAT_LOOKUP:
-                        throw new UnsupportedOperationException("BIND_SPECIAL_DYLIB_FLAT_LOOKUP: symbolName=" + symbolName);
+                        for (MachOModule module : loader.modules.values().toArray(new MachOModule[0])) {
+                            Symbol symbol = loader.findSymbolInternal(module, symbolName);
+                            if (symbol != null) {
+                                return symbol;
+                            }
+                        }
+                        return null;
                     case BIND_SPECIAL_DYLIB_WEAK_LOOKUP: {
                         Symbol symbol = null;
                         for (MachOModule module : loader.modules.values().toArray(new MachOModule[0])) {
@@ -255,10 +261,7 @@ final class FixupChains {
                 return bindAt;
             }
             long bindAt = symbol.getAddress() + addend;
-            if (hookListeners == null) {
-                return bindAt;
-            }
-            for (HookListener listener : hookListeners) {
+            for (HookListener listener : mm.hookListeners) {
                 long hook = listener.hook(emulator.getSvcMemory(), symbol.getModuleName(), symbol.getName(), bindAt);
                 if (hook > 0) {
                     bindAt = hook;
@@ -273,7 +276,7 @@ final class FixupChains {
             String symbolName = new String(symbolsPool.readBytesTerm(0, false, true, true), StandardCharsets.US_ASCII);
             long bindAt = resolve(emulator, mm, hookListeners, symbolName);
             fixup.fix(bindAt);
-            if (bindAt == 0 && libraryOrdinal > 0) {
+            if (bindAt == 0 && (libraryOrdinal > 0 || libraryOrdinal == BIND_SPECIAL_DYLIB_FLAT_LOOKUP)) {
                 return new LazyFixup(mm, this, symbolName, fixup);
             } else {
                 return null;
@@ -304,6 +307,9 @@ final class FixupChains {
             this.bindTarget = bindTarget;
             this.symbolName = symbolName;
             this.fixup = fixup;
+        }
+        boolean isFlatLookup() {
+            return bindTarget.libraryOrdinal == MachO.BIND_SPECIAL_DYLIB_FLAT_LOOKUP;
         }
         boolean fixup(Emulator<?> emulator) {
             long bindAt = bindTarget.resolve(emulator, mm, null, symbolName);

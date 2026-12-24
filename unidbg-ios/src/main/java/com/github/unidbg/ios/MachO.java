@@ -12,6 +12,8 @@ public interface MachO {
     int S_NON_LAZY_SYMBOL_POINTERS = 0x6;
     int S_LAZY_SYMBOL_POINTERS = 0x7;
     int S_MOD_INIT_FUNC_POINTERS = 0x9;
+    int S_THREAD_LOCAL_REGULAR = 0x11; /* initial values of the thread local variables */
+    int S_THREAD_LOCAL_ZEROFILL = 0x12; /* the thread local variables that start as zero */
     int S_INIT_FUNC_OFFSETS = 0x16;
 
     long INDIRECT_SYMBOL_ABS = 0x40000000L;

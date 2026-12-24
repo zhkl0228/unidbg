@@ -359,8 +359,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         InitFunctionFilter initFunctionFilter = libraryResolver instanceof InitFunctionFilter ? (InitFunctionFilter) libraryResolver : null;
         MachOModule module = new MachOModule(machO, dyId, loadBase, layout.size, new HashMap<>(neededLibraries), image.regions,
                 image.symtabCommand, image.dysymtabCommand, buffer, lazyLoadNeededList, upwardLibraries, exportModules, layout.dylibPath, emulator,
-                layout.dyldInfoCommand, layout.chainedFixups, null, null, vars, image.machHeader, isExecutable, this, hookListeners, image.ordinalList,
-                image.fEHFrameSection, image.fUnwindInfoSection, image.objcSections, image.segments.toArray(new Segment[0]), libraryFile, initFunctionFilter);
+                layout.dyldInfoCommand, layout.chainedFixups, layout.exportsTrie, null, null, vars, image.machHeader, isExecutable, this, hookListeners, image.ordinalList,
+                image.fEHFrameSection, image.fUnwindInfoSection, image.threadLocalSection, image.objcSections, image.segments.toArray(new Segment[0]), libraryFile, initFunctionFilter);
         addModule(module, layout.dylibPath, isExecutable, layout.subModule);
         processRebase(log, module);
         onSystemModuleLoaded(module);
@@ -432,6 +432,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
         switch (machO.header().filetype()) {
             case DYLIB:
+            case BUNDLE:
             case EXECUTE:
                 break;
             default:
@@ -459,6 +460,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         boolean finalSegment;
         MachO.DyldInfoCommand dyldInfoCommand;
         MachO.LinkeditDataCommand chainedFixups;
+        MachO.LinkeditDataCommand exportsTrie;
         MachOModule subModule;
         byte[] uuid;
 
@@ -484,6 +486,12 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                         throw new IllegalStateException("chainedFixups=" + layout.chainedFixups);
                     }
                     layout.chainedFixups = (MachO.LinkeditDataCommand) command.body();
+                    break;
+                case DYLD_EXPORTS_TRIE:
+                    if (layout.exportsTrie != null) {
+                        throw new IllegalStateException("exportsTrie=" + layout.exportsTrie);
+                    }
+                    layout.exportsTrie = (MachO.LinkeditDataCommand) command.body();
                     break;
                 case SEGMENT: {
                     MachO.SegmentCommand segment = (MachO.SegmentCommand) command.body();
@@ -529,7 +537,6 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 case ROUTINES_64:
                 case LOAD_WEAK_DYLIB:
                 case BUILD_VERSION:
-                case DYLD_EXPORTS_TRIE:
                     break;
                 case SUB_CLIENT:
                     String name = ((MachO.SubCommand) command.body()).name().value();
@@ -622,6 +629,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         MachO.EntryPointCommand entryPointCommand;
         Section fEHFrameSection;
         Section fUnwindInfoSection;
+        /** The initial content of the thread local variables: __thread_data and __thread_bss, which follow each other. */
+        Section threadLocalSection;
 
         MappedImage(LibraryFile libraryFile, ByteBuffer buffer, long loadBase, String dyId) {
             this.libraryFile = libraryFile;
@@ -688,12 +697,17 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     }
 
     /**
-     * Picks the unwind and the ObjC sections out of a 64-bit segment.
+     * Picks the unwind, the thread local and the ObjC sections out of a 64-bit segment.
      */
     private void scanSections(MappedImage image, MachO.SegmentCommand64 segment) {
         boolean isTextSeg = "__TEXT".equals(segment.segname());
         for (MachO.SegmentCommand64.Section64 section : segment.sections()) {
             String sectName = section.sectName();
+            long type = section.flags() & SECTION_TYPE;
+            if (type == S_THREAD_LOCAL_REGULAR || type == S_THREAD_LOCAL_ZEROFILL) {
+                long begin = image.threadLocalSection == null ? section.addr() : image.threadLocalSection.addr;
+                image.threadLocalSection = new Section(begin, section.addr() + section.size() - begin);
+            }
             if (isTextSeg && "__eh_frame".equals(sectName)) {
                 image.fEHFrameSection = new Section(section.addr(), section.size());
             } else if (isTextSeg && "__unwind_info".equals(sectName)) {
@@ -809,11 +823,11 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         if (isExecutable) {
             setExecuteModule(module);
         }
+        modules.put(module.name, module);
+        path_modules.put(dylibPath, module);
         for (MachOModule mm : modules.values()) {
             mm.onLoadNewModule(module);
         }
-        modules.put(module.name, module);
-        path_modules.put(dylibPath, module);
         if (subModule != null) {
             subModule.exportModules.put(FilenameUtils.getBaseName(module.name), module);
         }
@@ -1034,7 +1048,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                         raw32 >>>= 8;
                         boolean weak_import = (raw32 & 1) != 0;
                         int name_offset = (int) (raw32 >>> 1);
-                        long addend = io.readU4le();
+                        long addend = io.readS4le();
                         if (lib_ordinal > 0xf0) {
                             lib_ordinal = (byte) lib_ordinal;
                         }
