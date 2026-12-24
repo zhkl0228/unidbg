@@ -7,14 +7,11 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * JNI 全表回退基类(阶段2 现代化): 未覆写的 JNI 回调不再抛异常中断模拟,
- * 而是聚合 WARN + 返回类型化默认值(void 字段写操作静默跳过)。
- *
- * 用途: 接入新 so 时先跑起来, 从 WARN 汇总里找需要补桩的签名 —— 支撑
- * "先全默认跑通、再按缺口补桩"的接入流程; 行为确定化(默认值而非未定义)。
- *
- * 上游兼容: 纯新增类, 默认行为不变(AbstractJni 仍抛异常); 需要回退语义的
- * 桩改为继承本类。WARN 去重(每签名一次), 避免日志风暴。
+ * A base class for a Jni with which a callback that is not overridden does not end the emulation as with {@link AbstractJni}:
+ * it logs a WARN, once for each signature, and returns 0, null, or an object without a value for a constructor. What is
+ * written to a field is dropped.
+ * <p>
+ * Meant for the first run of a new library: the WARNs list the signatures to implement.
  */
 public class FallbackJni extends AbstractJni {
 
@@ -24,7 +21,7 @@ public class FallbackJni extends AbstractJni {
 
     private static void warnFallback(String kind, String signature) {
         if (WARNED.add(kind + "|" + signature)) {
-            log.warn("[FallbackJni] 未覆写的 {} -> {} 返回类型默认值(此签名仅警告一次)", kind, signature);
+            log.warn("{} of {} is not overridden and does nothing but return the default of its type, warned of once", kind, signature);
         }
     }
 
@@ -316,16 +313,6 @@ public class FallbackJni extends AbstractJni {
     }
 
     @Override
-    public DvmObject<?> toReflectedMethod(BaseVM vm, DvmClass dvmClass, String signature) {
-        try {
-            return super.toReflectedMethod(vm, dvmClass, signature);
-        } catch (UnsupportedOperationException | IllegalStateException e) {
-            warnFallback("toReflectedMethod", signature);
-            return null;
-        }
-    }
-
-    @Override
     public void setBooleanField(BaseVM vm, DvmObject<?> dvmObject, String signature, boolean value) {
         try {
             super.setBooleanField(vm, dvmObject, signature, value);
@@ -442,4 +429,376 @@ public class FallbackJni extends AbstractJni {
         }
     }
 
+    @Override
+    public DvmObject<?> callStaticObjectMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
+        try {
+            return super.callStaticObjectMethod(vm, dvmClass, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callStaticObjectMethod", signature);
+            return null;
+        }
+    }
+
+    @Override
+    public DvmObject<?> newObject(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
+        try {
+            return super.newObject(vm, dvmClass, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("newObject", signature);
+            return dvmClass.newObject(null);
+        }
+    }
+
+    @Override
+    public DvmObject<?> newObjectV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        try {
+            return super.newObjectV(vm, dvmClass, signature, vaList);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("newObjectV", signature);
+            return dvmClass.newObject(null);
+        }
+    }
+
+    @Override
+    public DvmObject<?> allocObject(BaseVM vm, DvmClass dvmClass, String signature) {
+        try {
+            return super.allocObject(vm, dvmClass, signature);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("allocObject", signature);
+            return dvmClass.newObject(null);
+        }
+    }
+
+    @Override
+    public void callVoidMethodV(BaseVM vm, DvmObject<?> dvmObject, String signature, VaList vaList) {
+        try {
+            super.callVoidMethodV(vm, dvmObject, signature, vaList);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callVoidMethodV", signature);
+        }
+    }
+
+    @Override
+    public boolean callBooleanMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        try {
+            return super.callBooleanMethod(vm, dvmObject, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callBooleanMethod", signature);
+            return false;
+        }
+    }
+
+    @Override
+    public boolean callBooleanMethodV(BaseVM vm, DvmObject<?> dvmObject, String signature, VaList vaList) {
+        try {
+            return super.callBooleanMethodV(vm, dvmObject, signature, vaList);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callBooleanMethodV", signature);
+            return false;
+        }
+    }
+
+    @Override
+    public int callIntMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        try {
+            return super.callIntMethod(vm, dvmObject, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callIntMethod", signature);
+            return 0;
+        }
+    }
+
+    @Override
+    public DvmObject<?> callObjectMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        try {
+            return super.callObjectMethod(vm, dvmObject, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callObjectMethod", signature);
+            return null;
+        }
+    }
+
+    @Override
+    public long callLongMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        try {
+            return super.callLongMethod(vm, dvmObject, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callLongMethod", signature);
+            return 0L;
+        }
+    }
+
+    @Override
+    public DvmObject<?> getStaticObjectField(BaseVM vm, DvmClass dvmClass, String signature) {
+        try {
+            return super.getStaticObjectField(vm, dvmClass, signature);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("getStaticObjectField", signature);
+            return null;
+        }
+    }
+
+    @Override
+    public DvmObject<?> getObjectField(BaseVM vm, DvmObject<?> dvmObject, String signature) {
+        try {
+            return super.getObjectField(vm, dvmObject, signature);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("getObjectField", signature);
+            return null;
+        }
+    }
+
+    @Override
+    public byte callByteMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        try {
+            return super.callByteMethod(vm, dvmObject, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callByteMethod", signature);
+            return (byte) 0;
+        }
+    }
+
+    @Override
+    public char callCharMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        try {
+            return super.callCharMethod(vm, dvmObject, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callCharMethod", signature);
+            return (char) 0;
+        }
+    }
+
+    @Override
+    public short callShortMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        try {
+            return super.callShortMethod(vm, dvmObject, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callShortMethod", signature);
+            return (short) 0;
+        }
+    }
+
+    @Override
+    public float callFloatMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        try {
+            return super.callFloatMethod(vm, dvmObject, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callFloatMethod", signature);
+            return 0f;
+        }
+    }
+
+    @Override
+    public double callDoubleMethodV(BaseVM vm, DvmObject<?> dvmObject, String signature, VaList vaList) {
+        try {
+            return super.callDoubleMethodV(vm, dvmObject, signature, vaList);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callDoubleMethodV", signature);
+            return 0d;
+        }
+    }
+
+    @Override
+    public byte callStaticByteMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
+        try {
+            return super.callStaticByteMethod(vm, dvmClass, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callStaticByteMethod", signature);
+            return (byte) 0;
+        }
+    }
+
+    @Override
+    public char callStaticCharMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
+        try {
+            return super.callStaticCharMethod(vm, dvmClass, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callStaticCharMethod", signature);
+            return (char) 0;
+        }
+    }
+
+    @Override
+    public short callStaticShortMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
+        try {
+            return super.callStaticShortMethod(vm, dvmClass, signature, varArg);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callStaticShortMethod", signature);
+            return (short) 0;
+        }
+    }
+
+    @Override
+    public byte callStaticByteMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        try {
+            return super.callStaticByteMethodV(vm, dvmClass, signature, vaList);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callStaticByteMethodV", signature);
+            return (byte) 0;
+        }
+    }
+
+    @Override
+    public char callStaticCharMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        try {
+            return super.callStaticCharMethodV(vm, dvmClass, signature, vaList);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callStaticCharMethodV", signature);
+            return (char) 0;
+        }
+    }
+
+    @Override
+    public short callStaticShortMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        try {
+            return super.callStaticShortMethodV(vm, dvmClass, signature, vaList);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callStaticShortMethodV", signature);
+            return (short) 0;
+        }
+    }
+
+    @Override
+    public float callStaticFloatMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        try {
+            return super.callStaticFloatMethodV(vm, dvmClass, signature, vaList);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callStaticFloatMethodV", signature);
+            return 0f;
+        }
+    }
+
+    @Override
+    public double callStaticDoubleMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        try {
+            return super.callStaticDoubleMethodV(vm, dvmClass, signature, vaList);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("callStaticDoubleMethodV", signature);
+            return 0d;
+        }
+    }
+
+    @Override
+    public char getCharField(BaseVM vm, DvmObject<?> dvmObject, String signature) {
+        try {
+            return super.getCharField(vm, dvmObject, signature);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("getCharField", signature);
+            return (char) 0;
+        }
+    }
+
+    @Override
+    public short getShortField(BaseVM vm, DvmObject<?> dvmObject, String signature) {
+        try {
+            return super.getShortField(vm, dvmObject, signature);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("getShortField", signature);
+            return (short) 0;
+        }
+    }
+
+    @Override
+    public double getDoubleField(BaseVM vm, DvmObject<?> dvmObject, String signature) {
+        try {
+            return super.getDoubleField(vm, dvmObject, signature);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("getDoubleField", signature);
+            return 0d;
+        }
+    }
+
+    @Override
+    public void setByteField(BaseVM vm, DvmObject<?> dvmObject, String signature, byte value) {
+        try {
+            super.setByteField(vm, dvmObject, signature, value);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("setByteField", signature);
+        }
+    }
+
+    @Override
+    public void setCharField(BaseVM vm, DvmObject<?> dvmObject, String signature, char value) {
+        try {
+            super.setCharField(vm, dvmObject, signature, value);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("setCharField", signature);
+        }
+    }
+
+    @Override
+    public void setShortField(BaseVM vm, DvmObject<?> dvmObject, String signature, short value) {
+        try {
+            super.setShortField(vm, dvmObject, signature, value);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("setShortField", signature);
+        }
+    }
+
+    @Override
+    public char getStaticCharField(BaseVM vm, DvmClass dvmClass, String signature) {
+        try {
+            return super.getStaticCharField(vm, dvmClass, signature);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("getStaticCharField", signature);
+            return (char) 0;
+        }
+    }
+
+    @Override
+    public short getStaticShortField(BaseVM vm, DvmClass dvmClass, String signature) {
+        try {
+            return super.getStaticShortField(vm, dvmClass, signature);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("getStaticShortField", signature);
+            return (short) 0;
+        }
+    }
+
+    @Override
+    public float getStaticFloatField(BaseVM vm, DvmClass dvmClass, String signature) {
+        try {
+            return super.getStaticFloatField(vm, dvmClass, signature);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("getStaticFloatField", signature);
+            return 0f;
+        }
+    }
+
+    @Override
+    public double getStaticDoubleField(BaseVM vm, DvmClass dvmClass, String signature) {
+        try {
+            return super.getStaticDoubleField(vm, dvmClass, signature);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("getStaticDoubleField", signature);
+            return 0d;
+        }
+    }
+
+    @Override
+    public void setStaticByteField(BaseVM vm, DvmClass dvmClass, String signature, byte value) {
+        try {
+            super.setStaticByteField(vm, dvmClass, signature, value);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("setStaticByteField", signature);
+        }
+    }
+
+    @Override
+    public void setStaticCharField(BaseVM vm, DvmClass dvmClass, String signature, char value) {
+        try {
+            super.setStaticCharField(vm, dvmClass, signature, value);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("setStaticCharField", signature);
+        }
+    }
+
+    @Override
+    public void setStaticShortField(BaseVM vm, DvmClass dvmClass, String signature, short value) {
+        try {
+            super.setStaticShortField(vm, dvmClass, signature, value);
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+            warnFallback("setStaticShortField", signature);
+        }
+    }
 }

@@ -39,7 +39,9 @@ take out what gets done, and add what a change leaves open.
 
 ### JNI
 
-- Functions that are rarely called throw: search `DalvikVM` and `DalvikVM64` for `UnsupportedOperationException`.
+- `DestroyJavaVM` is not implemented.
+- With `ProxyClassFactory` native code gets another object each time for the same object of the host, so `IsSameObject`
+  tells them apart.
 - The memory of `ByteBuffer.allocateDirect` stays allocated until the emulator is closed, also when no reference to the
   buffer is left.
 - With `ProxyClassFactory`, `ByteBuffer.allocateDirect` gives a buffer of the host, whose memory native code cannot reach:

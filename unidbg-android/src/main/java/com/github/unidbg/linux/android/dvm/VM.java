@@ -26,9 +26,9 @@ public interface VM {
     int JNI_VERSION_1_6 = 0x00010006;
     int JNI_VERSION_1_8 = 0x00010008;
 
-    int JNIInvalidRefType = 0; // 无效引用
-    int JNILocalRefType = 1; // 本地引用
-    int JNIGlobalRefType = 2;  //全局引用
+    int JNIInvalidRefType = 0;
+    int JNILocalRefType = 1;
+    int JNIGlobalRefType = 2;
     int JNIWeakGlobalRefType = 3;
 
     Pointer getJavaVM();
@@ -68,29 +68,26 @@ public interface VM {
     void callJNI_OnLoad(Emulator<?> emulator, Module module);
 
     /**
-     * 设置apkFile以后，可调用该值获取apk对应的packageName
+     * @return the package name of the APK, null without one.
      */
     String getPackageName();
     String getVersionName();
     long getVersionCode();
 
     /**
-     * 设置apkFile以后，可调用该方法获取资源文件
-     * @return 可返回null
+     * @return an asset of the APK, null when it has none of this name.
      */
     byte[] openAsset(String fileName);
 
     /**
-     * 设置apkFile以后，可调用该方法获取压缩包内容
-     * @return 可返回null
+     * @return an entry of the APK, null when it has none at this path.
      */
     byte[] unzip(String path);
 
     void setAssetResolver(AssetResolver assetResolver);
 
     /**
-     * 设置apkFile以后，可调用该方法获取AndroidManifest.xml
-     * @return 可返回null
+     * @return the AndroidManifest.xml of the APK as text, null without an APK.
      */
     String getManifestXml();
 

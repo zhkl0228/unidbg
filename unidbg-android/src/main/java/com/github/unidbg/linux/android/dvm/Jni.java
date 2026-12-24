@@ -157,6 +157,93 @@ public interface Jni {
     long getStaticLongField(BaseVM vm, DvmClass dvmClass, DvmField dvmField);
     long getStaticLongField(BaseVM vm, DvmClass dvmClass, String signature);
 
+    byte callByteMethod(BaseVM vm, DvmObject<?> dvmObject, DvmMethod dvmMethod, VarArg varArg);
+    byte callByteMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg);
+
+    char callCharMethod(BaseVM vm, DvmObject<?> dvmObject, DvmMethod dvmMethod, VarArg varArg);
+    char callCharMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg);
+
+    short callShortMethod(BaseVM vm, DvmObject<?> dvmObject, DvmMethod dvmMethod, VarArg varArg);
+    short callShortMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg);
+
+    float callFloatMethod(BaseVM vm, DvmObject<?> dvmObject, DvmMethod dvmMethod, VarArg varArg);
+    float callFloatMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg);
+
+    double callDoubleMethodV(BaseVM vm, DvmObject<?> dvmObject, DvmMethod dvmMethod, VaList vaList);
+    double callDoubleMethodV(BaseVM vm, DvmObject<?> dvmObject, String signature, VaList vaList);
+
+    byte callStaticByteMethod(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VarArg varArg);
+    byte callStaticByteMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg);
+
+    char callStaticCharMethod(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VarArg varArg);
+    char callStaticCharMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg);
+
+    short callStaticShortMethod(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VarArg varArg);
+    short callStaticShortMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg);
+
+    byte callStaticByteMethodV(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VaList vaList);
+    byte callStaticByteMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList);
+
+    char callStaticCharMethodV(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VaList vaList);
+    char callStaticCharMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList);
+
+    short callStaticShortMethodV(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VaList vaList);
+    short callStaticShortMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList);
+
+    float callStaticFloatMethodV(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VaList vaList);
+    float callStaticFloatMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList);
+
+    double callStaticDoubleMethodV(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VaList vaList);
+    double callStaticDoubleMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList);
+
+    char getCharField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField);
+    char getCharField(BaseVM vm, DvmObject<?> dvmObject, String signature);
+
+    short getShortField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField);
+    short getShortField(BaseVM vm, DvmObject<?> dvmObject, String signature);
+
+    double getDoubleField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField);
+    double getDoubleField(BaseVM vm, DvmObject<?> dvmObject, String signature);
+
+    void setByteField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField, byte value);
+    void setByteField(BaseVM vm, DvmObject<?> dvmObject, String signature, byte value);
+
+    void setCharField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField, char value);
+    void setCharField(BaseVM vm, DvmObject<?> dvmObject, String signature, char value);
+
+    void setShortField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField, short value);
+    void setShortField(BaseVM vm, DvmObject<?> dvmObject, String signature, short value);
+
+    char getStaticCharField(BaseVM vm, DvmClass dvmClass, DvmField dvmField);
+    char getStaticCharField(BaseVM vm, DvmClass dvmClass, String signature);
+
+    short getStaticShortField(BaseVM vm, DvmClass dvmClass, DvmField dvmField);
+    short getStaticShortField(BaseVM vm, DvmClass dvmClass, String signature);
+
+    float getStaticFloatField(BaseVM vm, DvmClass dvmClass, DvmField dvmField);
+    float getStaticFloatField(BaseVM vm, DvmClass dvmClass, String signature);
+
+    double getStaticDoubleField(BaseVM vm, DvmClass dvmClass, DvmField dvmField);
+    double getStaticDoubleField(BaseVM vm, DvmClass dvmClass, String signature);
+
+    void setStaticByteField(BaseVM vm, DvmClass dvmClass, DvmField dvmField, byte value);
+    void setStaticByteField(BaseVM vm, DvmClass dvmClass, String signature, byte value);
+
+    void setStaticCharField(BaseVM vm, DvmClass dvmClass, DvmField dvmField, char value);
+    void setStaticCharField(BaseVM vm, DvmClass dvmClass, String signature, char value);
+
+    void setStaticShortField(BaseVM vm, DvmClass dvmClass, DvmField dvmField, short value);
+    void setStaticShortField(BaseVM vm, DvmClass dvmClass, String signature, short value);
+
+    /**
+     * @return the java.lang.reflect.Field to pass, null for one whose value is the {@link DvmField}.
+     */
+    DvmObject<?> toReflectedField(BaseVM vm, DvmClass dvmClass, DvmField dvmField);
+    DvmObject<?> toReflectedField(BaseVM vm, DvmClass dvmClass, String signature);
+
+    /**
+     * @return the java.lang.reflect.Method or Constructor to pass, null for one whose value is the {@link DvmMethod}.
+     */
     DvmObject<?> toReflectedMethod(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod);
     DvmObject<?> toReflectedMethod(BaseVM vm, DvmClass dvmClass, String signature);
 

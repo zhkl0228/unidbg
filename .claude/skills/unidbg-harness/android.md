@@ -130,7 +130,7 @@ Exception in thread "main" java.lang.IllegalStateException: Illegal JNI version:
 
 - The **message** is the signature to handle: `class->method(args)return` for a method, `class->field:type` for a field.
 - The **top `AbstractJni` frame** is the method to override. The JNI function the native code used decides it: `CallStaticObjectMethod` arrives at `callStaticObjectMethod(..., VarArg)`, `CallStaticObjectMethodV` and `CallStaticObjectMethodA` at `callStaticObjectMethodV(..., VaList)`. Override the one in the trace, with the `String signature` parameter (the `DvmMethod` overloads delegate to it).
-- An `UnsupportedOperationException` **with no message**, thrown from `DalvikVM64` / `DalvikVM` rather than `AbstractJni`, is a JNI function unidbg does not implement at all (the `CallNonvirtual*` family, a few rare array and field functions): that needs a change in unidbg, not an override.
+- `syscall=` in the WARN names the JNI function the native code called (`syscall=CallStaticObjectMethodV`).
 - `vm.setVerbose(true)` prints a JNI call after it succeeded, so the failing call is in the exception, not in the verbose log.
 - The **last exception** (`Illegal JNI version`) is only the consequence: `JNI_OnLoad` failed and returned -1. Fix the first one.
 
@@ -164,7 +164,7 @@ What to override, by what the native code does:
 | reads / writes a field | `get<Type>Field`, `set<Type>Field` |
 | reads / writes a static field | `getStatic<Type>Field`, `setStatic<Type>Field` |
 
-`<Type>` is the return or field type: `Object`, `Boolean`, `Int`, `Long`, `Void`, and for some of them `Float`, `Double`, `Byte`, `Short`, `Char`. Not every combination exists; the trace names the one to override.
+`<Type>` is the return or field type: `Object`, `Boolean`, `Byte`, `Char`, `Short`, `Int`, `Long`, `Float`, `Double`, and `Void` for a method.
 
 Arguments: `varArg.getObjectArg(i)` (a `DvmObject<?>`; `.getValue()` is the Java value), `getIntArg(i)`, `getLongArg(i)`, `getFloatArg(i)`, `getDoubleArg(i)`; `VaList` has the same methods. `dvmObject.getValue()` is the receiver's Java value.
 
@@ -173,6 +173,7 @@ Values to return:
 - `new StringObject(vm, "...")`, `new ByteArray(vm, bytes)`, `new ArrayObject(obj1, obj2)` for `Object[]`.
 - An object of an app or Android class: `vm.resolveClass("android/content/Context").newObject(value)`. `value` is any Java object kept with it: later calls on this object get it back from `dvmObject.getValue()`, so state (fields, a backing `Map`) lives there.
 - A real JDK object: `ProxyDvmObject.createObject(vm, new HashMap<>())`.
+- A `java.lang.reflect.Method`, `Constructor` or `Field` of an app or Android class, which native code turns into an id with `FromReflectedMethod` / `FromReflectedField`: `vm.resolveClass("android/content/Context").newReflectedMethod("getSharedPreferencesPath", "(Ljava/lang/String;)Ljava/io/File;", false)` (`"<init>"` for a constructor, `true` for a static one), `newReflectedField("sCache", "Ljava/util/Map;", true)`. The call through that id then arrives with the signature of the class. The object that `ToReflectedMethod` or `ToReflectedField` gives native code is such a one: its value is the `DvmMethod` or `DvmField`, whose `getSignature()` tells the member when a call on the object (`java/lang/reflect/Method->invoke(...)`) arrives.
 - Primitives are returned as they are; `boolean` as `true` / `false`.
 
 Class hierarchy: a method or field is found by its id, so a call through an interface or a base class (`java/util/Map->put` on a `HashMap`) reaches the `Jni` callback with the class the native code got the id from. A WARN tells when the class of the object is not known to be one: `IsInstanceOf` and `GetSuperclass` answer from what is declared, so declare the relation, `vm.resolveClass("java/util/HashMap", vm.resolveClass("java/util/Map"))`, also after the class was used. The first class after the name is the superclass, the rest are interfaces. When the WARN says the object is the class itself, the harness returned `vm.resolveClass("X")` where an object belongs: return `vm.resolveClass("X").newObject(value)`.

@@ -120,4 +120,58 @@ class ProxyField {
         field.setLong(thisObj, value);
     }
 
+    final char getChar(Object thisObj) throws IllegalAccessException {
+        if (visitor != null) {
+            visitor.onProxyVisit(field, thisObj, null);
+        }
+        char result = field.getChar(thisObj);
+        if (visitor != null) {
+            result = visitor.postProxyVisit(field, thisObj, null, result);
+        }
+        return result;
+    }
+
+    final short getShort(Object thisObj) throws IllegalAccessException {
+        if (visitor != null) {
+            visitor.onProxyVisit(field, thisObj, null);
+        }
+        short result = field.getShort(thisObj);
+        if (visitor != null) {
+            result = visitor.postProxyVisit(field, thisObj, null, result);
+        }
+        return result;
+    }
+
+    final double getDouble(Object thisObj) throws IllegalAccessException {
+        if (visitor != null) {
+            visitor.onProxyVisit(field, thisObj, null);
+        }
+        double result = field.getDouble(thisObj);
+        if (visitor != null) {
+            result = visitor.postProxyVisit(field, thisObj, null, result);
+        }
+        return result;
+    }
+
+    final void setByte(Object thisObj, byte value) throws IllegalAccessException {
+        if (visitor != null) {
+            visitor.onProxyVisit(field, thisObj, new Object[] { value });
+        }
+        field.setByte(thisObj, value);
+    }
+
+    final void setChar(Object thisObj, char value) throws IllegalAccessException {
+        if (visitor != null) {
+            visitor.onProxyVisit(field, thisObj, new Object[] { value });
+        }
+        field.setChar(thisObj, value);
+    }
+
+    final void setShort(Object thisObj, short value) throws IllegalAccessException {
+        if (visitor != null) {
+            visitor.onProxyVisit(field, thisObj, new Object[] { value });
+        }
+        field.setShort(thisObj, value);
+    }
+
 }

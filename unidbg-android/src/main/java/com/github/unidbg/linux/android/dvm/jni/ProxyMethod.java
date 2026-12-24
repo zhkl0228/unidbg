@@ -3,6 +3,7 @@ package com.github.unidbg.linux.android.dvm.jni;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.linux.android.dvm.VM;
 
+import java.lang.reflect.Array;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
@@ -42,14 +43,21 @@ class ProxyMethod implements ProxyCall {
             }
             if (cause instanceof ProxyDvmException) {
                 vm.throwException(ProxyDvmObject.createObject(vm, cause));
-                return null;
+                return getDefaultValue(((Method) method).getReturnType());
             }
             if (cause instanceof ClassNotFoundException) {
                 vm.throwException(ProxyDvmObject.createObject(vm, cause));
-                return null;
+                return getDefaultValue(((Method) method).getReturnType());
             }
             throw e;
         }
+    }
+
+    /**
+     * @return what a method that threw returns to native code: 0 or null.
+     */
+    private static Object getDefaultValue(Class<?> type) {
+        return type.isPrimitive() && type != void.class ? Array.get(Array.newInstance(type, 1), 0) : null;
     }
 
     private void patchClassName(Object obj, Object[] args) {

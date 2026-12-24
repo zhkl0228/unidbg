@@ -246,6 +246,8 @@ public abstract class AbstractJni implements Jni {
         switch (signature) {
             case "java/util/Date->getTime()J":
                 return ((Date) dvmObject.getValue()).getTime();
+            case "java/lang/Long->longValue()J":
+                return (Long) dvmObject.getValue();
         }
 
         throw new UnsupportedOperationException(signature);
@@ -258,6 +260,10 @@ public abstract class AbstractJni implements Jni {
 
     @Override
     public char callCharMethodV(BaseVM vm, DvmObject<?> dvmObject, String signature, VaList vaList) {
+        if ("java/lang/Character->charValue()C".equals(signature)) {
+            return (Character) dvmObject.getValue();
+        }
+
         throw new UnsupportedOperationException(signature);
     }
 
@@ -269,6 +275,10 @@ public abstract class AbstractJni implements Jni {
 
     @Override
     public float callFloatMethodV(BaseVM vm, DvmObject<?> dvmObject, String signature, VaList vaList) {
+        if ("java/lang/Float->floatValue()F".equals(signature)) {
+            return (Float) dvmObject.getValue();
+        }
+
         throw new UnsupportedOperationException(signature);
     }
 
@@ -654,6 +664,10 @@ public abstract class AbstractJni implements Jni {
 
     @Override
     public byte callByteMethodV(BaseVM vm, DvmObject<?> dvmObject, String signature, VaList vaList) {
+        if ("java/lang/Byte->byteValue()B".equals(signature)) {
+            return (Byte) dvmObject.getValue();
+        }
+
         throw new UnsupportedOperationException(signature);
     }
 
@@ -664,6 +678,10 @@ public abstract class AbstractJni implements Jni {
 
     @Override
     public short callShortMethodV(BaseVM vm, DvmObject<?> dvmObject, String signature, VaList vaList) {
+        if ("java/lang/Short->shortValue()S".equals(signature)) {
+            return (Short) dvmObject.getValue();
+        }
+
         throw new UnsupportedOperationException(signature);
     }
 
@@ -1138,6 +1156,10 @@ public abstract class AbstractJni implements Jni {
 
     @Override
     public double callDoubleMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        if ("java/lang/Double->doubleValue()D".equals(signature)) {
+            return (Double) dvmObject.getValue();
+        }
+
         throw new UnsupportedOperationException(signature);
     }
 
@@ -1241,13 +1263,303 @@ public abstract class AbstractJni implements Jni {
     }
 
     @Override
+    public byte callByteMethod(BaseVM vm, DvmObject<?> dvmObject, DvmMethod dvmMethod, VarArg varArg) {
+        return callByteMethod(vm, dvmObject, dvmMethod.getSignature(), varArg);
+    }
+
+    @Override
+    public byte callByteMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        if ("java/lang/Byte->byteValue()B".equals(signature)) {
+            return (Byte) dvmObject.getValue();
+        }
+
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public char callCharMethod(BaseVM vm, DvmObject<?> dvmObject, DvmMethod dvmMethod, VarArg varArg) {
+        return callCharMethod(vm, dvmObject, dvmMethod.getSignature(), varArg);
+    }
+
+    @Override
+    public char callCharMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        if ("java/lang/Character->charValue()C".equals(signature)) {
+            return (Character) dvmObject.getValue();
+        }
+
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public short callShortMethod(BaseVM vm, DvmObject<?> dvmObject, DvmMethod dvmMethod, VarArg varArg) {
+        return callShortMethod(vm, dvmObject, dvmMethod.getSignature(), varArg);
+    }
+
+    @Override
+    public short callShortMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        if ("java/lang/Short->shortValue()S".equals(signature)) {
+            return (Short) dvmObject.getValue();
+        }
+
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public float callFloatMethod(BaseVM vm, DvmObject<?> dvmObject, DvmMethod dvmMethod, VarArg varArg) {
+        return callFloatMethod(vm, dvmObject, dvmMethod.getSignature(), varArg);
+    }
+
+    @Override
+    public float callFloatMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
+        if ("java/lang/Float->floatValue()F".equals(signature)) {
+            return (Float) dvmObject.getValue();
+        }
+
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public double callDoubleMethodV(BaseVM vm, DvmObject<?> dvmObject, DvmMethod dvmMethod, VaList vaList) {
+        return callDoubleMethodV(vm, dvmObject, dvmMethod.getSignature(), vaList);
+    }
+
+    @Override
+    public double callDoubleMethodV(BaseVM vm, DvmObject<?> dvmObject, String signature, VaList vaList) {
+        if ("java/lang/Double->doubleValue()D".equals(signature)) {
+            return (Double) dvmObject.getValue();
+        }
+
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public byte callStaticByteMethod(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VarArg varArg) {
+        return callStaticByteMethod(vm, dvmClass, dvmMethod.getSignature(), varArg);
+    }
+
+    @Override
+    public byte callStaticByteMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public char callStaticCharMethod(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VarArg varArg) {
+        return callStaticCharMethod(vm, dvmClass, dvmMethod.getSignature(), varArg);
+    }
+
+    @Override
+    public char callStaticCharMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public short callStaticShortMethod(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VarArg varArg) {
+        return callStaticShortMethod(vm, dvmClass, dvmMethod.getSignature(), varArg);
+    }
+
+    @Override
+    public short callStaticShortMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public byte callStaticByteMethodV(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VaList vaList) {
+        return callStaticByteMethodV(vm, dvmClass, dvmMethod.getSignature(), vaList);
+    }
+
+    @Override
+    public byte callStaticByteMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public char callStaticCharMethodV(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VaList vaList) {
+        return callStaticCharMethodV(vm, dvmClass, dvmMethod.getSignature(), vaList);
+    }
+
+    @Override
+    public char callStaticCharMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public short callStaticShortMethodV(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VaList vaList) {
+        return callStaticShortMethodV(vm, dvmClass, dvmMethod.getSignature(), vaList);
+    }
+
+    @Override
+    public short callStaticShortMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public float callStaticFloatMethodV(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VaList vaList) {
+        return callStaticFloatMethodV(vm, dvmClass, dvmMethod.getSignature(), vaList);
+    }
+
+    @Override
+    public float callStaticFloatMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public double callStaticDoubleMethodV(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VaList vaList) {
+        return callStaticDoubleMethodV(vm, dvmClass, dvmMethod.getSignature(), vaList);
+    }
+
+    @Override
+    public double callStaticDoubleMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public char getCharField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField) {
+        return getCharField(vm, dvmObject, dvmField.getSignature());
+    }
+
+    @Override
+    public char getCharField(BaseVM vm, DvmObject<?> dvmObject, String signature) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public short getShortField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField) {
+        return getShortField(vm, dvmObject, dvmField.getSignature());
+    }
+
+    @Override
+    public short getShortField(BaseVM vm, DvmObject<?> dvmObject, String signature) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public double getDoubleField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField) {
+        return getDoubleField(vm, dvmObject, dvmField.getSignature());
+    }
+
+    @Override
+    public double getDoubleField(BaseVM vm, DvmObject<?> dvmObject, String signature) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public void setByteField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField, byte value) {
+        setByteField(vm, dvmObject, dvmField.getSignature(), value);
+    }
+
+    @Override
+    public void setByteField(BaseVM vm, DvmObject<?> dvmObject, String signature, byte value) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public void setCharField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField, char value) {
+        setCharField(vm, dvmObject, dvmField.getSignature(), value);
+    }
+
+    @Override
+    public void setCharField(BaseVM vm, DvmObject<?> dvmObject, String signature, char value) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public void setShortField(BaseVM vm, DvmObject<?> dvmObject, DvmField dvmField, short value) {
+        setShortField(vm, dvmObject, dvmField.getSignature(), value);
+    }
+
+    @Override
+    public void setShortField(BaseVM vm, DvmObject<?> dvmObject, String signature, short value) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public char getStaticCharField(BaseVM vm, DvmClass dvmClass, DvmField dvmField) {
+        return getStaticCharField(vm, dvmClass, dvmField.getSignature());
+    }
+
+    @Override
+    public char getStaticCharField(BaseVM vm, DvmClass dvmClass, String signature) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public short getStaticShortField(BaseVM vm, DvmClass dvmClass, DvmField dvmField) {
+        return getStaticShortField(vm, dvmClass, dvmField.getSignature());
+    }
+
+    @Override
+    public short getStaticShortField(BaseVM vm, DvmClass dvmClass, String signature) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public float getStaticFloatField(BaseVM vm, DvmClass dvmClass, DvmField dvmField) {
+        return getStaticFloatField(vm, dvmClass, dvmField.getSignature());
+    }
+
+    @Override
+    public float getStaticFloatField(BaseVM vm, DvmClass dvmClass, String signature) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public double getStaticDoubleField(BaseVM vm, DvmClass dvmClass, DvmField dvmField) {
+        return getStaticDoubleField(vm, dvmClass, dvmField.getSignature());
+    }
+
+    @Override
+    public double getStaticDoubleField(BaseVM vm, DvmClass dvmClass, String signature) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public void setStaticByteField(BaseVM vm, DvmClass dvmClass, DvmField dvmField, byte value) {
+        setStaticByteField(vm, dvmClass, dvmField.getSignature(), value);
+    }
+
+    @Override
+    public void setStaticByteField(BaseVM vm, DvmClass dvmClass, String signature, byte value) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public void setStaticCharField(BaseVM vm, DvmClass dvmClass, DvmField dvmField, char value) {
+        setStaticCharField(vm, dvmClass, dvmField.getSignature(), value);
+    }
+
+    @Override
+    public void setStaticCharField(BaseVM vm, DvmClass dvmClass, String signature, char value) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public void setStaticShortField(BaseVM vm, DvmClass dvmClass, DvmField dvmField, short value) {
+        setStaticShortField(vm, dvmClass, dvmField.getSignature(), value);
+    }
+
+    @Override
+    public void setStaticShortField(BaseVM vm, DvmClass dvmClass, String signature, short value) {
+        throw new UnsupportedOperationException(signature);
+    }
+
+    @Override
+    public DvmObject<?> toReflectedField(BaseVM vm, DvmClass dvmClass, DvmField dvmField) {
+        return toReflectedField(vm, dvmClass, dvmField.getSignature());
+    }
+
+    @Override
+    public DvmObject<?> toReflectedField(BaseVM vm, DvmClass dvmClass, String signature) {
+        return null;
+    }
+
+    @Override
     public DvmObject<?> toReflectedMethod(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod) {
         return toReflectedMethod(vm, dvmClass, dvmMethod.getSignature());
     }
 
     @Override
     public DvmObject<?> toReflectedMethod(BaseVM vm, DvmClass dvmClass, String signature) {
-        throw new UnsupportedOperationException(signature);
+        return null;
     }
 
     @Override

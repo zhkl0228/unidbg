@@ -1,18 +1,31 @@
 package com.github.unidbg.linux.android.dvm;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.arm.context.RegisterContext;
-import com.github.unidbg.arm.context.BackendArm64RegisterContext;
 import unicorn.Arm64Const;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+/**
+ * A float is passed as a double. What the general and the vector registers do not hold any more is on the stack, in one order.
+ */
 class ArmVarArg64 extends ArmVarArg {
 
-    ArmVarArg64(Emulator<?> emulator, BaseVM vm, DvmMethod method) {
-        super(emulator, vm, method);
+    private static final int REGISTERS = 8;
 
-        int offset = 0;
-        int floatOff = 0;
+    private final Emulator<?> emulator;
+    private final RegisterContext context;
+    private int register;
+    private int vector;
+    private int stack;
+
+    ArmVarArg64(Emulator<?> emulator, BaseVM vm, DvmMethod method, int firstArg) {
+        super(vm, method);
+
+        this.emulator = emulator;
+        this.context = emulator.getContext();
+        this.register = firstArg;
         for (Shorty shorty : shorties) {
             switch (shorty.getType()) {
                 case 'L':
@@ -21,19 +34,19 @@ class ArmVarArg64 extends ArmVarArg {
                 case 'I':
                 case 'S':
                 case 'Z': {
-                    args.add(getInt(offset++));
+                    args.add((int) nextLong());
                     break;
                 }
                 case 'D': {
-                    args.add(getVectorArg(floatOff++));
+                    args.add(nextDouble());
                     break;
                 }
                 case 'F': {
-                    args.add((float) getVectorArg(floatOff++));
+                    args.add((float) nextDouble());
                     break;
                 }
                 case 'J': {
-                    args.add(getLongValue64(offset++));
+                    args.add(nextLong());
                     break;
                 }
                 default:
@@ -42,31 +55,20 @@ class ArmVarArg64 extends ArmVarArg {
         }
     }
 
-    private long getLongValue64(int index) {
-        RegisterContext context = emulator.getContext();
-        if (context.getClass() == BackendArm64RegisterContext.class) {
-            int argument = 3 + index;
-            if (argument < 8) {
-                return context.getLongByReg(Arm64Const.UC_ARM64_REG_X0 + argument);
-            }
-            return context.getStackPointer().getLong((long) (argument - 8) * 8);
-        }
-        UnidbgPointer ptr = getArg(index);
-        return ptr == null ? 0L : ptr.peer;
+    private long nextLong() {
+        return register < REGISTERS ? context.getLongByReg(Arm64Const.UC_ARM64_REG_X0 + register++) : nextOnStack();
     }
 
-    private double getVectorArg(int index) {
-        byte[] vector = emulator.getBackend().reg_read_vector(Arm64Const.UC_ARM64_REG_Q0 + index);
-        if (vector.length > 16) {
-            throw new java.nio.BufferOverflowException();
+    private double nextDouble() {
+        if (vector < REGISTERS) {
+            byte[] value = emulator.getBackend().reg_read_vector(Arm64Const.UC_ARM64_REG_Q0 + vector++);
+            return ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN).getDouble();
         }
-        if (vector.length < 8) {
-            throw new java.nio.BufferUnderflowException();
-        }
-        long value = 0;
-        for (int i = 0; i < 8; i++) {
-            value |= (vector[i] & 0xffL) << (i * 8);
-        }
-        return Double.longBitsToDouble(value);
+        return Double.longBitsToDouble(nextOnStack());
     }
+
+    private long nextOnStack() {
+        return context.getStackPointer().getLong(8L * stack++);
+    }
+
 }

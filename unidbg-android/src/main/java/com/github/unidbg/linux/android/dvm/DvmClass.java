@@ -152,6 +152,25 @@ public class DvmClass extends DvmObject<Class<?>> {
         return id;
     }
 
+    /**
+     * @param methodName {@code <init>} for a constructor.
+     * @param args the types of the arguments and of the result, like {@code (Ljava/lang/String;I)V}.
+     * @return a java.lang.reflect.Method or Constructor for a {@link Jni} to return, whose method FromReflectedMethod finds.
+     */
+    @SuppressWarnings("unused")
+    public DvmObject<?> newReflectedMethod(String methodName, String args, boolean isStatic) {
+        return new DvmMethod(this, methodName, args, isStatic).newReflectedMethod();
+    }
+
+    /**
+     * @param fieldType like {@code Ljava/lang/String;} or {@code I}.
+     * @return a java.lang.reflect.Field for a {@link Jni} to return, whose field FromReflectedField finds.
+     */
+    @SuppressWarnings("unused")
+    public DvmObject<?> newReflectedField(String fieldName, String fieldType, boolean isStatic) {
+        return new DvmField(this, fieldName, fieldType, isStatic).newReflectedField();
+    }
+
     @Override
     public String toString() {
         return "class " + getClassName();
@@ -165,6 +184,21 @@ public class DvmClass extends DvmObject<Class<?>> {
         String signature = getClassName() + "->" + methodName + args;
         registerNative(staticMethods, signature, fnPtr);
         registerNative(methods, signature, fnPtr);
+    }
+
+    final void unregisterNatives() {
+        for (String method : nativesMap.keySet()) {
+            String signature = getClassName() + "->" + method;
+            unregisterNative(staticMethods.get(signature));
+            unregisterNative(methods.get(signature));
+        }
+        nativesMap.clear();
+    }
+
+    private void unregisterNative(Long id) {
+        if (id != null) {
+            vm.unregisterNative(id);
+        }
     }
 
     private void registerNative(Map<String, Long> ids, String signature, UnidbgPointer fnPtr) {

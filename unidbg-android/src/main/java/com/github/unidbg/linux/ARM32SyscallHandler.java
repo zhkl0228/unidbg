@@ -103,6 +103,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 }
                 Svc svc = svcMemory.getSvc(swi);
                 if (svc != null) {
+                    syscall = svc.getName();
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, (int) svc.handle(emulator));
                     return;
                 }

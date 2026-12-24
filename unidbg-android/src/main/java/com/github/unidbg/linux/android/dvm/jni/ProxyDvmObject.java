@@ -5,6 +5,7 @@ import com.github.unidbg.linux.android.dvm.DvmObject;
 import com.github.unidbg.linux.android.dvm.StringObject;
 import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.linux.android.dvm.array.ArrayObject;
+import com.github.unidbg.linux.android.dvm.array.BooleanArray;
 import com.github.unidbg.linux.android.dvm.array.ByteArray;
 import com.github.unidbg.linux.android.dvm.array.CharArray;
 import com.github.unidbg.linux.android.dvm.array.DoubleArray;
@@ -42,6 +43,9 @@ public class ProxyDvmObject extends DvmObject<Object> {
             return (DvmObject<?>) value;
         }
 
+        if (value instanceof boolean[]) {
+            return new BooleanArray(vm, (boolean[]) value);
+        }
         if (value instanceof byte[]) {
             return new ByteArray(vm, (byte[]) value);
         }
@@ -68,9 +72,6 @@ public class ProxyDvmObject extends DvmObject<Object> {
         }
         Class<?> clazz = value.getClass();
         if (clazz.isArray()) {
-            if (clazz.getComponentType().isPrimitive()) {
-                throw new UnsupportedOperationException(String.valueOf(value));
-            }
             Object[] array = (Object[]) value;
             DvmObject<?>[] dvmArray = new DvmObject[array.length];
             for (int i = 0; i < array.length; i++) {

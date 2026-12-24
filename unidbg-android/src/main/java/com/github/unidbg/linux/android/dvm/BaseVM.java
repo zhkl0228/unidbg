@@ -139,6 +139,13 @@ public abstract class BaseVM implements VM, DvmClassFactory {
     }
 
     /**
+     * The method stays a native one, whose function the runtime looks up again with the next call.
+     */
+    final void unregisterNative(long id) {
+        registerNative(id, UnidbgPointer.pointer(emulator, getMembers().missing("the lookup of the native function")));
+    }
+
+    /**
      * @return the method to call on an object. As on a device the id alone tells it: the class of the object may not be
      * known to have it.
      */
@@ -170,6 +177,14 @@ public abstract class BaseVM implements VM, DvmClassFactory {
             throw new BackendException("jmethodID=" + id + " is not known");
         }
         return method;
+    }
+
+    final DvmField getReflectedField(UnidbgPointer id) {
+        DvmField field = fields.get(UnidbgPointer.nativeValue(id));
+        if (field == null) {
+            throw new BackendException("jfieldID=" + id + " is not known");
+        }
+        return field;
     }
 
     final DvmField getField(UnidbgPointer ref, DvmObject<?> object, UnidbgPointer id) {
@@ -432,12 +447,20 @@ public abstract class BaseVM implements VM, DvmClassFactory {
      * @return the object with the number of its global references that are left, null when it had none.
      */
     final ObjRef deleteGlobalRef(int ref) {
+        return deleteRef(globalObjectMap, ref);
+    }
+
+    final ObjRef deleteWeakGlobalRef(int ref) {
+        return deleteRef(weakGlobalObjectMap, ref);
+    }
+
+    private ObjRef deleteRef(Map<Integer, ObjRef> references, int ref) {
         int entry = getEntry(ref);
-        ObjRef objRef = globalObjectMap.get(entry);
+        ObjRef objRef = references.get(entry);
         if (objRef != null) {
             objRef.refCount--;
             if (objRef.refCount <= 0) {
-                globalObjectMap.remove(entry);
+                references.remove(entry);
                 localRefs.free(objRef.obj);
             }
         }

@@ -14,6 +14,10 @@ public class ProxyReflectedConstructor {
         this.constructor = constructor;
     }
 
+    public Constructor<?> getConstructor() {
+        return constructor;
+    }
+
     public Class<?> getDeclaringClass() {
         return constructor.getDeclaringClass();
     }

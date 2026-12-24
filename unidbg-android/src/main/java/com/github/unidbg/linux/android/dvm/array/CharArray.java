@@ -26,14 +26,22 @@ public class CharArray extends BaseArray<char[]> implements PrimitiveArray<char[
     }
 
     @Override
+    public void _GetArrayRegion(int start, int length, Pointer buf) {
+        buf.write(0, value, start, length);
+    }
+
+    @Override
+    public void _SetArrayRegion(int start, int length, Pointer buf) {
+        buf.read(0, value, start, length);
+    }
+
+    @Override
     public UnidbgPointer _GetArrayCritical(Emulator<?> emulator, Pointer isCopy) {
         if (isCopy != null) {
             isCopy.setByte(0, (byte) VM.JNI_TRUE);
         }
         UnidbgPointer pointer = this.allocateCopy(emulator, value.length * 2);
-        for (int i = 0; i < value.length; i++) {
-            pointer.setShort(i * 2, (short) value[i]);
-        }
+        pointer.write(0, value, 0, value.length);
         return pointer;
     }
 
@@ -41,19 +49,13 @@ public class CharArray extends BaseArray<char[]> implements PrimitiveArray<char[
     public void _ReleaseArrayCritical(Pointer elems, int mode) {
         switch (mode) {
             case VM.JNI_COMMIT:
-                this.readFromPointer(elems);
+                elems.read(0, value, 0, value.length);
                 break;
             case 0:
-                this.readFromPointer(elems);
+                elems.read(0, value, 0, value.length);
             case VM.JNI_ABORT:
                 this.freeCopy(elems);
                 break;
-        }
-    }
-
-    private void readFromPointer(Pointer elems) {
-        for (int i = 0; i < value.length; i++) {
-            value[i] = (char) elems.getShort(i * 2);
         }
     }
 

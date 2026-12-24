@@ -27,6 +27,16 @@ public class ByteArray extends BaseArray<byte[]> implements PrimitiveArray<byte[
     }
 
     @Override
+    public void _GetArrayRegion(int start, int length, Pointer buf) {
+        buf.write(0, value, start, length);
+    }
+
+    @Override
+    public void _SetArrayRegion(int start, int length, Pointer buf) {
+        buf.read(0, value, start, length);
+    }
+
+    @Override
     public UnidbgPointer _GetArrayCritical(Emulator<?> emulator, Pointer isCopy) {
         if (isCopy != null) {
             isCopy.setByte(0, (byte) VM.JNI_TRUE);
