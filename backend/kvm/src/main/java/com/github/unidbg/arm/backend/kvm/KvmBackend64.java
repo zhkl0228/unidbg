@@ -84,7 +84,18 @@ public class KvmBackend64 extends KvmBackend {
      * The address of the access, from the registers as they are.
      */
     private long address(A64LoadStore ldst) {
-        long base = ldst.rn == 31 ? kvm.reg_read_sp64() : kvm.reg_read64(ldst.rn);
+        long base;
+        switch (ldst.rn) {
+            case 31:
+                base = kvm.reg_read_sp64();
+                break;
+            case A64LoadStore.PC:
+                base = kvm.reg_read_pc64();
+                break;
+            default:
+                base = kvm.reg_read64(ldst.rn);
+                break;
+        }
         return ldst.address(base, ldst.rm >= 0 ? xzr(ldst.rm) : 0);
     }
 
@@ -99,9 +110,22 @@ public class KvmBackend64 extends KvmBackend {
     }
 
     /**
+     * The bytes of the general registers of an exclusive or a compare and swap: of the first, and with a pair of the
+     * second after them.
+     */
+    private byte[] generalBytes(A64LoadStore ldst, int first, int second) {
+        ByteBuffer bytes = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
+        bytes.putLong(0, xzr(first));
+        if (ldst.count == 2) {
+            bytes.putLong(ldst.size, xzr(second));
+        }
+        return Arrays.copyOf(bytes.array(), ldst.size * ldst.count);
+    }
+
+    /**
      * A watchpoint stopped the instruction at pc before its accesses, which the guest did not record: reports them as
      * unicorn does, each register on its own, and has the instruction step over the watchpoints. Like unicorn, an
-     * exclusive pair is one access of both registers' bytes, and DC ZVA writes its block a byte at a time.
+     * exclusive pair is one access of both registers' bytes, as is a CASP, and DC ZVA writes its block a byte at a time.
      */
     private void onWatchpoint(long pc) {
         A64LoadStore ldst = watched(pc);
@@ -111,19 +135,23 @@ public class KvmBackend64 extends KvmBackend {
                 break;
             case A64LoadStore.LOAD_EXCLUSIVE:
                 watchpoints.report(false, address(ldst), new byte[16], ldst.size * ldst.count);
-                loadExclusive(ldst.insn);
+                loadExclusive(ldst);
                 exclusiveSteps = EXCLUSIVE_MAX_STEPS;
                 stepExclusive(true);
                 break;
             case A64LoadStore.STORE_EXCLUSIVE:
                 // Where reads are watched too, a load-exclusive from the address stopped and set the monitor; else one
                 // ran unwatched, as did any CLREX, and set the monitor the watchpoint cleared, which is assumed
-                if (storeExclusive(ldst.insn, pc, !watchpoints.watched(false, address(ldst)))) {
+                if (storeExclusive(ldst, pc, !watchpoints.watched(false, address(ldst)))) {
                     return;
                 }
                 break; // it runs, and faults
             case A64LoadStore.ZERO_BLOCK:
                 reportZeroBlock(ldst);
+                break;
+            case A64LoadStore.ATOMIC:
+            case A64LoadStore.COMPARE_SWAP:
+                reportAtomic(ldst);
                 break;
             default:
                 throw new UnsupportedOperationException("Read / write hooks of a load or store not decoded yet: " + ldst.describe(pc));
@@ -132,16 +160,44 @@ public class KvmBackend64 extends KvmBackend {
     }
 
     /**
-     * Reports the accesses of a plain load or store, each register on its own, up to one that faults.
+     * Reports the accesses of a plain load or store, each register on its own, or each element of the registers, up to
+     * one that faults.
      */
     private void reportPlain(A64LoadStore ldst) {
         long address = address(ldst);
+        byte[][] registers = new byte[ldst.count][];
         for (int i = 0; i < ldst.count; i++) {
-            byte[] bytes = ldst.write ? registerBytes(ldst, ldst.regs[i]) : new byte[16];
-            if (!watchpoints.report(ldst.write, address + (long) i * ldst.size, bytes, ldst.size)) {
-                break;
+            registers[i] = ldst.write ? registerBytes(ldst, ldst.regs[i]) : new byte[16];
+        }
+        for (int element = ldst.lane; element < ldst.lane + ldst.elements; element++) {
+            for (byte[] register : registers) {
+                byte[] bytes = Arrays.copyOfRange(register, element * ldst.size, (element + 1) * ldst.size);
+                if (!watchpoints.report(ldst.write, address, bytes, ldst.size)) {
+                    return;
+                }
+                address += ldst.size;
             }
         }
+    }
+
+    /**
+     * Reports an atomic memory operation or a compare and swap: a read, then a write of what it stores, which like
+     * unicorn is what was there when the comparison fails.
+     */
+    private void reportAtomic(A64LoadStore ldst) {
+        long address = address(ldst);
+        int size = ldst.size * ldst.count;
+        if (!watchpoints.report(false, address, new byte[16], size)) {
+            return;
+        }
+        byte[] bytes = kvm.mem_read(address, size);
+        if (ldst.kind == A64LoadStore.ATOMIC) {
+            ByteBuffer value = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).put(bytes);
+            bytes = value.putLong(0, ldst.combine(value.getLong(0), xzr(ldst.rs))).array();
+        } else if (Arrays.equals(bytes, generalBytes(ldst, ldst.rs, ldst.rs + 1))) {
+            bytes = generalBytes(ldst, ldst.regs[0], ldst.regs[1]);
+        }
+        watchpoints.report(true, address, bytes, size);
     }
 
     private void reportZeroBlock(A64LoadStore ldst) {
@@ -159,11 +215,12 @@ public class KvmBackend64 extends KvmBackend {
     /**
      * A data abort of the instruction at pc before any watchpoint stopped it, as the hardware takes one for a write whose
      * first byte EL0 may not write, and for some that cross into such a page: like unicorn, which calls the write hooks
-     * before it faults, reports its writes up to the one that faults. A store-exclusive that faults reports nothing, as
-     * at a watchpoint.
+     * before it faults, reports its writes up to the one that faults, and the read of an atomic memory operation from
+     * memory EL0 may read but not write. A store-exclusive that faults reports nothing, as at a watchpoint, nor does an
+     * alignment fault, which comes before the accesses.
      */
     private void onDataAbort(long pc, long esr, long far) {
-        if (steppedOver() || watchpoints.noWriteHooks()) {
+        if (steppedOver() || !watchpoints.watching() || (esr & 0x3f) == FSC_ALIGNMENT) {
             return;
         }
         A64LoadStore ldst = watched(pc);
@@ -172,6 +229,10 @@ public class KvmBackend64 extends KvmBackend {
                 if (ldst.write) {
                     reportPlain(ldst);
                 }
+                break;
+            case A64LoadStore.ATOMIC:
+            case A64LoadStore.COMPARE_SWAP:
+                reportAtomic(ldst);
                 break;
             case A64LoadStore.ZERO_BLOCK:
                 reportZeroBlock(ldst);
@@ -194,7 +255,7 @@ public class KvmBackend64 extends KvmBackend {
         if (ldst.kind != A64LoadStore.PLAIN) {
             throw new UnsupportedOperationException("Read / write hooks of a load or store not decoded yet: " + ldst.describe(pc));
         }
-        // Index 31 of a record is SP_EL0, the base register 31
+        // Index 31 of a record is SP_EL0, the base register 31, and 32 the pc, the base of a literal
         long address = ldst.address(recorded(ldst.rn), ldst.rm >= 0 && ldst.rm != 31 ? recorded(ldst.rm) : 0);
         long mask = ldst.size < 8 ? (1L << (ldst.size * 8)) - 1 : -1L;
         for (int i = 0; i < ldst.count; i++) {
@@ -250,20 +311,15 @@ public class KvmBackend64 extends KvmBackend {
             kvm.set_spsr_ss(true);
             return;
         }
-        int insn = instruction(pc);
-        if ((insn & 0x3f800000) == 0x08000000) { // load / store exclusive
-            if ((insn & (1 << 22)) != 0) { // load
-                loadExclusive(insn);
-                kvm.set_spsr_ss(true);
+        A64LoadStore ldst = A64LoadStore.decode(instruction(pc));
+        if (ldst.kind == A64LoadStore.LOAD_EXCLUSIVE) {
+            loadExclusive(ldst);
+        } else if (ldst.kind == A64LoadStore.STORE_EXCLUSIVE) {
+            endExclusiveSteps();
+            if (storeExclusive(ldst, pc, false)) {
                 return;
             }
-            endExclusiveSteps();
-            if (!storeExclusive(insn, pc, false)) {
-                kvm.set_spsr_ss(true);
-            }
-            return;
-        }
-        if ((insn & 0xfffff0ff) == 0xd503305f) { // CLREX
+        } else if ((ldst.insn & 0xfffff0ff) == 0xd503305f) { // CLREX
             exclusiveAddress = -1;
             endExclusiveSteps();
         }
@@ -283,27 +339,11 @@ public class KvmBackend64 extends KvmBackend {
     }
 
     /**
-     * The size of the exclusive access of the instruction, and whether it pairs two registers.
-     */
-    private static int exclusiveUnit(int insn) {
-        return 1 << (insn >>> 30);
-    }
-
-    private static boolean exclusivePair(int insn) {
-        return (insn & (1 << 21)) != 0;
-    }
-
-    private long exclusiveAddressOf(int insn) {
-        int rn = (insn >>> 5) & 0x1f;
-        return rn == 31 ? kvm.reg_read_sp64() : kvm.reg_read64(rn);
-    }
-
-    /**
      * A load-exclusive runs: it sets the monitor to its address, its size and the bytes there, unless it faults.
      */
-    private void loadExclusive(int insn) {
-        long address = exclusiveAddressOf(insn);
-        int size = exclusivePair(insn) ? exclusiveUnit(insn) * 2 : exclusiveUnit(insn);
+    private void loadExclusive(A64LoadStore ldst) {
+        long address = address(ldst);
+        int size = ldst.size * ldst.count;
         exclusiveAddress = -1;
         if ((address & (size - 1)) == 0 && !tables.denies(address, false)) {
             exclusiveAddress = address;
@@ -318,11 +358,9 @@ public class KvmBackend64 extends KvmBackend {
      * with assumeMonitor. Like unicorn, a success reports a read and then a write of all the bytes, 8 at a time. False
      * for one that faults, which runs.
      */
-    private boolean storeExclusive(int insn, long pc, boolean assumeMonitor) {
-        long address = exclusiveAddressOf(insn);
-        int unit = exclusiveUnit(insn);
-        boolean pair = exclusivePair(insn);
-        int size = pair ? unit * 2 : unit;
+    private boolean storeExclusive(A64LoadStore ldst, long pc, boolean assumeMonitor) {
+        long address = address(ldst);
+        int size = ldst.size * ldst.count;
         if ((address & (size - 1)) != 0 || tables.denies(address, true)) {
             exclusiveAddress = -1;
             return false;
@@ -330,20 +368,13 @@ public class KvmBackend64 extends KvmBackend {
         boolean success = assumeMonitor || address == exclusiveAddress && size == exclusiveSize && Arrays.equals(kvm.mem_read(address, size), exclusiveValue);
         exclusiveAddress = -1;
         if (success) {
-            ByteBuffer data = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN);
-            data.putLong(xzr(insn & 0x1f));
-            if (pair) {
-                data.position(unit);
-                data.putLong(xzr((insn >>> 10) & 0x1f));
-            }
-            byte[] bytes = Arrays.copyOf(data.array(), size);
+            byte[] bytes = generalBytes(ldst, ldst.regs[0], ldst.regs[1]);
             watchpoints.report(false, address, new byte[16], size);
             watchpoints.report(true, address, bytes, size);
             kvm.mem_write(address, bytes);
         }
-        int rs = (insn >>> 16) & 0x1f;
-        if (rs != 31) {
-            kvm.reg_write64(rs, success ? 0 : 1);
+        if (ldst.rs != 31) {
+            kvm.reg_write64(ldst.rs, success ? 0 : 1);
         }
         kvm.reg_set_pc64(pc + 4);
         kvm.set_spsr_ss(false); // the step exception of the next instruction comes first

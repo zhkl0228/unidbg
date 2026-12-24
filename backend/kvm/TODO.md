@@ -23,10 +23,13 @@ Thumb EL0.
 
 ## Read and write hooks in 64-bit code: what still differs
 
-- The decoder, `A64LoadStore`, knows the forms seen in traces. A load or store of another form that a watchpoint stops
-  throws `UnsupportedOperationException` with its instruction word: LDPSW, LDNP and STNP, LDTR and STTR, the atomic
-  memory operations (LDADD, SWP, CAS and the rest), the literal loads, the SIMD loads and stores of single structures and
-  LD2-LD4 and ST2-ST4. unicorn2 reports them; hypervisor warns and reports nothing.
+- The decoder, `A64LoadStore`, knows the forms checked against unicorn2. A load or store of another form that a
+  watchpoint stops throws `UnsupportedOperationException` with its instruction word: the memory tags, the memory copies,
+  the 64-byte loads and stores and the 128-bit atomics.
+- The guest leaves the atomic memory operations to the host, as it does the exclusive, ordered, SIMD and FP loads and
+  stores: each one a watchpoint stops takes a VM exit, a `ReplayableReadHook` or `ReplayableWriteHook` too.
+- An atomic memory operation or an exclusive not aligned throws where the core cannot do it, one with FEAT_LSE2 only
+  across a 16-byte boundary. unicorn2 raises a data abort for any not aligned.
 - A load or store that runs into memory EL0 may not use faults with nothing done, where unicorn2 has written the bytes
   before the fault, or loaded them into a SIMD register. The hooks hear of the same accesses.
 - Without a code hook, a store-exclusive to an address watched for writes but not for reads cannot see the

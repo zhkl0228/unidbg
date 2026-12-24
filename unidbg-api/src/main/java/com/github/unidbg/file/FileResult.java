@@ -42,4 +42,9 @@ public class FileResult<T extends NewFileIO> {
         this.errno = errno;
     }
 
+    @Override
+    public String toString() {
+        return "FileResult{io=" + io + ", errno=" + errno + '}';
+    }
+
 }

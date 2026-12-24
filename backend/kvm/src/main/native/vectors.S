@@ -22,12 +22,12 @@
  * pages, with the ring full, or when the steps outside the window are used up, for the host to stop stepping.
  *
  * A watchpoint stops an instruction before its accesses. While every read / write hook only looks, the watch ring is
- * on: at an AArch64 load or store of general registers, not exclusive nor ordered, a watch record of the registers before it
- * goes into the ring, and the instruction steps over the watchpoints, MDSCR_EL1.MDE off and the software step on. The
- * step exception after it records the registers after it in a post record, which hold what a load read, and restores
- * MDSCR_EL1. A watchpoint the ring does not take leaves, for the host to report the accesses and have the instruction
- * step over the watchpoints the same way, with no record after it. An instruction stepping over that leaves before
- * its step exception, by an exception of its own, has the native code restore MDSCR_EL1.
+ * on: at an AArch64 load or store of general registers, not exclusive, ordered nor atomic, a watch record of the
+ * registers before it goes into the ring, and the instruction steps over the watchpoints, MDSCR_EL1.MDE off and the
+ * software step on. The step exception after it records the registers after it in a post record, which hold what a load
+ * read, and restores MDSCR_EL1. A watchpoint the ring does not take leaves, for the host to report the accesses and have
+ * the instruction step over the watchpoints the same way, with no record after it. An instruction stepping over that
+ * leaves before its step exception, by an exception of its own, has the native code restore MDSCR_EL1.
  *
  * SP_EL1 holds the control page, see CONTROL_* in kvm.h:
  *   0x00 x0, x1 and 0x40 x2, x3, saved while this code runs
@@ -321,6 +321,12 @@ watch:
     mov w3, #0x08000000
     cmp w0, w3
     b.eq 8b                         // exclusive and ordered
+    mov w3, #0x0c00
+    movk w3, #0x3b20, lsl #16
+    and w0, w1, w3
+    mov w3, #0x38200000
+    cmp w0, w3
+    b.eq 8b                         // atomic: it stores what it makes of the memory, which no register may keep
     ldr x1, [sp, #0x60]
     cmp x1, x2
     b.hi 8b                         // no room for it and its post record

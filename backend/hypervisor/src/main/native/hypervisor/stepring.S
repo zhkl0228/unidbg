@@ -8,13 +8,13 @@
  * step it too. A closed page has no execute permission until the Java side opens it: recording the step there would
  * record it twice, as the instruction abort its fetch takes comes back with the step exception before it again.
  *
- * A watchpoint while watching is on, at a load or store of general registers, not exclusive nor ordered: records the
- * registers before it (a watch record), turns the watchpoints off with MDSCR_EL1.MDE and steps the instruction. The
- * step exception after it records the registers after it (a post record), which hold what a load read, and turns
- * them back on; when the code hook is not stepping, stepping goes off with them.
+ * A watchpoint while watching is on, at a load or store of general registers, not exclusive, ordered nor atomic:
+ * records the registers before it (a watch record), turns the watchpoints off with MDSCR_EL1.MDE and steps the
+ * instruction. The step exception after it records the registers after it (a post record), which hold what a load
+ * read, and turns them back on; when the code hook is not stepping, stepping goes off with them.
  *
- * Every other exception, and what the ring cannot take (outside the window, closed page, exclusive, SIMD and FP,
- * ring full), leaves through hvc #1 with x0-x3 as they were, which is what the vector did before.
+ * Every other exception, and what the ring cannot take (outside the window, closed page, exclusive, atomic, SIMD and
+ * FP, ring full), leaves through hvc #1 with x0-x3 as they were, which is what the vector did before.
  *
  * SP_EL1 holds the control block (see STEP_RING_* in hypervisor.mm):
  *   0x00 x0, x1 and 0x10 x2, x3 saved while the handler runs
@@ -152,6 +152,12 @@ _step_ring_handler:
     mov w3, #0x08000000
     cmp w2, w3
     b.eq 9f                         // exclusive and ordered
+    mov w3, #0x0c00
+    movk w3, #0x3b20, lsl #16
+    and w2, w1, w3
+    mov w3, #0x38200000
+    cmp w2, w3
+    b.eq 9f                         // atomic: it stores what it makes of the memory, which no register may keep
     ldp x1, x2, [sp, #0x38]
     add x3, x1, #0x120
     cmp x3, x2

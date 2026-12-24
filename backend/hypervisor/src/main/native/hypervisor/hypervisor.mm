@@ -76,7 +76,6 @@ extern "C" const uint32_t step_ring_handler_end[];
 #define STEP_RING_RECORD_WORDS 36
 #define STEP_RING_RECORD_SIZE (STEP_RING_RECORD_WORDS * 8)
 // Record words and kinds
-#define STEP_RECORD_SP 31
 #define STEP_RECORD_PC 32
 #define STEP_RECORD_KIND 34
 #define STEP_RECORD_STEP 0
@@ -223,7 +222,13 @@ static uint64_t read_x(t_hypervisor_cpu cpu, int reg) {
  * SP_EL0 as cpu_loop read it after the run.
  */
 static uint64_t ldst_address(t_hypervisor_cpu cpu, const t_ldst *ldst) {
-  uint64_t address = (ldst->rn == 31 ? cpu->sp : read_x(cpu, ldst->rn)) + ldst->offset;
+  uint64_t address;
+  if(ldst->rn == LDST_PC) {
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, &address));
+  } else {
+    address = ldst->rn == 31 ? cpu->sp : read_x(cpu, ldst->rn);
+  }
+  address += ldst->offset;
   if(ldst->rm >= 0) {
     uint64_t offset = read_x(cpu, ldst->rm);
     if(ldst->extend == EXTEND_UXTW) {
@@ -318,16 +323,65 @@ static bool report_ldst(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu c
   if(ldst->kind == LDST_LOAD_EXCLUSIVE) {
     return report_bytes(env, hypervisor, false, address, zero, ldst->size * ldst->count, &faults);
   }
-  for(int i = 0; i < ldst->count && !faults; i++) {
-    uint8_t bytes[16] = {};
-    if(ldst->write) {
-      register_bytes(cpu, ldst, ldst->regs[i], bytes);
+  uint8_t registers[4][16] = {};
+  if(ldst->write) {
+    for(int i = 0; i < ldst->count; i++) {
+      register_bytes(cpu, ldst, ldst->regs[i], registers[i]);
     }
-    if(!report_bytes(env, hypervisor, ldst->write, address + i * ldst->size, bytes, ldst->size, &faults)) {
-      return false;
+  }
+  for(int element = ldst->lane; element < ldst->lane + ldst->elements && !faults; element++) {
+    for(int i = 0; i < ldst->count && !faults; i++) {
+      if(!report_bytes(env, hypervisor, ldst->write, address, &registers[i][element * ldst->size], ldst->size, &faults)) {
+        return false;
+      }
+      address += ldst->size;
     }
   }
   return true;
+}
+
+/*
+ * The bytes of the general registers of an exclusive or a compare and swap: of the first, and with a pair of the second
+ * after them.
+ */
+static void general_bytes(t_hypervisor_cpu cpu, const t_ldst *ldst, int first, int second, uint8_t bytes[16]) {
+  uint64_t value = read_x(cpu, first);
+  memcpy(bytes, &value, ldst->size);
+  if(ldst->count == 2) {
+    value = read_x(cpu, second);
+    memcpy(&bytes[ldst->size], &value, ldst->size);
+  }
+}
+
+/*
+ * An atomic memory operation or a compare and swap: a read, then a write of what it stores, which like unicorn is what
+ * was there when the comparison fails.
+ */
+static bool report_atomic(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst) {
+  uint64_t address = ldst_address(cpu, ldst);
+  int size = ldst->size * ldst->count;
+  uint8_t bytes[16] = {};
+  bool faults = false;
+  if(!report_bytes(env, hypervisor, false, address, bytes, size, &faults)) {
+    return false;
+  }
+  if(faults) {
+    return true;
+  }
+  memcpy(bytes, get_memory(hypervisor, address), size); // aligned, or in the 16 bytes a core may take it from
+  if(ldst->kind == LDST_ATOMIC) {
+    uint64_t value;
+    memcpy(&value, bytes, sizeof(value));
+    value = combine_atomic(ldst, value, read_x(cpu, ldst->rs));
+    memcpy(bytes, &value, sizeof(value));
+  } else {
+    uint8_t compared[16];
+    general_bytes(cpu, ldst, ldst->rs, ldst->rs + 1, compared);
+    if(memcmp(bytes, compared, size) == 0) {
+      general_bytes(cpu, ldst, ldst->regs[0], ldst->regs[1], bytes);
+    }
+  }
+  return report_bytes(env, hypervisor, true, address, bytes, size, &faults);
 }
 
 /*
@@ -431,11 +485,7 @@ static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_c
   cpu->exclusive_address = UINT64_MAX;
   if(success) {
     uint8_t bytes[16];
-    for(int i = 0; i < ldst->count; i++) {
-      uint8_t reg[16];
-      register_bytes(cpu, ldst, ldst->regs[i], reg);
-      memcpy(&bytes[i * ldst->size], reg, ldst->size);
-    }
+    general_bytes(cpu, ldst, ldst->regs[0], ldst->regs[1], bytes);
     uint8_t zero[16] = {};
     bool faults = false; // the page is mapped, which an aligned access does not leave
     if(!report_bytes(env, hypervisor, false, address, zero, size, &faults) || !report_bytes(env, hypervisor, true, address, bytes, size, &faults)) {
@@ -469,11 +519,11 @@ static bool read_watched(t_hypervisor hypervisor, uint64_t address) {
 }
 
 /*
- * Whether any write hook is on.
+ * Whether any read or write hook is on.
  */
-static bool watching_writes(t_hypervisor hypervisor) {
+static bool watching(t_hypervisor hypervisor) {
   for(int n = 0; n < 16; n++) {
-    if(hypervisor->watches[n].used && hypervisor->watches[n].write) {
+    if(hypervisor->watches[n].used) {
       return true;
     }
   }
@@ -483,10 +533,12 @@ static bool watching_writes(t_hypervisor hypervisor) {
 /*
  * A data abort of the instruction at elr before any watchpoint stopped it, as the hardware takes one for a write whose
  * first byte EL0 may not write: like unicorn, which calls the write hooks before it faults, reports its writes up to
- * the one that faults. A store-exclusive that faults reports nothing, as at a watchpoint. False with a Java exception.
+ * the one that faults, and the read of an atomic memory operation from memory EL0 may read but not write. A
+ * store-exclusive that faults reports nothing, as at a watchpoint, nor does an alignment fault, which comes before the
+ * accesses. False with a Java exception.
  */
 static bool report_aborted_write(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t esr, uint64_t elr) {
-  if(!watching_writes(hypervisor)) {
+  if(!watching(hypervisor) || (esr & 0x3f) == 0x21) {
     return true;
   }
   uint32_t insn = *(uint32_t *) get_memory(hypervisor, elr);
@@ -497,6 +549,9 @@ static bool report_aborted_write(JNIEnv *env, t_hypervisor hypervisor, t_hypervi
       return !ldst.write || report_ldst(env, hypervisor, cpu, &ldst, ldst_address(cpu, &ldst));
     case LDST_ZERO_BLOCK:
       return report_zero_block(env, hypervisor, cpu, &ldst);
+    case LDST_ATOMIC:
+    case LDST_COMPARE_SWAP:
+      return report_atomic(env, hypervisor, cpu, &ldst);
     case LDST_LOAD_EXCLUSIVE:
     case LDST_STORE_EXCLUSIVE:
       return true;
@@ -541,6 +596,12 @@ static bool on_watchpoint(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu
         return false;
       }
       break;
+    case LDST_ATOMIC:
+    case LDST_COMPARE_SWAP:
+      if(!report_atomic(env, hypervisor, cpu, &ldst)) {
+        return false;
+      }
+      break;
     default:
       if(!report_unknown(env, hypervisor, elr, insn)) {
         return false;
@@ -577,10 +638,10 @@ static bool replay_watch(JNIEnv *env, t_hypervisor hypervisor, int record, const
   uint32_t insn = *(uint32_t *) get_memory(hypervisor, pc);
   t_ldst ldst;
   decode_ldst(insn, &ldst);
-  if(ldst.kind != LDST_PLAIN) { // the guest leaves exclusive, SIMD and FP accesses and DC ZVA to on_watchpoint
+  if(ldst.kind != LDST_PLAIN) { // the guest leaves exclusive, atomic, SIMD and FP accesses and DC ZVA to on_watchpoint
     return report_unknown(env, hypervisor, pc, insn);
   }
-  uint64_t address = (ldst.rn == 31 ? before[STEP_RECORD_SP] : before[ldst.rn]) + ldst.offset;
+  uint64_t address = before[ldst.rn] + ldst.offset; // a record has the sp at 31, and the pc at LDST_PC
   if(ldst.rm >= 0) {
     uint64_t offset = ldst.rm == 31 ? 0 : before[ldst.rm];
     if(ldst.extend == EXTEND_UXTW) {
@@ -699,6 +760,12 @@ static bool exclusive_step(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
     }
     case LDST_ZERO_BLOCK:
       if(!report_zero_block(env, hypervisor, cpu, &ldst)) {
+        return false;
+      }
+      break;
+    case LDST_ATOMIC:
+    case LDST_COMPARE_SWAP:
+      if(!report_atomic(env, hypervisor, cpu, &ldst)) {
         return false;
       }
       break;
