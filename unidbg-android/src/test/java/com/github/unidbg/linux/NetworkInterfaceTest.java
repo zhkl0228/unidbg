@@ -39,15 +39,20 @@ import static org.junit.Assert.assertTrue;
 public class NetworkInterfaceTest {
 
     private static final int SIOCGIFNAME = 0x8910;
+    private static final int SIOCGIFCONF = 0x8912;
     private static final int SIOCGIFFLAGS = 0x8913;
     private static final int SIOCGIFADDR = 0x8915;
+    private static final int SIOCGIFBRDADDR = 0x8919;
+    private static final int SIOCGIFHWADDR = 0x8927;
+    private static final int SIOCGIFINDEX = 0x8933;
 
     private static final byte[] WLAN_ADDRESS = {10, 11, 12, 13};
+    private static final byte[] WLAN_HW_ADDRESS = {2, 0x11, 0x22, 0x33, 0x44, 0x55};
 
     private static List<NetworkIF> createNetworkIFs() throws IOException {
         return Arrays.asList(
                 new NetworkIF(1, "lo", ipv4(127, 0, 0, 1)),
-                new NetworkIF(23, "wlan0", (Inet4Address) InetAddress.getByAddress(WLAN_ADDRESS), ipv4(10, 11, 12, 255)));
+                new NetworkIF(23, "wlan0", (Inet4Address) InetAddress.getByAddress(WLAN_ADDRESS), ipv4(10, 11, 12, 255), WLAN_HW_ADDRESS));
     }
 
     private static Inet4Address ipv4(int a, int b, int c, int d) throws IOException {
@@ -100,7 +105,8 @@ public class NetworkInterfaceTest {
             buffer = memory.malloc(0x1000, true).getPointer();
 
             assertEquals(119, module.callFunction(emulator, "interface_address").intValue()); // SIOCGIFCONF gives them all
-            checkIoctl();
+            checkIoctl(SocketIO.SOCK_DGRAM);
+            checkIoctl(SocketIO.SOCK_STREAM);
             checkNetLink();
         }
     }
@@ -114,8 +120,37 @@ public class NetworkInterfaceTest {
         return call("ioctl", fd, request, buffer);
     }
 
-    private void checkIoctl() {
-        int fd = call("socket", SocketIO.AF_INET, SocketIO.SOCK_DGRAM, 0);
+    private int errno() {
+        return UnidbgPointer.pointer(emulator, libc.callFunction(emulator, "__errno")).getInt(0);
+    }
+
+    /**
+     * Asks for the list with a buffer of this size and returns the size that is used.
+     */
+    private int list(int fd, int size, boolean withBuffer) {
+        Pointer conf = buffer.share(0x800);
+        conf.setInt(0, size);
+        ((UnidbgPointer) conf.share(emulator.getPointerSize())).setPointer(0, withBuffer ? buffer : null);
+        buffer.setMemory(0, 0x100, (byte) 0);
+        assertEquals(0, call("ioctl", fd, SIOCGIFCONF, conf));
+        return conf.getInt(0);
+    }
+
+    private void checkList(int fd) {
+        int one = emulator.is64Bit() ? 40 : 32;
+        assertEquals(one * 2, list(fd, 0, false));
+        assertEquals(one * 2, list(fd, 0x100, true));
+        assertEquals("lo", buffer.getString(0));
+        assertEquals("wlan0", buffer.getString(one));
+        assertArrayEquals(WLAN_ADDRESS, buffer.getByteArray(one + 20, 4));
+        assertEquals(one, list(fd, one * 2 - 1, true));
+        assertEquals("lo", buffer.getString(0));
+        assertEquals("", buffer.getString(one));
+    }
+
+    private void checkIoctl(int type) {
+        int fd = call("socket", SocketIO.AF_INET, type, 0);
+        checkList(fd);
         assertEquals(0, ioctl(fd, SIOCGIFADDR, "wlan0"));
         assertEquals(SocketIO.AF_INET, buffer.getShort(16));
         assertArrayEquals(WLAN_ADDRESS, buffer.getByteArray(20, 4));
@@ -125,12 +160,32 @@ public class NetworkInterfaceTest {
         assertEquals(0, ioctl(fd, SIOCGIFFLAGS, "lo"));
         assertEquals(SocketIO.IFF_UP | SocketIO.IFF_RUNNING | SocketIO.IFF_LOOPBACK, buffer.getShort(16));
 
+        assertEquals(0, ioctl(fd, SIOCGIFBRDADDR, "wlan0"));
+        assertEquals(SocketIO.AF_INET, buffer.getShort(16));
+        assertArrayEquals(new byte[]{10, 11, 12, (byte) 255}, buffer.getByteArray(20, 4));
+        assertEquals(0, ioctl(fd, SIOCGIFBRDADDR, "lo"));
+        assertArrayEquals(new byte[4], buffer.getByteArray(20, 4));
+
+        assertEquals(0, ioctl(fd, SIOCGIFHWADDR, "wlan0"));
+        assertEquals(1, buffer.getShort(16)); // ARPHRD_ETHER
+        assertArrayEquals(WLAN_HW_ADDRESS, buffer.getByteArray(18, 6));
+        assertEquals(-1, ioctl(fd, SIOCGIFHWADDR, "lo"));
+        assertEquals("what an app gets", UnixEmulator.EACCES, errno());
+
+        assertEquals(0, ioctl(fd, SIOCGIFINDEX, "wlan0"));
+        assertEquals(23, buffer.getInt(16));
+        buffer.setString(0, "wlan0");
+        assertEquals(23, call("if_nametoindex", buffer));
+
         buffer.setInt(16, 23);
         assertEquals(0, call("ioctl", fd, SIOCGIFNAME, buffer));
         assertEquals("wlan0", buffer.getString(0));
 
         assertEquals(-1, ioctl(fd, SIOCGIFADDR, "wlan1"));
-        assertEquals(UnixEmulator.ENODEV, UnidbgPointer.pointer(emulator, libc.callFunction(emulator, "__errno")).getInt(0));
+        assertEquals(UnixEmulator.ENODEV, errno());
+        buffer.setInt(16, 24);
+        assertEquals(-1, call("ioctl", fd, SIOCGIFNAME, buffer));
+        assertEquals(UnixEmulator.ENODEV, errno());
     }
 
     private void checkNetLink() {

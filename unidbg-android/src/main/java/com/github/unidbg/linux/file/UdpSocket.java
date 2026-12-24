@@ -3,11 +3,7 @@ package com.github.unidbg.linux.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.FileIO;
-import com.github.unidbg.linux.struct.IFConf;
-import com.github.unidbg.linux.struct.IFReq;
-import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixEmulator;
-import com.github.unidbg.unix.struct.SockAddr;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -18,13 +14,8 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketException;
-import java.nio.BufferOverflowException;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Objects;
-import java.util.function.BiConsumer;
 
-public class UdpSocket extends SocketIO implements FileIO {
+public class UdpSocket extends InetSocketIO implements FileIO {
 
     private static final Logger log = LoggerFactory.getLogger(UdpSocket.class);
 
@@ -155,120 +146,5 @@ public class UdpSocket extends SocketIO implements FileIO {
     @Override
     protected int getTcpNoDelay() {
         throw new AbstractMethodError();
-    }
-
-    @Override
-    public int ioctl(Emulator<?> emulator, long request, long argp) {
-        if (request == SIOCGIFCONF) {
-            return getIFaceList(emulator, argp);
-        }
-        if (request == SIOCGIFFLAGS) {
-            return getIFaceFlags(emulator, argp);
-        }
-        if (request == SIOCGIFADDR) {
-            return getIFaceAddress(emulator, argp);
-        }
-        if (request == SIOCGIFNAME) {
-            return getIFaceName(emulator, argp);
-        }
-
-        return super.ioctl(emulator, request, argp);
-    }
-
-    private int getIFaceList(Emulator<?> emulator, long argp) {
-        try {
-            List<NetworkIF> list = getNetworkIFs(emulator);
-            IFConf conf = IFConf.create(emulator, UnidbgPointer.pointer(emulator, argp));
-            Pointer ifcu_req = UnidbgPointer.pointer(emulator, conf.getIfcuReq());
-            IFReq ifReq = IFReq.createIFReq(emulator, ifcu_req);
-            if (list.size() * ifReq.size() > conf.ifc_len) {
-                throw new BufferOverflowException();
-            }
-
-            conf.ifc_len = list.size() * ifReq.size();
-            conf.pack();
-
-            Pointer pointer = Objects.requireNonNull(ifcu_req);
-            for (NetworkIF networkIF : list) {
-                ifReq = IFReq.createIFReq(emulator, pointer);
-                ifReq.setName(networkIF.ifName);
-                ifReq.pack();
-
-                setAddress(ifReq, networkIF);
-                pointer = pointer.share(ifReq.size());
-            }
-
-            return 0;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private static void setAddress(IFReq req, NetworkIF networkIF) {
-        SockAddr sockAddr = new SockAddr(req.getAddrPointer());
-        sockAddr.sin_family = AF_INET;
-        sockAddr.sin_port = 0;
-        sockAddr.sin_addr = Arrays.copyOf(networkIF.ipv4.getAddress(), IPV4_ADDR_LEN - 4);
-        sockAddr.pack();
-    }
-
-    /**
-     * Makes the call for the interface with the name in the request.
-     */
-    private int callIFace(Emulator<?> emulator, long argp, BiConsumer<IFReq, NetworkIF> call) {
-        IFReq req = IFReq.createIFReq(emulator, UnidbgPointer.pointer(emulator, argp));
-        String ifName = req.getPointer().getString(0);
-        try {
-            List<NetworkIF> list = getNetworkIFs(emulator);
-            for (NetworkIF networkIF : list) {
-                if (ifName.equals(networkIF.ifName)) {
-                    call.accept(req, networkIF);
-                    return 0;
-                }
-            }
-            log.warn("No network interface {} among {}, the call fails with ENODEV. Override AndroidSyscallHandler.getNetworkIFs to give others", ifName, list);
-            return -UnixEmulator.ENODEV;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    protected int getIFaceAddress(Emulator<?> emulator, long argp) {
-        return callIFace(emulator, argp, UdpSocket::setAddress);
-    }
-
-    protected int getIFaceFlags(Emulator<?> emulator, long argp) {
-        return callIFace(emulator, argp, (req, networkIF) -> {
-            int flags = IFF_UP | IFF_RUNNING;
-            if (networkIF.isLoopback()) {
-                flags |= IFF_LOOPBACK;
-            } else if(networkIF.broadcast != null) {
-                flags |= IFF_BROADCAST;
-                flags |= IFF_MULTICAST;
-            }
-            req.getAddrPointer().setShort(0, (short) flags);
-        });
-    }
-
-    protected int getIFaceName(Emulator<?> emulator, long argp) {
-        IFReq req = IFReq.createIFReq(emulator, UnidbgPointer.pointer(emulator, argp));
-        Pointer ptr = req.getAddrPointer();
-        int ifindex = ptr.getInt(0);
-        if (log.isDebugEnabled()) {
-            log.debug("get iface name: {}", ifindex);
-        }
-        try {
-            List<NetworkIF> list = getNetworkIFs(emulator);
-            for (NetworkIF networkIF : list) {
-                if (ifindex == networkIF.index) {
-                    req.setName(networkIF.ifName);
-                    req.pack();
-                    return 0;
-                }
-            }
-            throw new IllegalStateException("ifindex=" + ifindex);
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

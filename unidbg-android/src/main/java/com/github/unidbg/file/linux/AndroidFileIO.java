@@ -11,6 +11,9 @@ public interface AndroidFileIO extends NewFileIO {
     int SIOCGIFCONF = 0x8912;		/* get iface list		*/
     int SIOCGIFFLAGS = 0x8913;		/* get flags			*/
     int SIOCGIFADDR = 0x8915;		/* get PA address		*/
+    int SIOCGIFBRDADDR = 0x8919;	/* get broadcast PA address	*/
+    int SIOCGIFHWADDR = 0x8927;		/* Get hardware address		*/
+    int SIOCGIFINDEX = 0x8933;		/* name -> if_index mapping	*/
 
     int POLLIN = 0x1;
     int POLLOUT = 0x4;

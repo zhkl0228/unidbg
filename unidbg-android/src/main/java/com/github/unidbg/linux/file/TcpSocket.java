@@ -24,7 +24,7 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.util.Arrays;
 
-public class TcpSocket extends SocketIO implements FileIO {
+public class TcpSocket extends InetSocketIO implements FileIO {
 
     private static final Logger log = LoggerFactory.getLogger(TcpSocket.class);
 

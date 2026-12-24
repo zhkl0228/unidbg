@@ -15,6 +15,10 @@ public abstract class IFReq extends UnidbgStructure {
         return emulator.is64Bit() ? new IFReq64(pointer) : new IFReq32(pointer);
     }
 
+    public static int sizeOf(Emulator<?> emulator) {
+        return emulator.is64Bit() ? 40 : 32;
+    }
+
     IFReq(Pointer p) {
         super(p);
     }

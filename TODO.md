@@ -20,6 +20,7 @@ take out what gets done, and add what a change leaves open.
 - `fchmod`, `fchmodat`, `fchownat`, `utimensat` and `fallocate` succeed and change nothing. `unlink` succeeds without the
   file too, and `rmdir` removes a directory with what is in it.
 - `mkdirat` and `readlinkat` throw with the descriptor of a directory, `renameat` and `unlinkat` ignore it.
+- On Windows a file that the guest has open or mapped cannot be renamed, `rename` throws then.
 - Two mappings of one file with `MAP_SHARED` see what is stored to the other only after a call that reads, writes or maps
   the file, or `msync`.
 - Descriptors that `dup` made share `FD_CLOEXEC`, where each has its own.
@@ -37,8 +38,7 @@ take out what gets done, and add what a change leaves open.
 ### Pipes and sockets
 
 - UDP sockets connect, tell their addresses and answer some `ioctl`s. `read`, `write`, `sendto` and `recvfrom` throw.
-- The `ioctl`s for network interfaces, such as `SIOCGIFCONF` and `SIOCGIFADDR`, only work with a UDP socket. A TCP socket
-  throws.
+- `SIOCGIFNETMASK` and `SIOCGIFMTU` are not implemented.
 - `connect` of a TCP socket with `O_NONBLOCK` waits for the connection and returns 0, where it would fail with
   `EINPROGRESS`.
 - `poll` and `epoll_wait` report the end of a TCP connection (`EPOLLRDHUP`) once all before it has been read, and one that

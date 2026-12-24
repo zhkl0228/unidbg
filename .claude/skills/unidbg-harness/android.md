@@ -373,7 +373,7 @@ AndroidEmulator emulator = new AndroidEmulatorBuilder(true) {
 
 A syscall that is implemented but answers wrongly (a clock it does not know, a `fstat` that gives zeros) is fixed by overriding its method in the same handler. When that method is `final`, or the syscall sits in the big switch, override `handleSyscall(emulator, NR)` instead: it runs before the built-in ones, and `true` means handled.
 
-The network interfaces the target sees with `ioctl` and netlink are those of the host. When it wants others (WARN `No network interface wlan0 among [eth0, lo]`), override `getNetworkIFs()` in the handler:
+The network interfaces the target sees with `ioctl` and netlink are those of the host, without a MAC address: `SIOCGIFHWADDR` fails with `EACCES`, as for an app since Android 6. When it wants others (WARN `No network interface wlan0 among [eth0, lo]`), or gets a MAC address on the device (the last argument of a longer `NetworkIF` constructor), override `getNetworkIFs()` in the handler:
 
 ```java
 @Override

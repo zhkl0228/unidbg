@@ -2260,13 +2260,14 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     private static final int CLOCK_PROCESS_CPUTIME_ID = 2;
     private static final int CLOCK_THREAD_CPUTIME_ID = 3;
     private static final int CLOCK_MONOTONIC_RAW = 4;
+    private static final int CLOCK_REALTIME_COARSE = 5;
     private static final int CLOCK_MONOTONIC_COARSE = 6;
     private static final int CLOCK_BOOTTIME = 7;
 
     private final long nanoTime = System.nanoTime();
 
     protected final int clock_gettime(Emulator<?> emulator, int clk_id, Pointer tp) {
-        long offset = clk_id == CLOCK_REALTIME ? currentTimeMillis() * 1000000L : System.nanoTime() - nanoTime;
+        long offset = clk_id == CLOCK_REALTIME || clk_id == CLOCK_REALTIME_COARSE ? currentTimeMillis() * 1000000L : System.nanoTime() - nanoTime;
         long tv_sec = offset / 1000000000L;
         long tv_nsec = offset % 1000000000L;
         if (log.isDebugEnabled()) {
@@ -2278,6 +2279,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             case CLOCK_PROCESS_CPUTIME_ID:
             case CLOCK_THREAD_CPUTIME_ID:
             case CLOCK_MONOTONIC_RAW:
+            case CLOCK_REALTIME_COARSE:
             case CLOCK_MONOTONIC_COARSE:
             case CLOCK_BOOTTIME:
                 if (emulator.is64Bit()) {
