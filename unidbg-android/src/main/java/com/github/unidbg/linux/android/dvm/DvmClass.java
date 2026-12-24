@@ -192,7 +192,13 @@ public class DvmClass extends DvmObject<Class<?>> {
 
     private final Map<String, UnidbgPointer> nativesMap = new HashMap<>();
 
-    final void registerNative(String methodName, String args, UnidbgPointer fnPtr) {
+    /**
+     * Binds a native method to a function as RegisterNatives does, to call one that the library neither registers nor
+     * exports under its JNI name with callStaticJniMethod.
+     *
+     * @param args the types, like (Ljava/lang/String;)[B
+     */
+    public final void registerNative(String methodName, String args, UnidbgPointer fnPtr) {
         nativesMap.put(methodName + args, fnPtr);
 
         String signature = getClassName() + "->" + methodName + args;

@@ -213,6 +213,13 @@ The object arguments of a native method are, with `AndroidResolver(23)`, address
 module.callFunction(emulator, 0x1f9ca8, vm.getJNIEnv(), vm.addLocalObject(obj), vm.addLocalObject(new StringObject(vm, "input")));
 ```
 
+When that function is a JNI method, one that the library registers elsewhere or later, bind it to a class instead: the arguments are wrapped, the result is an object, and the references end with the call.
+
+```java
+cls.registerNative("sign", "(Ljava/lang/String;)Ljava/lang/String;", UnidbgPointer.pointer(emulator, module.base + 0x1f9ca8)); // +1 for Thumb
+StringObject out = cls.callStaticJniMethodObject(emulator, "sign(Ljava/lang/String;)Ljava/lang/String;", "input");
+```
+
 ## Files
 
 With `emulator.getSyscallHandler().setVerbose(true)` every open is printed:
