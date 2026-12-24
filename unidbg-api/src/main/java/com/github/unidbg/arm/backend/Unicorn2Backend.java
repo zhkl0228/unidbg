@@ -386,6 +386,11 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
     }
 
     @Override
+    public boolean isReentrant() {
+        return true;
+    }
+
+    @Override
     public void emu_stop() throws BackendException {
         try {
             unicorn.emu_stop();

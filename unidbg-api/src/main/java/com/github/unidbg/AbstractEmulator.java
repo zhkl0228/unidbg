@@ -43,6 +43,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Stack;
+import java.util.function.Supplier;
 
 /**
  * abstract emulator
@@ -349,13 +350,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         if (main == null) {
             return false;
         } else {
-            Memory memory = getMemory();
-            long spBackup = memory.getStackPoint();
-            try {
-                threadDispatcher.runMainForResult(main);
-            } finally {
-                memory.setStackPoint(spBackup);
-            }
+            callGuest(() -> runKeepingStackPoint(main));
             return true;
         }
     }
@@ -391,12 +386,46 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         return null;
     }
 
+    /**
+     * What a function may keep below its stack pointer: 128 bytes on iOS, nothing on Android.
+     */
+    private static final int RED_ZONE = 128;
+
+    @Override
+    public final <V> V callGuest(Supplier<V> call) {
+        if (!running || !backend.isReentrant()) { // emulate names the reason when the backend cannot
+            return call.get();
+        }
+
+        Memory memory = getMemory();
+        long spBackup = memory.getStackPoint();
+        long sp = getContext().getStackPointer().peer;
+        long context = backend.context_alloc();
+        backend.context_save(context);
+        running = false;
+        try {
+            memory.setStackPoint((sp - RED_ZONE) & -16L);
+            return threadDispatcher.callGuest(call);
+        } finally {
+            memory.setStackPoint(spBackup);
+            backend.context_restore(context); // after the stack point, which is the register too
+            backend.context_free(context);
+            running = true;
+        }
+    }
+
     protected final Number runMainForResult(MainTask task) {
-        notifyMcpExecutionStarted(task.getAddress());
+        return callGuest(() -> {
+            notifyMcpExecutionStarted(task.getAddress());
+            return runKeepingStackPoint(task);
+        });
+    }
+
+    private Number runKeepingStackPoint(MainTask task) {
         Memory memory = getMemory();
         long spBackup = memory.getStackPoint();
         try {
-            return getThreadDispatcher().runMainForResult(task);
+            return threadDispatcher.runMainForResult(task);
         } finally {
             memory.setStackPoint(spBackup);
         }
@@ -414,7 +443,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
     public final Number emulate(long begin, long until) throws PopContextException {
         if (running) {
             backend.emu_stop();
-            throw new IllegalStateException("running");
+            throw new UnsupportedOperationException("The guest called Java, which cannot call the guest again on this backend: " + backend.getClass().getSimpleName());
         }
         if (is32Bit()) {
             begin &= 0xffffffffL;

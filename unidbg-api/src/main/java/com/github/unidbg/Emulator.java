@@ -24,6 +24,7 @@ import com.github.unidbg.unwind.Unwinder;
 import java.io.Closeable;
 import java.io.File;
 import java.net.URL;
+import java.util.function.Supplier;
 
 /**
  * cpu emulator
@@ -112,9 +113,15 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
     boolean emulateSignal(int sig);
 
     /**
-     * 是否正在运行
+     * @return whether guest code is running.
      */
     boolean isRunning();
+
+    /**
+     * Run Java code that calls the guest, also when the guest called that Java code: the function that called keeps its
+     * registers and its stack, and goes on when the Java code returns.
+     */
+    <V> V callGuest(Supplier<V> call);
 
     /**
      * show all registers

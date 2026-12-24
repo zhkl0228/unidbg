@@ -366,7 +366,8 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     public final UnidbgPointer allocateStack(int size) {
         long newAddr = sp - size;
         long threadStackBase = Memory.STACK_BASE - (long) Memory.STACK_SIZE_OF_MAIN_PAGE * emulator.getPageAlign();
-        if(newAddr <= threadStackBase){
+        // The stack point is that of another thread while Java code the thread called calls the guest
+        if(sp > threadStackBase && newAddr <= threadStackBase){
             throw new IllegalStateException("Error! main thread stack point too large. sp=0x" + Long.toHexString(sp) + ", threadStackBase=0x" + Long.toHexString(threadStackBase));
         }
         setStackPoint(newAddr);

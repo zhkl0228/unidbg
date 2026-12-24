@@ -422,4 +422,11 @@ public interface Backend {
         return false;
     }
 
+    /**
+     * @return whether a callback of a run may start another run, which ends before the callback returns.
+     */
+    default boolean isReentrant() {
+        return false;
+    }
+
 }

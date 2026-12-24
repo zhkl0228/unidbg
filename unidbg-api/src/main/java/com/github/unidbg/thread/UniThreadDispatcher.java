@@ -10,9 +10,14 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * 抢占式调度
@@ -47,12 +52,13 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         list.addAll(threadTaskList);
         boolean ret = false;
         for (Task task : list) {
+            Task thread = getThread(task);
             SignalOps signalOps = null;
-            if (tid == 0 && task.isMainThread()) {
+            if (tid == 0 && thread.isMainThread()) {
                 signalOps = this;
             }
-            if (tid == task.getId()) {
-                signalOps = task;
+            if (tid == thread.getId()) {
+                signalOps = thread;
             }
             if (signalOps == null) {
                 continue;
@@ -88,13 +94,65 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         return runningTask;
     }
 
+    /**
+     * The task that runs, which is not its signal handler, or null.
+     */
+    private Task dispatchedTask;
+
+    /**
+     * The tasks that wait for Java code that calls the guest.
+     */
+    private final Set<Task> waitingTasks = new HashSet<>();
+
+    /**
+     * The task whose thread a main task runs on, for those that Java code called by another task started.
+     */
+    private final Map<Task, Task> threads = new HashMap<>();
+
+    /**
+     * The results of main tasks that ended while a later one ran, which are of an earlier runMainForResult.
+     */
+    private final Map<Task, Number> results = new HashMap<>();
+
+    private Task getThread(Task task) {
+        return threads.getOrDefault(task, task);
+    }
+
+    @Override
+    public <V> V callGuest(Supplier<V> call) {
+        Task task = dispatchedTask;
+        RunnableTask running = runningTask;
+        waitingTasks.add(task);
+        try {
+            return call.get();
+        } finally {
+            waitingTasks.remove(task);
+            setRunning(task, running);
+        }
+    }
+
+    private void setRunning(Task task, RunnableTask running) {
+        this.dispatchedTask = task;
+        this.runningTask = running;
+        emulator.set(Task.TASK_KEY, task == null ? null : getThread(task));
+    }
+
     @Override
     public Number runMainForResult(MainTask main) {
+        Task caller = emulator.get(Task.TASK_KEY);
+        if (caller != null) {
+            threads.put(main, caller);
+        }
         taskList.add(0, main);
 
         log.debug("runMainForResult main={}", main);
 
-        Number ret = run(0, null);
+        Number ret;
+        try {
+            ret = run(main, 0, null);
+        } finally {
+            threads.remove(main);
+        }
         for (Iterator<Task> iterator = taskList.iterator(); iterator.hasNext(); ) {
             Task task = iterator.next();
             if (task.isFinish()) {
@@ -115,31 +173,35 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         if (timeout <= 0 || unit == null) {
             throw new IllegalArgumentException("Invalid timeout.");
         }
-        run(timeout, unit);
+        run(null, timeout, unit);
     }
 
-    private Number run(long timeout, TimeUnit unit) {
+    /**
+     * @param main the task to return the result of, null to run until the timeout.
+     */
+    private Number run(MainTask main, long timeout, TimeUnit unit) {
+        Task caller = dispatchedTask;
+        RunnableTask callerRunning = runningTask;
         try {
             long start = System.currentTimeMillis();
             while (true) {
                 if (taskList.isEmpty()) {
                     throw new IllegalStateException();
                 }
-                for (Iterator<Task> iterator = taskList.iterator(); iterator.hasNext(); ) {
-                    Task task = iterator.next();
-                    if (task.isFinish()) {
+                for (Task task : new ArrayList<>(taskList)) { // a run that Java code of a task starts changes the list
+                    if (task.isFinish() || waitingTasks.contains(task) || !taskList.contains(task)) {
                         continue;
                     }
                     if (task.canDispatch()) {
                         log.debug("Start dispatch task={}", task);
-                        emulator.set(Task.TASK_KEY, task);
+                        setRunning(task, task);
 
                         if(task.isContextSaved()) {
                             task.restoreContext(emulator);
                             for (SignalTask signalTask : task.getSignalTaskList()) {
                                 if (signalTask.canDispatch()) {
                                     log.debug("Start run signalTask={}", signalTask);
-                                    SignalOps ops = task.isMainThread() ? this : task;
+                                    SignalOps ops = getThread(task).isMainThread() ? this : getThread(task);
                                     try {
                                         this.runningTask = signalTask;
                                         Number ret = signalTask.callHandler(ops, emulator);
@@ -167,15 +229,18 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                             if (ret != null) {
                                 task.setResult(emulator, ret);
                                 task.destroy(emulator);
-                                iterator.remove();
-                                if(task.isMainThread()) {
-                                    return ret;
+                                taskList.remove(task);
+                                if (task.isMainThread()) {
+                                    results.put(task, ret);
                                 }
                             } else {
                                 task.saveContext(emulator);
                             }
                         } catch(PopContextException e) {
                             this.runningTask.popContext(emulator);
+                        }
+                        if (results.containsKey(main)) {
+                            return results.remove(main);
                         }
                     } else {
                         if (log.isTraceEnabled() && task.isContextSaved()) {
@@ -210,8 +275,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 }
             }
         } finally {
-            this.runningTask = null;
-            emulator.set(Task.TASK_KEY, null);
+            setRunning(caller, callerRunning);
         }
     }
 

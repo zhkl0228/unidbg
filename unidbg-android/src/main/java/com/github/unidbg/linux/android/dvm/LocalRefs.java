@@ -141,13 +141,14 @@ final class LocalRefs {
      * Free the memory of an object that no reference holds any more.
      */
     void free(DvmObject<?> object) {
-        if (!isReference(objects.get(object.getRefEntry()), object) && !isReference(globalObjectMap.get(object.getRefEntry()), object)) {
+        int entry = object.getRefEntry();
+        if (isOfAnother(objects.get(entry), object) && isOfAnother(globalObjectMap.get(entry), object)) {
             object.onDeleteRef();
         }
     }
 
-    private static boolean isReference(ObjRef ref, DvmObject<?> object) {
-        return ref != null && ref.obj == object;
+    private static boolean isOfAnother(ObjRef ref, DvmObject<?> object) {
+        return ref == null || ref.obj != object;
     }
 
     /**
@@ -200,6 +201,10 @@ final class LocalRefs {
      * Call a native method: its references end when it returns, and with the outermost one those Java added to pass.
      */
     <V> V call(Supplier<V> method) {
+        return emulator.callGuest(() -> callWithFrame(method));
+    }
+
+    private <V> V callWithFrame(Supplier<V> method) {
         JniThread thread = currentThread();
         int frames = thread.frames.size();
         boolean outermost = emulator.get(Task.TASK_KEY) == null;
