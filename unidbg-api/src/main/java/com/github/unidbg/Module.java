@@ -168,9 +168,10 @@ public abstract class Module {
     public abstract String getPath();
 
     /**
-     * 注册符号
-     * @param symbolName 符号名称
-     * @param address 符号的内存地址
+     * Add a symbol the module does not have, or replace one of its own: what is linked from then on gets this address.
+     * {@link #findSymbolByName(String)} and dlsym find an added symbol too; for a replaced one they still give the original.
+     * @param symbolName name of the symbol
+     * @param address address of the symbol in memory
      */
     public abstract void registerSymbol(String symbolName, long address);
 

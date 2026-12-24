@@ -64,12 +64,7 @@ public class LinuxModule extends Module {
                 null) {
             @Override
             public Symbol findSymbolByName(String name, boolean withDependencies) {
-                UnidbgPointer pointer = symbols.get(name);
-                if (pointer != null) {
-                    return new VirtualSymbol(name, this, pointer.peer);
-                } else {
-                    return null;
-                }
+                return findRegisteredSymbol(name);
             }
             @Override
             public ElfSymbol getELFSymbolByName(String name) {
@@ -221,6 +216,11 @@ public class LinuxModule extends Module {
                 return new LinuxSymbol(this, elfSymbol);
             }
 
+            Symbol registered = findRegisteredSymbol(name);
+            if (registered != null) {
+                return registered;
+            }
+
             if (withDependencies) {
                 return findDependencySymbolByName(name);
             }
@@ -331,6 +331,11 @@ public class LinuxModule extends Module {
     @Override
     public void registerSymbol(String symbolName, long address) {
         hookMap.put(symbolName, address);
+    }
+
+    final Symbol findRegisteredSymbol(String name) {
+        Long address = hookMap.get(name);
+        return address == null ? null : new VirtualSymbol(name, this, address);
     }
 
     @Override

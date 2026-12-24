@@ -75,6 +75,7 @@ abstract class AndroidLD extends Dlfcn {
             case "dladdr":
                 return createSvc(AndroidLD::dladdr);
             case "dlsym":
+            case "dlvsym": // unidbg does not tell the versions of a symbol apart
                 return createSvc(this::dlsym);
             case "dl_unwind_find_exidx":
                 return createSvc(AndroidLD::dl_unwind_find_exidx);
