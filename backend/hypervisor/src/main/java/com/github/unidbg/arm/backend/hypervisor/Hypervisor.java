@@ -30,14 +30,13 @@ public class Hypervisor implements Closeable {
     private static native int reg_set_tpidrro_el0(long handle, long value);
     private static native int reg_set_nzcv(long handle, long value);
     private static native int reg_set_cpacr_el1(long handle, long value);
-    private static native int reg_set_elr_el1(long handle, long value);
-    private static native int reg_set_pc64(long handle, long value);
     private static native byte[] reg_read_vector(long handle, int index);
     private static native int reg_set_vector(long handle, int index, byte[] vector);
     private static native int reg_set_spsr_el1(long handle, long value);
 
     private static native int mem_write(long handle, long address, byte[] bytes);
     private static native byte[] mem_read(long handle, long address, int size);
+    private static native void invalidate_code(long handle, long address, int size);
 
     private static native long reg_read(long handle, int index);
     private static native void reg_read_x(long handle, long[] values);
@@ -103,13 +102,6 @@ public class Hypervisor implements Closeable {
         install_hw_breakpoint(nativeHandle, n, address);
     }
     private static native void install_hw_breakpoint(long handle, int n, long address);
-    public void install_hw_breakpoint_range(int n, long begin, long end) {
-        if (log.isTraceEnabled()) {
-            log.trace("install_hw_breakpoint_range n={}, begin=0x{}, end=0x{}", n, Long.toHexString(begin), Long.toHexString(end));
-        }
-        install_hw_breakpoint_range(nativeHandle, n, begin, end);
-    }
-    private static native void install_hw_breakpoint_range(long handle, int n, long begin, long end);
     public int get_page_perms(long address) {
         return get_page_perms(nativeHandle, address);
     }
@@ -271,26 +263,6 @@ public class Hypervisor implements Closeable {
         checkReturnCode(ret);
     }
 
-    public void reg_set_elr_el1(long value) {
-        if (log.isTraceEnabled()) {
-            log.trace("reg_set_elr_el1 value=0x{}", Long.toHexString(value));
-        }
-        int ret = reg_set_elr_el1(nativeHandle, value);
-        checkReturnCode(ret);
-    }
-
-    /**
-     * Sets HV_REG_PC directly. Required for advancing PC after handling
-     * stage 2 direct VM exits (DATAABORT/INSNABORT) where ERET is not used.
-     */
-    public void reg_set_pc64(long value) {
-        if (log.isTraceEnabled()) {
-            log.trace("reg_set_pc64 value=0x{}", Long.toHexString(value));
-        }
-        int ret = reg_set_pc64(nativeHandle, value);
-        checkReturnCode(ret);
-    }
-
     public byte[] reg_read_vector(int index) {
         byte[] ret = reg_read_vector(nativeHandle, index);
         if (ret == null) {
@@ -320,6 +292,13 @@ public class Hypervisor implements Closeable {
             log.trace("mem_write address=0x{}, size={}, offset={}ms", Long.toHexString(address), bytes.length, System.currentTimeMillis() - start);
         }
         checkReturnCode(ret);
+    }
+
+    /**
+     * The code at address changed: the instruction cache drops what it held of it, for the guest to fetch it anew.
+     */
+    public void invalidate_code(long address, int size) {
+        invalidate_code(nativeHandle, address, size);
     }
 
     /**
@@ -412,7 +391,6 @@ public class Hypervisor implements Closeable {
      * each. A step record holds the registers an instruction saw, a watch record those an access saw.
      */
     public static final int STEP_RECORD_SIZE = 36 * 8;
-    public static final int STEP_RECORD_SP = 31 * 8;
     public static final int STEP_RECORD_PC = 32 * 8;
     public static final int STEP_RECORD_SPSR = 33 * 8;
 

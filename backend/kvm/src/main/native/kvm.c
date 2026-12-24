@@ -728,7 +728,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_invalidate_1co
       end = address + size;
     }
     char *page = get_memory_page(kvm, vaddr);
-    __builtin___clear_cache(page + (vaddr & KVM_PAGE_MASK), page + (vaddr & KVM_PAGE_MASK) + (end - vaddr));
+    if(page != NULL) { // No code to drop in a page not mapped
+      __builtin___clear_cache(page + (vaddr & KVM_PAGE_MASK), page + (vaddr & KVM_PAGE_MASK) + (end - vaddr));
+    }
     vaddr = end;
   }
 }

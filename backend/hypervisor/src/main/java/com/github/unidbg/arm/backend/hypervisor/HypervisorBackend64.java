@@ -981,9 +981,9 @@ public class HypervisorBackend64 extends HypervisorBackend {
     }
 
     @Override
-    public void mem_write(long address, byte[] bytes) throws BackendException {
+    protected void writeMemory(long address, byte[] bytes) throws BackendException {
         checkNotReplaying("mem_write address=0x" + Long.toHexString(address));
-        super.mem_write(address, bytes);
+        super.writeMemory(address, bytes);
     }
 
     @Override

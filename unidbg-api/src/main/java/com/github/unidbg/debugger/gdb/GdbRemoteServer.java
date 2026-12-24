@@ -619,7 +619,7 @@ public abstract class GdbRemoteServer extends AbstractDebugServer {
             throw new IllegalArgumentException("Expected " + length + " bytes to write, got " + data.length);
         }
         try {
-            emulator.getBackend().mem_write(address, data);
+            writeCode(address, data);
             return "OK";
         } catch (BackendException e) {
             return "E14";

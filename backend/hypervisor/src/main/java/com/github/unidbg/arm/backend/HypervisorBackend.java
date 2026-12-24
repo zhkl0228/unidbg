@@ -118,12 +118,17 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
     }
 
     @Override
-    public void mem_write(long address, byte[] bytes) throws BackendException {
+    protected void writeMemory(long address, byte[] bytes) throws BackendException {
         try {
             hypervisor.mem_write(address, bytes);
         } catch (HypervisorException e) {
             throw new BackendException(e);
         }
+    }
+
+    @Override
+    protected void invalidateCode(long address, int size) {
+        hypervisor.invalidate_code(address, size);
     }
 
     @Override

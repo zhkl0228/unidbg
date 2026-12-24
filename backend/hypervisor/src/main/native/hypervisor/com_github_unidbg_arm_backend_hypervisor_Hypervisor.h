@@ -117,22 +117,6 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    reg_set_elr_el1
- * Signature: (JJ)I
- */
-JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_reg_1set_1elr_1el1
-  (JNIEnv *, jclass, jlong, jlong);
-
-/*
- * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    reg_set_pc64
- * Signature: (JJ)I
- */
-JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_reg_1set_1pc64
-  (JNIEnv *, jclass, jlong, jlong);
-
-/*
- * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    reg_read_vector
  * Signature: (JI)[B
  */
@@ -169,6 +153,14 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
  * Signature: (JJI)[B
  */
 JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1read
+  (JNIEnv *, jclass, jlong, jlong, jint);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    invalidate_code
+ * Signature: (JJI)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_invalidate_1code
   (JNIEnv *, jclass, jlong, jlong, jint);
 
 /*
@@ -386,14 +378,6 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
  */
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_disable_1hw_1breakpoint
   (JNIEnv *, jclass, jlong, jint);
-
-/*
- * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    install_hw_breakpoint_range
- * Signature: (JIJJ)V
- */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_install_1hw_1breakpoint_1range
-  (JNIEnv *, jclass, jlong, jint, jlong, jlong);
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
