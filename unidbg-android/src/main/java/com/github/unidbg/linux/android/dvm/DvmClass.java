@@ -273,11 +273,7 @@ public class DvmClass extends DvmObject<Class<?>> {
     }
 
     public void callStaticJniMethod(Emulator<?> emulator, String method, Object...args) {
-        try {
-            callJniMethod(emulator, vm, this, this, method, args);
-        } finally {
-            vm.deleteLocalRefs();
-        }
+        callNative(emulator, method, args);
     }
 
     @SuppressWarnings("unused")
@@ -287,30 +283,21 @@ public class DvmClass extends DvmObject<Class<?>> {
 
     @SuppressWarnings("unused")
     public int callStaticJniMethodInt(Emulator<?> emulator, String method, Object...args) {
-        try {
-            return callJniMethod(emulator, vm, this, this, method, args).intValue();
-        } finally {
-            vm.deleteLocalRefs();
-        }
+        return callNative(emulator, method, args).intValue();
     }
 
     @SuppressWarnings("unused")
     public long callStaticJniMethodLong(Emulator<?> emulator, String method, Object...args) {
-        try {
-            return callJniMethod(emulator, vm, this, this, method, args).longValue();
-        } finally {
-            vm.deleteLocalRefs();
-        }
+        return callNative(emulator, method, args).longValue();
+    }
+
+    private Number callNative(Emulator<?> emulator, String method, Object[] args) {
+        return vm.localRefs.call(() -> callJniMethod(emulator, vm, this, this, method, args));
     }
 
     @SuppressWarnings("unused")
     public <T extends DvmObject<?>> T callStaticJniMethodObject(Emulator<?> emulator, String method, Object...args) {
-        try {
-            Number number = callJniMethod(emulator, vm, this, this, method, args);
-            return vm.getObject(number.intValue());
-        } finally {
-            vm.deleteLocalRefs();
-        }
+        return vm.localRefs.call(() -> vm.getObject(callJniMethod(emulator, vm, this, this, method, args).intValue()));
     }
 
     final boolean isInstance(DvmClass dvmClass) {

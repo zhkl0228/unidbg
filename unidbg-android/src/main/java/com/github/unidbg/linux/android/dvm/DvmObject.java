@@ -67,14 +67,7 @@ public class DvmObject<T> {
 
     @SuppressWarnings("unused")
     public void callJniMethod(Emulator<?> emulator, String method, Object...args) {
-        if (objectType == null) {
-            throw new IllegalStateException("objectType is null");
-        }
-        try {
-            callJniMethod(emulator, vm, objectType, this, method, args);
-        } finally {
-            vm.deleteLocalRefs();
-        }
+        callNative(emulator, method, args);
     }
 
     @SuppressWarnings("unused")
@@ -84,39 +77,29 @@ public class DvmObject<T> {
 
     @SuppressWarnings("unused")
     public int callJniMethodInt(Emulator<?> emulator, String method, Object...args) {
-        if (objectType == null) {
-            throw new IllegalStateException("objectType is null");
-        }
-        try {
-            return callJniMethod(emulator, vm, objectType, this, method, args).intValue();
-        } finally {
-            vm.deleteLocalRefs();
-        }
+        return callNative(emulator, method, args).intValue();
     }
 
     @SuppressWarnings("unused")
     public long callJniMethodLong(Emulator<?> emulator, String method, Object...args) {
+        return callNative(emulator, method, args).longValue();
+    }
+
+    private Number callNative(Emulator<?> emulator, String method, Object[] args) {
+        checkObjectType();
+        return vm.localRefs.call(() -> callJniMethod(emulator, vm, objectType, this, method, args));
+    }
+
+    private void checkObjectType() {
         if (objectType == null) {
             throw new IllegalStateException("objectType is null");
-        }
-        try {
-            return callJniMethod(emulator, vm, objectType, this, method, args).longValue();
-        } finally {
-            vm.deleteLocalRefs();
         }
     }
 
     @SuppressWarnings("unused")
     public <V extends DvmObject<?>> V callJniMethodObject(Emulator<?> emulator, String method, Object...args) {
-        if (objectType == null) {
-            throw new IllegalStateException("objectType is null");
-        }
-        try {
-            Number number = callJniMethod(emulator, vm, objectType, this, method, args);
-            return objectType.vm.getObject(number.intValue());
-        } finally {
-            vm.deleteLocalRefs();
-        }
+        checkObjectType();
+        return vm.localRefs.call(() -> vm.getObject(callJniMethod(emulator, vm, objectType, this, method, args).intValue()));
     }
 
     protected static Number callJniMethod(Emulator<?> emulator, VM vm, DvmClass objectType, DvmObject<?> thisObj, String method, Object...args) {
@@ -181,6 +164,10 @@ public class DvmObject<T> {
             this.memoryBlock.free();
             this.memoryBlock = null;
         }
+    }
+
+    final boolean hasMemoryBlock() {
+        return memoryBlock != null;
     }
 
     final void onDeleteRef() {

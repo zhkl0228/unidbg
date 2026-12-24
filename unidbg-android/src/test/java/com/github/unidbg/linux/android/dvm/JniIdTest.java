@@ -279,7 +279,7 @@ public class JniIdTest {
         int weak = jni(NEW_WEAK_GLOBAL_REF, global).intValue();
         checkRef(obj, weak, VM.JNIWeakGlobalRefType);
 
-        vm.deleteLocalRefs();
+        vm.localRefs.call(() -> null); // the references end with a native method
         assertNull(vm.getObject(other.hashCode()));
         checkRef(obj, global, VM.JNIGlobalRefType);
         checkRef(obj, obj.hashCode(), VM.JNILocalRefType);

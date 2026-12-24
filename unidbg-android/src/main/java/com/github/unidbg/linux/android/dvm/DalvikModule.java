@@ -25,21 +25,16 @@ public class DalvikModule {
     public void callJNI_OnLoad(Emulator<?> emulator) {
         Symbol onLoad = module.findSymbolByName("JNI_OnLoad", false);
         if (onLoad != null) {
-            try {
-                long start = System.currentTimeMillis();
-                if (log.isDebugEnabled()) {
-                    log.debug("Call [{}]JNI_OnLoad: 0x{}", module.name, Long.toHexString(onLoad.getAddress()));
-                }
-                Number ret = onLoad.call(emulator, vm.getJavaVM(), null);
-                int version = ret.intValue();
-                if (log.isDebugEnabled()) {
-                    log.debug("Call [{}]JNI_OnLoad finished: version=0x{}, offset={}ms", module.name, Integer.toHexString(version), System.currentTimeMillis() - start);
-                }
-
-                vm.checkVersion(version);
-            } finally {
-                vm.deleteLocalRefs();
+            long start = System.currentTimeMillis();
+            if (log.isDebugEnabled()) {
+                log.debug("Call [{}]JNI_OnLoad: 0x{}", module.name, Long.toHexString(onLoad.getAddress()));
             }
+            int version = vm.localRefs.call(() -> onLoad.call(emulator, vm.getJavaVM(), null).intValue());
+            if (log.isDebugEnabled()) {
+                log.debug("Call [{}]JNI_OnLoad finished: version=0x{}, offset={}ms", module.name, Integer.toHexString(version), System.currentTimeMillis() - start);
+            }
+
+            vm.checkVersion(version);
         }
     }
 

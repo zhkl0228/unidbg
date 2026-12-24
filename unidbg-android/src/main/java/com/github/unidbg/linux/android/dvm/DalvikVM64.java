@@ -71,7 +71,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
 
                 if (notFound) {
-                    throwable = resolveClass("java/lang/NoClassDefFoundError").newObject(name);
+                    throwException(resolveClass("java/lang/NoClassDefFoundError").newObject(name));
                     return 0;
                 }
 
@@ -182,7 +182,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 UnidbgPointer object = context.getPointerArg(1);
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 log.warn("Throw dvmObject={}, class={}", dvmObject, dvmObject != null ? dvmObject.getObjectType() : null);
-                throwable = dvmObject;
+                throwException(dvmObject);
                 return 0;
             }
         });
@@ -196,7 +196,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 DvmClass dvmClass = getDvmClass(clazz);
                 DvmObject<?> dvmObject = dvmClass.newObject(message);
                 log.debug("ThrowNew clazz={}, lr={}", dvmClass, context.getLRPointer());
-                throwable = dvmObject;
+                throwException(dvmObject);
                 return 0;
             }
         });
@@ -204,7 +204,7 @@ public class DalvikVM64 extends BaseVM implements VM {
         Pointer _ExceptionOccurred = svcMemory.registerSvc(new Arm64Svc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                long exception = addLocalObject(throwable) & 0xffffffffL;
+                long exception = addLocalObject(getThrowable()) & 0xffffffffL;
                 if (log.isDebugEnabled()) {
                     log.debug("ExceptionOccurred: 0x{}", Long.toHexString(exception));
                 }
@@ -225,7 +225,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("ExceptionClear");
                 }
-                throwable = null;
+                throwException(null);
                 return 0;
             }
         });
@@ -245,6 +245,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("PushLocalFrame capacity={}", capacity);
                 }
+                localRefs.pushFrame();
                 return JNI_OK;
             }
         });
@@ -257,7 +258,9 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("PopLocalFrame jresult={}", jresult);
                 }
-                return jresult == null ? 0 : addLocalObject(getObject(jresult.toIntPeer()));
+                DvmObject<?> result = jresult == null ? null : getObject(jresult.toIntPeer());
+                localRefs.popFrame();
+                return addLocalObject(result);
             }
         });
 
@@ -306,6 +309,9 @@ public class DalvikVM64 extends BaseVM implements VM {
                 UnidbgPointer object = context.getPointerArg(1);
                 if (log.isDebugEnabled()) {
                     log.debug("DeleteLocalRef object={}", object);
+                }
+                if (object != null) {
+                    localRefs.delete(object.toIntPeer());
                 }
                 return 0;
             }
@@ -3680,9 +3686,9 @@ public class DalvikVM64 extends BaseVM implements VM {
             @Override
             public long handle(Emulator<?> emulator) {
                 if (log.isDebugEnabled()) {
-                    log.debug("ExceptionCheck throwable={}", throwable);
+                    log.debug("ExceptionCheck throwable={}", getThrowable());
                 }
-                return throwable == null ? JNI_FALSE : JNI_TRUE;
+                return getThrowable() == null ? JNI_FALSE : JNI_TRUE;
             }
         });
 
@@ -3997,6 +4003,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 RegisterContext context = emulator.getContext();
                 Pointer vm = context.getPointerArg(0);
                 log.debug("DetachCurrentThread vm={}", vm);
+                localRefs.detachCurrentThread();
                 return 0L;
             }
         });

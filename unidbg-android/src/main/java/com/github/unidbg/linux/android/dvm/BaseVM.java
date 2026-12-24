@@ -56,7 +56,6 @@ public abstract class BaseVM implements VM, DvmClassFactory {
 
     Jni jni;
 
-    DvmObject<?> throwable;
 
     boolean verbose, verboseMethodOperation, verboseFieldOperation;
 
@@ -77,7 +76,11 @@ public abstract class BaseVM implements VM, DvmClassFactory {
 
     @Override
     public void throwException(DvmObject<?> throwable) {
-        this.throwable = throwable;
+        localRefs.setThrowable(throwable);
+    }
+
+    final DvmObject<?> getThrowable() {
+        return localRefs.getThrowable();
     }
 
     @Override
@@ -97,6 +100,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
 
     BaseVM(AndroidEmulator emulator, File apkFile) {
         this.emulator = emulator;
+        this.localRefs = new LocalRefs(emulator, globalObjectMap);
         this.apk = apkFile == null ? null : ApkFactory.createApk(apkFile);
     }
 
@@ -137,7 +141,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
 
     final Map<Integer, ObjRef> globalObjectMap = new HashMap<>();
     final Map<Integer, ObjRef> weakGlobalObjectMap = new HashMap<>();
-    final Map<Integer, ObjRef> localObjectMap = new HashMap<>();
+    final LocalRefs localRefs;
 
     private DvmClassFactory dvmClassFactory;
 
@@ -199,7 +203,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
                 old.refCount++;
             }
         } else {
-            localObjectMap.put(entry, new ObjRef(object, weak));
+            localRefs.add(object);
         }
         return ref;
     }
@@ -230,11 +234,6 @@ public abstract class BaseVM implements VM, DvmClassFactory {
     }
 
     /**
-     * The objects of the jobjects of the running native method that lie in a handle scope.
-     */
-    private final Map<Integer, DvmObject<?>> handleScope = new HashMap<>();
-
-    /**
      * Replace the objects among the arguments of a native method by the jobjects the runtime passes.
      */
     final void toReferences(List<Object> args) {
@@ -257,7 +256,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
                 iterator.set(ref);
             } else {
                 long address = references.peer + index++ * 4L;
-                handleScope.put((int) address, object);
+                localRefs.addArgument((int) address, object);
                 iterator.set(UnidbgPointer.pointer(emulator, address));
             }
         }
@@ -270,7 +269,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         if (ref == JNI_NULL || IndirectRef.getKind(ref) != IndirectRef.HANDLE_SCOPE) {
             return IndirectRef.getEntry(ref);
         }
-        DvmObject<?> object = handleScope.get(ref);
+        DvmObject<?> object = localRefs.getArgument(ref);
         return object == null ? -1 : object.getRefEntry();
     }
 
@@ -278,7 +277,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
      * Whatever the kind of the reference: {@link DvmObject#hashCode()} is a local one for an object that is global too.
      */
     private ObjRef findEntry(int entry) {
-        ObjRef objRef = localObjectMap.get(entry);
+        ObjRef objRef = localRefs.get(entry);
         if (objRef == null) {
             objRef = globalObjectMap.get(entry);
         }
@@ -306,7 +305,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
             objRef.refCount--;
             if (objRef.refCount <= 0) {
                 globalObjectMap.remove(entry);
-                objRef.obj.onDeleteRef();
+                localRefs.free(objRef.obj);
             }
         }
         return objRef;
@@ -335,19 +334,6 @@ public abstract class BaseVM implements VM, DvmClassFactory {
      */
     final DvmClass getDvmClass(UnidbgPointer clazz) {
         return classRefMap.get(getEntry(clazz.toIntPeer()));
-    }
-
-    final void deleteLocalRefs() {
-        for (ObjRef ref : localObjectMap.values()) {
-            ref.obj.onDeleteRef();
-        }
-        localObjectMap.clear();
-        handleScope.clear();
-
-        if (throwable != null) {
-            throwable.onDeleteRef();
-            throwable = null;
-        }
     }
 
     final void checkVersion(int version) {
@@ -478,7 +464,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         for (Integer key : classRefMap.keySet()) {
             map.remove(key);
         }
-        System.err.println("globalObjectSize=" + globalObjectMap.size() + ", localObjectSize=" + localObjectMap.size() + ", weakGlobalObjectSize=" + weakGlobalObjectMap.size() + ", classSize=" + classMap.size() + ", globalObjectSize=" + map.size());
+        System.err.println("globalObjectSize=" + globalObjectMap.size() + ", localObjectSize=" + localRefs.size() + ", weakGlobalObjectSize=" + weakGlobalObjectMap.size() + ", classSize=" + classMap.size() + ", globalObjectSize=" + map.size());
         System.err.println("heap: " + memoryUsage(heap) + ", nonHeap: " + memoryUsage(nonHeap));
     }
 
