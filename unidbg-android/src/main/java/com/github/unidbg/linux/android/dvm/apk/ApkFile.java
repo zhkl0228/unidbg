@@ -3,10 +3,12 @@ package com.github.unidbg.linux.android.dvm.apk;
 import net.dongliu.apk.parser.bean.ApkMeta;
 import net.dongliu.apk.parser.bean.ApkSigner;
 import net.dongliu.apk.parser.bean.CertificateMeta;
-import net.dongliu.apk.parser.exception.ParserException;
+import net.dongliu.apk.parser.struct.AndroidConstants;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.security.cert.CertificateException;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,39 +21,52 @@ class ApkFile implements Apk {
         this.apkFile = file;
     }
 
+    /**
+     * aapt2 writes a resource table without a package for an app that has no resources. apk-parser reads the first
+     * package whatever the header says and fails, but does without the table where there is none.
+     */
+    private static class ManifestParser extends net.dongliu.apk.parser.ApkFile {
+        ManifestParser(File apkFile) throws IOException {
+            super(apkFile);
+        }
+        @Override
+        public byte[] getFileData(String path) throws IOException {
+            byte[] data = super.getFileData(path);
+            if (data != null && AndroidConstants.RESOURCE_FILE.equals(path)) {
+                int packageCount = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).getInt(8);
+                return packageCount == 0 ? null : data;
+            }
+            return data;
+        }
+    }
+
     private ApkMeta apkMeta;
+
+    private ApkMeta getApkMeta() {
+        if (apkMeta == null) {
+            try (ManifestParser parser = new ManifestParser(apkFile)) {
+                apkMeta = parser.getApkMeta();
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return apkMeta;
+    }
 
     @Override
     public long getVersionCode() {
-        if (apkMeta != null) {
-            return apkMeta.getVersionCode();
-        }
-
-        try (net.dongliu.apk.parser.ApkFile apkFile = new net.dongliu.apk.parser.ApkFile(this.apkFile)) {
-            apkMeta = apkFile.getApkMeta();
-            return apkMeta.getVersionCode();
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+        Long versionCode = getApkMeta().getVersionCode();
+        return versionCode == null ? 0L : versionCode; // as for Android, a manifest need not have one
     }
 
     @Override
     public String getVersionName() {
-        if (apkMeta != null) {
-            return apkMeta.getVersionName();
-        }
-
-        try (net.dongliu.apk.parser.ApkFile apkFile = new net.dongliu.apk.parser.ApkFile(this.apkFile)) {
-            apkMeta = apkFile.getApkMeta();
-            return apkMeta.getVersionName();
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+        return getApkMeta().getVersionName();
     }
 
     @Override
     public String getManifestXml() {
-        try (net.dongliu.apk.parser.ApkFile apkFile = new net.dongliu.apk.parser.ApkFile(this.apkFile)) {
+        try (ManifestParser apkFile = new ManifestParser(this.apkFile)) {
             return apkFile.getManifestXml();
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -82,7 +97,7 @@ class ApkFile implements Apk {
             }
         } catch (IOException e) {
             throw new IllegalStateException(e);
-        } catch (CertificateException ignored) { // 没有 v1 签名
+        } catch (CertificateException ignored) { // No v1 signature
         }
 
         if (!v1Signatures.isEmpty()) {
@@ -93,20 +108,15 @@ class ApkFile implements Apk {
         return this.signatures;
     }
 
+    private String packageName;
+
     @Override
     public String getPackageName() {
-        if (apkMeta != null) {
-            return apkMeta.getPackageName();
+        if (packageName == null) {
+            PackageId id = PackageId.read(this);
+            packageName = id == null ? null : id.packageName;
         }
-
-        try (net.dongliu.apk.parser.ApkFile apkFile = new net.dongliu.apk.parser.ApkFile(this.apkFile)) {
-            apkMeta = apkFile.getApkMeta();
-            return apkMeta.getPackageName();
-        } catch (ParserException e) { // Manifest file not found
-            return null;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+        return packageName;
     }
 
     @Override
@@ -122,4 +132,10 @@ class ApkFile implements Apk {
             throw new IllegalStateException(e);
         }
     }
+
+    @Override
+    public String toString() {
+        return apkFile.getPath();
+    }
+
 }

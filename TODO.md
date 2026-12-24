@@ -48,8 +48,6 @@ take out what gets done, and add what a change leaves open.
   ([#694](https://github.com/zhkl0228/unidbg/pull/694)).
 - Of the splits of an APK only `config.arm64_v8a.apk` and `config.armeabi_v7a.apk` are searched for libraries
   ([#730](https://github.com/zhkl0228/unidbg/pull/730)).
-- `ApkFile.getPackageName` throws for an APK with the minimal `resources.arsc` that aapt2 writes for an app without
-  resources ([#780](https://github.com/zhkl0228/unidbg/pull/780)).
 
 ## unidbg-ios
 
