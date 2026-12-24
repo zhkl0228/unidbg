@@ -265,15 +265,34 @@ static bool report_access(JNIEnv *env, t_hypervisor hypervisor, bool write, uint
  * Reports the accesses as unicorn does: each register on its own, 16 bytes as two 8-byte halves.
  */
 /*
- * Calls the hooks for size bytes at address, 8 at a time, with the values of a write. False when one threw.
+ * Whether EL0 faults reading, or writing, at the address: no page is mapped there, or its permissions do not allow it.
  */
-static bool report_bytes(JNIEnv *env, t_hypervisor hypervisor, bool write, uint64_t address, const uint8_t *bytes, int size) {
+static bool denies(t_hypervisor hypervisor, uint64_t address, bool write) {
+  if(get_memory_page(hypervisor, address) == nullptr) {
+    return true;
+  }
+  return (hypervisor->page_perms[address >> PAGE_BITS] & (write ? HV_MEMORY_WRITE : HV_MEMORY_READ)) == 0;
+}
+
+/*
+ * Calls the hooks for size bytes at address, 8 at a time, with the values of a write, up to an access that faults, as
+ * unicorn tells by the page of its first byte: it sets *faults, the instruction making no more. Like unicorn, a write
+ * is reported before it faults, a read only when it can be done. False when a hook threw.
+ */
+static bool report_bytes(JNIEnv *env, t_hypervisor hypervisor, bool write, uint64_t address, const uint8_t *bytes, int size, bool *faults) {
   for(int off = 0; off < size; off += 8) {
+    *faults = denies(hypervisor, address + off, write);
+    if(*faults && !write) {
+      return true;
+    }
     int chunk = size - off < 8 ? size - off : 8;
     uint64_t value = 0;
     memcpy(&value, &bytes[off], chunk);
     if(!report_access(env, hypervisor, write, address + off, chunk, value)) {
       return false;
+    }
+    if(*faults) {
+      return true;
     }
   }
   return true;
@@ -284,15 +303,16 @@ static bool report_bytes(JNIEnv *env, t_hypervisor hypervisor, bool write, uint6
  */
 static bool report_ldst(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst, uint64_t address) {
   uint8_t zero[16] = {};
+  bool faults = false;
   if(ldst->kind == LDST_LOAD_EXCLUSIVE) {
-    return report_bytes(env, hypervisor, false, address, zero, ldst->size * ldst->count);
+    return report_bytes(env, hypervisor, false, address, zero, ldst->size * ldst->count, &faults);
   }
-  for(int i = 0; i < ldst->count; i++) {
+  for(int i = 0; i < ldst->count && !faults; i++) {
     uint8_t bytes[16] = {};
     if(ldst->write) {
       register_bytes(cpu, ldst, ldst->regs[i], bytes);
     }
-    if(!report_bytes(env, hypervisor, ldst->write, address + i * ldst->size, bytes, ldst->size)) {
+    if(!report_bytes(env, hypervisor, ldst->write, address + i * ldst->size, bytes, ldst->size, &faults)) {
       return false;
     }
   }
@@ -306,7 +326,11 @@ static bool report_zero_block(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor
   uint64_t dczid;
   __asm__ volatile("mrs %0, dczid_el0" : "=r"(dczid));
   uint64_t block = 4ULL << (dczid & 0xf);
-  uint64_t address = read_x(cpu, ldst->regs[0]) & ~(block - 1);
+  uint64_t target = read_x(cpu, ldst->regs[0]);
+  if(denies(hypervisor, target, true)) { // like unicorn, the store that faults is the one at the address given
+    return report_access(env, hypervisor, true, target, 1, 0);
+  }
+  uint64_t address = target & ~(block - 1); // in the page of the address
   for(uint64_t i = 0; i < block; i++) {
     if(!report_access(env, hypervisor, true, address + i, 1, 0)) {
       return false;
@@ -402,7 +426,8 @@ static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_c
       memcpy(&bytes[i * ldst->size], reg, ldst->size);
     }
     uint8_t zero[16] = {};
-    if(!report_bytes(env, hypervisor, false, address, zero, size) || !report_bytes(env, hypervisor, true, address, bytes, size)) {
+    bool faults = false; // the page is mapped, which an aligned access does not leave
+    if(!report_bytes(env, hypervisor, false, address, zero, size, &faults) || !report_bytes(env, hypervisor, true, address, bytes, size, &faults)) {
       return false;
     }
     memcpy(data, bytes, size);
@@ -430,6 +455,43 @@ static bool read_watched(t_hypervisor hypervisor, uint64_t address) {
     }
   }
   return false;
+}
+
+/*
+ * Whether any write hook is on.
+ */
+static bool watching_writes(t_hypervisor hypervisor) {
+  for(int n = 0; n < 16; n++) {
+    if(hypervisor->watches[n].used && hypervisor->watches[n].write) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/*
+ * A data abort of the instruction at elr before any watchpoint stopped it, as the hardware takes one for a write whose
+ * first byte EL0 may not write: like unicorn, which calls the write hooks before it faults, reports its writes up to
+ * the one that faults. A store-exclusive that faults reports nothing, as at a watchpoint. False with a Java exception.
+ */
+static bool report_aborted_write(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t esr, uint64_t elr) {
+  if(!watching_writes(hypervisor)) {
+    return true;
+  }
+  uint32_t insn = *(uint32_t *) get_memory(hypervisor, elr);
+  t_ldst ldst;
+  decode_ldst(insn, &ldst);
+  switch(ldst.kind) {
+    case LDST_PLAIN:
+      return !ldst.write || report_ldst(env, hypervisor, cpu, &ldst, ldst_address(cpu, &ldst));
+    case LDST_ZERO_BLOCK:
+      return report_zero_block(env, hypervisor, cpu, &ldst);
+    case LDST_LOAD_EXCLUSIVE:
+    case LDST_STORE_EXCLUSIVE:
+      return true;
+    default: // a write the decoder does not know, as at a watchpoint
+      return (esr & (1 << 6)) == 0 || report_unknown(env, hypervisor, elr, insn);
+  }
 }
 
 /*
@@ -519,6 +581,11 @@ static bool replay_watch(JNIEnv *env, t_hypervisor hypervisor, int record, const
   }
   const uint64_t *regs = ldst.write ? before : after;
   for(int i = 0; i < ldst.count; i++) {
+    // As report_bytes: it faulted there, without the record after it
+    bool faults = denies(hypervisor, address + i * ldst.size, ldst.write);
+    if(faults && !ldst.write) {
+      break;
+    }
     int reg = ldst.regs[i];
     // A load into the zero register keeps nothing of what it read
     bool known = ldst.write || (after != nullptr && reg != 31);
@@ -528,6 +595,9 @@ static bool replay_watch(JNIEnv *env, t_hypervisor hypervisor, int record, const
     }
     if(!report_ring_access(env, hypervisor, record, ldst.write, address + i * ldst.size, ldst.size, value, known)) {
       return false;
+    }
+    if(faults) {
+      break;
     }
   }
   return true;
@@ -777,8 +847,10 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
         }
       } else if(guest_ec == EC_WATCHPOINT) {
         return on_watchpoint(env, hypervisor, cpu, elr);
-      } else if(cpu->watch_off) { // the instruction stepped over stopped with another exception
+      } else if(cpu->watch_off) { // the instruction stepped over stopped with another exception: reported
         end_step_over(hypervisor, cpu);
+      } else if(guest_ec == EC_DATAABORT && !cpu->ring_stepped_over && !report_aborted_write(env, hypervisor, cpu, esr, elr)) {
+        return false;
       }
       uint64_t far = 0;
       if (!step) { // FAR is UNKNOWN after a software step
@@ -795,9 +867,12 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
       return env->CallBooleanMethod(hypervisor->callback, hypervisor->handleException, esr, far, elr, cpsr) == JNI_TRUE;
     }
     case EC_INSNABORT:
-    case EC_DATAABORT: {
+    case EC_DATAABORT: { // of stage 2, from EL0 itself
       uint64_t pc = 0;
       HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_PC, &pc));
+      if(ec == EC_DATAABORT && !cpu->watch_off && !cpu->ring_stepped_over && !report_aborted_write(env, hypervisor, cpu, syndrome, pc)) {
+        return false;
+      }
       uint64_t cpsr = 0;
       HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_CPSR, &cpsr));
       return env->CallBooleanMethod(hypervisor->callback, hypervisor->handleException,
@@ -865,7 +940,8 @@ static int cpu_loop(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) 
     }
     cpu->sys_regs_known = true;
     HYP_ASSERT_SUCCESS(hv_vcpu_run(cpu->vcpu));
-    if(ring && ring[STEP_RING_IN_STEP_OVER]) {
+    cpu->ring_stepped_over = ring && ring[STEP_RING_IN_STEP_OVER];
+    if(cpu->ring_stepped_over) {
       // The instruction a watchpoint stopped left the guest before its step exception: the watchpoints back on and
       // stepping as the Java side has it
       ring[STEP_RING_IN_STEP_OVER] = 0;

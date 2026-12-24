@@ -381,6 +381,8 @@ typedef struct hypervisor_cpu {
   bool java_step;
   // The watchpoints are off while the instruction one of them stopped runs, stepped
   bool watch_off;
+  // The last run stopped in an instruction the guest stepped over the watchpoints, whose accesses it recorded
+  bool ring_stepped_over;
   // Stepping, with the watchpoints off, the exclusive sequence whose load-exclusive a watchpoint stopped: every
   // step exception clears the exclusive monitor, so its store-exclusive is done here, against this monitor
   bool exclusive_stepping;
