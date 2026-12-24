@@ -1724,6 +1724,11 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    mem_write
  * Signature: (JJ[B)I
+ *
+ * The CPU fetches what is written, as unicorn runs it: the write goes through the data cache alone, and the
+ * instruction cache may hold what was there before, where the CPU would run it. Every write is cleaned to where the
+ * CPU fetches, which costs little here, not only those to executable pages: the code hooks take the execute
+ * permission off the pages they close.
  */
 JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1write
   (JNIEnv *env, jclass clazz, jlong handle, jlong address, jbyteArray bytes) {
@@ -1745,8 +1750,8 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
       return 1;
     }
     char *dest = &addr[start];
-//    printf("mem_write address=%p, vaddr=%p, start=%ld, len=%ld, addr=%p, dest=%p\n", (void*)address, (void*)vaddr, start, len, addr, dest);
     memcpy(dest, src, len);
+    sys_icache_invalidate(dest, len);
     src += len;
   }
   env->ReleaseByteArrayElements(bytes, data, JNI_ABORT);

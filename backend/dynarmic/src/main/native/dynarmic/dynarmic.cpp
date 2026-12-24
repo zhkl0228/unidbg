@@ -501,6 +501,8 @@ public:
     Dynarmic::A32::Jit *cpu;
     bool step_over = false;
     step_state steps;
+    // The pages the JIT read code from, whose code written over goes from its cache, see read_code
+    std::unordered_set<u64> code_pages;
     std::shared_ptr<DynarmicCP15> cp15;
 };
 
@@ -713,6 +715,22 @@ public:
         return 0x10000000000ULL;
     }
 
+    /*
+     * The guest's own maintenance of the instruction cache, after it wrote code: what the JIT translated from there goes,
+     * a line of the minimum size CTR_EL0 gives, 64 bytes, or all of it.
+     */
+    void InstructionCacheOperationRaised(Dynarmic::A64::InstructionCacheOperation op, u64 value) override {
+        switch(op) {
+          case Dynarmic::A64::InstructionCacheOperation::InvalidateByVAToPoU:
+            cpu->InvalidateCacheRange(value & ~(u64) 63, 64);
+            break;
+          case Dynarmic::A64::InstructionCacheOperation::InvalidateAllToPoU:
+          case Dynarmic::A64::InstructionCacheOperation::InvalidateAllToPoUInnerSharable:
+            cpu->ClearCache();
+            break;
+        }
+    }
+
     u64 tpidrro_el0 = 0;
     u64 tpidr_el0 = 0;
     size_t num_page_table_entries;
@@ -722,6 +740,8 @@ public:
     Dynarmic::A64::Jit *cpu;
     bool step_over = false;
     step_state steps;
+    // The pages the JIT read code from, whose code written over goes from its cache, see read_code
+    std::unordered_set<u64> code_pages;
 };
 
 typedef struct dynarmic {
@@ -988,6 +1008,8 @@ static std::optional<T> read_code(Callbacks *cb, u64 vaddr) {
   if(!read_bytes(cb, vaddr, sizeof(T), value, fault)) {
     return std::nullopt;
   }
+  cb->code_pages.insert(vaddr >> DYN_PAGE_BITS);
+  cb->code_pages.insert((vaddr + sizeof(T) - 1) >> DYN_PAGE_BITS);
   return (T) value;
 }
 
@@ -1775,6 +1797,20 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
 }
 
 /*
+ * Bytes written in one page: what the JIT translated from them goes, so code written over code that ran runs as written.
+ * Only in the pages the JIT read code from, as an invalidation also halts the run when a callback writes.
+ */
+static void invalidate_written(t_dynarmic dynarmic, u64 address, u64 size) {
+  if(dynarmic->is64Bit) {
+    if(dynarmic->cb64->code_pages.count(address >> DYN_PAGE_BITS)) {
+      dynarmic->jit64->InvalidateCacheRange(address, (size_t) size);
+    }
+  } else if(dynarmic->cb32->code_pages.count(address >> DYN_PAGE_BITS)) {
+    dynarmic->jit32->InvalidateCacheRange((u32) address, (size_t) size);
+  }
+}
+
+/*
  * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
  * Method:    mem_write
  * Signature: (JJ[B)I
@@ -1799,8 +1835,8 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
       return 1;
     }
     char *dest = &addr[start];
-//    printf("mem_write address=%p, vaddr=%p, start=%ld, len=%ld, addr=%p, dest=%p\n", (void*)address, (void*)vaddr, start, len, addr, dest);
     memcpy(dest, src, len);
+    invalidate_written(dynarmic, vaddr + start, len);
     src += len;
   }
   env->ReleaseByteArrayElements(bytes, data, JNI_ABORT);

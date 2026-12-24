@@ -358,11 +358,22 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         return userMemoryRegion;
     }
 
+    /**
+     * Code that comes to run where code was before: see {@link #writeMemory(long, byte[])}.
+     */
     @Override
     public final void mem_protect(long address, long size, int perms) throws BackendException {
         tables.protect(address, size, perms);
+        if ((perms & UnicornConst.UC_PROT_EXEC) != 0) {
+            removeJitCodeCache(address, address + size);
+        }
     }
 
+    /**
+     * The CPU fetches the code written to an executable page, as unicorn runs it: the write goes through the data cache
+     * alone, and the instruction cache may hold what was there before, fetched or prefetched, where the CPU would run it,
+     * as the Cortex-A72 does, which keeps no coherence between the two.
+     */
     @Override
     protected final void writeMemory(long address, byte[] bytes) throws BackendException {
         checkNotReplaying("mem_write address=0x" + Long.toHexString(address));
@@ -370,6 +381,9 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             kvm.mem_write(address, bytes);
         } catch (KvmException e) {
             throw new BackendException(e);
+        }
+        if (tables.holdsCode(address, bytes.length)) {
+            kvm.invalidate_code(address, bytes.length);
         }
     }
 
@@ -718,6 +732,10 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         return stepsCode();
     }
 
+    /**
+     * Cleans the data cache of the code there to where the CPU fetches it, and drops what the instruction cache holds of
+     * it: see {@link #writeMemory(long, byte[])}.
+     */
     @Override
     protected void invalidateCode(long address, int size) {
         kvm.invalidate_code(address, size);

@@ -116,6 +116,11 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         }
     }
 
+    /**
+     * Code written over code that ran runs as written: a write from here, unlike a store of the guest's own, leaves
+     * unicorn running what it translated from there before, so the translations of the bytes written go, see
+     * {@link #removeTranslatedCode(long, long)}.
+     */
     @Override
     public void mem_write(long address, byte[] bytes) throws BackendException {
         try {
@@ -123,6 +128,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         } catch (UnicornException e) {
             throw new BackendException("mem_write address=0x" + Long.toHexString(address), e);
         }
+        removeTranslatedCode(address, address + bytes.length);
     }
 
     @Override
@@ -132,6 +138,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         } catch (UnicornException e) {
             throw new BackendException("mem_write address=0x" + Long.toHexString(address), e);
         }
+        removeTranslatedCode(address, address + size);
     }
 
     @Override
@@ -201,17 +208,19 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
     private static final long PAGE_SIZE = 0x1000;
 
     /**
+     * Drops the translations of the executable pages in [begin, end), which unicorn translates again when they run.
      * Unicorn decides when it translates a block whether the block calls code, block and read hooks, so blocks
-     * translated before such a hook was added never call it: drop the translations of the executable pages in
-     * [begin, end) so they are retranslated with the hook. When this runs inside a hook, the rest of the running
-     * block still misses the new hook. Stores always go through unicorn's store helper, which checks write
-     * hooks when it runs, so write hooks need none of this.
+     * translated before such a hook was added never call it, and it runs what it translated from code written over
+     * since. When this runs inside a hook, the rest of the running block is as it was translated. Stores always go
+     * through unicorn's store helper, which checks write hooks when it runs, so write hooks need none of this.
      * <p>
      * Page by page, because unicorn resolves only the start of the range to its RAM block and clears the length
-     * from there, which is right only within one block.
+     * from there, which is right only within one block. The regions do not overlap: walking down from the last one that
+     * starts before end visits those in the range, and a write to no executable region costs one lookup.
      */
     private void removeTranslatedCode(long begin, long end) {
-        for (Map.Entry<Long, Long> region : executableRegions.entrySet()) {
+        for (Map.Entry<Long, Long> region = executableRegions.lowerEntry(end); region != null && region.getValue() > begin;
+             region = executableRegions.lowerEntry(region.getKey())) {
             long to = Math.min(region.getValue(), end);
             for (long page = Math.max(region.getKey(), begin); page < to; page = (page & -PAGE_SIZE) + PAGE_SIZE) {
                 unicorn.removeJitCodeCache(page, Math.min((page & -PAGE_SIZE) + PAGE_SIZE, to));
@@ -256,7 +265,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
 
     @Override
     public void removeJitCodeCache(long begin, long end) throws BackendException {
-        unicorn.removeJitCodeCache(begin, end);
+        removeTranslatedCode(begin, end);
     }
 
     @Override

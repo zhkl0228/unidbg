@@ -1,5 +1,6 @@
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 
 #ifdef DYNARMIC_MASTER
 #include <dynarmic/interface/A32/a32.h>

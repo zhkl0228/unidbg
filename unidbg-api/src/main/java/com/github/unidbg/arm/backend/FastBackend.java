@@ -71,7 +71,7 @@ abstract class FastBackend extends AbstractBackend {
             breakPoint.armed = false;
             lifted = breakPoint;
         } else {
-            writeCode(address, code);
+            writeMemory(address, code);
         }
         return breakPoint;
     }
@@ -101,7 +101,8 @@ abstract class FastBackend extends AbstractBackend {
     }
 
     /**
-     * Writes the bytes to memory as they are, over any soft breakpoint there.
+     * Writes the bytes to memory as they are, over any soft breakpoint there. Code written over code that ran runs as
+     * written, as {@link Backend#mem_write(long, byte[])} says: the backend drops what it translated or cached of it.
      */
     protected abstract void writeMemory(long address, byte[] bytes) throws BackendException;
 
@@ -152,7 +153,9 @@ abstract class FastBackend extends AbstractBackend {
     }
 
     /**
-     * The code at the address changed: a backend that translates code drops what it translated from it.
+     * The guest changed the code at the address by its own stores, see {@link #removeJitCodeCache(long, long)}: a
+     * backend that translates code, or runs it on a CPU that caches it, drops what it had of it. Code written from Java
+     * needs none of this, see {@link #writeMemory(long, byte[])}.
      */
     protected void invalidateCode(long address, int size) {
     }
@@ -160,11 +163,6 @@ abstract class FastBackend extends AbstractBackend {
     @Override
     public void removeJitCodeCache(long begin, long end) throws BackendException {
         invalidateCode(begin, Math.toIntExact(end - begin));
-    }
-
-    private void writeCode(long address, byte[] code) {
-        writeMemory(address, code);
-        invalidateCode(address, code.length);
     }
 
     private SoftBreakPoint lifted;
@@ -179,7 +177,7 @@ abstract class FastBackend extends AbstractBackend {
         if (breakPoint == null) {
             return false;
         }
-        writeCode(address, breakPoint.backup);
+        writeMemory(address, breakPoint.backup);
         breakPoint.armed = false;
         lifted = breakPoint;
         return true;
@@ -193,7 +191,7 @@ abstract class FastBackend extends AbstractBackend {
         SoftBreakPoint breakPoint = lifted;
         lifted = null;
         if (softBreakpointMap.get(breakPoint.address) == breakPoint) {
-            writeCode(breakPoint.address, breakPoint.code);
+            writeMemory(breakPoint.address, breakPoint.code);
             breakPoint.armed = true;
         }
     }
@@ -206,7 +204,7 @@ abstract class FastBackend extends AbstractBackend {
         if (breakPoint == null) {
             return false;
         }
-        writeCode(address, breakPoint.backup);
+        writeMemory(address, breakPoint.backup);
         return true;
     }
 

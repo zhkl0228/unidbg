@@ -102,7 +102,8 @@ public interface Backend {
     }
 
     /**
-     * Writes a byte array into emulated memory.
+     * Writes a byte array into emulated memory. Code written over code that ran runs as written: a backend that
+     * translates code, or a CPU that caches it, drops what it had of the bytes written.
      *
      * @param address starting guest virtual address
      * @param bytes   data to write
@@ -187,9 +188,9 @@ public interface Backend {
     void setFastDebug(boolean fastDebug);
 
     /**
-     * Invalidates the JIT code cache for the specified address range.
-     * Should be called after modifying code in mapped memory to ensure
-     * the backend re-translates the affected region.
+     * Invalidates the JIT code cache for the specified address range, and the CPU's instruction cache for a backend
+     * that runs the code on the CPU. Should be called after the guest modified code by its own stores, as its
+     * cacheflush asks: code written by {@link #mem_write(long, byte[])} needs none of this.
      *
      * @param begin start address of the range (inclusive)
      * @param end   end address of the range (exclusive)

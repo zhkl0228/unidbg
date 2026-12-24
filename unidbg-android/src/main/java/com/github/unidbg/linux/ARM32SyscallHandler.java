@@ -762,13 +762,18 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         return 0;
     }
 
+    /**
+     * The guest wrote code by its own stores, which 32-bit code cannot make the instruction cache see itself: the
+     * backend drops what it translated or cached of the code there.
+     */
     private int cacheflush(Backend backend, Emulator<?> emulator) {
-        Pointer begin = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R0);
-        Pointer end = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R1);
+        long begin = backend.reg_read(ArmConst.UC_ARM_REG_R0).intValue() & 0xffffffffL;
+        long end = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue() & 0xffffffffL;
         int cache = backend.reg_read(ArmConst.UC_ARM_REG_R2).intValue();
         if (log.isDebugEnabled()) {
-            log.debug("cacheflush begin={}, end={}, cache={}", begin, end, cache);
+            log.debug("cacheflush begin=0x{}, end=0x{}, cache={}", Long.toHexString(begin), Long.toHexString(end), cache);
         }
+        backend.removeJitCodeCache(begin, end);
         return 0;
     }
 

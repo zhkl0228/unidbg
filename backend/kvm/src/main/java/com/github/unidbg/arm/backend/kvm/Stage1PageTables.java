@@ -290,6 +290,19 @@ public class Stage1PageTables {
     }
 
     /**
+     * Whether a page of mem_map that [address, address + size) is on is executable, open or closed.
+     */
+    public boolean holdsCode(long address, long size) {
+        for (long page = address & -GRANULE; page < address + size; page += GRANULE) {
+            long entry = entry(page);
+            if ((entry & EL0_MAPPING) != 0 && ((entry & UXN) == 0 || (entry & CLOSED) != 0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Whether EL0 may run the code at address: a page of mem_map, executable and open.
      */
     public boolean executable(long address) {
