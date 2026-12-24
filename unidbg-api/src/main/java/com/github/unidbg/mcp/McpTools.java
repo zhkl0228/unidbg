@@ -407,13 +407,22 @@ public class McpTools {
         }
         try {
             byte[] data = Hex.decodeHex(hexBytes.toCharArray());
-            emulator.getBackend().mem_write(address, data);
+            writeCode(address, data);
             return textResult("Written " + data.length + " bytes to 0x" + Long.toHexString(address));
         } catch (DecoderException e) {
             return errorResult("Invalid hex string: \"" + hexBytes + "\". Expected hex-encoded bytes, e.g. \"48656c6c6f\" for \"Hello\".");
         } catch (Exception e) {
             return errorResult("Failed to write memory at 0x" + Long.toHexString(address) + ": " + exMsg(e));
         }
+    }
+
+    /**
+     * Writes memory that may hold code: a backend that translates code would go on running what it translated before.
+     */
+    private void writeCode(long address, byte[] data) {
+        Backend backend = emulator.getBackend();
+        backend.mem_write(address, data);
+        backend.removeJitCodeCache(address, address + data.length);
     }
 
     private JSONObject listMemoryMap() {
@@ -853,7 +862,7 @@ public class McpTools {
         try {
             byte[] code = assemble(assembly, address);
             address = codeAddress(address);
-            emulator.getBackend().mem_write(address, code);
+            writeCode(address, code);
             return textResult("Patched " + code.length + " bytes at 0x" + Long.toHexString(address) +
                     ": " + Hex.encodeHexString(code));
         } catch (Exception e) {

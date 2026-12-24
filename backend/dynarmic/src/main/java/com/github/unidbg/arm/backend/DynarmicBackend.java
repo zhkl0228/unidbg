@@ -63,6 +63,15 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     }
 
     @Override
+    public void removeJitCodeCache(long begin, long end) throws BackendException {
+        while (begin < end) {
+            int size = (int) Math.min(end - begin, Integer.MAX_VALUE);
+            invalidateCode(begin, size);
+            begin += size;
+        }
+    }
+
+    @Override
     protected void invalidateCode(long address, int size) {
         dynarmic.invalidate_cache_range(address, size);
     }
