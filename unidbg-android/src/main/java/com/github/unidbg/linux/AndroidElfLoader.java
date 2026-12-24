@@ -498,8 +498,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         for (MemoizedObject<ElfRelocation> object : dynamicStructure.getRelocations()) {
             ElfRelocation relocation = object.getValue();
             final int type = relocation.type();
-            if (type == 0) {
-                log.warn("Unhandled relocation type {}", type);
+            if (type == 0) { // R_ARM_NONE and R_AARCH64_NONE: nothing to relocate
                 continue;
             }
             ElfSymbol symbol = relocation.sym() == 0 ? null : relocation.symbol();

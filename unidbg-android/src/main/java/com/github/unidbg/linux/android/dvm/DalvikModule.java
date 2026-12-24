@@ -34,7 +34,7 @@ public class DalvikModule {
                 log.debug("Call [{}]JNI_OnLoad finished: version=0x{}, offset={}ms", module.name, Integer.toHexString(version), System.currentTimeMillis() - start);
             }
 
-            vm.checkVersion(version);
+            vm.checkVersion(version, module.name);
         }
     }
 

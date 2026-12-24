@@ -124,6 +124,14 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
     <V> V callGuest(Supplier<V> call);
 
     /**
+     * Why the last call into the guest failed, which a call only tells by returning -1 or null: the first exception of the
+     * guest code that ran, that of another thread of the guest included.
+     *
+     * @return null when nothing failed
+     */
+    RuntimeException getFailure();
+
+    /**
      * show all registers
      */
     void showRegs();

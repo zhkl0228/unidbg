@@ -5,6 +5,7 @@ import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.unicorn.Unicorn;
 import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.BreakPointCallback;
+import com.github.unidbg.pointer.UnidbgPointer;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 import unicorn.UnicornConst;
@@ -36,9 +37,22 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
                 unicorn.reg_write(ArmConst.UC_ARM_REG_CPSR, unicorn.reg_read(ArmConst.UC_ARM_REG_CPSR) & ~0xf8000000L); // NZCVQ
                 enableCounters();
             }
+            unicorn.hook_add_new(this::onInvalidAccess, UnicornConst.UC_HOOK_MEM_READ_UNMAPPED | UnicornConst.UC_HOOK_MEM_WRITE_UNMAPPED | UnicornConst.UC_HOOK_MEM_FETCH_UNMAPPED |
+                    UnicornConst.UC_HOOK_MEM_READ_PROT | UnicornConst.UC_HOOK_MEM_WRITE_PROT | UnicornConst.UC_HOOK_MEM_FETCH_PROT, null);
         } catch (UnicornException e) {
             throw new BackendException(e);
         }
+    }
+
+    /**
+     * The access that ends the run, to unmapped memory or not allowed by the permissions, which the error does not name.
+     */
+    private String invalidAccess;
+
+    private boolean onInvalidAccess(Unicorn u, long address, int size, long value, Object user) {
+        long pc = u.reg_read(is64Bit ? Arm64Const.UC_ARM64_REG_PC : ArmConst.UC_ARM_REG_PC);
+        invalidAccess = "address=0x" + Long.toHexString(address) + ", size=" + size + ", pc=" + UnidbgPointer.pointer(emulator, pc);
+        return false;
     }
 
     private static final int UC_ARM_REG_CP_REG = 139;
@@ -363,8 +377,13 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
 
     private void hookEventMem(final EventMemHook callback, final int type, Object user_data, final EventMemHook.UnmappedType unmappedType) {
         try {
-            Map<Integer, Unicorn.UnHook> map = unicorn.hook_add_new((u, address, size, value, user) ->
-                    callback.hook(Unicorn2Backend.this, address, size, value, user, unmappedType), type, user_data);
+            Map<Integer, Unicorn.UnHook> map = unicorn.hook_add_new((u, address, size, value, user) -> {
+                boolean handled = callback.hook(Unicorn2Backend.this, address, size, value, user, unmappedType);
+                if (handled) {
+                    invalidAccess = null; // the run goes on
+                }
+                return handled;
+            }, type, user_data);
             for (final Unicorn.UnHook unHook : map.values()) {
                 callback.onAttach(unHook::unhook);
             }
@@ -404,6 +423,11 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         try {
             unicorn.emu_start(begin, until, timeout, count);
         } catch (UnicornException e) {
+            if (invalidAccess != null) {
+                String msg = e.getMessage() + ": " + invalidAccess;
+                invalidAccess = null;
+                throw new BackendException(msg, e);
+            }
             throw new BackendException(e);
         }
     }

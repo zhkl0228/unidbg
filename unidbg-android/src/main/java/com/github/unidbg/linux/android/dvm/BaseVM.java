@@ -492,7 +492,10 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         return classRefMap.get(getEntry((int) UnidbgPointer.nativeValue(clazz)));
     }
 
-    final void checkVersion(int version) {
+    /**
+     * Checks what JNI_OnLoad of a library returned.
+     */
+    final void checkVersion(int version, String soName) {
         if (version != JNI_VERSION_1_1 &&
                 version != JNI_VERSION_1_2 &&
                 version != JNI_VERSION_1_4 &&
@@ -501,7 +504,12 @@ public abstract class BaseVM implements VM, DvmClassFactory {
             if (log.isTraceEnabled()) {
                 emulator.attach().debug("Illegal JNI version: 0x" + Integer.toHexString(version));
             }
-            throw new IllegalStateException("Illegal JNI version: 0x" + Integer.toHexString(version));
+            String msg = "Illegal JNI version: 0x" + Integer.toHexString(version);
+            RuntimeException failure = emulator.getFailure();
+            if (failure != null) {
+                throw new IllegalStateException(msg + ", because JNI_OnLoad of " + soName + " failed: " + failure, failure);
+            }
+            throw new IllegalStateException(msg + ", returned by JNI_OnLoad of " + soName);
         }
     }
 

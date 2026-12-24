@@ -402,10 +402,18 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
      */
     private final AtomicReference<Thread> caller = new AtomicReference<>();
 
+    private RuntimeException failure;
+
+    @Override
+    public final RuntimeException getFailure() {
+        return failure;
+    }
+
     @Override
     public final <V> V callGuest(Supplier<V> call) {
         Thread thread = Thread.currentThread();
         if (caller.compareAndSet(null, thread)) {
+            failure = null;
             try {
                 return call.get();
             } finally {
@@ -518,6 +526,9 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
     }
 
     private int handleEmuException(RuntimeException e, Pointer pointer, long start) {
+        if (failure == null) {
+            failure = e;
+        }
         if (debugger instanceof com.github.unidbg.arm.AbstractARMDebugger) {
             ((com.github.unidbg.arm.AbstractARMDebugger) debugger).notifyEmulateFailed(e);
         }

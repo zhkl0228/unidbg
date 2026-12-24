@@ -103,7 +103,7 @@ cls.callStaticJniMethod(emulator, "encrypt(Ljava/nio/ByteBuffer;I)V", buffer, da
 byte[] result = buffer.getValue().getByteArray(0, buffer.capacity());
 ```
 
-**A failed run does not throw at the call.** When the emulation fails (a JNI method nobody handles, an invalid memory access), unidbg logs a WARN and the call returns -1: `callStaticJniMethodObject` returns `null`, `callJNI_OnLoad` then fails with `Illegal JNI version: 0xffffffff`. Always read the log for the first WARN, rather than the exception the harness ends with.
+**A failed run does not throw at the call.** When the emulation fails (a JNI method nobody handles, an invalid memory access), unidbg logs a WARN and the call returns -1: `callStaticJniMethodObject` returns `null`. `emulator.getFailure()` then has the exception, and is null when the call succeeded: throw it where a wrong result must not go on. `callJNI_OnLoad` does throw, `Illegal JNI version: 0xffffffff, because JNI_OnLoad of libfoo.so failed: ...` with the exception as its cause. Always read the log for the first WARN, rather than the exception the harness ends with.
 
 On every backend but KVM these calls also work inside a JNI patch or a hook callback, while native code runs: when the Java method the target calls is itself backed by a native method, call that one from the patch and return its result. The function that called keeps its registers and stack.
 
@@ -125,14 +125,14 @@ WARN [com.github.unidbg.linux.ARM64SyscallHandler] ... handleInterrupt intno=2, 
 java.lang.UnsupportedOperationException: java/lang/System->getProperty(Ljava/lang/String;)Ljava/lang/String;
 	at com.github.unidbg.linux.android.dvm.AbstractJni.callStaticObjectMethod(AbstractJni.java:567)
 	...
-Exception in thread "main" java.lang.IllegalStateException: Illegal JNI version: 0xffffffff
+Exception in thread "main" java.lang.IllegalStateException: Illegal JNI version: 0xffffffff, because JNI_OnLoad of libjnidispatch.so failed: java.lang.UnsupportedOperationException: java/lang/System->getProperty(Ljava/lang/String;)Ljava/lang/String;
 ```
 
 - The **message** is the signature to handle: `class->method(args)return` for a method, `class->field:type` for a field.
 - The **top `AbstractJni` frame** is the method to override. The JNI function the native code used decides it: `CallStaticObjectMethod` arrives at `callStaticObjectMethod(..., VarArg)`, `CallStaticObjectMethodV` and `CallStaticObjectMethodA` at `callStaticObjectMethodV(..., VaList)`. Override the one in the trace, with the `String signature` parameter (the `DvmMethod` overloads delegate to it).
 - `syscall=` in the WARN names the JNI function the native code called (`syscall=CallStaticObjectMethodV`).
 - `vm.setVerbose(true)` prints a JNI call after it succeeded, so the failing call is in the exception, not in the verbose log.
-- The **last exception** (`Illegal JNI version`) is only the consequence: `JNI_OnLoad` failed and returned -1. Fix the first one.
+- The **last exception** (`Illegal JNI version`) is only the consequence, with the first one as its cause: `JNI_OnLoad` failed and returned -1. Without a cause the library itself returned -1.
 
 The patch, with the value Android gives:
 
