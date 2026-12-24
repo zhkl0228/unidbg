@@ -28,7 +28,7 @@ public class ShortArray extends BaseArray<short[]> implements PrimitiveArray<sho
     @Override
     public UnidbgPointer _GetArrayCritical(Emulator<?> emulator, Pointer isCopy) {
         if (isCopy != null) {
-            isCopy.setInt(0, VM.JNI_TRUE);
+            isCopy.setByte(0, (byte) VM.JNI_TRUE);
         }
         UnidbgPointer pointer = this.allocateMemoryBlock(emulator, value.length * 2);
         pointer.write(0, value, 0, value.length);

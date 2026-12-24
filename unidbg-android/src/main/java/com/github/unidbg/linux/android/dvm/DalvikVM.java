@@ -2605,7 +2605,7 @@ public class DalvikVM extends BaseVM implements VM {
                 Pointer isCopy = context.getPointerArg(2);
                 StringObject string = getObject(object.toIntPeer());
                 if (isCopy != null) {
-                    isCopy.setInt(0, JNI_TRUE);
+                    isCopy.setByte(0, (byte) JNI_TRUE);
                 }
                 String value = Objects.requireNonNull(string).getValue();
                 if (verbose) {
@@ -2958,7 +2958,7 @@ public class DalvikVM extends BaseVM implements VM {
                 Pointer isCopy = context.getPointerArg(2);
                 StringObject string = getObject(object.toIntPeer());
                 if (isCopy != null) {
-                    isCopy.setInt(0, JNI_TRUE);
+                    isCopy.setByte(0, (byte) JNI_TRUE);
                 }
                 String value = Objects.requireNonNull(string).getValue();
                 byte[] bytes = new byte[value.length() * 2];
@@ -2971,9 +2971,9 @@ public class DalvikVM extends BaseVM implements VM {
                     log.debug("GetStringChars string={}, isCopy={}, value={}, lr={}", string, isCopy, value, context.getLRPointer());
                 }
                 if (verbose) {
-                    System.out.printf("JNIEnv->GetStringUTFChars(\"%s\") was called from %s%n", value, context.getLRPointer());
+                    System.out.printf("JNIEnv->GetStringChars(\"%s\") was called from %s%n", value, context.getLRPointer());
                 }
-                byte[] data = Arrays.copyOf(bytes, bytes.length + 1);
+                byte[] data = Arrays.copyOf(bytes, bytes.length + 2);
                 UnidbgPointer pointer = string.allocateMemoryBlock(emulator, data.length);
                 pointer.write(0, data, 0, data.length);
                 return pointer.toIntPeer();

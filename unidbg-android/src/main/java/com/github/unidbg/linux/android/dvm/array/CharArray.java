@@ -28,7 +28,7 @@ public class CharArray extends BaseArray<char[]> implements PrimitiveArray<char[
     @Override
     public UnidbgPointer _GetArrayCritical(Emulator<?> emulator, Pointer isCopy) {
         if (isCopy != null) {
-            isCopy.setInt(0, VM.JNI_TRUE);
+            isCopy.setByte(0, (byte) VM.JNI_TRUE);
         }
         UnidbgPointer pointer = this.allocateMemoryBlock(emulator, value.length * 2);
         for (int i = 0; i < value.length; i++) {
