@@ -2107,7 +2107,9 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     private ProgramRunner programRunner;
 
     /**
-     * @param programRunner gets the programs that the guest starts, each of which is not found without one
+     * @param programRunner gets the programs that the guest starts, each of which is not found without one. With it fork
+     *                      works too, for a child that does no more than start a program: as with vfork it runs on the
+     *                      memory of its parent, which goes on when the child calls execve or _exit.
      */
     public void setProgramRunner(ProgramRunner programRunner) {
         this.programRunner = programRunner;
@@ -2120,14 +2122,29 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     /**
      * Goes on as a child on the memory of the parent, until it calls execve or _exit: then vfork returns once more, for the
-     * parent. An override of fork can call it, for a child that does no more than start a program.
+     * parent.
      */
     protected final int vfork(Emulator<?> emulator) {
+        return startChild(emulator, false);
+    }
+
+    /**
+     * fork like vfork, which only works for a child that does no more than start a program.
+     */
+    final int forkProgram(Emulator<?> emulator) {
+        return startChild(emulator, true);
+    }
+
+    final boolean hasProgramRunner() {
+        return programRunner != null;
+    }
+
+    private int startChild(Emulator<?> emulator, boolean ownStack) {
         int pid = incrementThreadId(emulator);
         if (log.isDebugEnabled()) {
-            log.debug("vfork pid={}, LR={}", pid, emulator.getContext().getLRPointer());
+            log.debug("start child pid={}, ownStack={}, LR={}", pid, ownStack, emulator.getContext().getLRPointer());
         }
-        childProcesses.start(emulator, pid, getSignals(emulator));
+        childProcesses.start(emulator, pid, getSignals(emulator), ownStack);
         return 0;
     }
 

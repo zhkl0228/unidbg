@@ -142,6 +142,27 @@ int no_program() {
   return (waitpid(pid, &status, 0) == pid) * 10 + exited_with(status, 8);
 }
 
+int fork_program() {
+  int out[2];
+  pipe(out);
+  pid_t pid = fork();
+  if (pid == 0) {
+    close(out[0]);
+    dup2(out[1], 1);
+    close(out[1]);
+    execl(SH, "sh", "-c", "echo hello; exit 3", NULL);
+    _exit(127);
+  }
+  close(out[1]);
+  FILE *in = fdopen(out[0], "r");
+  char line[64];
+  int result = fgets(line, sizeof(line), in) != NULL && strcmp(line, "hello\n") == 0;
+  int status;
+  result = result * 10 + (waitpid(pid, &status, 0) == pid && exited_with(status, 3));
+  fclose(in);
+  return result * 10 + (getpid() != pid);
+}
+
 #ifdef MAIN
 #define RUN(name) printf("%s %d\n", #name, name())
 
@@ -154,6 +175,7 @@ int main() {
   RUN(leave_child);
   RUN(signal_parent);
   RUN(no_program);
+  RUN(fork_program);
   return 0;
 }
 #endif

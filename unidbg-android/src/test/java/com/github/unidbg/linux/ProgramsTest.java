@@ -78,4 +78,9 @@ public class ProgramsTest extends NativeLibraryTest {
     public void noProgram() throws IOException {
         check(11, "no_program");
     }
+
+    @Test
+    public void forkProgram() throws IOException {
+        check(111, "fork_program");
+    }
 }

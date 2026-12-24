@@ -677,6 +677,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
     }
 
     protected int fork(Emulator<?> emulator) {
+        if (hasProgramRunner()) {
+            return forkProgram(emulator);
+        }
         log.info("fork");
         Logger log = LoggerFactory.getLogger(AbstractEmulator.class);
         if (log.isDebugEnabled()) {

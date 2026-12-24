@@ -5,6 +5,9 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.linux.signal.SigAction;
 import com.github.unidbg.linux.signal.Signals;
+import com.github.unidbg.memory.Memory;
+import com.github.unidbg.memory.MemoryMap;
+import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.thread.Task;
@@ -18,9 +21,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The children that the guest makes with vfork. A child runs on the memory and the stack of its parent, which waits until
- * the child calls execve or _exit: so the thread runs the child first, and then the parent from its registers at vfork. The
- * descriptors and the signal handlers are those of the child alone.
+ * The children that the guest makes with vfork and fork. A child runs on the memory of its parent, which waits until the
+ * child calls execve or _exit: so the thread runs the child first, and then the parent from its registers at the call. The
+ * descriptors and the signal handlers are those of the child alone, and after fork the stack is too.
  */
 final class ChildProcesses {
 
@@ -31,14 +34,19 @@ final class ChildProcesses {
         final Map<Integer, AndroidFileIO> parentFiles;
         final Map<Integer, SigAction> parentActions;
         final SigSet parentMask;
+        /**
+         * What the parent has on its stack from its stack pointer, null for vfork.
+         */
+        final byte[] parentStack;
 
-        Child(int pid, Task task, long parentContext, Map<Integer, AndroidFileIO> parentFiles, Map<Integer, SigAction> parentActions, SigSet parentMask) {
+        Child(int pid, Task task, long parentContext, Map<Integer, AndroidFileIO> parentFiles, Map<Integer, SigAction> parentActions, SigSet parentMask, byte[] parentStack) {
             this.pid = pid;
             this.task = task;
             this.parentContext = parentContext;
             this.parentFiles = parentFiles;
             this.parentActions = parentActions;
             this.parentMask = parentMask;
+            this.parentStack = parentStack;
         }
     }
 
@@ -63,15 +71,28 @@ final class ChildProcesses {
         return emulator.getThreadDispatcher().getSignalOps(task);
     }
 
+    private static byte[] getStack(Emulator<?> emulator) {
+        UnidbgPointer sp = emulator.getContext().getStackPointer();
+        long end = Memory.STACK_BASE;
+        for (MemoryMap map : emulator.getMemory().getMemoryMap()) { // which the first stack is not in
+            if (sp.peer >= map.base && sp.peer < map.base + map.size) {
+                end = map.base + map.size;
+            }
+        }
+        return sp.getByteArray(0, (int) (end - sp.peer));
+    }
+
     /**
      * Goes on as the child.
+     *
+     * @param ownStack for fork, whose child returns from the function that makes the call
      */
-    void start(Emulator<?> emulator, int pid, Signals signals) {
+    void start(Emulator<?> emulator, int pid, Signals signals, boolean ownStack) {
         Backend backend = emulator.getBackend();
         Task task = emulator.get(Task.TASK_KEY);
         long context = backend.context_alloc();
         backend.context_save(context);
-        running.push(new Child(pid, task, context, new HashMap<>(files), signals.getActions(), getSignalOps(emulator, task).getSigMaskSet()));
+        running.push(new Child(pid, task, context, new HashMap<>(files), signals.getActions(), getSignalOps(emulator, task).getSigMaskSet(), ownStack ? getStack(emulator) : null));
     }
 
     /**
@@ -89,7 +110,7 @@ final class ChildProcesses {
     }
 
     /**
-     * Goes on as the parent, whose vfork returns the pid of the child.
+     * Goes on as the parent, whose call returns the pid of the child.
      *
      * @return the pid of the child
      */
@@ -108,6 +129,9 @@ final class ChildProcesses {
         Backend backend = emulator.getBackend();
         backend.context_restore(child.parentContext);
         backend.context_free(child.parentContext);
+        if (child.parentStack != null) {
+            emulator.getContext().getStackPointer().write(child.parentStack);
+        }
         exited.put(child.pid, status);
         return child.pid;
     }

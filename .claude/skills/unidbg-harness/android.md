@@ -323,7 +323,7 @@ xHook.refresh();
 });
 ```
 
-`fork` fails with `ENOSYS`. When the child it makes does no more than start a program, override `fork` in a syscall handler of your own (next section) with `return vfork(emulator);`.
+Without a `ProgramRunner` `fork` fails with `ENOSYS`. With one it works for a child that does no more than start a program. The parent waits until the child calls `execve` or `_exit`, so a child that watches the parent for ever hangs: override `fork` in a syscall handler of your own (next section) to return -1 then.
 
 ## Syscalls
 
