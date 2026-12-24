@@ -33,6 +33,19 @@ class ProxyJni extends JniFunction {
         this.visitor = visitor;
     }
 
+    /**
+     * @return the Java object that the method or the field is of
+     * @throws ClassNotFoundException when there is none, so that the fallback gets the call. The object of a class that
+     *                                Java does not have is an example, where Java does have java/lang/Class.
+     */
+    private static Object getThis(DvmObject<?> dvmObject) throws ClassNotFoundException {
+        Object thisObj = dvmObject.getValue();
+        if (thisObj == null) {
+            throw new ClassNotFoundException("obj is null: " + dvmObject);
+        }
+        return thisObj;
+    }
+
     @Override
     public DvmObject<?> allocObject(BaseVM vm, DvmClass dvmClass, String signature) {
         try {
@@ -233,10 +246,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, varArg, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             proxyCall.call(vm, thisObj);
             return;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -250,10 +260,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, vaList, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             proxyCall.call(vm, thisObj);
             return;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -267,10 +274,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, varArg, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Boolean) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -284,10 +288,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, vaList, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Boolean) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -301,10 +302,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, varArg, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Integer) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -318,10 +316,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, varArg, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Double) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -335,10 +330,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, vaList, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Byte) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -352,10 +344,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, vaList, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Short) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -369,10 +358,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, vaList, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Integer) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -386,10 +372,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, varArg, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return ProxyDvmObject.createObject(vm, obj);
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -403,10 +386,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, vaList, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return ProxyDvmObject.createObject(vm, obj);
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -421,10 +401,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, varArg, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Long) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -438,10 +415,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, vaList, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Long) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -455,10 +429,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, vaList, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Character) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -472,10 +443,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, vaList, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Float) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -489,10 +457,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, varArg, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Byte) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -506,10 +471,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, varArg, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Character) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -523,10 +485,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, varArg, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Short) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -540,10 +499,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, varArg, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Float) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -557,10 +513,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyCall proxyCall = ProxyUtils.findMethod(clazz, dvmMethod, vaList, false, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = proxyCall.call(vm, thisObj);
             return (Double) obj;
         } catch (ClassNotFoundException | IllegalAccessException | InvocationTargetException | InstantiationException | NoSuchMethodException e) {
@@ -678,10 +631,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             return field.getChar(thisObj);
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
             log.warn("getCharField: {}", dvmField, e);
@@ -694,10 +644,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             return field.getShort(thisObj);
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
             log.warn("getShortField: {}", dvmField, e);
@@ -710,10 +657,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             return field.getDouble(thisObj);
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
             log.warn("getDoubleField: {}", dvmField, e);
@@ -726,10 +670,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             field.setByte(thisObj, value);
             return;
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
@@ -743,10 +684,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             field.setChar(thisObj, value);
             return;
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
@@ -760,10 +698,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             field.setShort(thisObj, value);
             return;
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
@@ -898,10 +833,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             Object obj = field.get(thisObj);
             return ProxyDvmObject.createObject(vm, obj);
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
@@ -916,10 +848,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             return field.getLong(thisObj);
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
             log.warn("getLongField: {}", dvmField, e);
@@ -933,10 +862,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             return field.getFloat(thisObj);
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
             log.warn("getFloatField: {}", dvmField, e);
@@ -950,10 +876,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             return field.getBoolean(thisObj);
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
             log.warn("getBooleanField: {}", dvmField, e);
@@ -966,10 +889,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             return field.getByte(thisObj);
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
             log.warn("getByteField: {}", dvmField, e);
@@ -982,10 +902,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             return field.getInt(thisObj);
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
             log.warn("getIntField: {}", dvmField, e);
@@ -998,10 +915,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             field.setInt(thisObj, value);
             return;
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
@@ -1015,10 +929,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             field.setFloat(thisObj, value);
             return;
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
@@ -1032,10 +943,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             field.setDouble(thisObj, value);
             return;
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
@@ -1049,10 +957,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             field.setLong(thisObj, value);
             return;
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
@@ -1066,10 +971,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             field.setBoolean(thisObj, value);
             return;
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {
@@ -1083,10 +985,7 @@ class ProxyJni extends JniFunction {
         try {
             Class<?> clazz = classLoader.loadClass(dvmObject.getObjectType().getName());
             ProxyField field = ProxyUtils.findField(clazz, dvmField, visitor);
-            Object thisObj = dvmObject.getValue();
-            if (thisObj == null) {
-                throw new IllegalStateException("obj is null: " + dvmObject);
-            }
+            Object thisObj = getThis(dvmObject);
             field.setObject(thisObj, value == null ? null : value.getValue());
             return;
         } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException e) {

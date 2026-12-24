@@ -10,6 +10,7 @@ import com.github.unidbg.linux.android.dvm.array.ArrayObject;
 import com.github.unidbg.linux.android.dvm.array.ByteArray;
 import com.github.unidbg.linux.android.dvm.array.CharArray;
 import com.github.unidbg.linux.android.dvm.array.LongArray;
+import com.github.unidbg.linux.android.dvm.jni.ProxyClassFactory;
 import com.github.unidbg.linux.android.dvm.wrapper.DvmInteger;
 import com.sun.jna.Pointer;
 import org.junit.After;
@@ -25,7 +26,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-/** AbstractJni 常用 Java 层方法的默认实现。 */
+/** What AbstractJni answers for the methods of Java that are often called. */
 public class JniBasicsTest {
 
     private AndroidEmulator emulator;
@@ -66,6 +67,10 @@ public class JniBasicsTest {
                         new StringObject(vm, "\\s+"), new StringObject(vm, "_")));
         assertEquals("Hello_World", replaced.value);
 
+        assertEquals(11, jni.callIntMethodV(vm, str,
+                "java/lang/String->length()I", vaList("java/lang/String", "length", "()I")));
+        assertEquals('W', jni.callCharMethodV(vm, str,
+                "java/lang/String->charAt(I)C", vaList("java/lang/String", "charAt", "(I)C", 6)));
         assertEquals("Hello World".hashCode(), jni.callIntMethodV(vm, str,
                 "java/lang/String->hashCode()I", vaList("java/lang/String", "hashCode", "()I")));
 
@@ -77,6 +82,20 @@ public class JniBasicsTest {
                 "java/lang/String->compareToIgnoreCase(Ljava/lang/String;)I",
                 vaList("java/lang/String", "compareToIgnoreCase", "(Ljava/lang/String;)I",
                         new StringObject(vm, "hello world"))));
+    }
+
+    /** Methods of objects that Java has, and of one that it does not have, which the fallback answers. */
+    @Test
+    public void proxyWithFallback() {
+        ProxyClassFactory factory = new ProxyClassFactory();
+        factory.setFallbackJni(jni);
+        vm.setDvmClassFactory(factory);
+
+        VaList getName = vaList("java/lang/Class", "getName", "()Ljava/lang/String;");
+        for (String className : new String[]{"java.util.Date", "android.content.Context"}) {
+            DvmClass dvmClass = vm.resolveClass(className);
+            assertEquals(className, ((DvmObject<?>) getName.method.call('L', dvmClass, getName)).getValue());
+        }
     }
 
     /** What a native method gets for the Java values it is called with. */

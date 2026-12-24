@@ -260,8 +260,11 @@ public abstract class AbstractJni implements Jni {
 
     @Override
     public char callCharMethodV(BaseVM vm, DvmObject<?> dvmObject, String signature, VaList vaList) {
-        if ("java/lang/Character->charValue()C".equals(signature)) {
-            return (Character) dvmObject.getValue();
+        switch (signature) {
+            case "java/lang/Character->charValue()C":
+                return (Character) dvmObject.getValue();
+            case "java/lang/String->charAt(I)C":
+                return ((String) dvmObject.getValue()).charAt(vaList.getIntArg(0));
         }
 
         throw new UnsupportedOperationException(signature);
@@ -718,6 +721,8 @@ public abstract class AbstractJni implements Jni {
             case "java/util/Map->size()I":
                 Map<?, ?> map = (Map<?, ?>) dvmObject.getValue();
                 return map.size();
+            case "java/lang/String->length()I":
+                return ((String) dvmObject.getValue()).length();
             case "java/lang/String->hashCode()I":
                 return ((String) dvmObject.getValue()).hashCode();
             case "java/lang/String->compareToIgnoreCase(Ljava/lang/String;)I": {
@@ -1128,6 +1133,8 @@ public abstract class AbstractJni implements Jni {
         switch (signature) {
             case "java/lang/Integer->intValue()I":
                 return (Integer) dvmObject.getValue();
+            case "java/lang/String->length()I":
+                return ((String) dvmObject.getValue()).length();
             case "java/io/InputStream->read([B)I": {
                 try {
                     java.io.InputStream inputStream = (java.io.InputStream) dvmObject.getValue();
@@ -1283,8 +1290,11 @@ public abstract class AbstractJni implements Jni {
 
     @Override
     public char callCharMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
-        if ("java/lang/Character->charValue()C".equals(signature)) {
-            return (Character) dvmObject.getValue();
+        switch (signature) {
+            case "java/lang/Character->charValue()C":
+                return (Character) dvmObject.getValue();
+            case "java/lang/String->charAt(I)C":
+                return ((String) dvmObject.getValue()).charAt(varArg.getIntArg(0));
         }
 
         throw new UnsupportedOperationException(signature);
