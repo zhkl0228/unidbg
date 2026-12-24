@@ -3,6 +3,7 @@ package com.github.unidbg.ios.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.FileIO;
+import com.github.unidbg.ios.DarwinSyscall;
 import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
@@ -46,51 +47,36 @@ public class UdpSocket extends SocketIO implements FileIO {
     }
 
     @Override
+    protected int connect_ipv4(Pointer addr, int addrlen) {
+        return connect(addr, addrlen, AF_INET);
+    }
+
+    @Override
     protected int connect_ipv6(Pointer addr, int addrlen) {
+        return connect(addr, addrlen, AF_INET6);
+    }
+
+    private int connect(Pointer addr, int addrlen, int family) {
         if (log.isDebugEnabled()) {
             byte[] data = addr.getByteArray(0, addrlen);
             Inspector.inspect(data, "addr");
         }
 
-        int sa_family = addr.getShort(0);
-        if (sa_family != AF_INET6) {
-            throw new AbstractMethodError("sa_family=" + sa_family);
-        }
-
         try {
-            int port = Short.reverseBytes(addr.getShort(2)) & 0xffff;
-            InetSocketAddress address = new InetSocketAddress(InetAddress.getByAddress(addr.getByteArray(4, 16)), port);
-            datagramSocket.connect(address);
+            datagramSocket.connect(getAddress(addr, family));
             return 0;
         } catch (IOException e) {
-            log.debug("connect ipv6 failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.ECONNREFUSED);
+            log.debug("connect failed: family={}", family, e);
+            emulator.getMemory().setErrno(DarwinSyscall.ECONNREFUSED);
             return -1;
         }
     }
 
     @Override
-    protected int connect_ipv4(Pointer addr, int addrlen) {
-        if (log.isDebugEnabled()) {
-            byte[] data = addr.getByteArray(0, addrlen);
-            Inspector.inspect(data, "addr");
-        }
-
-        int sa_family = addr.getShort(0);
-        if (sa_family != AF_INET) {
-            throw new AbstractMethodError("sa_family=" + sa_family);
-        }
-
-        try {
-            int port = Short.reverseBytes(addr.getShort(2)) & 0xffff;
-            InetSocketAddress address = new InetSocketAddress(InetAddress.getByAddress(addr.getByteArray(8, 4)), port);
-            datagramSocket.connect(address);
-            return 0;
-        } catch (IOException e) {
-            log.debug("connect ipv4 failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.ECONNREFUSED);
-            return -1;
-        }
+    public int getpeername(Pointer addr, Pointer addrlen) {
+        InetSocketAddress remote = (InetSocketAddress) datagramSocket.getRemoteSocketAddress();
+        fillAddress(remote, addr, addrlen);
+        return 0;
     }
 
     @Override

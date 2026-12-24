@@ -45,6 +45,7 @@ import org.slf4j.LoggerFactory;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFileIO> implements SyscallHandler<DarwinFileIO>, DarwinSyscall  {
 
@@ -87,7 +88,7 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
         } else {
             Cpsr.getArm(emulator.getBackend()).setCarry(true);
         }
-        return UnixEmulator.ENOSYS;
+        return DarwinSyscall.ENOSYS;
     }
 
     protected final int open_NOCANCEL(Emulator<DarwinFileIO> emulator, int offset) {
@@ -534,7 +535,7 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
             }
 
             try {
-                Thread.sleep(tv_sec * 1000L + tv_nsec / 1000L, tv_nsec % 1000);
+                TimeUnit.NANOSECONDS.sleep(TimeUnit.SECONDS.toNanos(tv_sec) + tv_nsec);
                 emulator.getMemory().setErrno(ETIMEDOUT);
                 return -1;
             } catch (InterruptedException e) {

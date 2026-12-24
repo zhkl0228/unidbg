@@ -88,7 +88,12 @@ public interface DarwinSyscall {
 
     int STATIC_PORT = 0x88;
 
+    // where they differ from those of Linux in UnixEmulator
+    int EADDRINUSE = 48; /* Address already in use */
     int ETIMEDOUT = 60; /* Operation timed out */
+    int ECONNREFUSED = 61; /* Connection refused */
+    int ENOSYS = 78; /* Function not implemented */
+    int EOPNOTSUPP = 102; /* Operation not supported on socket */
 
     long nanoTime = System.nanoTime();
     int CLOCK_REALTIME = 0;

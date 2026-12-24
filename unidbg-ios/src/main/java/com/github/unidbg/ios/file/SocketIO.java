@@ -7,18 +7,15 @@ import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.struct.kernel.StatFS;
-import com.github.unidbg.unix.struct.SockAddr;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.Inet4Address;
-import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketException;
-import java.util.Arrays;
+import java.nio.ByteBuffer;
 
 public abstract class SocketIO extends BaseDarwinFileIO implements DarwinFileIO {
 
@@ -27,7 +24,7 @@ public abstract class SocketIO extends BaseDarwinFileIO implements DarwinFileIO 
     public static final short AF_UNSPEC = 0;
     public static final short AF_LOCAL = 1; // AF_UNIX
     public static final short AF_INET = 2;
-    public static final short AF_INET6 = 10;
+    public static final short AF_INET6 = 30;
     public static final short AF_ROUTE = 17;		/* Internal Routing Protocol */
     public static final short AF_LINK =		18;		/* Link layer interface */
 
@@ -169,21 +166,32 @@ public abstract class SocketIO extends BaseDarwinFileIO implements DarwinFileIO 
         return 0;
     }
 
-    protected final void fillAddress(InetSocketAddress socketAddress, Pointer addr, Pointer addrlen) {
-        InetAddress address = socketAddress.getAddress();
-        SockAddr sockAddr = new SockAddr(addr);
-        sockAddr.sin_port = (short) socketAddress.getPort();
-        if (address instanceof Inet4Address) {
-            sockAddr.sin_family = AF_INET;
-            sockAddr.sin_addr = Arrays.copyOf(address.getAddress(), IPV4_ADDR_LEN - 4);
-            addrlen.setInt(0, IPV4_ADDR_LEN);
-        } else if (address instanceof Inet6Address) {
-            sockAddr.sin_family = AF_INET6;
-            sockAddr.sin_addr = Arrays.copyOf(address.getAddress(), IPV6_ADDR_LEN - 4);
-            addrlen.setInt(0, IPV6_ADDR_LEN);
-        } else {
-            throw new UnsupportedOperationException();
+    /**
+     * Reads the sockaddr_in or sockaddr_in6 of the guest.
+     */
+    protected static InetSocketAddress getAddress(Pointer addr, int family) throws IOException {
+        int sa_family = addr.getByte(1);
+        if (sa_family != family) {
+            throw new AbstractMethodError("sa_family=" + sa_family);
         }
+        int port = Short.reverseBytes(addr.getShort(2)) & 0xffff;
+        byte[] ip = family == AF_INET ? addr.getByteArray(4, 4) : addr.getByteArray(8, 16);
+        return new InetSocketAddress(InetAddress.getByAddress(ip), port);
+    }
+
+    /**
+     * Writes a sockaddr_in or sockaddr_in6, as much of it as the guest has space for.
+     */
+    protected final void fillAddress(InetSocketAddress socketAddress, Pointer addr, Pointer addrlen) {
+        byte[] ip = socketAddress.getAddress().getAddress();
+        boolean ipv4 = ip.length == 4;
+        ByteBuffer buffer = ByteBuffer.allocate(ipv4 ? IPV4_ADDR_LEN : IPV6_ADDR_LEN);
+        buffer.put((byte) buffer.capacity()).put((byte) (ipv4 ? AF_INET : AF_INET6));
+        buffer.putShort((short) socketAddress.getPort());
+        buffer.position(ipv4 ? 4 : 8);
+        buffer.put(ip);
+        addr.write(0, buffer.array(), 0, Math.min(addrlen.getInt(0), buffer.capacity()));
+        addrlen.setInt(0, buffer.capacity());
     }
 
     protected abstract InetSocketAddress getLocalSocketAddress();

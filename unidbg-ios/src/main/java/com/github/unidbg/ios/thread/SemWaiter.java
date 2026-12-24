@@ -31,11 +31,12 @@ public class SemWaiter extends AbstractWaiter implements Waiter {
     }
 
     private boolean timeout;
+    private boolean acquired;
 
     @Override
     public boolean canDispatch() {
-        Boolean val = semaphoreMap.remove(sem);
-        if (val != null) {
+        if (acquired || semaphoreMap.remove(sem) != null) {
+            acquired = true; // the log also asks
             return true;
         }
         if (nsec > 0 || waitMillis > 0) {

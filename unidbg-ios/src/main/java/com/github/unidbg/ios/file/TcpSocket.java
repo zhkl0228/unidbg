@@ -4,8 +4,8 @@ import com.alibaba.fastjson.util.IOUtils;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.FileIO;
+import com.github.unidbg.ios.DarwinSyscall;
 import com.github.unidbg.ios.struct.attr.AttrList;
-import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.apache.commons.codec.binary.Hex;
@@ -15,10 +15,10 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketAddress;
 import java.net.SocketException;
 import java.util.Arrays;
 
@@ -96,30 +96,25 @@ public class TcpSocket extends SocketIO implements FileIO {
     @Override
     public int listen(int backlog) {
         try {
+            SocketAddress address = socket.getLocalSocketAddress(); // a closed one gives the wildcard address
             serverSocket = new ServerSocket();
             com.alibaba.fastjson.util.IOUtils.close(socket);
-            serverSocket.bind(socket.getLocalSocketAddress(), backlog);
+            serverSocket.bind(address, backlog);
             if (emulator.getSyscallHandler().isVerbose()) {
                 System.out.printf("Tcp listen '%s' from %s%n", this, emulator.getContext().getLRPointer());
             }
             return 0;
         } catch (IOException e) {
             log.debug("listen failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.EOPNOTSUPP);
+            emulator.getMemory().setErrno(DarwinSyscall.EOPNOTSUPP);
             return -1;
         }
     }
 
     @Override
     protected int bind_ipv4(Pointer addr, int addrlen) {
-        int sa_family = addr.getByte(1);
-        if (sa_family != AF_INET) {
-            throw new AbstractMethodError("sa_family=" + sa_family);
-        }
-
         try {
-            int port = Short.reverseBytes(addr.getShort(2)) & 0xffff;
-            InetSocketAddress address = new InetSocketAddress(InetAddress.getByAddress(addr.getByteArray(4, 4)), port);
+            InetSocketAddress address = getAddress(addr, AF_INET);
             if (log.isDebugEnabled()) {
                 byte[] data = addr.getByteArray(0, addrlen);
                 Inspector.inspect(data, "address=" + address);
@@ -131,56 +126,29 @@ public class TcpSocket extends SocketIO implements FileIO {
             return 0;
         } catch (IOException e) {
             log.debug("bind ipv4 failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.EADDRINUSE);
+            emulator.getMemory().setErrno(DarwinSyscall.EADDRINUSE);
             return -1;
         }
     }
 
     @Override
     protected int connect_ipv4(Pointer addr, int addrlen) {
-        if (log.isDebugEnabled()) {
-            byte[] data = addr.getByteArray(0, addrlen);
-            Inspector.inspect(data, "addr");
-        }
-
-        int sa_family = addr.getByte(1);
-        if (sa_family != AF_INET) {
-            throw new AbstractMethodError("sa_family=" + sa_family);
-        }
-
-        try {
-            int port = Short.reverseBytes(addr.getShort(2)) & 0xffff;
-            InetSocketAddress address = new InetSocketAddress(InetAddress.getByAddress(addr.getByteArray(4, 4)), port);
-            socket.connect(address);
-            outputStream = socket.getOutputStream();
-            inputStream = socket.getInputStream();
-            if (emulator.getSyscallHandler().isVerbose()) {
-                System.out.printf("Tcp connected '%s' from %s%n", this, emulator.getContext().getLRPointer());
-            }
-            return 0;
-        } catch (IOException e) {
-            log.debug("connect ipv4 failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.ECONNREFUSED);
-            return -1;
-        }
+        return connect(addr, addrlen, AF_INET);
     }
 
     @Override
     protected int connect_ipv6(Pointer addr, int addrlen) {
+        return connect(addr, addrlen, AF_INET6);
+    }
+
+    private int connect(Pointer addr, int addrlen, int family) {
         if (log.isDebugEnabled()) {
             byte[] data = addr.getByteArray(0, addrlen);
             Inspector.inspect(data, "addr");
         }
 
-        int sa_family = addr.getShort(0);
-        if (sa_family != AF_INET6) {
-            throw new AbstractMethodError("sa_family=" + sa_family);
-        }
-
         try {
-            int port = Short.reverseBytes(addr.getShort(2)) & 0xffff;
-            InetSocketAddress address = new InetSocketAddress(InetAddress.getByAddress(addr.getByteArray(8, 16)), port);
-            socket.connect(address);
+            socket.connect(getAddress(addr, family));
             outputStream = socket.getOutputStream();
             inputStream = socket.getInputStream();
             if (emulator.getSyscallHandler().isVerbose()) {
@@ -188,8 +156,8 @@ public class TcpSocket extends SocketIO implements FileIO {
             }
             return 0;
         } catch (IOException e) {
-            log.debug("connect ipv6 failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.ECONNREFUSED);
+            log.debug("connect failed: family={}", family, e);
+            emulator.getMemory().setErrno(DarwinSyscall.ECONNREFUSED);
             return -1;
         }
     }
@@ -203,7 +171,7 @@ public class TcpSocket extends SocketIO implements FileIO {
 
     @Override
     protected InetSocketAddress getLocalSocketAddress() {
-        return (InetSocketAddress) socket.getLocalSocketAddress();
+        return (InetSocketAddress) (serverSocket == null ? socket.getLocalSocketAddress() : serverSocket.getLocalSocketAddress());
     }
 
     @Override
