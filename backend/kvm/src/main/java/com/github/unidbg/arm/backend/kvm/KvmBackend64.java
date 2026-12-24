@@ -397,7 +397,7 @@ public class KvmBackend64 extends KvmBackend {
     }
 
     @Override
-    protected byte[] addSoftBreakPoint(long address, int svcNumber, boolean thumb) {
-        return Arm64Svc.assembleBrk(svcNumber);
+    protected byte[] addSoftBreakPoint(long address, boolean thumb) {
+        return Arm64Svc.assembleBrk(0);
     }
 }

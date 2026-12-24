@@ -5,7 +5,6 @@ import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.BreakPointCallback;
 
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.Map;
 
 abstract class FastBackend extends AbstractBackend {
@@ -50,21 +49,33 @@ abstract class FastBackend extends AbstractBackend {
         }
     }
 
-    private int svcNumber = 1;
-    private final Map<Integer, SoftBreakPoint> softBreakpointMap = new HashMap<>();
+    private final Map<Long, SoftBreakPoint> softBreakpointMap = new HashMap<>();
 
+    /**
+     * Replaces a breakpoint already at the address, as unicorn does. Added from the hooks of a hit at the address, while
+     * the instruction under the breakpoint is lifted, the trap goes in after that instruction ran, as
+     * {@link #rearmBreakPoint()} puts it back: written now, it would be the instruction to run, and hit again.
+     */
     @Override
     public BreakPoint addBreakPoint(long address, BreakPointCallback callback, boolean thumb) {
-        int svcNumber = ++this.svcNumber; // begin with 2
-        byte[] code = addSoftBreakPoint(address, svcNumber, thumb);
+        removeBreakPoint(address);
+        byte[] code = addSoftBreakPoint(address, thumb);
         byte[] backup = mem_read(address, code.length);
-        writeCode(address, code);
         SoftBreakPoint breakPoint = new SoftBreakPoint(address, backup, code, callback, thumb, keepsBreakPoints());
-        softBreakpointMap.put(svcNumber, breakPoint);
+        softBreakpointMap.put(address, breakPoint);
+        if (lifted != null && lifted.address == address) {
+            lifted = breakPoint;
+        } else {
+            writeCode(address, code);
+        }
         return breakPoint;
     }
 
-    protected abstract byte[] addSoftBreakPoint(long address, int svcNumber, boolean thumb);
+    /**
+     * The breakpoint instruction to write at the address, a BRK or a BKPT: its immediate means nothing, as a hit is
+     * found by its address.
+     */
+    protected abstract byte[] addSoftBreakPoint(long address, boolean thumb);
 
     /**
      * Puts the code the soft breakpoints replaced back into bytes read from memory at the address: reads from Java see
@@ -125,24 +136,23 @@ abstract class FastBackend extends AbstractBackend {
      * after that instruction. False for no soft breakpoint there, a breakpoint instruction of the guest's own.
      */
     protected final boolean liftBreakPoint(long address) {
-        for (SoftBreakPoint breakPoint : softBreakpointMap.values()) {
-            if (breakPoint.address == address) {
-                writeCode(address, breakPoint.backup);
-                lifted = breakPoint;
-                return true;
-            }
+        SoftBreakPoint breakPoint = softBreakpointMap.get(address);
+        if (breakPoint == null) {
+            return false;
         }
-        return false;
+        writeCode(address, breakPoint.backup);
+        lifted = breakPoint;
+        return true;
     }
 
     /**
      * After the instruction under the breakpoint {@link #liftBreakPoint(long)} lifted ran: puts the breakpoint back,
-     * unless the hooks removed it.
+     * unless the hooks removed it, or the one they added at its address in its place.
      */
     protected final void rearmBreakPoint() {
         SoftBreakPoint breakPoint = lifted;
         lifted = null;
-        if (softBreakpointMap.containsValue(breakPoint)) {
+        if (softBreakpointMap.get(breakPoint.address) == breakPoint) {
             writeCode(breakPoint.address, breakPoint.code);
         }
     }
@@ -151,16 +161,12 @@ abstract class FastBackend extends AbstractBackend {
     public boolean removeBreakPoint(long address) {
         address &= (~1);
 
-        for (Iterator<Map.Entry<Integer, SoftBreakPoint>> iterator = softBreakpointMap.entrySet().iterator(); iterator.hasNext(); ) {
-            Map.Entry<Integer, SoftBreakPoint> entry = iterator.next();
-            SoftBreakPoint breakPoint = entry.getValue();
-            if (address == breakPoint.address) {
-                writeCode(address, breakPoint.backup);
-                iterator.remove();
-                return true;
-            }
+        SoftBreakPoint breakPoint = softBreakpointMap.remove(address);
+        if (breakPoint == null) {
+            return false;
         }
-        return false;
+        writeCode(address, breakPoint.backup);
+        return true;
     }
 
     @Override

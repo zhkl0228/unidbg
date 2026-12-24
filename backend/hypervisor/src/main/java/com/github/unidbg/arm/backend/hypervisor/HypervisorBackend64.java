@@ -1007,8 +1007,8 @@ public class HypervisorBackend64 extends HypervisorBackend {
     }
 
     @Override
-    protected byte[] addSoftBreakPoint(long address, int svcNumber, boolean thumb) {
-        return Arm64Svc.assembleBrk(svcNumber);
+    protected byte[] addSoftBreakPoint(long address, boolean thumb) {
+        return Arm64Svc.assembleBrk(0);
     }
 
     @Override

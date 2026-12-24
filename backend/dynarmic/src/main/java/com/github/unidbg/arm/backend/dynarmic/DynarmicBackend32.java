@@ -145,9 +145,9 @@ public class DynarmicBackend32 extends DynarmicBackend {
     }
 
     @Override
-    protected byte[] addSoftBreakPoint(long address, int svcNumber, boolean thumb) {
+    protected byte[] addSoftBreakPoint(long address, boolean thumb) {
         try (Keystone keystone = new Keystone(KeystoneArchitecture.Arm, thumb ? KeystoneMode.ArmThumb : KeystoneMode.Arm)) {
-            KeystoneEncoded encoded = keystone.assemble("bkpt #" + svcNumber);
+            KeystoneEncoded encoded = keystone.assemble("bkpt #0");
             return encoded.getMachineCode();
         }
     }
