@@ -2,7 +2,6 @@ package com.github.unidbg.ios.file;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.StatStructure;
@@ -44,11 +43,6 @@ public class Stdin extends BaseDarwinFileIO implements DarwinFileIO {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
-    }
-
-    @Override
-    public FileIO dup2() {
-        return this;
     }
 
     @Override

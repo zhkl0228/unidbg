@@ -176,94 +176,44 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
 
     @Override
     public final int munmap(long start, int length) {
-        int aligned = (int) ARM.alignSize(length, emulator.getPageAlign());
-        backend.mem_unmap(start, aligned);
-        if (mMapListener != null) {
-            mMapListener.onUnmap(start, aligned);
-        }
-        MemoryMap removed = memoryMap.remove(start);
-
-        if (removed == null) {
-            MemoryMap segment = findMemoryMap(start, aligned);
-            if (start + aligned < segment.base + segment.size) {
-                long newSize = segment.base + segment.size - start - aligned;
-                if (log.isDebugEnabled()) {
-                    log.debug("munmap aligned=0x{}, start=0x{}, base=0x{}, newSize={}", Long.toHexString(aligned), Long.toHexString(start), Long.toHexString(start + aligned), newSize);
-                }
-                if (memoryMap.put(start + aligned, segment.part(start + aligned, newSize, segment.prot)) != null) {
-                    log.warn("munmap replace exists memory map addr=0x{}", Long.toHexString(start + aligned));
-                }
+        long end = start + ARM.alignSize(length, emulator.getPageAlign());
+        int prot = 0;
+        boolean unmapped = false;
+        // The range may lie over several mappings, as mprotect splits them, and over holes between them
+        for (MemoryMap map : new ArrayList<>(memoryMap.values())) {
+            long mapEnd = map.base + map.size;
+            long from = Math.max(start, map.base);
+            long to = Math.min(end, mapEnd);
+            if (from >= to) {
+                continue;
             }
-            if (memoryMap.put(segment.base, segment.part(segment.base, start - segment.base, segment.prot)) == null) {
-                log.warn("munmap replace failed warning: addr=0x{}", Long.toHexString(segment.base));
+            backend.mem_unmap(from, to - from);
+            if (mMapListener != null) {
+                mMapListener.onUnmap(from, to - from);
             }
-            if (log.isDebugEnabled()) {
-                log.debug("munmap aligned=0x{}, start=0x{}, base=0x{}, size={}", Long.toHexString(aligned), Long.toHexString(start), Long.toHexString(segment.base), start - segment.base);
+            memoryMap.remove(map.base);
+            if (map.base < from) {
+                memoryMap.put(map.base, map.part(map.base, from - map.base, map.prot));
             }
-            return segment.prot;
-        }
-
-        if(removed.size != aligned) {
-            if (aligned >= removed.size) {
-                if (log.isDebugEnabled()) {
-                    log.debug("munmap removed=0x{}, aligned=0x{}, start=0x{}", Long.toHexString(removed.size), Long.toHexString(aligned), Long.toHexString(start));
-                }
-                // The range may lie over mappings of different protections, as mprotect splits a mapping: a thread
-                // stack and its guard page, or code UPX unpacked. The first one's protection is returned: mremap,
-                // which maps the range again with it, refuses such a range before unmapping it
-                long address = start + removed.size;
-                long size = aligned - removed.size;
-                while (size != 0) {
-                    MemoryMap remove = memoryMap.remove(address);
-                    if (remove == null) {
-                        log.warn("munmap failed to find adjacent region at address=0x{}", Long.toHexString(address));
-                        break;
-                    }
-                    if (remove.size > size) {
-                        long retainedBase = address + size;
-                        long retainedSize = remove.size - size;
-                        if (memoryMap.put(retainedBase, remove.part(retainedBase, retainedSize, remove.prot)) != null) {
-                            log.warn("munmap adjacent retained mapping exists at address=0x{}", Long.toHexString(retainedBase));
-                        }
-                        break;
-                    }
-                    address += remove.size;
-                    size -= remove.size;
-                }
-                return removed.prot;
+            if (to < mapEnd) {
+                memoryMap.put(to, map.part(to, mapEnd - to, map.prot));
             }
-
-            if (memoryMap.put(start + aligned, removed.part(start + aligned, removed.size - aligned, removed.prot)) != null) {
-                log.warn("munmap not aligned replace exists memory map addr=0x{}", Long.toHexString(start + aligned));
+            if (!unmapped) {
+                // mremap, which maps the range again with it, refuses one of different protections before unmapping it
+                prot = map.prot;
+                unmapped = true;
             }
             if (log.isDebugEnabled()) {
-                log.debug("munmap removed=0x{}, aligned=0x{}, base=0x{}, size={}", Long.toHexString(removed.size), Long.toHexString(aligned), Long.toHexString(start + aligned), removed.size - aligned);
+                log.debug("munmap 0x{}-0x{} of {}", Long.toHexString(from), Long.toHexString(to), map);
             }
-            return removed.prot;
         }
-
-        if (log.isDebugEnabled()) {
-            log.debug("munmap aligned=0x{}, start=0x{}, base=0x{}, size={}", Long.toHexString(aligned), Long.toHexString(start), Long.toHexString(removed.base), removed.size);
+        if (!unmapped) {
+            log.warn("munmap of nothing that is mapped: start=0x{}, length=0x{}", Long.toHexString(start), Integer.toHexString(length));
         }
         if (memoryMap.isEmpty()) {
             setMMapBaseAddress(MMAP_BASE);
         }
-        return removed.prot;
-    }
-
-    private MemoryMap findMemoryMap(long start, int aligned) {
-        MemoryMap segment = null;
-        for (Map.Entry<Long, MemoryMap> entry : memoryMap.entrySet()) {
-            MemoryMap map = entry.getValue();
-            if (start > entry.getKey() && start < map.base + map.size) {
-                segment = entry.getValue();
-                break;
-            }
-        }
-        if (segment == null || start + aligned > segment.base + segment.size) {
-            throw new IllegalStateException("munmap aligned=0x" + Long.toHexString(aligned) + ", start=0x" + Long.toHexString(start));
-        }
-        return segment;
+        return prot;
     }
 
     @Override

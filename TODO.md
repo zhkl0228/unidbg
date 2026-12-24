@@ -16,6 +16,8 @@ take out what gets done, and add what a change leaves open.
 - `epoll_pwait` throws with a signal mask, `epoll_ctl` with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file
   that is not a pipe, a socket pair, a TCP socket or an `eventfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` with `exceptfds` fail with `ENOMEM`.
+- What is written to a file mapped with `MAP_SHARED` does not reach the file.
+- Descriptors that `dup` made share `FD_CLOEXEC`, where each has its own.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready, `select` ignores its timeout, and a read
   of a file with `O_NONBLOCK` waits where it would fail with `EAGAIN`.
 - Without the thread dispatcher a signal that `tgkill` sends, which is what `raise` does, is lost.

@@ -1,7 +1,6 @@
 package com.github.unidbg.linux.file;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.utils.Inspector;
@@ -25,11 +24,6 @@ public class DumpFileIO extends BaseAndroidFileIO implements AndroidFileIO {
 
     @Override
     public void close() {
-    }
-
-    @Override
-    public FileIO dup2() {
-        return this;
     }
 
     @Override

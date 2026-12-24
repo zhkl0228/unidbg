@@ -4,7 +4,6 @@ import com.alibaba.fastjson.util.IOUtils;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Utils;
 import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
@@ -19,11 +18,9 @@ import org.slf4j.LoggerFactory;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 
 public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
@@ -204,15 +201,6 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
     }
 
     @Override
-    public FileIO dup2() {
-        SimpleFileIO dup = new SimpleFileIO(oflags, file, path);
-        dup.debugStream = debugStream;
-        dup.op = op;
-        dup.oflags = oflags;
-        return dup;
-    }
-
-    @Override
     public int lseek(int offset, int whence) {
         try {
             RandomAccessFile randomAccessFile = checkOpenFile();
@@ -257,8 +245,8 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
 
     @Override
     public int ftruncate(int length) {
-        try (FileChannel channel = new FileOutputStream(file, true).getChannel()) {
-            channel.truncate(length);
+        try (RandomAccessFile truncated = new RandomAccessFile(file, "rw")) {
+            truncated.setLength(length);
             return 0;
         } catch (IOException e) {
             log.debug("ftruncate failed", e);

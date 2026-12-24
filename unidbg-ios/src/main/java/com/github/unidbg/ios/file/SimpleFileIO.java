@@ -165,15 +165,6 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
     }
 
     @Override
-    public FileIO dup2() {
-        SimpleFileIO dup = new SimpleFileIO(oflags, file, path);
-        dup.debugStream = debugStream;
-        dup.op = op;
-        dup.oflags = oflags;
-        return dup;
-    }
-
-    @Override
     public int lseek(int offset, int whence) {
         try {
             RandomAccessFile randomAccessFile = checkOpenFile();

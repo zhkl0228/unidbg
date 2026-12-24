@@ -1,0 +1,163 @@
+// Memory mappings and file descriptors. Every function gives a number whose digits tell what happened; FilesTest expects
+// what Linux gives, for which this file is compiled with -DMAIN and run.
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <linux/netlink.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+
+#ifndef DIR
+#define DIR "/data/local/tmp/"
+#endif
+#define PAGE 4096
+#define ANONYMOUS (MAP_PRIVATE | MAP_ANONYMOUS)
+
+// A file of three pages, of a, b and c.
+static int create(const char *path) {
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  char page[PAGE];
+  for (int i = 0; i < 3; i++) {
+    memset(page, 'a' + i, sizeof(page));
+    write(fd, page, sizeof(page));
+  }
+  return fd;
+}
+
+static char *map(int pages) {
+  char *p = mmap(NULL, pages * PAGE, PROT_READ | PROT_WRITE, ANONYMOUS, -1, 0);
+  for (int i = 0; i < pages; i++) {
+    p[i * PAGE] = '0' + i;
+  }
+  return p;
+}
+
+// The second and third page of a file in the middle of an anonymous mapping.
+int map_file_fixed() {
+  int fd = create(DIR "map_file_fixed");
+  char *p = map(4);
+  char *q = mmap(p + PAGE, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, PAGE);
+  int result = q == p + PAGE;
+  result = result * 10 + (p[0] == '0');
+  result = result * 10 + (p[PAGE] == 'b' && p[2 * PAGE - 1] == 'b');
+  result = result * 10 + (p[2 * PAGE] == 'c');
+  return result * 10 + (p[3 * PAGE] == '3');
+}
+
+int map_file_unaligned() {
+  int fd = create(DIR "map_file_unaligned");
+  char *p = map(2);
+  char *q = mmap(p + 1, PAGE, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0);
+  return (q == MAP_FAILED) * 1000 + errno;
+}
+
+// An address without MAP_FIXED is used when it is free, and nothing is mapped over when it is not.
+int map_file_hint() {
+  int fd = create(DIR "map_file_hint");
+  char *p = map(3);
+  char *q = mmap(p, PAGE, PROT_READ, MAP_PRIVATE, fd, 0);
+  int result = q != MAP_FAILED && q != p && q[0] == 'a' && p[0] == '0';
+  munmap(p + PAGE, PAGE);
+  q = mmap(p + PAGE, PAGE, PROT_READ, MAP_PRIVATE, fd, PAGE);
+  return result * 10 + (q == p + PAGE && q[0] == 'b' && p[2 * PAGE] == '2');
+}
+
+int unmap_parts() {
+  char *p = map(6);
+  int result = munmap(p + PAGE, PAGE) == 0;
+  result = result * 10 + (munmap(p + 3 * PAGE, PAGE) == 0);
+  result = result * 10 + (p[0] == '0' && p[2 * PAGE] == '2' && p[4 * PAGE] == '4');
+  result = result * 10 + (munmap(p, 6 * PAGE) == 0); // with the holes
+  return result * 10 + (munmap(p, PAGE) == 0); // nothing there
+}
+
+// mprotect splits a mapping, unmapping takes parts of the pieces.
+int unmap_protected() {
+  char *p = map(6);
+  mprotect(p + 2 * PAGE, 2 * PAGE, PROT_READ);
+  int result = munmap(p + PAGE, 2 * PAGE) == 0;
+  result = result * 10 + (p[0] == '0' && p[3 * PAGE] == '3' && p[5 * PAGE] == '5');
+  char *q = mmap(p + PAGE, 2 * PAGE, PROT_READ | PROT_WRITE, ANONYMOUS | MAP_FIXED, -1, 0);
+  return result * 10 + (q == p + PAGE && q[0] == 0 && q[PAGE] == 0);
+}
+
+// Descriptors of dup share the position, the file stays open until the last one is closed.
+int dup_file() {
+  int fd = create(DIR "dup_file"), fd2 = dup(fd);
+  char c = 0;
+  lseek(fd, PAGE, SEEK_SET);
+  int result = read(fd2, &c, 1) == 1 && c == 'b';
+  result = result * 10 + (lseek(fd, 0, SEEK_CUR) == PAGE + 1);
+  close(fd);
+  result = result * 10 + (read(fd2, &c, 1) == 1 && c == 'b');
+  result = result * 10 + (close(fd2) == 0);
+  return result * 10 + (read(fd2, &c, 1) == -1 && errno == EBADF);
+}
+
+int dup_pipe() {
+  int fds[2], other = create(DIR "dup_pipe");
+  char buf[8];
+  pipe(fds);
+  int writer = dup(fds[1]);
+  int result = dup2(fds[1], other) == other;
+  close(fds[1]);
+  write(writer, "ab", 2);
+  close(writer);
+  write(other, "cd", 2);
+  result = result * 10 + (read(fds[0], buf, sizeof(buf)) == 4 && !memcmp(buf, "abcd", 4));
+  close(other);
+  return result * 10 + (read(fds[0], buf, sizeof(buf)) == 0); // no writer left
+}
+
+int truncate_file() {
+  int fd = create(DIR "truncate_file");
+  char c = 1;
+  int result = ftruncate(fd, 100) == 0 && lseek(fd, 0, SEEK_END) == 100;
+  result = result * 10 + (ftruncate(fd, 9000) == 0 && lseek(fd, 0, SEEK_CUR) == 100);
+  result = result * 10 + (read(fd, &c, 1) == 1 && c == 0);
+  return result * 10 + (lseek(fd, 0, SEEK_END) == 9000);
+}
+
+int get_lock() {
+  int fd = create(DIR "get_lock");
+  struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
+  int result = fcntl(fd, F_GETLK, &lock) == 0;
+  return result * 10 + (lock.l_type == F_UNLCK);
+}
+
+int netlink_raw() {
+  int fd = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
+  return fd >= 0 && close(fd) == 0;
+}
+
+int cpu_time() {
+  struct timespec start, end;
+  int result = clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &start) == 0;
+  for (volatile int i = 0; i < 100000; i++) {
+  }
+  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &end);
+  return result * 10 + (end.tv_sec > start.tv_sec || end.tv_nsec > start.tv_nsec);
+}
+
+#ifdef MAIN
+#define RUN(name) printf("%s %d\n", #name, name())
+int main() {
+  RUN(map_file_fixed);
+  RUN(map_file_unaligned);
+  RUN(map_file_hint);
+  RUN(unmap_parts);
+  RUN(unmap_protected);
+  RUN(dup_file);
+  RUN(dup_pipe);
+  RUN(truncate_file);
+  RUN(get_lock);
+  RUN(netlink_raw);
+  RUN(cpu_time);
+  return 0;
+}
+#endif

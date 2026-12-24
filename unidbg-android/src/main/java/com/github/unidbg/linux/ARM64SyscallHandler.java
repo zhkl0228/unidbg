@@ -176,6 +176,9 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 63:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, read(backend, emulator));
                     return;
+                case 23:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, dup(emulator));
+                    return;
                 case 24:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, dup3(emulator));
                     return;
@@ -593,7 +596,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         RegisterContext context = emulator.getContext();
         int fd = context.getIntArg(0);
         int cmd = context.getIntArg(1);
-        int arg = context.getIntArg(2);
+        long arg = context.getLongArg(2);
         return fcntl(emulator, fd, cmd, arg);
     }
 
@@ -661,6 +664,9 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         Pointer pathname = context.getPointerArg(1);
         Pointer statbuf = context.getPointerArg(2);
         int flags = context.getIntArg(3);
+        if (pathname == null) {
+            return -UnixEmulator.EFAULT;
+        }
         String path = FilenameUtils.normalize(pathname.getString(0), true);
         if (log.isDebugEnabled()) {
             log.debug("fstatat64 dirfd={}, pathname={}, statbuf={}, flags={}", dirfd, path, statbuf, flags);

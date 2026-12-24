@@ -1411,10 +1411,10 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             case SocketIO.AF_NETLINK:
                 switch (type) {
                     case SocketIO.SOCK_DGRAM:
+                    case SocketIO.SOCK_RAW: // the same for netlink
                         fd = getMinFd();
                         fdMap.put(fd, new NetLinkSocket(emulator));
                         return fd;
-                    case SocketIO.SOCK_RAW:
                     default:
                         throw new UnsupportedOperationException();
                 }
@@ -1744,12 +1744,24 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (oldfd == newfd) {
             return newfd;
         }
-        AndroidFileIO _new = fdMap.remove(newfd);
-        if (_new != null) {
-            _new.close();
-        }
-        _new = (AndroidFileIO) old.dup2();
+        AndroidFileIO _new = (AndroidFileIO) old.dup2();
+        removeFile(newfd);
         fdMap.put(newfd, _new);
+        return newfd;
+    }
+
+    protected final int dup(Emulator<?> emulator) {
+        int oldfd = emulator.getContext().getIntArg(0);
+        FileIO old = fdMap.get(oldfd);
+        if (log.isDebugEnabled()) {
+            log.debug("dup oldfd={}, old={}", oldfd, old);
+        }
+        if (old == null) {
+            emulator.getMemory().setErrno(UnixEmulator.EBADF);
+            return -1;
+        }
+        int newfd = getMinFd();
+        fdMap.put(newfd, (AndroidFileIO) old.dup2());
         return newfd;
     }
 
@@ -1893,6 +1905,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     private static final int CLOCK_REALTIME = 0;
     private static final int CLOCK_MONOTONIC = 1;
+    private static final int CLOCK_PROCESS_CPUTIME_ID = 2;
     private static final int CLOCK_THREAD_CPUTIME_ID = 3;
     private static final int CLOCK_MONOTONIC_RAW = 4;
     private static final int CLOCK_MONOTONIC_COARSE = 6;
@@ -1910,6 +1923,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         switch (clk_id) {
             case CLOCK_REALTIME:
             case CLOCK_MONOTONIC:
+            case CLOCK_PROCESS_CPUTIME_ID:
             case CLOCK_THREAD_CPUTIME_ID:
             case CLOCK_MONOTONIC_RAW:
             case CLOCK_MONOTONIC_COARSE:

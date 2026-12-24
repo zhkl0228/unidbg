@@ -102,11 +102,6 @@ public class UdpSocket extends SocketIO implements FileIO {
     }
 
     @Override
-    public FileIO dup2() {
-        return new UdpSocket(emulator);
-    }
-
-    @Override
     public int sendto(byte[] data, int flags, Pointer dest_addr, int addrlen) {
         if (addrlen != 16) {
             throw new IllegalStateException("addrlen=" + addrlen);
@@ -276,5 +271,4 @@ public class UdpSocket extends SocketIO implements FileIO {
             throw new IllegalStateException(e);
         }
     }
-
 }

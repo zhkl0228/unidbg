@@ -1,7 +1,6 @@
 package com.github.unidbg.ios.file;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.StatStructure;
@@ -28,11 +27,6 @@ public class DumpFileIO extends BaseDarwinFileIO implements DarwinFileIO {
 
     @Override
     public void close() {
-    }
-
-    @Override
-    public FileIO dup2() {
-        return this;
     }
 
     @Override

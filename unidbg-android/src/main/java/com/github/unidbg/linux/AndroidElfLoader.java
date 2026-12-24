@@ -21,6 +21,7 @@ import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.*;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.UnixSyscallHandler;
 import com.github.unidbg.virtualmodule.VirtualSymbol;
 import com.sun.jna.Pointer;
@@ -754,7 +755,6 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         return (int) this.brk;
     }
 
-    private static final int MAP_FAILED = -1;
     private static final int MAP_SHARED = 0x1;
     public static final int MAP_FIXED = 0x10;
     public static final int MAP_ANONYMOUS = 0x20;
@@ -767,102 +767,57 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         }
 
         boolean isAnonymous = ((flags & MAP_ANONYMOUS) != 0) || (start == 0 && fd <= 0 && offset == 0);
-        if ((flags & MAP_FIXED) != 0 && isAnonymous) {
-            if (log.isDebugEnabled()) {
-                log.debug("mmap2 MAP_FIXED start=0x{}, length={}, prot={}", Long.toHexString(start), length, prot);
-            }
+        FileIO file = isAnonymous || fd <= 0 ? null : syscallHandler.getFileIO(fd);
+        if (!isAnonymous && file == null) {
+            String msg = "start=0x" + Long.toHexString(start) + ", length=" + length + ", prot=0x" + Integer.toHexString(prot) + ", flags=0x" + Integer.toHexString(flags) + ", fd=" + fd + ", offset=" + offset;
+            emulator.attach().debug("mmap2 failed: " + msg);
+            throw new AbstractMethodError("mmap2 " + msg);
+        }
 
-            boolean hasOverlap = false;
-            for (MemoryMap map : memoryMap.values()) {
-                if (start < map.base + map.size && start + aligned > map.base) {
-                    hasOverlap = true;
-                    break;
-                }
+        boolean isAligned = start % emulator.getPageAlign() == 0;
+        final long addr;
+        if ((flags & MAP_FIXED) != 0) {
+            if (!isAligned) {
+                return -UnixEmulator.EINVAL;
             }
-            if (hasOverlap) {
+            if (isMapped(start, aligned)) {
                 munmap(start, length);
-            } else if (log.isDebugEnabled()) {
-                log.debug("mmap2 MAP_FIXED no existing mapping at start=0x{}", Long.toHexString(start));
             }
-            backend.mem_map(start, aligned, prot);
-            if (mMapListener != null) {
-                mMapListener.onMap(start, aligned, prot);
-            }
-            if (memoryMap.put(start, new MemoryMap(start, aligned, prot, (flags & MAP_SHARED) == 0)) != null) {
-                log.warn("mmap2 replace exists memory map: start={}", Long.toHexString(start));
-            }
-            return start;
-        }
-        if (isAnonymous) {
-            long addr = allocateMapAddress(0, aligned);
-            if (log.isDebugEnabled()) {
-                log.debug("mmap2 addr=0x{}, mmapBaseAddress=0x{}, start={}, fd={}, offset={}, aligned={}, LR={}", Long.toHexString(addr), Long.toHexString(mmapBaseAddress), start, fd, offset, aligned, emulator.getContext().getLRPointer());
-            }
-            backend.mem_map(addr, aligned, prot);
-            if (mMapListener != null) {
-                mMapListener.onMap(addr, aligned, prot);
-            }
-            if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot, (flags & MAP_SHARED) == 0)) != null) {
-                log.warn("memoryMap mmap2 replace exists memory map addr={}", Long.toHexString(addr));
-            }
-            return addr;
-        }
-        try {
-            FileIO file;
-            if (start == 0 && fd > 0 && (file = syscallHandler.getFileIO(fd)) != null) {
-                long addr = allocateMapAddress(0, aligned);
-                if (log.isDebugEnabled()) {
-                    log.debug("mmap2 addr=0x{}, mmapBaseAddress=0x{}", Long.toHexString(addr), Long.toHexString(mmapBaseAddress));
-                }
-                long ret = file.mmap2(emulator, addr, aligned, prot, offset, length);
-                if (mMapListener != null) {
-                    mMapListener.onMap(addr, aligned, prot);
-                }
-                if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot, false)) != null) {
-                    log.warn("mmap2 replace exists memory map addr=0x{}", Long.toHexString(addr));
-                }
-                return ret;
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
-        try {
-            FileIO file;
-            if (fd > 0 && (file = syscallHandler.getFileIO(fd)) != null) {
-                if ((start & (emulator.getPageAlign() - 1)) != 0) {
-                    if (log.isDebugEnabled()) {
-                        log.warn("mmap2 start=0x{}, start=0x{}, flags=0x{}, length=0x{}", Long.toHexString(start), Long.toHexString(start), Integer.toHexString(flags), Integer.toHexString(length));
-                    }
-                    return MAP_FAILED;
-                }
-                long end = start + length;
-                for (Map.Entry<Long, MemoryMap> entry : memoryMap.entrySet()) {
-                    MemoryMap map = entry.getValue();
-                    if (Math.max(start, entry.getKey()) <= Math.min(map.base + map.size, end)) {
-                        if (log.isDebugEnabled()) {
-                            log.warn("mmap2 start=0x{}, entry={}, flags=0x{}, length=0x{}", Long.toHexString(start), entry, Integer.toHexString(flags), Integer.toHexString(length));
-                        }
-                        return MAP_FAILED;
-                    }
-                }
-                if (log.isDebugEnabled()) {
-                    log.debug("mmap2 start=0x{}, mmapBaseAddress=0x{}, flags=0x{}, length=0x{}", Long.toHexString(start), Long.toHexString(mmapBaseAddress), Integer.toHexString(flags), Integer.toHexString(length));
-                }
-                long ret = file.mmap2(emulator, start, aligned, prot, offset, length);
-                if (mMapListener != null) {
-                    mMapListener.onMap(start, aligned, prot);
-                }
-                if (memoryMap.put(start, new MemoryMap(start, aligned, prot, false)) != null) {
-                    log.warn("mmap2 replace exists memory map start=0x{}", Long.toHexString(start));
-                }
-                return ret;
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+            addr = start;
+        } else if (file != null && start != 0 && isAligned && !isMapped(start, aligned)) {
+            addr = start; // the wanted address is free
+        } else {
+            addr = allocateMapAddress(0, aligned);
         }
 
-        emulator.attach().debug("mmap2 failed: start=0x" + Long.toHexString(start) + ", length=" + length + ", prot=0x" + Integer.toHexString(prot) + ", flags=0x" + Integer.toHexString(flags) + ", fd=" + fd + ", offset=" + offset);
-        throw new AbstractMethodError("mmap2 start=0x" + Long.toHexString(start) + ", length=" + length + ", prot=0x" + Integer.toHexString(prot) + ", flags=0x" + Integer.toHexString(flags) + ", fd=" + fd + ", offset=" + offset);
+        if (file == null) {
+            backend.mem_map(addr, aligned, prot);
+        } else {
+            try {
+                file.mmap2(emulator, addr, aligned, prot, offset, length);
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        if (mMapListener != null) {
+            mMapListener.onMap(addr, aligned, prot);
+        }
+        if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot, file == null && (flags & MAP_SHARED) == 0)) != null) {
+            log.warn("mmap2 replace exists memory map addr=0x{}", Long.toHexString(addr));
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("mmap2 addr=0x{}, mmapBaseAddress=0x{}, start=0x{}, flags=0x{}, fd={}, offset={}, aligned={}, LR={}", Long.toHexString(addr), Long.toHexString(mmapBaseAddress), Long.toHexString(start), Integer.toHexString(flags), fd, offset, aligned, emulator.getContext().getLRPointer());
+        }
+        return addr;
+    }
+
+    private boolean isMapped(long start, long size) {
+        for (MemoryMap map : memoryMap.values()) {
+            if (start < map.base + map.size && start + size > map.base) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Pointer errno;

@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -51,10 +52,19 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
 
     @Override
     public void closeFileIO(int fd) {
-        FileIO io = fdMap.remove(fd);
-        if (io != null) {
-            io.close();
+        removeFile(fd);
+    }
+
+    /**
+     * Takes a descriptor away. Those that dup made share a file, which is closed with the last one.
+     * @return the file of the descriptor, null when it is not open
+     */
+    protected final T removeFile(int fd) {
+        T file = fdMap.remove(fd);
+        if (file != null && !fdMap.containsValue(file)) {
+            file.close();
         }
+        return file;
     }
 
     protected boolean verbose;
@@ -333,9 +343,8 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     }
 
     protected final int close(Emulator<?> emulator, int fd) {
-        FileIO file = fdMap.remove(fd);
+        FileIO file = removeFile(fd);
         if (file != null) {
-            file.close();
             if (verbose) {
                 System.out.printf("File closed '%s' from %s%n", file, emulator.getContext().getLRPointer());
             }
@@ -641,7 +650,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
 
     @Override
     public void destroy() {
-        for (FileIO io : fdMap.values()) {
+        for (FileIO io : new HashSet<>(fdMap.values())) {
             io.close();
         }
     }

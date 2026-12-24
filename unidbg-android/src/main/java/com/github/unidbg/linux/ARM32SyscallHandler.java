@@ -816,27 +816,6 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         return old;
     }
 
-    private int dup(Emulator<?> emulator) {
-        Backend backend = emulator.getBackend();
-        int oldfd = backend.reg_read(ArmConst.UC_ARM_REG_R0).intValue();
-
-        FileIO io = fdMap.get(oldfd);
-        if (io == null) {
-            emulator.getMemory().setErrno(UnixEmulator.EBADF);
-            return -1;
-        }
-        if (log.isDebugEnabled()) {
-            log.debug("dup oldfd={}, io={}", oldfd, io);
-        }
-        AndroidFileIO _new = (AndroidFileIO) io.dup2();
-        if (_new == null) {
-            throw new UnsupportedOperationException();
-        }
-        int newfd = getMinFd();
-        fdMap.put(newfd, _new);
-        return newfd;
-    }
-
     private int stat64(Emulator<AndroidFileIO> emulator) {
         Pointer pathname = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R0);
         Pointer statbuf = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R1);
@@ -1130,6 +1109,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         Pointer pathname = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R1);
         Pointer statbuf = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R2);
         int flags = backend.reg_read(ArmConst.UC_ARM_REG_R3).intValue();
+        if (pathname == null) {
+            return -UnixEmulator.EFAULT;
+        }
         String path = FilenameUtils.normalize(pathname.getString(0), true);
         if (log.isDebugEnabled()) {
             log.debug("fstatat64 dirfd={}, pathname={}, statbuf={}, flags={}", dirfd, path, statbuf, flags);

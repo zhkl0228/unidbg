@@ -96,13 +96,4 @@ public class Stdout extends SimpleFileIO {
             throw new IllegalStateException(e);
         }
     }
-
-    @Override
-    public FileIO dup2() {
-        Stdout dup = new Stdout(0, file, path, err, callback);
-        dup.debugStream = debugStream;
-        dup.op = op;
-        dup.oflags = oflags;
-        return dup;
-    }
 }

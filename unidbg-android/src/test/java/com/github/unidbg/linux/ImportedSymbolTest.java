@@ -12,6 +12,7 @@ import java.io.File;
 import java.util.HashSet;
 import java.util.Set;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -36,6 +37,19 @@ public class ImportedSymbolTest {
             assertFalse(names.isEmpty());
             assertTrue(names.contains("malloc"));
             assertTrue(names.contains("strlen"));
+        }
+    }
+
+    /** src/test/native/android/plt_only.c, whose dynamic section does not tell the size of a relocation. */
+    @Test
+    public void relocationsOfThePltOnly() throws Exception {
+        for (String abi : new String[]{"arm64-v8a", "armeabi-v7a"}) {
+            AndroidEmulatorBuilder builder = abi.startsWith("arm64") ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
+            try (AndroidEmulator emulator = builder.addBackendFactory(new Unicorn2Factory(true)).build()) {
+                emulator.getMemory().setLibraryResolver(new AndroidResolver(23));
+                Module module = emulator.loadLibrary(new File("src/test/native/android/libs/" + abi + "/libplt_only.so"));
+                assertEquals(abi, 5, module.callFunction(emulator, "call_abs", -4).intValue());
+            }
         }
     }
 

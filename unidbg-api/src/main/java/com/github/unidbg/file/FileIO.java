@@ -24,6 +24,9 @@ public interface FileIO {
 
     int ioctl(Emulator<?> emulator, long request, long argp);
 
+    /**
+     * @return the file of a descriptor that dup makes, which is this one: both descriptors share its position and its flags.
+     */
     FileIO dup2();
 
     int connect(Pointer addr, int addrlen);

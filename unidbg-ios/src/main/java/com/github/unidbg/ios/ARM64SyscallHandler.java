@@ -4033,11 +4033,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (oldfd == newfd) {
             return newfd;
         }
-        DarwinFileIO _new = fdMap.remove(newfd);
-        if (_new != null) {
-            _new.close();
-        }
-        _new = (DarwinFileIO) old.dup2();
+        DarwinFileIO _new = (DarwinFileIO) old.dup2();
+        removeFile(newfd);
         fdMap.put(newfd, _new);
         return newfd;
     }

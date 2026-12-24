@@ -2,7 +2,6 @@ package com.github.unidbg.linux.file;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.sun.jna.Pointer;
@@ -49,11 +48,6 @@ public class Stdin extends BaseAndroidFileIO implements AndroidFileIO {
         stat.st_size = 0;
         stat.pack();
         return 0;
-    }
-
-    @Override
-    public FileIO dup2() {
-        return this;
     }
 
     @Override
