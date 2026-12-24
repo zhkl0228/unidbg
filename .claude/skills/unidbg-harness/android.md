@@ -386,7 +386,7 @@ public List<NetworkIF> getNetworkIFs() throws IOException {    // com.github.uni
 
 ## Threads
 
-A thread the target starts (`pthread_create`) never runs unless the thread dispatcher is on: `emulator.getSyscallHandler().setEnableThreadDispatcher(true)`, before `loadLibrary`. Turn it on when the target waits for a thread it started, or the result is computed in one. A `read`, `recv`, `accept`, `poll`, `select` or `epoll_wait` that waits then lets the other threads run; without it, one that waits for another thread never returns.
+A thread the target starts (`pthread_create`) never runs unless the thread dispatcher is on: `emulator.getSyscallHandler().setEnableThreadDispatcher(true)`, before `loadLibrary`. Turn it on when the target waits for a thread it started, or the result is computed in one: a run that hangs after the warning `The guest waits for another thread, which never runs because the thread dispatcher is off` is such a one. A `read`, `recv`, `accept`, `poll`, `select` or `epoll_wait` that waits then lets the other threads run; without it, one that waits for another thread never returns.
 
 ## Virtual modules
 

@@ -430,6 +430,11 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     public static final int ETIMEDOUT = 110;
 
+    /**
+     * Whether the log has it that the guest waits for a thread that never runs, which it does again and again.
+     */
+    private boolean waitWarned;
+
     protected int futex(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         Pointer uaddr = context.getPointerArg(0);
@@ -454,6 +459,10 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
                 int shared = val & MUTEX_SHARED_MASK;
                 if (log.isDebugEnabled()) {
                     log.debug("futex FUTEX_WAIT mtype=0x{}, shared={}, timeSpec={}, test={}, task={}", Integer.toHexString(mtype), shared, timeSpec, mtype | shared, task);
+                }
+                if (!threadDispatcherEnabled && timeSpec == null && !waitWarned) {
+                    waitWarned = true;
+                    log.warn("The guest waits for another thread, which never runs because the thread dispatcher is off, see SyscallHandler.setEnableThreadDispatcher: uaddr={}, val=0x{}, LR={}", uaddr, Integer.toHexString(val), context.getLRPointer());
                 }
                 RunnableTask runningTask = emulator.getThreadDispatcher().getRunningTask();
                 if (threadDispatcherEnabled && runningTask != null) {

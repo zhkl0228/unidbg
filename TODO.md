@@ -6,7 +6,7 @@ take out what gets done, and add what a change leaves open.
 ## unidbg-api
 
 - Without the thread dispatcher a thread of the guest never runs, so a call that waits for one waits for good. This
-  includes `pthread_join`.
+  includes `pthread_join`. On Android the log warns of it.
 
 ## unidbg-android
 
