@@ -58,6 +58,10 @@ public class Hypervisor implements Closeable {
     private static native long mem_allocated_size(long handle);
     private static native long mem_resident_size(long handle);
 
+    private static native boolean is_stepping(long handle);
+    private static native long suspend_run(long handle);
+    private static native void resume_run(long handle, long run, boolean step);
+
     private static native void context_save(long handle, long context);
     private static native void context_restore(long handle, long context);
 
@@ -462,6 +466,32 @@ public class Hypervisor implements Closeable {
 
         int ret = emu_stop(nativeHandle);
         checkReturnCode(ret);
+    }
+
+    /**
+     * Whether the run single-steps: see {@link #enable_single_step(boolean)}.
+     */
+    public boolean is_stepping() {
+        return is_stepping(nativeHandle);
+    }
+
+    /**
+     * Suspends the run whose callback called Java, for {@link #emu_start(long)} to start others on the same vCPU, which
+     * begin with its registers.
+     *
+     * @return the run, for {@link #resume_run(long, boolean)}.
+     */
+    public long suspend_run() {
+        return suspend_run(nativeHandle);
+    }
+
+    /**
+     * Has the run go on when its callback returns, as {@link #suspend_run()} found it but for the hooks.
+     *
+     * @param step whether it single-steps now.
+     */
+    public void resume_run(long run, boolean step) {
+        resume_run(nativeHandle, run, step);
     }
 
     public long getMemAllocatedSize() {

@@ -219,14 +219,14 @@ static uint64_t read_x(t_hypervisor_cpu cpu, int reg) {
 }
 
 /*
- * SP_EL0 as cpu_loop read it after the run.
+ * SP_EL0 as cpu_loop read it after the run, or as a hook wrote it since.
  */
-static uint64_t ldst_address(t_hypervisor_cpu cpu, const t_ldst *ldst) {
+static uint64_t ldst_address(t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst) {
   uint64_t address;
   if(ldst->rn == LDST_PC) {
     HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, &address));
   } else {
-    address = ldst->rn == 31 ? cpu->sp : read_x(cpu, ldst->rn);
+    address = ldst->rn == 31 ? hypervisor->sp : read_x(cpu, ldst->rn);
   }
   address += ldst->offset;
   if(ldst->rm >= 0) {
@@ -270,9 +270,6 @@ static bool report_access(JNIEnv *env, t_hypervisor hypervisor, bool write, uint
 }
 
 /*
- * Reports the accesses as unicorn does: each register on its own, 16 bytes as two 8-byte halves.
- */
-/*
  * Whether EL0 faults reading, or writing, at the address: no page is mapped there, or its permissions do not allow it.
  */
 static bool denies(t_hypervisor hypervisor, uint64_t address, bool write) {
@@ -315,7 +312,8 @@ static bool report_bytes(JNIEnv *env, t_hypervisor hypervisor, bool write, uint6
 }
 
 /*
- * Like unicorn, an exclusive pair is one access of both registers' bytes, 8 at a time: a w pair one of 8 bytes.
+ * Reports the accesses as unicorn does: each register on its own, 16 bytes as two 8-byte halves; an exclusive pair is
+ * one access of both registers' bytes, 8 at a time: a w pair one of 8 bytes.
  */
 static bool report_ldst(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst, uint64_t address) {
   uint8_t zero[16] = {};
@@ -358,7 +356,7 @@ static void general_bytes(t_hypervisor_cpu cpu, const t_ldst *ldst, int first, i
  * was there when the comparison fails.
  */
 static bool report_atomic(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst) {
-  uint64_t address = ldst_address(cpu, ldst);
+  uint64_t address = ldst_address(hypervisor, cpu, ldst);
   int size = ldst->size * ldst->count;
   uint8_t bytes[16] = {};
   bool faults = false;
@@ -421,6 +419,28 @@ static void set_spsr_ss(t_hypervisor_cpu cpu, bool on) {
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, on ? spsr | ss : spsr & ~ss));
 }
 
+/*
+ * The hooks of the accesses of the instruction at elr have been called: one that wrote the pc moves the code once the
+ * instruction ran, see take_moved_pc.
+ */
+static void keep_moved_pc(t_hypervisor_cpu cpu, uint64_t elr) {
+  if(cpu->pc_written) {
+    cpu->pc_written = false;
+    cpu->moved = true;
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, &cpu->moved_pc));
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, elr));
+  }
+}
+
+/*
+ * The step exception after that instruction: the code goes on at the pc written.
+ */
+static uint64_t take_moved_pc(t_hypervisor_cpu cpu) {
+  cpu->moved = false;
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, cpu->moved_pc));
+  return cpu->moved_pc;
+}
+
 static void set_watchpoints(t_hypervisor hypervisor, t_hypervisor_cpu cpu, bool on) {
   for(int n = 0; n < 16; n++) {
     if(hypervisor->watches[n].used) {
@@ -448,6 +468,7 @@ static void step_over(t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
 static void end_step_over(t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
   set_watchpoints(hypervisor, cpu, true);
   cpu->exclusive_stepping = false;
+  cpu->moved = false;
   if(!cpu->java_step) {
     set_mdscr_ss(cpu, false);
   }
@@ -471,7 +492,7 @@ static void set_exclusive_monitor(t_hypervisor hypervisor, t_hypervisor_cpu cpu,
  * running in between. Like unicorn, a success reports a read and then a write of all the bytes, 8 at a time.
  */
 static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst, uint64_t elr, bool assume_monitor) {
-  uint64_t address = ldst_address(cpu, ldst);
+  uint64_t address = ldst_address(hypervisor, cpu, ldst);
   auto data = (uint8_t *) get_memory(hypervisor, address);
   if(data == nullptr) {
     char msg[256];
@@ -496,7 +517,9 @@ static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_c
   if(ldst->rs != 31) {
     HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, (hv_reg_t) (HV_REG_X0 + ldst->rs), success ? 0 : 1));
   }
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, elr + 4));
+  if(!cpu->pc_written) { // by a hook
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, elr + 4));
+  }
   if(cpu->exclusive_stepping) {
     end_step_over(hypervisor, cpu);
   }
@@ -546,7 +569,7 @@ static bool report_aborted_write(JNIEnv *env, t_hypervisor hypervisor, t_hypervi
   decode_ldst(insn, &ldst);
   switch(ldst.kind) {
     case LDST_PLAIN:
-      return !ldst.write || report_ldst(env, hypervisor, cpu, &ldst, ldst_address(cpu, &ldst));
+      return !ldst.write || report_ldst(env, hypervisor, cpu, &ldst, ldst_address(hypervisor, cpu, &ldst));
     case LDST_ZERO_BLOCK:
       return report_zero_block(env, hypervisor, cpu, &ldst);
     case LDST_ATOMIC:
@@ -569,12 +592,12 @@ static bool on_watchpoint(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu
   decode_ldst(insn, &ldst);
   switch(ldst.kind) {
     case LDST_PLAIN:
-      if(!report_ldst(env, hypervisor, cpu, &ldst, ldst_address(cpu, &ldst))) {
+      if(!report_ldst(env, hypervisor, cpu, &ldst, ldst_address(hypervisor, cpu, &ldst))) {
         return false;
       }
       break;
     case LDST_LOAD_EXCLUSIVE: {
-      uint64_t address = ldst_address(cpu, &ldst);
+      uint64_t address = ldst_address(hypervisor, cpu, &ldst);
       if(!report_ldst(env, hypervisor, cpu, &ldst, address)) {
         return false;
       }
@@ -588,7 +611,7 @@ static bool on_watchpoint(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu
     case LDST_STORE_EXCLUSIVE: {
       // Where reads are watched too, a load-exclusive from the address stopped and set the monitor, which then holds
       // what the guest did; else one ran unwatched, as did any CLREX, and the monitor it set is assumed
-      uint64_t address = ldst_address(cpu, &ldst);
+      uint64_t address = ldst_address(hypervisor, cpu, &ldst);
       return store_exclusive(env, hypervisor, cpu, &ldst, elr, !read_watched(hypervisor, address));
     }
     case LDST_ZERO_BLOCK:
@@ -608,6 +631,7 @@ static bool on_watchpoint(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu
       }
       break;
   }
+  keep_moved_pc(cpu, elr);
   step_over(hypervisor, cpu);
   return true;
 }
@@ -746,12 +770,12 @@ static bool exclusive_step(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
   }
   switch(ldst.kind) {
     case LDST_PLAIN:
-      if(!report_ldst(env, hypervisor, cpu, &ldst, ldst_address(cpu, &ldst))) {
+      if(!report_ldst(env, hypervisor, cpu, &ldst, ldst_address(hypervisor, cpu, &ldst))) {
         return false;
       }
       break;
     case LDST_LOAD_EXCLUSIVE: {
-      uint64_t address = ldst_address(cpu, &ldst);
+      uint64_t address = ldst_address(hypervisor, cpu, &ldst);
       if(!report_ldst(env, hypervisor, cpu, &ldst, address)) {
         return false;
       }
@@ -777,6 +801,7 @@ static bool exclusive_step(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
     default:
       break;
   }
+  keep_moved_pc(cpu, elr);
   set_spsr_ss(cpu, true);
   return true;
 }
@@ -797,7 +822,7 @@ static bool step_on(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, 
       return store_exclusive(env, hypervisor, cpu, &ldst, elr, false);
     }
     if(ldst.kind == LDST_LOAD_EXCLUSIVE) {
-      set_exclusive_monitor(hypervisor, cpu, ldst_address(cpu, &ldst), ldst.size * ldst.count);
+      set_exclusive_monitor(hypervisor, cpu, ldst_address(hypervisor, cpu, &ldst), ldst.size * ldst.count);
     } else if((*code & 0xfffff0ff) == 0xd503305f) { // CLREX
       cpu->exclusive_address = UINT64_MAX;
     }
@@ -901,6 +926,7 @@ static bool system_register_trap(JNIEnv *env, t_hypervisor hypervisor, t_hypervi
 static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
   uint64_t syndrome = cpu->vcpu_exit->exception.syndrome;
   uint32_t ec = syn_get_ec(syndrome);
+  cpu->pc_written = false;
   switch(ec) {
     case EC_AA64_HVC: { // Exception Class 0x16 is "HVC instruction execution in AArch64 state, when HVC is not disabled."
       uint64_t esr = 0;
@@ -909,7 +935,14 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
       HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, &elr));
       uint32_t guest_ec = (esr >> ARM_EL_EC_SHIFT) & 0x3f;
       bool step = guest_ec == EC_SOFTWARESTEP;
+      uint64_t far = 0;
       if(step) {
+        if(cpu->moved) {
+          elr = take_moved_pc(cpu);
+          if(hypervisor->stop_request) { // by the hook too
+            return true;
+          }
+        }
         if(cpu->exclusive_stepping) {
           return exclusive_step(env, hypervisor, cpu, elr);
         }
@@ -925,14 +958,14 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
         }
       } else if(guest_ec == EC_WATCHPOINT) {
         return on_watchpoint(env, hypervisor, cpu, elr);
-      } else if(cpu->watch_off) { // the instruction stepped over stopped with another exception: reported
-        end_step_over(hypervisor, cpu);
-      } else if(guest_ec == EC_DATAABORT && !cpu->ring_stepped_over && !report_aborted_write(env, hypervisor, cpu, esr, elr)) {
-        return false;
-      }
-      uint64_t far = 0;
-      if (!step) { // FAR is UNKNOWN after a software step
+      } else { // FAR is UNKNOWN after a software step
+        // Before the hooks are called: the runs they start take exceptions of their own
         HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_FAR_EL1, &far));
+        if(cpu->watch_off) { // the instruction stepped over stopped with another exception: reported
+          end_step_over(hypervisor, cpu);
+        } else if(guest_ec == EC_DATAABORT && !cpu->ring_stepped_over && !report_aborted_write(env, hypervisor, cpu, esr, elr)) {
+          return false;
+        }
       }
       // A translation fault at level 0 in the comm page
       if(guest_ec == EC_DATAABORT && hypervisor->comm_page && (esr & 0x3f) == 0x04 &&
@@ -942,10 +975,15 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
       uint64_t cpsr = 0;
       HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, &cpsr));
       // A Java exception comes back as false, HotSpot's zeroed result: the loop stops with it pending
-      return env->CallBooleanMethod(hypervisor->callback, hypervisor->handleException, esr, far, elr, cpsr) == JNI_TRUE;
+      bool handled = env->CallBooleanMethod(hypervisor->callback, hypervisor->handleException, esr, far, elr, cpsr) == JNI_TRUE;
+      if(guest_ec == EC_AA64_SVC && cpu->java_step) {
+        set_spsr_ss(cpu, false); // the svc ran: a callback that set stepping going sees the instruction after it too
+      }
+      return handled;
     }
     case EC_INSNABORT:
     case EC_DATAABORT: { // of stage 2, from EL0 itself
+      uint64_t far = cpu->vcpu_exit->exception.virtual_address; // before the hooks are called, as above
       uint64_t pc = 0;
       HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_PC, &pc));
       if(ec == EC_DATAABORT && !cpu->watch_off && !cpu->ring_stepped_over && !report_aborted_write(env, hypervisor, cpu, syndrome, pc)) {
@@ -954,7 +992,7 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
       uint64_t cpsr = 0;
       HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_CPSR, &cpsr));
       return env->CallBooleanMethod(hypervisor->callback, hypervisor->handleException,
-          (jlong)syndrome, (jlong)cpu->vcpu_exit->exception.virtual_address, (jlong)pc, (jlong)cpsr) == JNI_TRUE;
+          (jlong)syndrome, (jlong)far, (jlong)pc, (jlong)cpsr) == JNI_TRUE;
     }
     case EC_SYSTEMREGISTERTRAP:
       return system_register_trap(env, hypervisor, cpu, syndrome);
@@ -1054,7 +1092,7 @@ static int cpu_loop(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) 
         break;
     }
 
-    if(hypervisor->stop_request) {
+    if(hypervisor->stop_request && !cpu->moved) { // else once the instruction ended and the pc is the one written
       break;
     }
   }
@@ -2067,6 +2105,7 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   if (!cpu) return -1;
   uint64_t pc = 0;
   HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_PC, &pc));
+  cpu->pc_written = true;
   uint64_t vbar = com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1;
   if (pc >= vbar && pc < vbar + HVF_PAGE_SIZE) {
     HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, value));
@@ -2127,17 +2166,20 @@ static void restore_cpu_regs(t_hypervisor_cpu cpu, t_cpu_regs regs) {
   }
 }
 
-/*
- * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    context_restore
- * Signature: (JJ)V
- */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_context_1restore
-  (JNIEnv *env, jclass clazz, jlong handle, jlong context) {
-  auto hypervisor = (t_hypervisor) handle;
-  auto ctx = (t_cpu_context) context;
-  t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
-  if (!cpu) return;
+static void save_context(t_hypervisor hypervisor, t_hypervisor_cpu cpu, t_cpu_context ctx) {
+  if (@available(macOS 27.0.0, *)) {
+    save_cpu_regs(cpu, &ctx->regs);
+  } else {
+    t_vcpu_context vcpu_context = get_vcpu_context(cpu);
+    memcpy(ctx->ctx, vcpu_context, vcpu_context_size());
+  }
+  ctx->sp = hypervisor->sp;
+  ctx->cpacr = hypervisor->cpacr;
+  ctx->tpidr = hypervisor->tpidr;
+  ctx->tpidrro = hypervisor->tpidrro;
+}
+
+static void restore_context(t_hypervisor hypervisor, t_hypervisor_cpu cpu, t_cpu_context ctx) {
   if (@available(macOS 27.0.0, *)) {
     restore_cpu_regs(cpu, &ctx->regs);
   } else {
@@ -2169,25 +2211,110 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    context_restore
+ * Signature: (JJ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_context_1restore
+  (JNIEnv *env, jclass clazz, jlong handle, jlong context) {
+  auto hypervisor = (t_hypervisor) handle;
+  t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
+  if (!cpu) return;
+  restore_context(hypervisor, cpu, (t_cpu_context) context);
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    context_save
  * Signature: (JJ)V
  */
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_context_1save
   (JNIEnv *env, jclass clazz, jlong handle, jlong context) {
   auto hypervisor = (t_hypervisor) handle;
-  auto ctx = (t_cpu_context) context;
   t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
   if (!cpu) return;
-  if (@available(macOS 27.0.0, *)) {
-    save_cpu_regs(cpu, &ctx->regs);
-  } else {
-    t_vcpu_context vcpu_context = get_vcpu_context(cpu);
-    memcpy(ctx->ctx, vcpu_context, vcpu_context_size());
+  save_context(hypervisor, cpu, (t_cpu_context) context);
+}
+
+/*
+ * A run whose callback called Java, suspended for Java to start others on the same vCPU: its registers, what the callback
+ * did before, and what a watchpoint had the run in the middle of, see hypervisor_cpu.
+ */
+typedef struct suspended_run {
+  struct cpu_context context;
+  bool stop_request;
+  bool pc_written;
+  bool watch_off;
+  bool exclusive_stepping;
+  int exclusive_steps;
+  uint64_t exclusive_address;
+  int exclusive_size;
+  uint8_t exclusive_value[16];
+} *t_suspended_run;
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    is_stepping
+ * Signature: (J)Z
+ */
+JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_is_1stepping
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  t_hypervisor_cpu cpu = get_hypervisor_cpu(env, (t_hypervisor) handle);
+  return cpu && cpu->java_step;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    suspend_run
+ * Signature: (J)J
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_suspend_1run
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  auto hypervisor = (t_hypervisor) handle;
+  t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
+  if (!cpu) return 0;
+  auto run = (t_suspended_run) calloc(1, sizeof(struct suspended_run));
+  save_context(hypervisor, cpu, &run->context);
+  run->stop_request = hypervisor->stop_request;
+  run->pc_written = cpu->pc_written;
+  run->watch_off = cpu->watch_off;
+  run->exclusive_stepping = cpu->exclusive_stepping;
+  run->exclusive_steps = cpu->exclusive_steps;
+  run->exclusive_address = cpu->exclusive_address;
+  run->exclusive_size = cpu->exclusive_size;
+  memcpy(run->exclusive_value, cpu->exclusive_value, sizeof(run->exclusive_value));
+  if(cpu->watch_off) {
+    end_step_over(hypervisor, cpu);
   }
-  ctx->sp = hypervisor->sp;
-  ctx->cpacr = hypervisor->cpacr;
-  ctx->tpidr = hypervisor->tpidr;
-  ctx->tpidrro = hypervisor->tpidrro;
+  return (jlong) run;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    resume_run
+ * Signature: (JJZ)V
+ *
+ * The hooks may have changed since suspend_run: step is whether the Java side has the run step now.
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_resume_1run
+  (JNIEnv *env, jclass clazz, jlong handle, jlong suspended, jboolean step) {
+  auto hypervisor = (t_hypervisor) handle;
+  auto run = (t_suspended_run) suspended;
+  t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
+  if (!cpu) return;
+  restore_context(hypervisor, cpu, &run->context);
+  hypervisor->stop_request = run->stop_request;
+  cpu->pc_written = run->pc_written;
+  if(cpu->watch_off != run->watch_off) {
+    set_watchpoints(hypervisor, cpu, !run->watch_off);
+  }
+  cpu->exclusive_stepping = run->exclusive_stepping;
+  cpu->exclusive_steps = run->exclusive_steps;
+  cpu->exclusive_address = run->exclusive_address;
+  cpu->exclusive_size = run->exclusive_size;
+  memcpy(cpu->exclusive_value, run->exclusive_value, sizeof(run->exclusive_value));
+  cpu->java_step = step;
+  set_mdscr_ss(cpu, step || run->watch_off);
+  free(run);
 }
 
 /*

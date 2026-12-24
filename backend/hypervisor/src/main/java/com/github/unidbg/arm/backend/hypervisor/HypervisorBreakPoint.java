@@ -3,7 +3,7 @@ package com.github.unidbg.arm.backend.hypervisor;
 import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.BreakPointCallback;
 
-class HypervisorBreakPoint implements BreakPoint, BreakRestorer {
+class HypervisorBreakPoint implements BreakPoint {
 
     private final int slot;
     private final long address;
@@ -41,9 +41,12 @@ class HypervisorBreakPoint implements BreakPoint, BreakRestorer {
         return false;
     }
 
-    @Override
-    public void install(Hypervisor hypervisor) {
+    void install(Hypervisor hypervisor) {
         hypervisor.install_hw_breakpoint(slot, address);
+    }
+
+    void disable(Hypervisor hypervisor) {
+        hypervisor.disable_hw_breakpoint(slot);
     }
 
 }

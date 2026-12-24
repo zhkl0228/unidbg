@@ -4,6 +4,7 @@ import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.CodeHook;
 import com.github.unidbg.arm.backend.DynarmicFactory;
+import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.arm.backend.ReadHook;
 import com.github.unidbg.arm.backend.ReplayableCodeHook;
 import com.github.unidbg.arm.backend.UnHook;
@@ -11,6 +12,7 @@ import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.arm.backend.WriteHook;
 import com.github.unidbg.debugger.Debugger;
 import com.github.unidbg.linux.android.dvm.array.ArrayObject;
+import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -24,21 +26,28 @@ import java.util.function.IntUnaryOperator;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assume.assumeTrue;
 
-/** Java code that native code calls calls native code again, as on a device. */
+/**
+ * Java code that native code calls calls native code again, as on a device. On an Apple Silicon Mac whose java is signed
+ * for it, see backend/hypervisor/README.md, -Dtest.hypervisor=true tests that backend too, in 64-bit code.
+ */
 @RunWith(Parameterized.class)
 public class JniNestedCallTest extends JniGuestCode {
 
     @Parameterized.Parameters(name = "{0}")
     public static Object[] backends() {
-        return new Object[]{"Unicorn2", "Dynarmic"};
+        return Boolean.getBoolean("test.hypervisor") ? new Object[]{"Unicorn2", "Dynarmic", "Hypervisor"} : new Object[]{"Unicorn2", "Dynarmic"};
     }
 
     @Parameterized.Parameter
     public String backendName;
 
     private void create(boolean is64Bit) {
-        create(is64Bit, 23, backendName.equals("Dynarmic") ? new DynarmicFactory(false) : new Unicorn2Factory(false));
+        boolean hypervisor = backendName.equals("Hypervisor");
+        assumeTrue("Hypervisor runs 64-bit code only", is64Bit || !hypervisor);
+        create(is64Bit, 23, hypervisor ? new HypervisorFactory(false) :
+                backendName.equals("Dynarmic") ? new DynarmicFactory(false) : new Unicorn2Factory(false));
     }
 
     /** What the Java method that native code calls does. */
@@ -289,6 +298,29 @@ public class JniNestedCallTest extends JniGuestCode {
         assertEquals(expected, trace);
     }
 
+    /** A code hook that Java code adds sees the instruction after the svc that called it, and those of the calls before. */
+    private void checkAddedHook(boolean is64Bit) {
+        create(is64Bit);
+        List<Long> seen = new ArrayList<>();
+        SvcMemory svcMemory = emulator.getSvcMemory();
+        Runnable java = () -> emulator.getBackend().hook_add_new(new CodeHook() {
+            @Override
+            public void hook(Backend backend, long address, int size, Object user) {
+                seen.add(address);
+            }
+            @Override
+            public void onAttach(UnHook unHook) {
+            }
+            @Override
+            public void detach() {
+            }
+        }, 1, 0, null);
+        UnidbgPointer inner = svcMemory.registerSvc(svc(is64Bit, java));
+        UnidbgPointer outer = svcMemory.registerSvc(svc(is64Bit, () -> Module.emulateFunction(emulator, inner.peer)));
+        Module.emulateFunction(emulator, outer.peer);
+        assertEquals(Arrays.asList(inner.peer + 4, outer.peer + 4), seen); // svc; ret, or svc; bx lr
+    }
+
     /** A call that is told to stop ends alone, and the call before it still stops when it was told to before. */
     private void checkStop(boolean is64Bit) {
         create(is64Bit);
@@ -399,6 +431,16 @@ public class JniNestedCallTest extends JniGuestCode {
     @Test
     public void trace64() {
         checkTrace(true);
+    }
+
+    @Test
+    public void addedHook32() {
+        checkAddedHook(false);
+    }
+
+    @Test
+    public void addedHook64() {
+        checkAddedHook(true);
     }
 
     @Test

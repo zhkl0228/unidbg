@@ -383,6 +383,10 @@ typedef struct hypervisor_cpu {
   bool watch_off;
   // The last run stopped in an instruction the guest stepped over the watchpoints, whose accesses it recorded
   bool ring_stepped_over;
+  // A read / write hook wrote the pc: the instruction ends, as on unicorn, before the code goes on there
+  bool pc_written;
+  bool moved;
+  uint64_t moved_pc;
   // Stepping, with the watchpoints off, the exclusive sequence whose load-exclusive a watchpoint stopped: every
   // step exception clears the exclusive monitor, so its store-exclusive is done here, against this monitor
   bool exclusive_stepping;

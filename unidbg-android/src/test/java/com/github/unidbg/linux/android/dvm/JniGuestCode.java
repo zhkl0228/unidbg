@@ -4,6 +4,7 @@ import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
+import com.github.unidbg.Svc;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.arm.backend.Backend;
@@ -11,7 +12,6 @@ import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
-import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.ThreadTask;
 import keystone.Keystone;
@@ -66,7 +66,9 @@ abstract class JniGuestCode {
 
     @After
     public void tearDown() throws Exception {
-        emulator.close();
+        if (emulator != null) { // else the test was skipped
+            emulator.close();
+        }
     }
 
     /** Memory for a result of the guest's code, which it can pass on. */
@@ -75,6 +77,23 @@ abstract class JniGuestCode {
         int get() {
             return pointer.getInt(0);
         }
+    }
+
+    /** A function that runs Java code. */
+    static Svc svc(boolean is64Bit, Runnable runnable) {
+        return is64Bit ? new Arm64Svc() {
+            @Override
+            public long handle(Emulator<?> emulator) {
+                runnable.run();
+                return 0;
+            }
+        } : new ArmSvc() {
+            @Override
+            public long handle(Emulator<?> emulator) {
+                runnable.run();
+                return 0;
+            }
+        };
     }
 
     /** Guest code that calls functions with constants and with what is in slots. */
@@ -131,20 +150,7 @@ abstract class JniGuestCode {
             return call((UnidbgPointer) env.getPointer(0).getPointer((long) index * emulator.getPointerSize()), all);
         }
         void java(Runnable runnable) {
-            SvcMemory svcMemory = emulator.getSvcMemory();
-            call(svcMemory.registerSvc(is64Bit ? new Arm64Svc() {
-                @Override
-                public long handle(Emulator<?> emulator) {
-                    runnable.run();
-                    return 0;
-                }
-            } : new ArmSvc() {
-                @Override
-                public long handle(Emulator<?> emulator) {
-                    runnable.run();
-                    return 0;
-                }
-            }));
+            call(emulator.getSvcMemory().registerSvc(svc(is64Bit, runnable)));
         }
         /** Let the other thread run, with sched_yield. */
         void yield() {

@@ -96,7 +96,7 @@ byte[] key = dst.getValue();
 
 **A failed run does not throw at the call.** When the emulation fails (a JNI method nobody handles, an invalid memory access), unidbg logs a WARN and the call returns -1: `callStaticJniMethodObject` returns `null`, `callJNI_OnLoad` then fails with `Illegal JNI version: 0xffffffff`. Always read the log for the first WARN, rather than the exception the harness ends with.
 
-On Unicorn2 and Dynarmic these calls also work inside a JNI patch or a hook callback, while native code runs: when the Java method the target calls is itself backed by a native method, call that one from the patch and return its result. The function that called keeps its registers and stack.
+On every backend but KVM these calls also work inside a JNI patch or a hook callback, while native code runs: when the Java method the target calls is itself backed by a native method, call that one from the patch and return its result. The function that called keeps its registers and stack.
 
 Not a JNI method:
 
