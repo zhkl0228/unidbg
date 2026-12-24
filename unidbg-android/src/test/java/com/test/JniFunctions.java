@@ -1,5 +1,7 @@
 package com.test;
 
+import com.github.unidbg.linux.android.dvm.jni.ProxyDvmException;
+
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -192,6 +194,18 @@ public class JniFunctions {
 
     public static Field getMaxValue() throws NoSuchFieldException {
         return Integer.class.getField("MAX_VALUE");
+    }
+
+    /** A native method sees an exception of this kind that Java code throws, the others are an error of the test. */
+    public static class Failure extends ProxyDvmException {
+    }
+
+    public String fail() {
+        throw new Failure();
+    }
+
+    public static int failStatic() {
+        throw new Failure();
     }
 
     /** Start over, the fields are static ones too. */

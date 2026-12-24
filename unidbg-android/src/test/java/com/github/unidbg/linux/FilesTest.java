@@ -1,5 +1,8 @@
 package com.github.unidbg.linux;
 
+import com.github.unidbg.file.FileResult;
+import com.github.unidbg.file.linux.AndroidFileIO;
+import com.github.unidbg.linux.file.ByteArrayFileIO;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -67,5 +70,45 @@ public class FilesTest extends NativeLibraryTest {
     @Test
     public void cpuTime() throws IOException {
         check(11, "cpu_time");
+    }
+
+    @Test
+    public void seekFile() throws IOException {
+        check(111111, "seek_file");
+    }
+
+    @Test
+    public void writeMemory() throws IOException {
+        check(111111, "write_memory");
+    }
+
+    @Test
+    public void readOnlyMemory() throws IOException {
+        check(111, "read_only_memory");
+    }
+
+    @Test
+    public void onlyFile() throws IOException {
+        check(111111, "only_file");
+    }
+
+    @Test
+    public void emptyPath() throws IOException {
+        check(11, "empty_path");
+    }
+
+    @Test
+    public void readDirectory() throws IOException {
+        check(1111, "read_directory");
+    }
+
+    @Test
+    public void mapFileOffset() throws IOException {
+        check64(11, "map_file_offset");
+    }
+
+    @Override
+    protected FileResult<AndroidFileIO> resolve(String path, int oflags) {
+        return "/data/local/tmp/memory".equals(path) ? FileResult.success(new ByteArrayFileIO(oflags, path, "bytes".getBytes())) : null;
     }
 }

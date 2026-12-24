@@ -5,6 +5,8 @@ import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
+import com.github.unidbg.file.FileResult;
+import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.memory.Memory;
@@ -40,11 +42,25 @@ abstract class NativeLibraryTest {
         }
     }
 
+    final void check64(int expected, String function) throws IOException {
+        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
+            check(expected, function, AndroidEmulatorBuilder.for64Bit(), factory, 23, "arm64-v8a");
+        }
+    }
+
+    /**
+     * What an {@link com.github.unidbg.file.IOResolver} of the test gives.
+     */
+    protected FileResult<AndroidFileIO> resolve(String path, int oflags) {
+        return null;
+    }
+
     private void check(int expected, String function, AndroidEmulatorBuilder builder, BackendFactory factory, int sdk, String abi) throws IOException {
         try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
             Memory memory = emulator.getMemory();
             memory.setLibraryResolver(new AndroidResolver(sdk));
             emulator.getSyscallHandler().setEnableThreadDispatcher(true);
+            emulator.getSyscallHandler().addIOResolver((e, path, oflags) -> resolve(path, oflags));
             Module module = memory.load(new File("src/test/native/android/libs/" + abi + "/lib" + library + ".so"));
             assertEquals(factory.getClass().getSimpleName() + ", sdk " + sdk + ", " + abi, expected, module.callFunction(emulator, function).intValue());
         }

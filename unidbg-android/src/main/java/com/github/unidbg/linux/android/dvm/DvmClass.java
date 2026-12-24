@@ -102,18 +102,30 @@ public class DvmClass extends DvmObject<Class<?>> {
 
     long getStaticMethodID(String methodName, String args) {
         String signature = getClassName() + "->" + methodName + args;
-        if (!checkJni().acceptMethod(this, signature, true)) {
-            return 0;
+        if (!isMethodType(args) || !checkJni().acceptMethod(this, signature, true)) {
+            return noSuchMethod("static", methodName, args);
         }
         return getMethodID(staticMethods, signature, methodName, args, true);
     }
 
     long getMethodID(String methodName, String args) {
         String signature = getClassName() + "->" + methodName + args;
-        if (vm.jni != null && !vm.jni.acceptMethod(this, signature, false)) {
-            return 0;
+        if (!isMethodType(args) || vm.jni != null && !vm.jni.acceptMethod(this, signature, false)) {
+            return noSuchMethod("non-static", methodName, args);
         }
         return getMethodID(methods, signature, methodName, args, false);
+    }
+
+    /**
+     * Native code asks for methods with types that no method can have too, like {@code Ljava/lang/String;}.
+     */
+    private static boolean isMethodType(String args) {
+        return args.startsWith("(");
+    }
+
+    private long noSuchMethod(String kind, String methodName, String args) {
+        vm.throwException(vm.resolveClass("java/lang/NoSuchMethodError").newObject("no " + kind + " method \"L" + getClassName() + ";." + methodName + args + "\""));
+        return 0;
     }
 
     private long getMethodID(Map<String, Long> ids, String signature, String methodName, String args, boolean isStatic) {
@@ -139,6 +151,7 @@ public class DvmClass extends DvmObject<Class<?>> {
     private long getFieldID(Map<String, Long> ids, String fieldName, String fieldType, boolean isStatic) {
         String signature = getClassName() + "->" + fieldName + ":" + fieldType;
         if (vm.jni != null && !vm.jni.acceptField(this, signature, isStatic)) {
+            vm.throwException(vm.resolveClass("java/lang/NoSuchFieldError").newObject("no \"" + fieldType + "\" field \"" + fieldName + "\" in class \"L" + getClassName() + ";\" or its superclasses"));
             return 0;
         }
         Long id = ids.get(signature);

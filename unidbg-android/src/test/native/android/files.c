@@ -1,6 +1,7 @@
 // Memory mappings and file descriptors. Every function gives a number whose digits tell what happened; FilesTest expects
 // what Linux gives, for which this file is compiled with -DMAIN and run.
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -9,11 +10,13 @@
 #include <time.h>
 #include <unistd.h>
 #include <linux/netlink.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 
-#ifndef DIR
-#define DIR "/data/local/tmp/"
+#ifndef TMP
+#define TMP "/data/local/tmp/"
 #endif
 #define PAGE 4096
 #define ANONYMOUS (MAP_PRIVATE | MAP_ANONYMOUS)
@@ -39,7 +42,7 @@ static char *map(int pages) {
 
 // The second and third page of a file in the middle of an anonymous mapping.
 int map_file_fixed() {
-  int fd = create(DIR "map_file_fixed");
+  int fd = create(TMP "map_file_fixed");
   char *p = map(4);
   char *q = mmap(p + PAGE, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, PAGE);
   int result = q == p + PAGE;
@@ -50,7 +53,7 @@ int map_file_fixed() {
 }
 
 int map_file_unaligned() {
-  int fd = create(DIR "map_file_unaligned");
+  int fd = create(TMP "map_file_unaligned");
   char *p = map(2);
   char *q = mmap(p + 1, PAGE, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0);
   return (q == MAP_FAILED) * 1000 + errno;
@@ -58,7 +61,7 @@ int map_file_unaligned() {
 
 // An address without MAP_FIXED is used when it is free, and nothing is mapped over when it is not.
 int map_file_hint() {
-  int fd = create(DIR "map_file_hint");
+  int fd = create(TMP "map_file_hint");
   char *p = map(3);
   char *q = mmap(p, PAGE, PROT_READ, MAP_PRIVATE, fd, 0);
   int result = q != MAP_FAILED && q != p && q[0] == 'a' && p[0] == '0';
@@ -88,7 +91,7 @@ int unmap_protected() {
 
 // Descriptors of dup share the position, the file stays open until the last one is closed.
 int dup_file() {
-  int fd = create(DIR "dup_file"), fd2 = dup(fd);
+  int fd = create(TMP "dup_file"), fd2 = dup(fd);
   char c = 0;
   lseek(fd, PAGE, SEEK_SET);
   int result = read(fd2, &c, 1) == 1 && c == 'b';
@@ -100,7 +103,7 @@ int dup_file() {
 }
 
 int dup_pipe() {
-  int fds[2], other = create(DIR "dup_pipe");
+  int fds[2], other = create(TMP "dup_pipe");
   char buf[8];
   pipe(fds);
   int writer = dup(fds[1]);
@@ -115,7 +118,7 @@ int dup_pipe() {
 }
 
 int truncate_file() {
-  int fd = create(DIR "truncate_file");
+  int fd = create(TMP "truncate_file");
   char c = 1;
   int result = ftruncate(fd, 100) == 0 && lseek(fd, 0, SEEK_END) == 100;
   result = result * 10 + (ftruncate(fd, 9000) == 0 && lseek(fd, 0, SEEK_CUR) == 100);
@@ -124,7 +127,7 @@ int truncate_file() {
 }
 
 int get_lock() {
-  int fd = create(DIR "get_lock");
+  int fd = create(TMP "get_lock");
   struct flock lock = {.l_type = F_WRLCK, .l_whence = SEEK_SET};
   int result = fcntl(fd, F_GETLK, &lock) == 0;
   return result * 10 + (lock.l_type == F_UNLCK);
@@ -144,8 +147,95 @@ int cpu_time() {
   return result * 10 + (end.tv_sec > start.tv_sec || end.tv_nsec > start.tv_nsec);
 }
 
+// The position of a file is not before its start.
+int seek_file() {
+  int fd = create(TMP "seek_file");
+  char c = 0;
+  int result = lseek(fd, -1, SEEK_END) == 3 * PAGE - 1 && read(fd, &c, 1) == 1 && c == 'c';
+  result = result * 10 + (lseek64(fd, -PAGE - 1, SEEK_END) == 2 * PAGE - 1 && read(fd, &c, 1) == 1 && c == 'b');
+  result = result * 10 + (lseek64(fd, -PAGE - 1, SEEK_CUR) == PAGE - 1 && read(fd, &c, 1) == 1 && c == 'a');
+  result = result * 10 + (lseek(fd, -1, SEEK_SET) == -1 && errno == EINVAL);
+  result = result * 10 + (lseek64(fd, -4 * PAGE, SEEK_END) == -1 && errno == EINVAL);
+  return result * 10 + (lseek(fd, 0, SEEK_CUR) == PAGE);
+}
+
+// The test gives the file with an array, there is none on the disk.
+int write_memory() {
+  int fd = open(TMP "memory", O_RDWR);
+  char buf[16];
+  int result = read(fd, buf, sizeof(buf)) == 5 && !memcmp(buf, "bytes", 5);
+  result = result * 10 + (write(fd, "+more", 5) == 5 && lseek(fd, 0, SEEK_CUR) == 10);
+  result = result * 10 + (lseek64(fd, -7, SEEK_END) == 3 && write(fd, "TE", 2) == 2);
+  result = result * 10 + (lseek(fd, 0, SEEK_SET) == 0 && read(fd, buf, sizeof(buf)) == 10 && !memcmp(buf, "bytTE+more", 10));
+  result = result * 10 + (ftruncate(fd, 4) == 0 && lseek(fd, 0, SEEK_END) == 4);
+  fcntl(fd, F_SETFL, O_APPEND);
+  lseek(fd, 0, SEEK_SET);
+  return result * 10 + (write(fd, "a", 1) == 1 && lseek(fd, 0, SEEK_CUR) == 5);
+}
+
+int read_only_memory() {
+  int fd = open(TMP "memory", O_RDONLY);
+  int result = write(fd, "a", 1) == -1 && errno == EBADF;
+  char *p = mmap(NULL, 2 * PAGE, PROT_READ, MAP_PRIVATE, fd, 0);
+  result = result * 10 + (p != MAP_FAILED && !memcmp(p, "bytes\0", 7) && p[PAGE - 1] == 0);
+  return result * 10 + (ftruncate(fd, 1) == -1 && errno == EINVAL);
+}
+
+// Calls for a socket or a terminal, on a file.
+int only_file() {
+  int fd = create(TMP "only_file");
+  char buf[8];
+  int result = recv(fd, buf, sizeof(buf), 0) == -1 && errno == ENOTSOCK;
+  result = result * 10 + (send(fd, buf, sizeof(buf), 0) == -1 && errno == ENOTSOCK);
+  result = result * 10 + (shutdown(fd, SHUT_RDWR) == -1 && errno == ENOTSOCK);
+  result = result * 10 + (listen(fd, 1) == -1 && errno == ENOTSOCK);
+  result = result * 10 + (!isatty(fd) && errno == ENOTTY);
+  return result * 10 + (ioctl(fd, 0x1234, buf) == -1 && errno == ENOTTY);
+}
+
+int empty_path() {
+  int result = open("", O_RDONLY) == -1 && errno == ENOENT;
+  return result * 10 + (access("", F_OK) == -1 && errno == ENOENT);
+}
+
+static int count(DIR *dir) {
+  int entries = 0;
+  while (readdir(dir)) {
+    entries++;
+  }
+  return entries;
+}
+
+int read_directory() {
+  mkdir(TMP "read_directory", 0700);
+  close(create(TMP "read_directory/a"));
+  close(create(TMP "read_directory/b"));
+  DIR *dir = opendir(TMP "read_directory");
+  char buf[8];
+  int result = count(dir) == 4 && count(dir) == 0;
+  rewinddir(dir);
+  result = result * 10 + (count(dir) == 4);
+  result = result * 10 + (read(dirfd(dir), buf, sizeof(buf)) == -1 && errno == EISDIR);
+  return result * 10 + (closedir(dir) == 0);
+}
+
+#ifdef __LP64__
+int map_file_offset() {
+  int fd = create(TMP "map_file_offset");
+  int result = mmap(NULL, PAGE, PROT_READ, MAP_PRIVATE, fd, -PAGE) == MAP_FAILED && errno == EOVERFLOW;
+  char *p = mmap(NULL, 2 * PAGE, PROT_READ, MAP_PRIVATE, fd, 2 * PAGE);
+  return result * 10 + (p != MAP_FAILED && p[0] == 'c');
+}
+#endif
+
 #ifdef MAIN
 #define RUN(name) printf("%s %d\n", #name, name())
+static void create_memory() {
+  int fd = open(TMP "memory", O_RDWR | O_CREAT | O_TRUNC, 0600);
+  write(fd, "bytes", 5);
+  close(fd);
+}
+
 int main() {
   RUN(map_file_fixed);
   RUN(map_file_unaligned);
@@ -158,6 +248,15 @@ int main() {
   RUN(get_lock);
   RUN(netlink_raw);
   RUN(cpu_time);
+  RUN(seek_file);
+  create_memory();
+  RUN(write_memory);
+  create_memory();
+  RUN(read_only_memory);
+  RUN(only_file);
+  RUN(empty_path);
+  RUN(read_directory);
+  RUN(map_file_offset);
   return 0;
 }
 #endif

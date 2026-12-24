@@ -17,7 +17,6 @@ import com.github.unidbg.ios.patch.NewObjcPatcher;
 import com.github.unidbg.ios.patch.OldObjcPatcher;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.spi.LibraryFile;
-import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.ResourceUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.io.IOUtils;
@@ -114,10 +113,6 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
 
     @Override
     public FileResult<DarwinFileIO> resolve(Emulator<DarwinFileIO> emulator, String path, int oflags) {
-        if ("".equals(path)) {
-            return FileResult.failed(UnixEmulator.ENOENT);
-        }
-
         FileSystem<DarwinFileIO> fileSystem = emulator.getFileSystem();
         if (".".equals(path)) {
             return FileResult.success(createFileIO(fileSystem.createWorkDir(), path, oflags));
@@ -167,19 +162,20 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
                     if (entry.isDirectory()) {
                         Enumeration<JarEntry> entryEnumeration = jarFile.entries();
                         List<DirectoryFileIO.DirectoryEntry> list = new ArrayList<>();
+                        String dir = entry.getName().endsWith("/") ? entry.getName() : entry.getName() + "/"; // Spring Boot gives it without
                         while (entryEnumeration.hasMoreElements()) {
                             JarEntry check = entryEnumeration.nextElement();
-                            if (entry.getName().equals(check.getName())) {
+                            if (dir.equals(check.getName())) {
                                 continue;
                             }
-                            if (check.getName().startsWith(entry.getName())) {
+                            if (check.getName().startsWith(dir)) {
                                 boolean isDir = check.isDirectory();
-                                String sub = check.getName().substring(entry.getName().length());
+                                String sub = check.getName().substring(dir.length());
                                 if (isDir) {
                                     sub = sub.substring(0, sub.length() - 1);
                                 }
                                 if (!sub.contains("/")) {
-                                    list.add(new DirectoryFileIO.DirectoryEntry(true, sub));
+                                    list.add(new DirectoryFileIO.DirectoryEntry(!isDir, sub));
                                 }
                             }
                         }

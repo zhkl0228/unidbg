@@ -114,11 +114,30 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
         return path;
     }
 
+    /**
+     * The entry that is read next.
+     */
+    private int pos;
+
+    @Override
+    public int lseek(int offset, int whence) {
+        switch (whence) {
+            case SEEK_SET:
+                pos = offset;
+                return pos;
+            case SEEK_CUR:
+                pos += offset;
+                return pos;
+            default:
+                return super.lseek(offset, whence);
+        }
+    }
+
     @Override
     public int getdirentries64(Pointer buf, int bufSize) {
         int offset = 0;
-        for (Iterator<DirectoryFileIO.DirectoryEntry> iterator = this.entries.iterator(); iterator.hasNext(); ) {
-            DirectoryFileIO.DirectoryEntry entry = iterator.next();
+        for (; pos < entries.size(); pos++) {
+            DirectoryEntry entry = entries.get(pos);
             byte[] data = entry.name.getBytes(StandardCharsets.UTF_8);
             long d_reclen = ARM.alignSize(data.length + 24, 8);
 
@@ -134,8 +153,6 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
             dirent.d_name = Arrays.copyOf(data, data.length + 1);
             dirent.pack();
             offset += d_reclen;
-
-            iterator.remove();
         }
 
         return offset;

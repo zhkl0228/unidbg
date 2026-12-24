@@ -7,6 +7,7 @@ import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -110,7 +111,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
-        return super.getsockopt(level, optname, optval, optlen);
+        throw new AbstractMethodError(getClass().getName() + ": getsockopt level=" + level + ", optname=" + optname + ", optval=" + optval + ", optlen=" + optlen);
     }
 
     protected abstract int getTcpNoDelay() throws SocketException;
@@ -253,6 +254,21 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         }
     }
 
+    @Override
+    public int listen(int backlog) {
+        throw new AbstractMethodError(getClass().getName());
+    }
+
+    @Override
+    public int getpeername(Pointer addr, Pointer addrlen) {
+        throw new AbstractMethodError(getClass().getName());
+    }
+
+    @Override
+    public int shutdown(int how) {
+        throw new AbstractMethodError(getClass().getName() + ": how=" + how);
+    }
+
     protected abstract int connect_ipv6(Pointer addr, int addrlen);
 
     protected abstract int connect_ipv4(Pointer addr, int addrlen);
@@ -271,7 +287,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
             return read(backend, buf, len);
         }
 
-        return super.recvfrom(backend, buf, len, flags, src_addr, addrlen);
+        throw new AbstractMethodError(getClass().getName() + ": recvfrom buf=" + buf + ", len=" + len + ", flags=0x" + Integer.toHexString(flags) + ", src_addr=" + src_addr + ", addrlen=" + addrlen);
     }
 
     @Override
@@ -282,7 +298,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
             return write(data);
         }
 
-        return super.sendto(data, flags, dest_addr, addrlen);
+        throw new AbstractMethodError(Inspector.inspectString(data, getClass().getName() + ": sendto flags=0x" + Integer.toHexString(flags) + ", dest_addr=" + dest_addr + ", addrlen=" + addrlen));
     }
 
     @Override

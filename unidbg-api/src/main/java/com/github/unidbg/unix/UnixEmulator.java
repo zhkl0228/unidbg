@@ -14,10 +14,13 @@ public interface UnixEmulator {
     int EEXIST = 17; /* File exists */
     int ENODEV = 19; /* No such device */
     int ENOTDIR = 20; /* Not a directory */
+    int EISDIR = 21; /* Is a directory */
     int EINVAL = 22; /* Invalid argument */
     int ENOTTY = 25; /* Inappropriate ioctl for device */
     int EPIPE = 32; /* Broken pipe */
     int ENOSYS = 38; /* Function not implemented */
+    int EOVERFLOW = 75; /* Value too large for defined data type */
+    int ENOTSOCK = 88; /* Socket operation on non-socket */
     int ENOATTR = 93; /* Attribute not found */
     int EOPNOTSUPP = 95; /* Operation not supported on transport endpoint */
     int EAFNOSUPPORT = 97; /* Address family not supported by protocol family */

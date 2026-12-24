@@ -1,6 +1,5 @@
 package com.github.unidbg.linux.file;
 
-import com.alibaba.fastjson.util.IOUtils;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Utils;
 import com.github.unidbg.arm.backend.Backend;
@@ -9,9 +8,11 @@ import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.file.linux.StatStructure;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.io.IOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -65,7 +66,7 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
 
     @Override
     public void close() {
-        IOUtils.close(_randomAccessFile);
+        IOUtils.closeQuietly(_randomAccessFile);
 
         if (debugStream != null) {
             try {
@@ -196,51 +197,52 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
         if (IO.STDOUT.equals(path) || IO.STDERR.equals(path)) {
             return 0;
         }
-
-        return super.ioctl(emulator, request, argp);
+        if (request != TCGETS) {
+            log.warn("ioctl request=0x{}, argp=0x{} is not for a regular file: {}, LR={}", Long.toHexString(request), Long.toHexString(argp), path, emulator.getContext().getLRPointer());
+        }
+        return -UnixEmulator.ENOTTY;
     }
 
     @Override
     public int lseek(int offset, int whence) {
+        return (int) seek(offset, whence);
+    }
+
+    private long seek(long offset, int whence) {
         try {
             RandomAccessFile randomAccessFile = checkOpenFile();
+            long position;
             switch (whence) {
                 case SEEK_SET:
-                    randomAccessFile.seek(offset);
-                    return (int) randomAccessFile.getFilePointer();
+                    position = offset;
+                    break;
                 case SEEK_CUR:
-                    randomAccessFile.seek(randomAccessFile.getFilePointer() + offset);
-                    return (int) randomAccessFile.getFilePointer();
+                    position = randomAccessFile.getFilePointer() + offset;
+                    break;
                 case SEEK_END:
-                    randomAccessFile.seek(randomAccessFile.length() + offset);
-                    return (int) randomAccessFile.getFilePointer();
+                    position = randomAccessFile.length() + offset;
+                    break;
+                default:
+                    return super.lseek((int) offset, whence);
             }
+            if (position < 0) {
+                return -UnixEmulator.EINVAL;
+            }
+            randomAccessFile.seek(position);
+            return position;
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
-
-        return super.lseek(offset, whence);
     }
 
     @Override
     public int llseek(long offset, Pointer result, int whence) {
-        try {
-            RandomAccessFile randomAccessFile = checkOpenFile();
-            switch (whence) {
-                case SEEK_SET:
-                    randomAccessFile.seek(offset);
-                    result.setLong(0, randomAccessFile.getFilePointer());
-                    return 0;
-                case SEEK_END:
-                    randomAccessFile.seek(randomAccessFile.length() - offset);
-                    result.setLong(0, randomAccessFile.getFilePointer());
-                    return 0;
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+        long position = seek(offset, whence);
+        if (position < 0) {
+            return (int) position;
         }
-
-        return super.llseek(offset, result, whence);
+        result.setLong(0, position);
+        return 0;
     }
 
     @Override

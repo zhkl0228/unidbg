@@ -3,8 +3,10 @@ package com.github.unidbg.linux.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
+import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.file.linux.StatStructure;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -16,7 +18,7 @@ public class ByteArrayFileIO extends BaseAndroidFileIO {
 
     private static final Logger log = LoggerFactory.getLogger(ByteArrayFileIO.class);
 
-    protected final byte[] bytes;
+    protected byte[] bytes;
     protected final String path;
 
     public ByteArrayFileIO(int oflags, String path, byte[] bytes) {
@@ -32,9 +34,21 @@ public class ByteArrayFileIO extends BaseAndroidFileIO {
         pos = 0;
     }
 
+    /**
+     * What is written stays in memory, the array that was given to the constructor is not changed.
+     */
     @Override
     public int write(byte[] data) {
-        throw new UnsupportedOperationException();
+        if ((oflags & IOConstants.O_ACCMODE) == IOConstants.O_RDONLY) {
+            return -UnixEmulator.EBADF;
+        }
+        if ((oflags & IOConstants.O_APPEND) != 0) {
+            pos = bytes.length;
+        }
+        bytes = Arrays.copyOf(bytes, Math.max(bytes.length, pos + data.length));
+        System.arraycopy(data, 0, bytes, pos, data.length);
+        pos += data.length;
+        return data.length;
     }
 
     @Override
@@ -69,18 +83,25 @@ public class ByteArrayFileIO extends BaseAndroidFileIO {
 
     @Override
     public int lseek(int offset, int whence) {
+        int start;
         switch (whence) {
             case SEEK_SET:
-                pos = offset;
-                return pos;
+                start = 0;
+                break;
             case SEEK_CUR:
-                pos += offset;
-                return pos;
+                start = pos;
+                break;
             case SEEK_END:
-                pos = bytes.length + offset;
-                return pos;
+                start = bytes.length;
+                break;
+            default:
+                return super.lseek(offset, whence);
         }
-        return super.lseek(offset, whence);
+        if (start + offset < 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        pos = start + offset;
+        return pos;
     }
 
     @Override
@@ -100,18 +121,13 @@ public class ByteArrayFileIO extends BaseAndroidFileIO {
 
     @Override
     protected byte[] getMmapData(long addr, int offset, int length) {
-        if (offset == 0 && length == bytes.length) {
-            return bytes;
-        } else {
-            byte[] data = new byte[length];
-            System.arraycopy(bytes, offset, data, 0, data.length);
-            return data;
-        }
+        int end = Math.min(offset + length, bytes.length); // what follows it in the last page is zero
+        return offset < end ? Arrays.copyOfRange(bytes, offset, end) : new byte[0];
     }
 
     @Override
     public int ioctl(Emulator<?> emulator, long request, long argp) {
-        return 0;
+        return request == TCGETS ? -UnixEmulator.ENOTTY : 0;
     }
 
     @Override
@@ -121,6 +137,10 @@ public class ByteArrayFileIO extends BaseAndroidFileIO {
 
     @Override
     public int ftruncate(int length) {
+        if ((oflags & IOConstants.O_ACCMODE) == IOConstants.O_RDONLY) {
+            return -UnixEmulator.EINVAL;
+        }
+        bytes = Arrays.copyOf(bytes, length);
         return 0;
     }
 

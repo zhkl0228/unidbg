@@ -178,7 +178,7 @@ Values to return:
 
 Class hierarchy: a method or field is found by its id, so a call through an interface or a base class (`java/util/Map->put` on a `HashMap`) reaches the `Jni` callback with the class the native code got the id from. A WARN tells when the class of the object is not known to be one: `IsInstanceOf` and `GetSuperclass` answer from what is declared, so declare the relation, `vm.resolveClass("java/util/HashMap", vm.resolveClass("java/util/Map"))`, also after the class was used. The first class after the name is the superclass, the rest are interfaces. When the WARN says the object is the class itself, the harness returned `vm.resolveClass("X")` where an object belongs: return `vm.resolveClass("X").newObject(value)`.
 
-A class the device does not have (an Xposed or Frida class the target probes for with `FindClass`): `vm.addNotFoundClass("de/robv/android/xposed/XposedBridge")` makes `FindClass` fail with `NoClassDefFoundError`, as on a clean phone.
+A class the device does not have (an Xposed or Frida class the target probes for with `FindClass`): `vm.addNotFoundClass("de/robv/android/xposed/XposedBridge")` makes `FindClass` fail with `NoClassDefFoundError`, as on a clean phone. For a method or field that the class does not have on the device, override `acceptMethod` or `acceptField` and return `false` for its signature: the id is `NULL`, with a `NoSuchMethodError` or `NoSuchFieldError` pending.
 
 The built-in `AbstractJni` already answers common framework calls: `Context` service names, `PackageManager->getPackageInfo` with the APK's signatures and version, `ActivityThread->currentApplication`, `MessageDigest`, `Cipher`, `String(byte[])` and more. Do not use `FallbackJni`: it answers every call nobody handles with `0`, `false` or `null`, which is the placeholder the rules forbid.
 
@@ -246,7 +246,7 @@ public class FooHarness extends AbstractJni implements IOResolver<AndroidFileIO>
 ```
 
 - `FileResult.success(io)`, `FileResult.failed(errno)`, `null` (not mine). Resolvers added later are asked first.
-- `ByteArrayFileIO(oflags, path, bytes)` for generated content (read-only), `SimpleFileIO(oflags, file, path)` for a file from the device, `DirectoryFileIO(oflags, path, dir)` for a directory. `SimpleFileIO` opens the host file for writing as well: a target that writes changes your copy, so give it a copy.
+- `ByteArrayFileIO(oflags, path, bytes)` for generated content (what the target writes to it stays in memory), `SimpleFileIO(oflags, file, path)` for a file from the device, `DirectoryFileIO(oflags, path, dir)` for a directory. `SimpleFileIO` opens the host file for writing as well: a target that writes changes your copy, so give it a copy.
 - Instead of code, a device file can be placed under the root directory at the same path: `target/rootfs/foo/proc/sys/kernel/random/boot_id` answers `/proc/sys/kernel/random/boot_id`. Files the target writes land there too.
 
 Common files and how to answer them:

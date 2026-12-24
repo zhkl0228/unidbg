@@ -8,6 +8,7 @@ import com.github.unidbg.linux.android.dvm.Shorty;
 import com.github.unidbg.linux.android.dvm.VaList;
 import com.github.unidbg.linux.android.dvm.VarArg;
 
+import java.lang.reflect.AccessibleObject;
 import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -213,8 +214,51 @@ class ProxyUtils {
                 return matchMethodTypes(parentClass, methodName, types, false);
             } catch(NoSuchMethodException ignored) {}
         }
+        if (!isStatic) {
+            for (Class<?> interfaceClass : clazz.getInterfaces()) { // default methods
+                try {
+                    return matchMethodTypes(interfaceClass, methodName, types, false);
+                } catch(NoSuchMethodException ignored) {}
+            }
+        }
 
         throw new NoSuchMethodException(clazz.getName() + "." + methodName + Arrays.toString(types));
+    }
+
+    /**
+     * From Java 16 on, what the JDK does not export is closed to reflection, like java.util.HashMap$EntrySet: a method
+     * of such a class is called as the one of an open class or interface that it implements.
+     */
+    private static Member openMethod(Class<?> clazz, Member method) {
+        try {
+            ((AccessibleObject) method).setAccessible(true);
+            return method;
+        } catch (RuntimeException e) { // the InaccessibleObjectException of Java 9
+            Method open = method instanceof Method ? findOpenMethod(clazz, (Method) method) : null;
+            if (open == null) {
+                throw e;
+            }
+            return open;
+        }
+    }
+
+    private static Method findOpenMethod(Class<?> clazz, Method method) {
+        List<Class<?>> parents = new ArrayList<>(Arrays.asList(clazz.getInterfaces()));
+        if (clazz.getSuperclass() != null) {
+            parents.add(clazz.getSuperclass());
+        }
+        for (Class<?> parent : parents) {
+            try {
+                Method open = parent.getDeclaredMethod(method.getName(), method.getParameterTypes());
+                open.setAccessible(true);
+                return open;
+            } catch (NoSuchMethodException | RuntimeException ignored) {}
+            Method open = findOpenMethod(parent, method);
+            if (open != null) {
+                return open;
+            }
+        }
+        return null;
     }
 
     private static Constructor<?> matchConstructorTypes(Class<?> clazz, Class<?>[] types) throws NoSuchMethodException {
@@ -254,7 +298,7 @@ class ProxyUtils {
         if (dvmMethod.member != null) {
             return new ProxyMethod(visitor, dvmMethod.member, methodArgs.args);
         }
-        Member method = matchMethodTypes(clazz, dvmMethod.getMethodName(), methodArgs.types, isStatic);
+        Member method = openMethod(clazz, matchMethodTypes(clazz, dvmMethod.getMethodName(), methodArgs.types, isStatic));
         dvmMethod.setMember(method);
         return new ProxyMethod(visitor, method, methodArgs.args);
     }
@@ -264,7 +308,7 @@ class ProxyUtils {
         if (dvmMethod.member != null) {
             return new ProxyMethod(visitor, dvmMethod.member, methodArgs.args);
         }
-        Member method = matchMethodTypes(clazz, dvmMethod.getMethodName(), methodArgs.types, isStatic);
+        Member method = openMethod(clazz, matchMethodTypes(clazz, dvmMethod.getMethodName(), methodArgs.types, isStatic));
         dvmMethod.setMember(method);
         return new ProxyMethod(visitor, method, methodArgs.args);
     }

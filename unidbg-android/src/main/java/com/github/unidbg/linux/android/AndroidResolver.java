@@ -147,19 +147,20 @@ public class AndroidResolver implements LibraryResolver, IOResolver<AndroidFileI
                     if (entry.isDirectory()) {
                         Enumeration<JarEntry> entryEnumeration = jarFile.entries();
                         List<DirectoryFileIO.DirectoryEntry> list = new ArrayList<>();
+                        String dir = entry.getName().endsWith("/") ? entry.getName() : entry.getName() + "/"; // Spring Boot gives it without
                         while (entryEnumeration.hasMoreElements()) {
                             JarEntry check = entryEnumeration.nextElement();
-                            if (entry.getName().equals(check.getName())) {
+                            if (dir.equals(check.getName())) {
                                 continue;
                             }
-                            if (check.getName().startsWith(entry.getName())) {
+                            if (check.getName().startsWith(dir)) {
                                 boolean isDir = check.isDirectory();
-                                String sub = check.getName().substring(entry.getName().length());
+                                String sub = check.getName().substring(dir.length());
                                 if (isDir) {
                                     sub = sub.substring(0, sub.length() - 1);
                                 }
                                 if (!sub.contains("/")) {
-                                    list.add(new DirectoryFileIO.DirectoryEntry(true, sub));
+                                    list.add(new DirectoryFileIO.DirectoryEntry(!isDir, sub));
                                 }
                             }
                         }
@@ -179,7 +180,7 @@ public class AndroidResolver implements LibraryResolver, IOResolver<AndroidFileI
 
     private AndroidFileIO createFileIO(File file, String pathname, int oflags) {
         if (file.canRead()) {
-            return file.isDirectory() ? new DirectoryFileIO(oflags, pathname) : new SimpleFileIO(oflags, file, pathname);
+            return file.isDirectory() ? new DirectoryFileIO(oflags, pathname, file) : new SimpleFileIO(oflags, file, pathname);
         }
 
         return null;

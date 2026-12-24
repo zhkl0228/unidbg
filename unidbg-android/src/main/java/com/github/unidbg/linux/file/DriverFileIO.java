@@ -6,6 +6,7 @@ import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.pointer.UnidbgPointer;
+import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -131,6 +132,7 @@ public class DriverFileIO extends BaseAndroidFileIO implements NewFileIO, Androi
 
     @Override
     public int fstat(Emulator<?> emulator, com.github.unidbg.file.linux.StatStructure stat) {
+        stat.st_mode = IO.S_IFCHR | 0x1b6; // rw-rw-rw-
         stat.st_blksize = emulator.getPageAlign();
         stat.pack();
         return 0;

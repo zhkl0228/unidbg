@@ -620,8 +620,11 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         int prot = backend.reg_read(Arm64Const.UC_ARM64_REG_X2).intValue();
         int flags = backend.reg_read(Arm64Const.UC_ARM64_REG_X3).intValue();
         int fd = backend.reg_read(Arm64Const.UC_ARM64_REG_X4).intValue();
-        int offset = backend.reg_read(Arm64Const.UC_ARM64_REG_X5).intValue();
-        if (offset % emulator.getPageAlign() != 0) {
+        long offset = backend.reg_read(Arm64Const.UC_ARM64_REG_X5).longValue();
+        if (offset < 0) {
+            return -UnixEmulator.EOVERFLOW;
+        }
+        if (offset % emulator.getPageAlign() != 0 || offset > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("offset=0x" + Long.toHexString(offset));
         }
 
@@ -637,7 +640,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 log.debug(msg);
             }
         }
-        long mapped = emulator.getMemory().mmap2(start, length, prot, flags, fd, offset);
+        long mapped = emulator.getMemory().mmap2(start, length, prot, flags, fd, (int) offset);
         if (log.isDebugEnabled()) {
             log.debug("mmap start=0x{}, mapped=0x{}, length=0x{}, prot=0x{}, flags=0x{}, fd={}, offset={}, task={}", Long.toHexString(start), Long.toHexString(mapped), Integer.toHexString(length), Integer.toHexString(prot), Integer.toHexString(flags), fd, offset, emulator.getThreadDispatcher().getRunningTask());
         }

@@ -2,12 +2,14 @@ package com.github.unidbg.linux.file;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARM;
+import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.UnidbgFileFilter;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.StatStructure;
 import com.github.unidbg.linux.struct.Dirent;
 import com.github.unidbg.linux.struct.StatFS;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 
 import java.io.File;
@@ -15,7 +17,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.List;
 
 public class DirectoryFileIO extends BaseAndroidFileIO {
@@ -80,11 +81,35 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
         }
     }
 
+    /**
+     * The entry that is read next, what d_off of the one before tells.
+     */
+    private int pos;
+
+    @Override
+    public int lseek(int offset, int whence) {
+        switch (whence) {
+            case SEEK_SET:
+                pos = offset;
+                return pos;
+            case SEEK_CUR:
+                pos += offset;
+                return pos;
+            default:
+                return super.lseek(offset, whence);
+        }
+    }
+
+    @Override
+    public int read(Backend backend, Pointer buffer, int count) {
+        return -UnixEmulator.EISDIR;
+    }
+
     @Override
     public int getdents64(Pointer dirp, int size) {
         int offset = 0;
-        for (Iterator<DirectoryEntry> iterator = this.entries.iterator(); iterator.hasNext(); ) {
-            DirectoryEntry entry = iterator.next();
+        for (; pos < entries.size(); pos++) {
+            DirectoryEntry entry = entries.get(pos);
             byte[] data = entry.name.getBytes(StandardCharsets.UTF_8);
             long d_reclen = ARM.alignSize(data.length + 24, 8);
 
@@ -94,14 +119,12 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
 
             Dirent dirent = new Dirent(dirp.share(offset));
             dirent.d_ino = 0;
-            dirent.d_off = 0;
+            dirent.d_off = pos + 1;
             dirent.d_reclen = (short) d_reclen;
             dirent.d_type = entry.type.type;
             dirent.d_name = Arrays.copyOf(data, data.length + 1);
             dirent.pack();
             offset += d_reclen;
-
-            iterator.remove();
         }
 
         return offset;

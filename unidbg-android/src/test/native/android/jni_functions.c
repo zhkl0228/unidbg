@@ -346,6 +346,53 @@ JNIEXPORT jint JNICALL Java_com_test_JniFunctions_others(JNIEnv *env, jclass cls
     return 0;
 }
 
+JNIEXPORT jint JNICALL Java_com_test_JniFunctions_missing(JNIEnv *env, jclass cls) {
+    jclass error = (*env)->FindClass(env, "java/lang/NoSuchMethodError");
+    // Types without parentheses, which a protected library asks for.
+    CHECK((*env)->GetMethodID(env, cls, "getDeviceId", "Ljava/lang/String;") == NULL);
+    CHECK((*env)->IsInstanceOf(env, (*env)->ExceptionOccurred(env), error));
+    (*env)->ExceptionClear(env);
+    CHECK((*env)->GetStaticMethodID(env, cls, "getDeviceId", "Ljava/lang/String;") == NULL);
+    CHECK((*env)->IsInstanceOf(env, (*env)->ExceptionOccurred(env), error));
+    (*env)->ExceptionClear(env);
+    return 0;
+}
+
+JNIEXPORT jint JNICALL Java_com_test_JniFunctions_throwing(JNIEnv *env, jclass cls, jobject obj) {
+    jclass error = (*env)->FindClass(env, "com/test/JniFunctions$Failure");
+    CHECK((*env)->CallObjectMethod(env, obj, (*env)->GetMethodID(env, cls, "fail", "()Ljava/lang/String;")) == NULL);
+    CHECK((*env)->IsInstanceOf(env, (*env)->ExceptionOccurred(env), error));
+    (*env)->ExceptionClear(env);
+    CHECK((*env)->CallStaticIntMethod(env, cls, (*env)->GetStaticMethodID(env, cls, "failStatic", "()I")) == 0);
+    CHECK((*env)->IsInstanceOf(env, (*env)->ExceptionOccurred(env), error));
+    (*env)->ExceptionClear(env);
+    CHECK(!(*env)->ExceptionCheck(env));
+    return 0;
+}
+
+JNIEXPORT jint JNICALL Java_com_test_JniFunctions_entries(JNIEnv *env, jclass cls, jobject map) {
+    jclass mapClass = (*env)->FindClass(env, "java/util/Map"), setClass = (*env)->FindClass(env, "java/util/Set");
+    jclass iteratorClass = (*env)->FindClass(env, "java/util/Iterator"), entryClass = (*env)->FindClass(env, "java/util/Map$Entry");
+    jmethodID hasNext = (*env)->GetMethodID(env, iteratorClass, "hasNext", "()Z");
+    jmethodID next = (*env)->GetMethodID(env, iteratorClass, "next", "()Ljava/lang/Object;");
+    jmethodID getKey = (*env)->GetMethodID(env, entryClass, "getKey", "()Ljava/lang/Object;");
+    jmethodID getValue = (*env)->GetMethodID(env, entryClass, "getValue", "()Ljava/lang/Object;");
+    jmethodID getOrDefault = (*env)->GetMethodID(env, mapClass, "getOrDefault", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;");
+    jobject set = (*env)->CallObjectMethod(env, map, (*env)->GetMethodID(env, mapClass, "entrySet", "()Ljava/util/Set;"));
+    CHECK((*env)->CallIntMethod(env, set, (*env)->GetMethodID(env, setClass, "size", "()I")) == 2);
+    jobject iterator = (*env)->CallObjectMethod(env, set, (*env)->GetMethodID(env, setClass, "iterator", "()Ljava/util/Iterator;"));
+    jint count = 0;
+    while ((*env)->CallBooleanMethod(env, iterator, hasNext)) {
+        jobject entry = (*env)->CallObjectMethod(env, iterator, next);
+        jstring key = (*env)->CallObjectMethod(env, entry, getKey), value = (*env)->CallObjectMethod(env, entry, getValue);
+        CHECK((*env)->GetStringLength(env, key) + 1 == (*env)->GetStringLength(env, value)); // "a": "a1"
+        CHECK((*env)->GetStringLength(env, (*env)->CallObjectMethod(env, map, getOrDefault, key, NULL)) == (*env)->GetStringLength(env, value));
+        count++;
+    }
+    CHECK(count == 2);
+    return 0;
+}
+
 /** What the Jni has the calls of jump run instead of a method of Java. */
 JNIEXPORT jint JNICALL Java_com_test_JniFunctions_jumped(JNIEnv *env, jclass cls, jmethodID id, jint a) {
     return a * 2;

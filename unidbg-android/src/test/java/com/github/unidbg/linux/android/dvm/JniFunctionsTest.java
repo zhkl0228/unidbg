@@ -20,9 +20,11 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -125,6 +127,12 @@ public class JniFunctionsTest {
                     return vm.resolveClass("java/lang/reflect/Constructor").newObject(JniFunctions.getIntegerConstructor());
                 case "getMaxValue":
                     return vm.resolveClass("java/lang/reflect/Field").newObject(JniFunctions.getMaxValue());
+                case "fail":
+                    vm.throwException(vm.resolveClass("com/test/JniFunctions$Failure").newObject(null));
+                    return null;
+                case "failStatic":
+                    vm.throwException(vm.resolveClass("com/test/JniFunctions$Failure").newObject(null));
+                    return 0;
                 case "jump":
                 case "jumpStatic":
                     throw NestedRun.runToFunction(method.getDvmClass().findNativeFunction(emulator, "jumped(I)I").peer);
@@ -255,6 +263,31 @@ public class JniFunctionsTest {
     @Test
     public void others() throws Exception {
         check("others(Lcom/test/JniFunctions;)I", true);
+    }
+
+    @Test
+    public void missing() throws Exception {
+        check("missing()I", false);
+    }
+
+    @Test
+    public void throwing() throws Exception {
+        check("throwing(Lcom/test/JniFunctions;)I", true);
+    }
+
+    /** The classes of what the maps return are not public, and the JDK closes them to reflection from Java 16 on. */
+    @Test
+    public void entries() throws Exception {
+        Map<String, String> hashMap = new HashMap<>();
+        hashMap.put("a", "a1");
+        hashMap.put("bc", "bc2");
+        for (Map<String, String> map : Arrays.asList(hashMap, new TreeMap<>(hashMap), Collections.unmodifiableMap(hashMap))) {
+            run((emulator, dvmClass, object, calls) -> {
+                if (dvmClass.getValue() != null) {
+                    assertEquals("line", 0, dvmClass.callStaticJniMethodInt(emulator, "entries(Ljava/util/Map;)I", ProxyDvmObject.createObject(dvmClass.vm, map)));
+                }
+            });
+        }
     }
 
     private void check(String method, boolean passObject, Object... args) throws Exception {

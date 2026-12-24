@@ -3,13 +3,16 @@ package com.github.unidbg.ios.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
+import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
 
+import java.util.Arrays;
+
 public class ByteArrayFileIO extends BaseDarwinFileIO {
 
-    protected final byte[] bytes;
+    protected byte[] bytes;
     protected final String path;
 
     public ByteArrayFileIO(int oflags, String path, byte[] bytes) {
@@ -25,9 +28,21 @@ public class ByteArrayFileIO extends BaseDarwinFileIO {
         pos = 0;
     }
 
+    /**
+     * What is written stays in memory, the array that was given to the constructor is not changed.
+     */
     @Override
     public int write(byte[] data) {
-        throw new UnsupportedOperationException();
+        if ((oflags & IOConstants.O_ACCMODE) == IOConstants.O_RDONLY) {
+            throw new UnsupportedOperationException(path + " is open for reading only");
+        }
+        if ((oflags & IOConstants.O_APPEND) != 0) {
+            pos = bytes.length;
+        }
+        bytes = Arrays.copyOf(bytes, Math.max(bytes.length, pos + data.length));
+        System.arraycopy(data, 0, bytes, pos, data.length);
+        pos += data.length;
+        return data.length;
     }
 
     @Override
@@ -63,13 +78,8 @@ public class ByteArrayFileIO extends BaseDarwinFileIO {
 
     @Override
     protected byte[] getMmapData(long addr, int offset, int length) {
-        if (offset == 0 && length == bytes.length) {
-            return bytes;
-        } else {
-            byte[] data = new byte[length];
-            System.arraycopy(bytes, offset, data, 0, data.length);
-            return data;
-        }
+        int end = Math.min(offset + length, bytes.length); // what follows it in the last page is zero
+        return offset < end ? Arrays.copyOfRange(bytes, offset, end) : new byte[0];
     }
 
     @Override

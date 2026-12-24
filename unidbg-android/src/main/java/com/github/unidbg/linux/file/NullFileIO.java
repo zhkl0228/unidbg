@@ -6,6 +6,7 @@ import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.file.linux.StatStructure;
+import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
 
 import java.io.IOException;
@@ -67,6 +68,7 @@ public class NullFileIO extends BaseAndroidFileIO implements FileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
+        stat.st_mode = IO.S_IFCHR | 0x1b6; // rw-rw-rw-
         stat.st_size = 0;
         stat.st_blksize = 0;
         stat.pack();
