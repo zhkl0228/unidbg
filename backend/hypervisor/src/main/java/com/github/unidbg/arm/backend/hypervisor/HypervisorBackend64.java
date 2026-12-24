@@ -353,6 +353,9 @@ public class HypervisorBackend64 extends HypervisorBackend {
             case EC_AA64_BKPT: {
                 int bkpt = (int) (esr & 0xffff);
                 notifyInterruptHook(ARMEmulator.EXCP_BKPT, bkpt);
+                if (pcWritten) { // The debugger went on behind it: a step, the exception of which comes before the next one
+                    hypervisor.reg_set_spsr_el1(cpsr & ~Hypervisor.PSTATE$SS);
+                }
                 return true;
             }
             case EC_SOFTWARESTEP:

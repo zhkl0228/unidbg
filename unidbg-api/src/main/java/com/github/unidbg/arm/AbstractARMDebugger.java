@@ -1478,12 +1478,38 @@ public abstract class AbstractARMDebugger implements Debugger {
 
     @Override
     public final void brk(UnidbgPointer pc, int svcNumber) {
-        if (pc != null && breakMap.containsKey(pc.peer)) { // A soft breakpoint: a hit as the code hook of unicorn makes
-            Backend backend = emulator.getBackend();
-            int size = ARM.isThumb(backend) && !ARM.isThumb32(pc.getShort(0)) ? 2 : 4;
+        if (pc == null) {
+            debug();
+            return;
+        }
+        Backend backend = emulator.getBackend();
+        boolean thumb = emulator.is32Bit() && ARM.isThumb(backend);
+        int size = thumb && !ARM.isThumb32(pc.getShort(0)) ? 2 : 4;
+        if (breakMap.containsKey(pc.peer)) { // A soft breakpoint: a hit as the code hook of unicorn makes
             onBreak(backend, pc.peer, size, null);
         } else {
-            debug();
+            onGuestBreak(backend, pc, size, thumb, svcNumber);
+        }
+    }
+
+    /**
+     * A breakpoint instruction of the program itself, such as __builtin_trap(), which ends it with SIGTRAP on a device:
+     * the debugger goes on behind it, as gdb and lldb do, unless its commands moved the pc. Without any commands, at the
+     * end of the console input, the run fails.
+     */
+    private void onGuestBreak(Backend backend, UnidbgPointer pc, int size, boolean thumb, int number) {
+        String instruction = (emulator.is64Bit() ? "brk #0x" : "bkpt #0x") + Integer.toHexString(number);
+        try {
+            pause(pc.peer, size, instruction);
+        } catch (NoSuchElementException e) {
+            backend.emu_stop();
+            throw new BackendException(instruction + " of the program at " + pc, e);
+        } catch (Exception e) {
+            log.warn("debug failed", e);
+        }
+        int pcReg = emulator.is64Bit() ? Arm64Const.UC_ARM64_REG_PC : ArmConst.UC_ARM_REG_PC;
+        if (pc.equals(UnidbgPointer.register(emulator, pcReg))) {
+            backend.reg_write(pcReg, thumb ? pc.peer + size | 1 : pc.peer + size);
         }
     }
 
