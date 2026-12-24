@@ -61,6 +61,13 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
         }
     }
 
+    /**
+     * @return the file on the host
+     */
+    public final File getHostFile() {
+        return file;
+    }
+
     void onFileOpened(RandomAccessFile randomAccessFile) throws IOException {
     }
 

@@ -145,6 +145,8 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         return mixed;
     }
 
+    final SharedMappings sharedMappings = new SharedMappings();
+
     private static final int MREMAP_MAYMOVE = 1;
     private static final int MREMAP_FIXED = 2;
 
@@ -165,6 +167,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         }
         Memory memory = emulator.getMemory();
         byte[] data = old_address.getByteArray(0, old_size);
+        SharedMappings.Moved shared = sharedMappings.move(old_address.toUIntPeer(), old_address.toUIntPeer() + ARM.alignSize(old_size, emulator.getPageAlign()));
         int prot = memory.munmap(old_address.toUIntPeer(), old_size);
         final long address;
         if (fixed) {
@@ -175,6 +178,9 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         UnidbgPointer pointer = UnidbgPointer.pointer(emulator, address);
         assert pointer != null;
         pointer.write(0, data, 0, data.length);
+        if (shared != null) {
+            shared.to(pointer.toUIntPeer(), (int) ARM.alignSize(new_size, emulator.getPageAlign()));
+        }
         return pointer.toUIntPeer();
     }
 
@@ -1095,7 +1101,43 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (file == null) {
             return super.read(emulator, fd, buffer, count);
         }
+        sharedMappings.writeToFile(file);
         return waitToRead(emulator, file, () -> super.read(emulator, fd, buffer, count));
+    }
+
+    @Override
+    protected final int pread(Emulator<?> emulator, int fd, Pointer buffer, int count, long offset) {
+        sharedMappings.writeToFile(fdMap.get(fd));
+        return super.pread(emulator, fd, buffer, count, offset);
+    }
+
+    @Override
+    protected final int write(Emulator<?> emulator, int fd, Pointer buffer, int count) {
+        AndroidFileIO file = fdMap.get(fd);
+        boolean mapped = sharedMappings.writeToFile(file);
+        int written = super.write(emulator, fd, buffer, count);
+        if (mapped) {
+            sharedMappings.readFromFile(file);
+        }
+        return written;
+    }
+
+    protected final int msync(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        UnidbgPointer addr = context.getPointerArg(0);
+        int len = context.getIntArg(1);
+        int flags = context.getIntArg(2);
+        if (log.isDebugEnabled()) {
+            log.debug("msync addr={}, len={}, flags=0x{}", addr, len, Integer.toHexString(flags));
+        }
+        sharedMappings.writeToFile(addr.toUIntPeer(), addr.toUIntPeer() + (len & 0xffffffffL));
+        return 0;
+    }
+
+    @Override
+    public void destroy() {
+        sharedMappings.close();
+        super.destroy();
     }
 
     private static final int POLLNVAL = 0x20;
@@ -1643,12 +1685,16 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             return -1;
         }
 
+        boolean mapped = sharedMappings.writeToFile(file);
         int count = 0;
         for (int i = 0; i < iovcnt; i++) {
             Pointer iov_base = iov.getPointer(i * 2L * pointerSize);
             int iov_len = iov.getInt(i * 2L * pointerSize + pointerSize);
             byte[] data = iov_base.getByteArray(0, iov_len);
             count += file.write(data);
+        }
+        if (mapped) {
+            sharedMappings.readFromFile(file);
         }
         return count;
     }
@@ -2148,6 +2194,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (file == null) {
             throw new UnsupportedOperationException();
         }
+        sharedMappings.writeToFile(file);
         return file.ftruncate(length);
     }
 

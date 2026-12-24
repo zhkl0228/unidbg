@@ -329,7 +329,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return read;
     }
 
-    protected final int pread(Emulator<?> emulator, int fd, Pointer buffer, int count, long offset) {
+    protected int pread(Emulator<?> emulator, int fd, Pointer buffer, int count, long offset) {
         if (log.isDebugEnabled()) {
             log.debug("pread fd={}, buffer={}, count={}, offset={}, from={}", fd, buffer, count, offset, emulator.getContext().getLRPointer());
         }
@@ -587,7 +587,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return file.sendto(data, flags, dest_addr, addrlen);
     }
 
-    protected final int write(Emulator<?> emulator, int fd, Pointer buffer, int count) {
+    protected int write(Emulator<?> emulator, int fd, Pointer buffer, int count) {
         byte[] data = buffer.getByteArray(0, count);
         if (log.isDebugEnabled()) {
             Inspector.inspect(data, "write fd=" + fd + ", buffer=" + buffer + ", count=" + count);

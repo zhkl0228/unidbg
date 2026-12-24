@@ -269,6 +269,71 @@ int rename_file() {
   return result * 10 + (rmdir(TMP "rename_file") == 0 && access(TMP "rename_file", F_OK) == -1);
 }
 
+// What is stored to the memory of a shared mapping is in the file, not behind its end, and what is written to the file is
+// in the memory. A private mapping keeps its stores.
+int share_file() {
+  int fd = create(TMP "share_file");
+  char *p = mmap(NULL, 4 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  char *q = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+  char buffer[4];
+  p[1] = 'x';
+  p[2 * PAGE + 2] = 'y';
+  q[3] = 'z';
+  int result = pread(fd, buffer, 4, 0) == 4 && memcmp(buffer, "axaa", 4) == 0;
+  lseek(fd, 2 * PAGE, SEEK_SET);
+  result = result * 10 + (read(fd, buffer, 4) == 4 && memcmp(buffer, "ccyc", 4) == 0);
+  p[0] = 'p';
+  pwrite(fd, "w", 1, 2);
+  result = result * 10 + (memcmp(p, "pxwa", 4) == 0);
+  char *r = mmap(NULL, PAGE, PROT_READ, MAP_SHARED, fd, 0);
+  result = result * 10 + (memcmp(r, "pxwa", 4) == 0);
+  result = result * 10 + (msync(p, PAGE, MS_SYNC) == 0);
+  close(fd);
+  p[PAGE] = 'u';
+  p[PAGE + 1] = 'v';
+  munmap(p + PAGE, PAGE);
+  p[2 * PAGE] = 't';
+  fd = open(TMP "share_file", O_RDONLY);
+  result = result * 10 + (pread(fd, buffer, 4, PAGE) == 4 && memcmp(buffer, "uvbb", 4) == 0);
+  result = result * 10 + (pread(fd, buffer, 4, 2 * PAGE) == 4 && memcmp(buffer, "tcyc", 4) == 0);
+  struct stat st;
+  return result * 10 + (fstat(fd, &st) == 0 && st.st_size == 3 * PAGE);
+}
+
+// A shared mapping that mremap moves and makes longer is one of the file still.
+int move_shared_file() {
+  int fd = create(TMP "move_shared_file");
+  char *p = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  p[0] = 'x';
+  char *q = mremap(p, PAGE, 3 * PAGE, MREMAP_MAYMOVE);
+  int result = q != MAP_FAILED && q[0] == 'x' && q[PAGE] == 'b' && q[2 * PAGE] == 'c';
+  q[1] = 'y';
+  q[2 * PAGE + 1] = 'z';
+  char buffer[4];
+  result = result * 10 + (pread(fd, buffer, 4, 0) == 4 && memcmp(buffer, "xyaa", 4) == 0);
+  return result * 10 + (pread(fd, buffer, 4, 2 * PAGE) == 4 && memcmp(buffer, "czcc", 4) == 0);
+}
+
+// A file keeps its mapping when it is renamed or unlinked, and does not come back.
+int unlink_shared_file() {
+  int fd = create(TMP "unlink_shared_file");
+  char *p = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  p[0] = 'x';
+  int result = rename(TMP "unlink_shared_file", TMP "renamed_shared_file") == 0;
+  p[1] = 'y';
+  msync(p, PAGE, MS_SYNC);
+  result = result * 10 + (access(TMP "unlink_shared_file", F_OK) == -1);
+  char buffer[4];
+  int renamed = open(TMP "renamed_shared_file", O_RDONLY);
+  result = result * 10 + (read(renamed, buffer, 4) == 4 && memcmp(buffer, "xyaa", 4) == 0);
+  close(renamed);
+  result = result * 10 + (unlink(TMP "renamed_shared_file") == 0);
+  p[2] = 'z';
+  munmap(p, PAGE);
+  result = result * 10 + (access(TMP "renamed_shared_file", F_OK) == -1);
+  return result * 10 + (pread(fd, buffer, 4, 0) == 4 && memcmp(buffer, "xyza", 4) == 0);
+}
+
 int change_umask() {
   umask(022);
   return (umask(077) == 022) * 10 + (umask(022) == 077);
@@ -315,6 +380,9 @@ int main() {
   RUN(seek_nowhere);
   RUN(file_system);
   RUN(rename_file);
+  RUN(share_file);
+  RUN(move_shared_file);
+  RUN(unlink_shared_file);
   RUN(change_umask);
   RUN(map_file_offset);
   return 0;

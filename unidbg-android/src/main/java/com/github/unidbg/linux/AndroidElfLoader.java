@@ -5,6 +5,7 @@ import com.github.unidbg.Module;
 import com.github.unidbg.*;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.ARMEmulator;
+import com.github.unidbg.file.AbstractFileIO;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
@@ -792,10 +793,16 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         if (file == null) {
             backend.mem_map(addr, aligned, prot);
         } else {
+            SharedMappings sharedMappings = ((AndroidSyscallHandler) syscallHandler).sharedMappings;
+            sharedMappings.writeToFile(file);
             try {
                 file.mmap2(emulator, addr, aligned, prot, offset, length);
             } catch (IOException e) {
                 throw new IllegalStateException(e);
+            }
+            if ((flags & MAP_SHARED) != 0) {
+                boolean writable = (file.fcntl(emulator, AbstractFileIO.F_GETFL, 0) & IOConstants.O_ACCMODE) == IOConstants.O_RDWR;
+                sharedMappings.add(backend, file, writable, offset, addr, aligned);
             }
         }
         if (mMapListener != null) {
@@ -808,6 +815,11 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             log.debug("mmap2 addr=0x{}, mmapBaseAddress=0x{}, start=0x{}, flags=0x{}, fd={}, offset={}, aligned={}, LR={}", Long.toHexString(addr), Long.toHexString(mmapBaseAddress), Long.toHexString(start), Integer.toHexString(flags), fd, offset, aligned, emulator.getContext().getLRPointer());
         }
         return addr;
+    }
+
+    @Override
+    protected void beforeUnmap(long begin, long end) {
+        ((AndroidSyscallHandler) syscallHandler).sharedMappings.unmap(begin, end);
     }
 
     private boolean isMapped(long start, long size) {

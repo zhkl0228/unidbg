@@ -487,17 +487,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         }
     }
 
-    private long msync(Emulator<AndroidFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer addr = context.getPointerArg(0);
-        int len = context.getIntArg(1);
-        int flags = context.getIntArg(2);
-        if (log.isDebugEnabled()) {
-            log.debug("msync addr={}, len={}, flags=0x{}", addr, len, Integer.toHexString(flags));
-        }
-        return 0;
-    }
-
     private long clone(Emulator<?> emulator) {
         Arm64RegisterContext context = emulator.getContext();
         Pointer child_stack = context.getPointerArg(1);

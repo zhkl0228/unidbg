@@ -20,7 +20,8 @@ take out what gets done, and add what a change leaves open.
 - `fchmod`, `fchmodat`, `fchownat`, `utimensat` and `fallocate` succeed and change nothing. `unlink` succeeds without the
   file too, and `rmdir` removes a directory with what is in it.
 - `mkdirat` and `readlinkat` throw with the descriptor of a directory, `renameat` and `unlinkat` ignore it.
-- What is written to a file mapped with `MAP_SHARED` does not reach the file.
+- Two mappings of one file with `MAP_SHARED` see what is stored to the other only after a call that reads, writes or maps
+  the file, or `msync`.
 - Descriptors that `dup` made share `FD_CLOEXEC`, where each has its own.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready, `select` ignores its timeout, and a read
   of a file with `O_NONBLOCK` waits where it would fail with `EAGAIN`.

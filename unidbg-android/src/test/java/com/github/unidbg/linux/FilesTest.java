@@ -123,6 +123,21 @@ public class FilesTest extends NativeLibraryTest {
     }
 
     @Test
+    public void shareFile() throws IOException {
+        check(11111111, "share_file");
+    }
+
+    @Test
+    public void moveSharedFile() throws IOException {
+        check(111, "move_shared_file");
+    }
+
+    @Test
+    public void unlinkSharedFile() throws IOException {
+        check(111111, "unlink_shared_file");
+    }
+
+    @Test
     public void changeUmask() throws IOException {
         check(11, "change_umask");
     }

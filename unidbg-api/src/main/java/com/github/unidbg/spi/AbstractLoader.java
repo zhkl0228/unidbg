@@ -174,6 +174,12 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
         return addr;
     }
 
+    /**
+     * Called before part of a mapping is unmapped.
+     */
+    protected void beforeUnmap(long begin, long end) {
+    }
+
     @Override
     public final int munmap(long start, int length) {
         long end = start + ARM.alignSize(length, emulator.getPageAlign());
@@ -187,6 +193,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             if (from >= to) {
                 continue;
             }
+            beforeUnmap(from, to);
             backend.mem_unmap(from, to - from);
             if (mMapListener != null) {
                 mMapListener.onUnmap(from, to - from);
