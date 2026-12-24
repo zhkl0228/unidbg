@@ -6,20 +6,33 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
+/**
+ * What netd answers at /dev/socket/dnsproxyd, where the libc resolves the names: the DnsProxyListener.cpp of Android 4.4 and
+ * 6.0. An answer is a code as text and what the function of the libc returns, whose numbers are big endian.
+ */
 class DnsProxyDaemon implements LocalSocketIO.SocketHandler {
 
     private static final Logger log = LoggerFactory.getLogger(DnsProxyDaemon.class);
 
     private static final int DnsProxyQueryResult = 222;
     private static final int DnsProxyOperationFailed = 401;
+
+    private static final int EAI_NODATA = 7;
+    private static final int EAI_SERVICE = 9;
+
     private final ByteArrayOutputStream baos = new ByteArrayOutputStream(1024);
 
     private final int sdk;
@@ -52,143 +65,203 @@ class DnsProxyDaemon implements LocalSocketIO.SocketHandler {
         }
         baos.reset();
         String command = new String(data, 0, endIndex);
-        if (command.startsWith("getaddrinfo")) {
-            return getaddrinfo(command);
-        } else if (command.startsWith("gethostbyaddr")) {
-            return gethostbyaddr(command);
-        }
-        throw new AbstractMethodError(command);
-    }
-
-    private byte[] gethostbyaddr(String command) {
-        ByteBuffer buffer = ByteBuffer.allocate(1024);
-
-        String[] tokens = command.split("\\s");
-        String addr = tokens[1];
-
-        try {
-            InetAddress address = InetAddress.getByName(addr);
-            String host = address.getCanonicalHostName();
-            if (host != null && host.equals(addr)) {
-                host = null;
-            }
-
-            if (host == null) {
-                throw new UnknownHostException();
-            } else {
-                buffer.put((DnsProxyQueryResult + "\0").getBytes());
-                byte[] bytes = host.getBytes(StandardCharsets.UTF_8);
-                buffer.putInt(bytes.length + 1);
-                buffer.put(bytes);
-                buffer.put((byte) 0); // NULL-terminated string
-
-                buffer.putInt(0); // null to indicate we're done aliases
-
-                buffer.putInt(SocketIO.AF_INET); // addrtype
-                buffer.putInt(4); // unknown length
-
-                buffer.putInt(0); // null to indicate we're done addr_list
-            }
-        } catch (UnknownHostException e) {
-            buffer.put((DnsProxyOperationFailed + "\0").getBytes());
-            buffer.putInt(0);
-        }
-
-        buffer.flip();
-        byte[] response = new byte[buffer.remaining()];
-        buffer.get(response);
+        byte[] response = handle(command);
         if (log.isDebugEnabled()) {
-            Inspector.inspect(response, "gethostbyaddr");
+            Inspector.inspect(response, command);
         }
         return response;
     }
 
-    private byte[] getaddrinfo(String command) {
-        String[] tokens = command.split("\\s");
-        String hostname = tokens[1];
-        String servername = tokens[2];
-        short port = 0;
-        if (!"^".equals(servername)) {
-            try {
-                port = Short.parseShort(servername);
-            } catch (NumberFormatException ignored) {
+    private byte[] handle(String command) throws IOException {
+        String[] tokens = command.split(" ");
+        switch (tokens[0]) {
+            case "getaddrinfo":
+                return getaddrinfo(tokens);
+            case "gethostbyname":
+                return gethostbyname(tokens);
+            case "gethostbyaddr":
+                return gethostbyaddr(tokens);
+        }
+        throw new UnsupportedOperationException(command);
+    }
+
+    /**
+     * gethostbyname network name family, where the network is the name of an interface or ^ on Android 4.4 and a number since.
+     */
+    private byte[] gethostbyname(String[] tokens) throws IOException {
+        String name = tokens[2];
+        int family = Integer.parseInt(tokens[3]);
+        try {
+            List<InetAddress> addresses = getAddresses(name, family);
+            if (!addresses.isEmpty()) {
+                return hostent(name, family, addresses);
+            }
+        } catch (UnknownHostException e) {
+            log.debug("gethostbyname name={}", name, e);
+        }
+        return hostNotFound();
+    }
+
+    /**
+     * gethostbyaddr address length family network
+     */
+    private byte[] gethostbyaddr(String[] tokens) throws IOException {
+        InetAddress address = InetAddress.getByName(tokens[1]);
+        String name = address.getCanonicalHostName();
+        if (name.equals(address.getHostAddress())) { // it has no name
+            return hostNotFound();
+        }
+        return hostent(name, Integer.parseInt(tokens[3]), Collections.singletonList(address));
+    }
+
+    private static byte[] hostent(String name, int family, List<InetAddress> addresses) throws IOException {
+        ByteArrayOutputStream response = new ByteArrayOutputStream();
+        DataOutputStream out = begin(response, DnsProxyQueryResult);
+        byte[] bytes = name.getBytes(StandardCharsets.UTF_8);
+        out.writeInt(bytes.length + 1);
+        out.write(bytes);
+        out.write(0);
+        out.writeInt(0); // the end of h_aliases
+        out.writeInt(family); // h_addrtype
+        out.writeInt(addresses.get(0).getAddress().length); // h_length
+        for (InetAddress address : addresses) {
+            out.writeInt(address.getAddress().length);
+            out.write(address.getAddress());
+        }
+        out.writeInt(0); // the end of h_addr_list
+        return response.toByteArray();
+    }
+
+    private static DataOutputStream begin(ByteArrayOutputStream response, int code) throws IOException {
+        DataOutputStream out = new DataOutputStream(response);
+        out.write((code + "\0").getBytes(StandardCharsets.UTF_8));
+        return out;
+    }
+
+    /**
+     * The libc makes HOST_NOT_FOUND of it.
+     */
+    private static byte[] hostNotFound() throws IOException {
+        ByteArrayOutputStream response = new ByteArrayOutputStream();
+        begin(response, DnsProxyOperationFailed).writeInt(0);
+        return response.toByteArray();
+    }
+
+    private static List<InetAddress> getAddresses(String name, int family) throws UnknownHostException {
+        List<InetAddress> addresses = new ArrayList<>();
+        for (InetAddress address : InetAddress.getAllByName(name)) {
+            if (family == SocketIO.AF_UNSPEC || family == getFamily(address)) {
+                addresses.add(address);
             }
         }
+        return addresses;
+    }
+
+    private static int getFamily(InetAddress address) {
+        return address instanceof Inet6Address ? SocketIO.AF_INET6 : SocketIO.AF_INET;
+    }
+
+    /**
+     * getaddrinfo name service flags family socktype protocol network, where ^ is a name or a service that is null.
+     */
+    private byte[] getaddrinfo(String[] tokens) throws IOException {
+        String name = tokens[1];
+        String service = tokens[2];
         int ai_flags = Integer.parseInt(tokens[3]);
         int ai_family = Integer.parseInt(tokens[4]);
         int ai_socktype = Integer.parseInt(tokens[5]);
         int ai_protocol = Integer.parseInt(tokens[6]);
 
-        ByteBuffer buffer = ByteBuffer.allocate(1024);
+        int port;
+        switch (service) {
+            case "^":
+                port = 0;
+                break;
+            case "http":
+                port = 80;
+                break;
+            case "https":
+                port = 443;
+                break;
+            default:
+                try {
+                    port = Integer.parseInt(service);
+                } catch (NumberFormatException e) {
+                    log.warn("getaddrinfo fails with EAI_SERVICE, the port of the service is not known: {}", Arrays.toString(tokens));
+                    return addrinfoFailed(EAI_SERVICE);
+                }
+        }
+
+        List<InetAddress> addresses;
         try {
-            InetAddress[] addresses = InetAddress.getAllByName(hostname);
-            if (log.isDebugEnabled()) {
-                log.debug("getaddrinfo hostname={}, servername={}, addresses={}, ai_flags={}, ai_family={}, ai_socktype={}, ai_protocol={}", hostname, servername, Arrays.toString(addresses), ai_flags, ai_family, ai_socktype, ai_protocol);
-            }
-            buffer.put((DnsProxyQueryResult + "\0").getBytes());
-
-            for (InetAddress address : addresses) {
-                putAddress(buffer, address, ai_flags, ai_socktype, port);
-            }
-
-            buffer.order(ByteOrder.BIG_ENDIAN);
-            buffer.putInt(0); // NULL-terminated
+            addresses = getAddresses(name, ai_family);
         } catch (UnknownHostException e) {
-            final int EAI_NODATA = 7;
-            buffer.put((DnsProxyOperationFailed + "\0").getBytes());
-            buffer.putInt(4);
-            buffer.order(ByteOrder.LITTLE_ENDIAN);
-            buffer.putInt(EAI_NODATA);
+            log.debug("getaddrinfo name={}", name, e);
+            return addrinfoFailed(EAI_NODATA);
         }
-
-        buffer.flip();
-        byte[] response = new byte[buffer.remaining()];
-        buffer.get(response);
-        if (log.isDebugEnabled()) {
-            Inspector.inspect(response, "getaddrinfo");
+        ByteArrayOutputStream response = new ByteArrayOutputStream();
+        DataOutputStream out = begin(response, DnsProxyQueryResult);
+        int count = 0;
+        // one of each kind of socket that the hints allow, for each address
+        for (int[] kind : new int[][]{{SocketIO.SOCK_DGRAM, SocketIO.IPPROTO_UDP}, {SocketIO.SOCK_STREAM, SocketIO.IPPROTO_TCP}, {SocketIO.SOCK_RAW, ai_protocol}}) {
+            if ((ai_socktype != 0 && ai_socktype != kind[0]) || (ai_protocol != 0 && ai_protocol != kind[1]) ||
+                    (kind[0] == SocketIO.SOCK_RAW && !"^".equals(service))) { // which has no ports
+                continue;
+            }
+            for (InetAddress address : addresses) {
+                writeAddrinfo(out, ai_flags, kind[0], kind[1], getSockaddr(address, port));
+                count++;
+            }
         }
-        return response;
+        if (count == 0) {
+            return addrinfoFailed(EAI_NODATA);
+        }
+        out.writeInt(0); // the end
+        return response.toByteArray();
     }
 
-    private void putAddress(ByteBuffer buffer, InetAddress address, int ai_flags, int ai_socktype, short port) {
+    private static byte[] addrinfoFailed(int error) throws IOException {
+        ByteArrayOutputStream response = new ByteArrayOutputStream();
+        DataOutputStream out = begin(response, DnsProxyOperationFailed);
+        out.writeInt(4);
+        out.writeInt(Integer.reverseBytes(error));
+        return response.toByteArray();
+    }
+
+    private static byte[] getSockaddr(InetAddress address, int port) {
+        ByteBuffer buffer = ByteBuffer.allocate(address instanceof Inet6Address ? 28 : 16).order(ByteOrder.LITTLE_ENDIAN);
+        buffer.putShort((short) getFamily(address));
+        buffer.putShort(Short.reverseBytes((short) port));
+        if (address instanceof Inet6Address) {
+            buffer.putInt(0); // sin6_flowinfo
+            buffer.put(address.getAddress());
+            buffer.putInt(((Inet6Address) address).getScopeId());
+        } else {
+            buffer.put(address.getAddress());
+        }
+        return buffer.array();
+    }
+
+    private void writeAddrinfo(DataOutputStream out, int ai_flags, int socktype, int protocol, byte[] sockaddr) throws IOException {
+        int[] fields = {ai_flags, sockaddr[0], socktype, protocol, sockaddr.length};
         if (sdk == 19) {
-            buffer.order(ByteOrder.BIG_ENDIAN);
-            buffer.putInt(32); // sizeof(struct addrinfo)
-            buffer.order(ByteOrder.LITTLE_ENDIAN);
-            buffer.putInt(ai_flags);
-            buffer.putInt(SocketIO.AF_INET);
-            buffer.putInt(ai_socktype);
-            buffer.putInt(SocketIO.IPPROTO_TCP);
-            buffer.putInt(16); // ai_addrlen
-            buffer.putInt(0); // ai_canonname
-            buffer.putInt(0); // ai_addr
-            buffer.putInt(0); // ai_next
-            buffer.order(ByteOrder.BIG_ENDIAN);
-            buffer.putInt(16); // ai_addrlen
-            buffer.order(ByteOrder.LITTLE_ENDIAN);
-            buffer.putShort(SocketIO.AF_INET); // sin_family
-            buffer.putShort(Short.reverseBytes(port)); // sin_port
-            buffer.put(Arrays.copyOf(address.getAddress(), 4));
-            buffer.put(new byte[8]); // __pad
-            buffer.order(ByteOrder.BIG_ENDIAN);
-            buffer.putInt(0); // ai_canonname
+            out.writeInt(32); // sizeof(struct addrinfo), which follows as it is in memory
+            for (int field : fields) {
+                out.writeInt(Integer.reverseBytes(field));
+            }
+            out.write(new byte[12]); // ai_canonname, ai_addr and ai_next
         } else if (sdk == 23) {
-            buffer.order(ByteOrder.BIG_ENDIAN);
-            buffer.putInt(1); // sizeof(struct addrinfo)
-            buffer.putInt(ai_flags);
-            buffer.putInt(SocketIO.AF_INET);
-            buffer.putInt(ai_socktype);
-            buffer.putInt(SocketIO.IPPROTO_TCP);
-            buffer.putInt(16); // ai_addrlen
-            buffer.order(ByteOrder.LITTLE_ENDIAN);
-            buffer.putShort(SocketIO.AF_INET); // sin_family
-            buffer.putShort(Short.reverseBytes(port)); // sin_port
-            buffer.put(Arrays.copyOf(address.getAddress(), 4));
-            buffer.put(new byte[8]); // __pad
-            buffer.order(ByteOrder.BIG_ENDIAN);
-            buffer.putInt(0); // ai_canonname
+            out.writeInt(1); // one follows
+            for (int field : fields) {
+                out.writeInt(field);
+            }
         } else {
             throw new IllegalStateException("sdk=" + sdk);
         }
+        if (sdk == 19) {
+            out.writeInt(sockaddr.length);
+        }
+        out.write(sockaddr);
+        out.writeInt(0); // the length of ai_canonname
     }
 }
