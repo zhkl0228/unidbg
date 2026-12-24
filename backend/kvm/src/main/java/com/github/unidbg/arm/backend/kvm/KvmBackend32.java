@@ -469,18 +469,9 @@ public class KvmBackend32 extends KvmBackend {
                 callSVC(elr, swi);
                 return true;
             }
-            case EC_AA32_BKPT: {
-                boolean lifted = liftBreakPoint(elr);
-                // A BKPT runs where its IT block skips it: the breakpoint does not hit, its instruction steps skipped
-                if (!lifted || !itSkips(kvm.reg_read_nzcv())) {
-                    int bkpt = (int) (esr & 0xffff);
-                    interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_BKPT, bkpt);
-                }
-                if (lifted) {
-                    rearmAfterStep();
-                }
+            case EC_AA32_BKPT: // a BKPT runs where its IT block skips it: the breakpoint does not hit, its instruction steps skipped
+                onBreakPointTrap(elr, (int) (esr & 0xffff), itSkips(kvm.reg_read_nzcv()));
                 return true;
-            }
             case EC_WATCHPOINT:
                 onWatchpoint(elr);
                 return true;

@@ -185,7 +185,8 @@ static const hv_sys_reg_t kDbgBvrRegs[16] = {
 
 /*
  * A step exception of the code hook in the step window: reports the instruction about to run and steps on,
- * without going through handleException. Returns false when it is not one; handled is false when the hook threw.
+ * without going through handleException, unless the hook wrote the pc, see onCodeStep. Returns false when it is not
+ * one; handled is false when the hook threw.
  */
 static bool step_on(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, uint64_t elr);
 
@@ -201,9 +202,11 @@ static bool step_in_window(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
   if(get_memory(hypervisor, elr) == nullptr) {
     return false;
   }
-  // A Java exception comes back as false, HotSpot's zeroed result: the loop stops with it pending
-  *handled = env->CallBooleanMethod(hypervisor->callback, hypervisor->onCodeStep, (jlong) elr) == JNI_TRUE &&
-             step_on(env, hypervisor, cpu, elr);
+  if(env->CallBooleanMethod(hypervisor->callback, hypervisor->onCodeStep, (jlong) elr) == JNI_TRUE) {
+    *handled = step_on(env, hypervisor, cpu, elr);
+  } else { // the hook wrote the pc, or threw: a Java exception comes back as false, HotSpot's zeroed result
+    *handled = !env->ExceptionCheck();
+  }
   return true;
 }
 
@@ -1981,6 +1984,29 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
     HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, &pc));
   }
   return (jlong) pc;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    reg_set_pc64
+ * Signature: (JJ)I
+ *
+ * As reg_read_pc64 reads it: stopped in the exception vector page, the guest returns to ELR_EL1.
+ */
+JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_reg_1set_1pc64
+  (JNIEnv *env, jclass clazz, jlong handle, jlong value) {
+  auto hypervisor = (t_hypervisor) handle;
+  t_hypervisor_cpu cpu = get_hypervisor_cpu(env, hypervisor);
+  if (!cpu) return -1;
+  uint64_t pc = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_PC, &pc));
+  uint64_t vbar = com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1;
+  if (pc >= vbar && pc < vbar + HVF_PAGE_SIZE) {
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, value));
+  } else {
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, HV_REG_PC, value));
+  }
+  return 0;
 }
 
 /*

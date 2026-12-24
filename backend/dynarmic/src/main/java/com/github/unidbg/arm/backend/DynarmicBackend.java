@@ -36,8 +36,16 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     public boolean handleExceptionRaised(long pc, int exception) {
         if (exception == EXCEPTION_BREAKPOINT) {
             boolean breakPoint = liftBreakPoint(pc);
-            interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_BKPT, 0);
-            return breakPoint;
+            boolean done = false;
+            try {
+                interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_BKPT, 0);
+                done = true;
+                return breakPoint;
+            } finally {
+                if (breakPoint && !done) { // A callback threw, and the instruction does not run: the breakpoint goes back
+                    rearmBreakPoint();
+                }
+            }
         }
         try {
             emulator.attach().debug("Dynarmic exception=" + exception);
@@ -212,6 +220,10 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
         final long end;
         final Object user;
         final boolean replayable;
+        /**
+         * The order it was added in, among the code hooks and the debugger: see {@link #onStep(long, int)}.
+         */
+        final long sequence = hookSequence++;
         boolean removed;
 
         HookedCode(CodeHook callback, long begin, long end, Object user) {
@@ -252,7 +264,16 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
      */
     private HookedCode[] codeHooks = new HookedCode[0];
 
+    /**
+     * The next number of the order the code hooks and the debugger are added in: see {@link #onStep(long, int)}.
+     */
+    private long hookSequence;
+
     private DebugHook debugHook;
+    /**
+     * The order the debugger was added in, among the code hooks: see {@link #onStep(long, int)}.
+     */
+    private long debugSequence = -1;
     private Object debugUser;
     private long debugBegin;
     private long debugEnd;
@@ -272,6 +293,7 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     @Override
     public void debugger_add(DebugHook callback, long begin, long end, Object user_data) {
         debugHook = callback;
+        debugSequence = hookSequence++;
         debugUser = user_data;
         debugBegin = begin;
         debugEnd = end;
@@ -451,8 +473,9 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     }
 
     /**
-     * As unicorn calls its code hooks: the debugger first, which breaks when the single step runs out or at a soft
-     * breakpoint, then the code hooks.
+     * As unicorn2 calls its code hooks and the debugger: in the order they were added. The debugger breaks when the
+     * single step runs out or at a soft breakpoint. A hook added by a code hook is called from the next instruction
+     * on, one the debugger adds from this one, as on unicorn2.
      */
     @Override
     public boolean onStep(long pc, int size) {
@@ -460,8 +483,15 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
             return false;
         }
         boolean lifted = liftBreakPoint(pc);
-        boolean hooked = false;
+        boolean done = false;
         try {
+            long added = hookSequence; // the hooks the code hooks before the debugger add
+            for (HookedCode hooked : codeHooks) {
+                if (hooked.sequence < debugSequence && !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
+                    hooked.callback.hook(this, pc, size, hooked.user);
+                }
+            }
+            long debuggerAdded = hookSequence;
             boolean stepped = singleStep > 0 && --singleStep == 0;
             if (stepped) {
                 dynarmic.set_single_step(false);
@@ -474,11 +504,16 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
             } else if (!fastDebug && debugHook != null && covers(debugBegin, debugEnd, pc)) {
                 debugHook.hook(this, pc, size, debugUser);
             }
-            hookCode(pc, size);
-            hooked = true;
+            for (HookedCode hooked : codeHooks) {
+                if (hooked.sequence > debugSequence && (hooked.sequence < added || hooked.sequence >= debuggerAdded) &&
+                        !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
+                    hooked.callback.hook(this, pc, size, hooked.user);
+                }
+            }
+            done = true;
             return lifted;
         } finally {
-            if (lifted && !hooked) { // A hook threw, and the instruction does not run: the breakpoint goes back
+            if (lifted && !done) { // A hook threw, and the instruction does not run: the breakpoint goes back
                 rearmBreakPoint();
             }
         }

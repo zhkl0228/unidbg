@@ -156,9 +156,15 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     @Override
     public final boolean handleException(long esr, long far, long elr, long spsr) {
         try {
-            return dispatchException(esr, far, elr, spsr);
+            boolean handled = dispatchException(esr, far, elr, spsr);
+            if (deferredStep >= 0) {
+                throw new IllegalStateException("The step recorded at the soft breakpoint at pc=0x" + Long.toHexString(deferredStep) +
+                        " left for an exception other than its trap: esr=0x" + Long.toHexString(esr) + ", elr=0x" + Long.toHexString(elr));
+            }
+            return handled;
         } finally {
             ranStepping = stepping;
+            deferredStep = -1;
         }
     }
 
@@ -607,6 +613,10 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         final long end;
         final Object user;
         final boolean replayable;
+        /**
+         * The order it was added in, among the code hooks and the debugger: see {@link #hookStep(long, int, boolean)}.
+         */
+        final long sequence = hookSequence++;
         boolean removed;
 
         HookedCode(CodeHook callback, long begin, long end, Object user) {
@@ -647,7 +657,17 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
      */
     private HookedCode[] codeHooks = new HookedCode[0];
 
+    /**
+     * The next number of the order the code hooks and the debugger are added in: see
+     * {@link #hookStep(long, int, boolean)}.
+     */
+    private long hookSequence;
+
     private DebugHook debugHook;
+    /**
+     * The order the debugger was added in, among the code hooks: see {@link #hookStep(long, int, boolean)}.
+     */
+    private long debugSequence = -1;
     private Object debugUser;
     private long debugBegin;
     private long debugEnd;
@@ -694,6 +714,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             return;
         }
         debugHook = callback;
+        debugSequence = hookSequence++;
         debugUser = user_data;
         debugBegin = begin;
         debugEnd = end;
@@ -754,7 +775,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     /**
      * The instruction a breakpoint was lifted from runs by a step, after which it goes back.
      */
-    protected final void rearmAfterStep() {
+    private void rearmAfterStep() {
         rearming = true;
         updateControl();
     }
@@ -839,8 +860,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     }
 
     /**
-     * A step exception the guest left for, before the instruction at pc runs: see vectors.S. As unicorn calls its code
-     * hooks: the debugger first, which breaks when the single step runs out, then the code hooks. Unicorn stops at the
+     * A step exception the guest left for, before the instruction at pc runs: see vectors.S. Unicorn stops at the
      * address the run is until, before it runs or hooks it; here the svc there runs to stop the run, so it is left out.
      */
     private void onSoftwareStep(long pc) {
@@ -853,19 +873,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         int size = pc != until - 4 && tables.isMapped(pc) ? codeSize(pc) : 0; // else the fetch faults
         pcWritten = false;
         if (size > 0) {
-            boolean stepped = singleStep > 0 && --singleStep == 0;
-            if (stepped) {
-                updateControl();
-            }
-            DebugHook debugHook = this.debugHook;
-            if (stepped && debugHook != null) {
-                debugHook.onBreak(this, pc, size, debugUser);
-            } else if (!fastDebug && debugHook != null && covers(debugBegin, debugEnd, pc)) {
-                debugHook.hook(this, pc, size, debugUser);
-            }
-            if (inWindow) {
-                callCodeHooks(pc, size);
-            }
+            hookStep(pc, size, inWindow);
         }
         if (inWindow) {
             control.putLong(CONTROL_STEPS_OUTSIDE, STEPS_OUTSIDE);
@@ -881,10 +889,52 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         }
     }
 
-    private void callCodeHooks(long pc, int size) {
-        for (HookedCode hooked : codeHooks) {
-            if (!hooked.removed && covers(hooked.begin, hooked.end, pc)) {
-                hooked.callback.hook(this, pc, size, hooked.user);
+    /**
+     * As unicorn2 calls its code hooks and the debugger: in the order they were added, the code hooks in the window.
+     * The debugger breaks when the single step runs out or at a soft breakpoint, which is lifted here for the hooks to
+     * see the instruction under it, and goes back after it ran: the breakpoint hits once, as on unicorn2, not again
+     * by its trap after the single step. A hook added by a code hook is called from the next instruction on, one the
+     * debugger adds from this one, as on unicorn2.
+     */
+    private void hookStep(long pc, int size, boolean inWindow) {
+        boolean lifted = liftBreakPoint(pc);
+        boolean done = false;
+        try {
+            long added = hookSequence; // the hooks the code hooks before the debugger add
+            if (inWindow) {
+                for (HookedCode hooked : codeHooks) {
+                    if (hooked.sequence < debugSequence && !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
+                        hooked.callback.hook(this, pc, size, hooked.user);
+                    }
+                }
+            }
+            long debuggerAdded = hookSequence;
+            boolean stepped = singleStep > 0 && --singleStep == 0;
+            if (stepped) {
+                updateControl();
+            }
+            DebugHook debugHook = this.debugHook;
+            if (stepped && debugHook != null) {
+                debugHook.onBreak(this, pc, size, debugUser); // finds the breakpoint there, if any
+            } else if (lifted) {
+                interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_BKPT, 0); // the hit, as its trap reports it
+            } else if (!fastDebug && debugHook != null && covers(debugBegin, debugEnd, pc)) {
+                debugHook.hook(this, pc, size, debugUser);
+            }
+            if (inWindow) {
+                for (HookedCode hooked : codeHooks) {
+                    if (hooked.sequence > debugSequence && (hooked.sequence < added || hooked.sequence >= debuggerAdded) &&
+                            !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
+                        hooked.callback.hook(this, pc, size, hooked.user);
+                    }
+                }
+            }
+            done = true;
+        } finally {
+            if (lifted && done) {
+                rearmAfterStep();
+            } else if (lifted) { // a callback threw, and the instruction does not run: the breakpoint goes back
+                rearmBreakPoint();
             }
         }
     }
@@ -957,14 +1007,80 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
                 }
                 replayRecord = record;
                 int size = codeSize(pc);
-                for (HookedCode hooked : codeHooks) {
-                    if (size > 0 && hooked.replayable && !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
-                        hooked.callback.hook(this, pc, size, hooked.user);
-                    }
+                if (i == count - 1 && isArmedBreakPoint(pc)) { // the step of a soft breakpoint, whose trap comes next
+                    deferredAdded = hookSequence;
+                    replayStep(pc, size, debugSequence);
+                    deferredStep = pc;
+                    deferredSize = size;
+                } else {
+                    replayStep(pc, size, Long.MAX_VALUE);
                 }
             }
         } finally {
             replayRecord = -1;
+        }
+    }
+
+    /**
+     * Calls the code hooks numbered below the given one for the step being replayed: see {@link HookedCode#sequence}.
+     */
+    private void replayStep(long pc, int size, long below) {
+        for (HookedCode hooked : codeHooks) {
+            if (size > 0 && hooked.sequence < below && hooked.replayable && !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
+                hooked.callback.hook(this, pc, size, hooked.user);
+            }
+        }
+    }
+
+    /**
+     * The pc of the step the guest recorded at a soft breakpoint, -1 for none, which the code hooks before the debugger
+     * saw as the steps were replayed: those after it see it after the breakpoint's callback, as unicorn2 calls them in
+     * the order they were added, see {@link #onBreakPointTrap(long, int, boolean)}. deferredAdded: the hooks numbered
+     * from it on were added after the steps before it.
+     */
+    private long deferredStep = -1;
+    private int deferredSize;
+    private long deferredAdded;
+
+    /**
+     * The trap of a breakpoint instruction at pc: of a soft breakpoint, whose callback runs here, and its instruction runs
+     * by a step, after which it goes back; or one of the guest's own. skipped: an IT block skips the instruction, which a
+     * breakpoint does not hit. A callback that throws puts the breakpoint back at once, its instruction not run.
+     * <p>
+     * The step the guest recorded at the breakpoint, if any, goes on here: the code hooks after the debugger see it after
+     * the callback, as {@link #hookStep(long, int, boolean)} calls them, with the registers as they are, which nothing
+     * ran between, but for what the callback wrote.
+     */
+    protected final void onBreakPointTrap(long pc, int bkpt, boolean skipped) {
+        boolean lifted = liftBreakPoint(pc);
+        boolean done = false;
+        try {
+            long debuggerAdded = hookSequence;
+            if (!lifted || !skipped) {
+                interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_BKPT, bkpt);
+            }
+            if (deferredStep >= 0) {
+                long recorded = deferredStep;
+                deferredStep = -1;
+                if (recorded != pc) {
+                    throw new IllegalStateException("The step recorded at the soft breakpoint at pc=0x" + Long.toHexString(recorded) +
+                            " left for the trap at pc=0x" + Long.toHexString(pc));
+                }
+                for (HookedCode hooked : codeHooks) {
+                    if (deferredSize > 0 && hooked.sequence > debugSequence &&
+                            (hooked.replayable && hooked.sequence < deferredAdded || hooked.sequence >= debuggerAdded) &&
+                            !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
+                        hooked.callback.hook(this, pc, deferredSize, hooked.user);
+                    }
+                }
+            }
+            done = true;
+        } finally {
+            if (lifted && done) {
+                rearmAfterStep();
+            } else if (lifted) { // a callback threw, and the instruction does not run: the breakpoint goes back
+                rearmBreakPoint();
+            }
         }
     }
 

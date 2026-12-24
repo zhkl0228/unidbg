@@ -6,8 +6,6 @@ Thumb EL0.
 
 ## Hooks and breakpoints: what still differs
 
-- At a breakpoint the code hooks see its instruction before the breakpoint's callback; unicorn2 calls them in the order
-  they were added, dynarmic calls the callback first. The counts agree.
 - A `BKPT` of the guest's own in an IT block goes on with the IT state of the `BKPT`, not advanced past it.
 
 ## Read and write hooks in 32-bit code: what still differs

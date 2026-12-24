@@ -184,6 +184,14 @@ abstract class FastBackend extends AbstractBackend {
     }
 
     /**
+     * Whether a soft breakpoint is in memory at the address: the instruction there traps.
+     */
+    protected final boolean isArmedBreakPoint(long address) {
+        SoftBreakPoint breakPoint = softBreakpointMap.get(address);
+        return breakPoint != null && breakPoint.armed;
+    }
+
+    /**
      * After the instruction under the breakpoint {@link #liftBreakPoint(long)} lifted ran: puts the breakpoint back,
      * unless the hooks removed it, or the one they added at its address in its place.
      */

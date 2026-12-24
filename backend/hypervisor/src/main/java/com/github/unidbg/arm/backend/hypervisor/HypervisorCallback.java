@@ -30,7 +30,8 @@ public interface HypervisorCallback {
      * A step exception of the code hook that the native code takes on its own, in the window
      * {@link Hypervisor#set_step_window(long, long, long)} set: reports the instruction at the address, about to run.
      *
-     * @return true to step on
+     * @return true to step on; false when the hook wrote the pc: the instruction does not run, and the Java side
+     * cleared SPSR_EL1.SS for the one written to take its step exception first
      */
     boolean onCodeStep(long address);
 

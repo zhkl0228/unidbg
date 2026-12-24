@@ -365,15 +365,9 @@ public class KvmBackend64 extends KvmBackend {
                 callSVC(elr, swi);
                 return true;
             }
-            case EC_AA64_BKPT: {
-                boolean lifted = liftBreakPoint(elr);
-                int bkpt = (int) (esr & 0xffff);
-                interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_BKPT, bkpt);
-                if (lifted) {
-                    rearmAfterStep();
-                }
+            case EC_AA64_BKPT:
+                onBreakPointTrap(elr, (int) (esr & 0xffff), false);
                 return true;
-            }
             case EC_WATCHPOINT:
                 onWatchpoint(elr);
                 return true;

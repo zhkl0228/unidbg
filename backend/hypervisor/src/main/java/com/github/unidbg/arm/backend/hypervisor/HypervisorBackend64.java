@@ -132,17 +132,26 @@ public class HypervisorBackend64 extends HypervisorBackend {
     @Override
     public boolean handleException(long esr, long far, long elr, long cpsr) {
         try {
-            return dispatchException(esr, far, elr, cpsr);
+            boolean handled = dispatchException(esr, far, elr, cpsr);
+            if (deferredStep >= 0) {
+                throw new IllegalStateException("The step recorded at the breakpoint at pc=0x" + Long.toHexString(deferredStep) +
+                        " left for an exception other than the breakpoint: esr=0x" + Long.toHexString(esr) + ", elr=0x" + Long.toHexString(elr));
+            }
+            return handled;
         } finally {
+            deferredStep = -1;
             updateStepWindow();
         }
     }
 
     @Override
     public boolean onCodeStep(long address) {
-        CodeHookEscaper escaper = (CodeHookEscaper) steppingHandler;
-        escaper.callback.hook(this, address, 4, escaper.user);
-        return true;
+        pcWritten = false;
+        ((CodeHookEscaper) steppingHandler).hookStep(address);
+        if (!visitorStack.isEmpty()) { // a breakpoint steps over: its next step goes through handleException
+            updateStepWindow();
+        }
+        return !takePcWritten();
     }
 
     /**
@@ -178,7 +187,12 @@ public class HypervisorBackend64 extends HypervisorBackend {
             int record = getPageSize() + first * Hypervisor.STEP_RECORD_SIZE;
             for (int i = 0; i < count && steppingHandler == escaper; i++, record += Hypervisor.STEP_RECORD_SIZE) {
                 replayRecord = record;
-                escaper.callback.hook(this, stepRing.getLong(record + Hypervisor.STEP_RECORD_PC), 4, escaper.user);
+                long pc = stepRing.getLong(record + Hypervisor.STEP_RECORD_PC);
+                if (i == count - 1 && escaper.afterDebugger && hasBreakPoint(pc) && isInDebugRange(pc)) { // its exception comes next
+                    deferredStep = pc;
+                } else {
+                    escaper.callback.hook(this, pc, 4, escaper.user);
+                }
             }
         } finally {
             replayRecord = -1;
@@ -314,6 +328,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
     }
 
     private boolean dispatchException(long esr, long far, final long elr, long cpsr) {
+        pcWritten = false;
         int ec = (int) ((esr >> 26) & 0x3f);
         if (log.isDebugEnabled()) {
             Number x0 = reg_read(Arm64Const.UC_ARM64_REG_X0);
@@ -365,16 +380,87 @@ public class HypervisorBackend64 extends HypervisorBackend {
     }
 
     private void handleBreakpoint(long esr, long elr) {
+        SteppingHandler before = steppingHandler;
         notifyDebugEvent(esr, elr);
+        if (deferredStep >= 0) {
+            long recorded = deferredStep;
+            deferredStep = -1;
+            if (recorded != elr) {
+                throw new IllegalStateException("The step recorded at the breakpoint at pc=0x" + Long.toHexString(recorded) +
+                        " left for the breakpoint at pc=0x" + Long.toHexString(elr));
+            }
+            if (steppingHandler == before) { // the code hook is still there: it sees the step after the callback
+                CodeHookEscaper escaper = (CodeHookEscaper) before;
+                escaper.callback.hook(this, elr, 4, escaper.user);
+            }
+        }
+        if (takePcWritten()) {
+            return;
+        }
+        stepOverBreakpoint(elr);
+        if (steppingHandler != before && steppingHandler instanceof CodeHookEscaper && ((CodeHookEscaper) steppingHandler).isInRange(elr)) {
+            // A code hook the callback added sees the instruction, as on unicorn2: its step exception comes first
+            hookedAtBreakPoint = elr;
+            hypervisor.reg_set_spsr_el1(hypervisor.reg_read_nzcv() & ~Hypervisor.PSTATE$SS);
+        }
+    }
+
+    /**
+     * The breakpoint whose callback added the code hook, which sees its instruction: see
+     * {@link #handleBreakpoint(long, long)}. -1 for none.
+     */
+    private long hookedAtBreakPoint = -1;
+
+    /**
+     * The pc of the step the guest recorded at a breakpoint, -1 for none: the code hook, added after the debugger, sees
+     * it after the breakpoint's callback, as unicorn2 calls them in the order they were added, see
+     * {@link #handleBreakpoint(long, long)}. It is called with the registers as they are, which nothing ran between, but
+     * for what the callback wrote.
+     */
+    private long deferredStep = -1;
+
+    /**
+     * The instruction under the breakpoint at the address, if the callbacks left one there, runs with it off, and
+     * it goes back after.
+     */
+    private void stepOverBreakpoint(long address) {
         for (int i = 0; i < breakpoints.length; i++) {
             HypervisorBreakPoint bp = breakpoints[i];
-            if (bp != null && bp.getAddress() == elr) {
+            if (bp != null && bp.getAddress() == address) {
                 hypervisor.disable_hw_breakpoint(i);
                 visitorStack.push(ExceptionVisitor.breakRestorerVisitor(bp));
                 step();
                 break;
             }
         }
+    }
+
+    private boolean hasBreakPoint(long address) {
+        for (HypervisorBreakPoint bp : breakpoints) {
+            if (bp != null && bp.getAddress() == address) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * A callback wrote the pc, since the exception or the step being handled began: see {@link #takePcWritten()}.
+     */
+    private boolean pcWritten;
+
+    /**
+     * Whether a callback of the exception or the step being handled wrote the pc. As on unicorn2 the instruction it
+     * stopped before then does not run: the code goes on at the pc written, which takes its step exception first
+     * when the code runs by steps, for the code hook or the single step to see it.
+     */
+    private boolean takePcWritten() {
+        if (!pcWritten) {
+            return false;
+        }
+        pcWritten = false;
+        hypervisor.reg_set_spsr_el1(hypervisor.reg_read_nzcv() & ~Hypervisor.PSTATE$SS);
+        return true;
     }
 
     private static final int FSC_TRANSLATION = 0x04;
@@ -561,6 +647,10 @@ public class HypervisorBackend64 extends HypervisorBackend {
         private final long begin;
         private final long end;
         private final Object user;
+        /**
+         * Added after the debugger: see {@link #hookStep(long)}.
+         */
+        private final boolean afterDebugger = debugCallback != null;
         private int reentrySlot = -1;
         private final int pageSize = getPageSize();
         private final long pageMask = pageSize - 1L;
@@ -700,7 +790,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 hypervisor.reg_set_spsr_el1(spsr | Hypervisor.PSTATE$SS);
                 return;
             }
-            if (!notifyCallback(address)) {
+            if (!notifyCallback(address) || takePcWritten()) {
                 return;
             }
             hypervisor.step_on();
@@ -726,8 +816,28 @@ public class HypervisorBackend64 extends HypervisorBackend {
          */
         private void report(long address) {
             if (address != until - INS_SIZE) {
-                callback.hook(HypervisorBackend64.this, address, 4, user);
+                hookStep(address);
             }
+        }
+        /**
+         * Calls the hook for the instruction at the address, about to run. As unicorn2 calls the code hooks and the
+         * debugger in the order they were added, a hook added after the debugger comes after a breakpoint there:
+         * its callback runs here, and the breakpoint steps over as at its trap, see
+         * {@link #handleBreakpoint(long, long)}. The hook still sees the instruction when the callback moved the
+         * pc. Added before the debugger, the hook comes first anyway: the breakpoint traps as the instruction runs.
+         */
+        void hookStep(long address) {
+            boolean hit = address == hookedAtBreakPoint; // the breakpoint already hit
+            hookedAtBreakPoint = -1;
+            if (afterDebugger && !hit && hasBreakPoint(address) && isInDebugRange(address)) {
+                debugCallback.onBreak(HypervisorBackend64.this, address, INS_SIZE, debugUserData);
+                callback.hook(HypervisorBackend64.this, address, 4, user);
+                if (!pcWritten) {
+                    stepOverBreakpoint(address);
+                }
+                return;
+            }
+            callback.hook(HypervisorBackend64.this, address, 4, user);
         }
         private boolean tryFastForward() {
             if (begin > end) {
@@ -775,6 +885,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
                                 report(address);
                             }
                             step();
+                            takePcWritten();
                             return ec == EC_BREAKPOINT;
                         }
                     });
@@ -851,6 +962,11 @@ public class HypervisorBackend64 extends HypervisorBackend {
         if (--singleStep == 0) {
             hypervisor.enable_single_step(false);
             notifyDebugEvent(esr, address);
+            // A breakpoint there hit with the single step, which finds it: as on unicorn2 it does not hit again as its
+            // instruction runs
+            if (!takePcWritten()) {
+                stepOverBreakpoint(address);
+            }
         } else {
             hypervisor.reg_set_spsr_el1(spsr | Hypervisor.PSTATE$SS);
         }
@@ -877,6 +993,10 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 switch (regId) {
                     case Arm64Const.UC_ARM64_REG_SP:
                         hypervisor.reg_set_sp64(value.longValue());
+                        break;
+                    case Arm64Const.UC_ARM64_REG_PC:
+                        hypervisor.reg_set_pc64(value.longValue());
+                        pcWritten = true;
                         break;
                     case Arm64Const.UC_ARM64_REG_X29:
                         hypervisor.reg_write64(29, value.longValue());
