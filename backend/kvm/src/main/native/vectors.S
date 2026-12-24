@@ -1,10 +1,16 @@
 /*
- * EL1's code, which install_vectors copies to the page VBAR_EL1 holds: the vector table, the stub that invalidates the
- * TLB, and the handler of the software steps of AArch64 EL0.
+ * EL1's code, which install_vectors copies to the page VBAR_EL1 holds: the vector table, the stub that does what Java
+ * asked of EL1, and the handler of the software steps and watchpoints of EL0, AArch64, A32 and Thumb.
  *
- * An exception leaves through the trap: its registers and the offset of its entry saved, a store to the page below
- * SP_EL1, which no memory region maps, makes a KVM_EXIT_MMIO. The native code reads what was saved, and the store
- * returns to restore what it changed, x0 and x1 as the host has them by then, and to return to EL0.
+ * An exception leaves through the trap: its registers and the offset of its entry saved, with the registers of EL0, a
+ * store to the page below SP_EL1, which no memory region maps, makes a KVM_EXIT_MMIO. The native code reads what was
+ * saved, the registers of EL0 from memory instead of an ioctl each, and writes them back as it sets them, and the store
+ * returns to do what the control page asks, to restore what it changed, x0 and x1 as the host has them by then, and to
+ * return to EL0. From emu_start, the stub does what the control page asks, see sync_el1 in kvm.c.
+ *
+ * The watchpoints are loaded here, not with KVM_SET_ONE_REG, which Linux 5.4 sends to the first of them whichever is
+ * named, as it does EL1's accesses it traps. Its MDSCR_EL1 written first, which KVM traps until EL1 owns the debug
+ * registers, EL1 then reaches them: from there on KVM saves and restores each one.
  *
  * A software step, of the code hooks or the debugger, leaves too, unless it can go on without the host:
  *   - in the window, a record of the registers the instruction about to run sees goes into the step ring, for the hooks
@@ -12,8 +18,16 @@
  *   - outside it, the step goes on as long as the steps outside the window left last, for the code to come back without
  *     an exit, from a call out of it most of the time.
  * It leaves when the host wants every step, at a page not mapped, whose fetch faults, at an exclusive load or store or
- * at a CLREX, whose monitor the native code keeps as the step exceptions clear it, with the ring full, or when the steps
- * outside the window are used up, for the host to stop stepping.
+ * at a CLREX, whose monitor the host keeps as the step exceptions clear it, at a 32-bit Thumb instruction across two
+ * pages, with the ring full, or when the steps outside the window are used up, for the host to stop stepping.
+ *
+ * A watchpoint stops an instruction before its accesses. While every read / write hook only looks, the watch ring is
+ * on: at an AArch64 load or store of general registers, not exclusive nor ordered, a watch record of the registers before it
+ * goes into the ring, and the instruction steps over the watchpoints, MDSCR_EL1.MDE off and the software step on. The
+ * step exception after it records the registers after it in a post record, which hold what a load read, and restores
+ * MDSCR_EL1. A watchpoint the ring does not take leaves, for the host to report the accesses and have the instruction
+ * step over the watchpoints the same way, with no record after it. An instruction stepping over that leaves before
+ * its step exception, by an exception of its own, has the native code restore MDSCR_EL1.
  *
  * SP_EL1 holds the control page, see CONTROL_* in kvm.h:
  *   0x00 x0, x1 and 0x40 x2, x3, saved while this code runs
@@ -23,7 +37,15 @@
  *   0x60 where the next record goes, 0x68 the last address a record may start at, 0 for no ring
  *   0x70 the steps outside the window left, 0x78 what a step in the window sets them to
  *   0x80 nonzero for every step to leave
- * A record is 36 words: x0-x30, sp_el0, pc, spsr_el1, the kind (0 for a step) and a word for the watchpoints to come.
+ *   0x88 the last address a watch record may start at, with room for its post record after it, 0 for no watch ring
+ *   0x90 nonzero while an instruction steps over the watchpoints: 1 recorded, 2 reported by the host
+ *   0x98 the MDSCR_EL1 to restore after it
+ *   0xa0 nonzero for the watchpoints to be loaded: how many, DBGWVR<n>_EL1 at 0x300 + n * 16, DBGWCR<n>_EL1 after it
+ *   0xa8 for the host, the value 0x90 had at the trap
+ *   0xb0 nonzero while 0x100 holds the registers of EL0 the trap saved, which the host keeps as it sets them
+ *   0x100 x0-x30 and 0x1f8 sp_el0 of EL0, with 0x20 and 0x28 its pc and pstate
+ * A record is 36 words: x0-x30, sp_el0, pc, spsr_el1, the kind (0 for a step, 1 watch, 2 post) and far_el1 of a watch.
+ * From AArch32, x0-x14 hold r0-r14.
  */
 
     .text
@@ -51,20 +73,20 @@ kvm_vectors:
     ENTRY 0x380
     .org kvm_vectors + 0x400        // synchronous, lower EL using AArch64
     stp x0, x1, [sp]
-    b step
+    b lower
     ENTRY 0x480
     ENTRY 0x500
     ENTRY 0x580
-    ENTRY 0x600
+    .org kvm_vectors + 0x600        // synchronous, lower EL using AArch32
+    stp x0, x1, [sp]
+    b lower
     ENTRY 0x680
     ENTRY 0x700
     ENTRY 0x780
 
-    .org kvm_vectors + 0x800        // TLBI_STUB_ADDRESS
-    tlbi vmalle1is
-    dsb ish
-    isb
-    eret
+    .org kvm_vectors + 0x800        // SYNC_STUB_ADDRESS
+    stp x0, x1, [sp]
+    b sync
 
 /*
  * x0 holds the offset of the entry, x0 and x1 as they were saved.
@@ -77,9 +99,29 @@ trap:
     mrs x0, elr_el1
     mrs x1, spsr_el1
     stp x0, x1, [sp, #0x20]
+    stp x2, x3, [sp, #0x110]
+    stp x4, x5, [sp, #0x120]
+    stp x6, x7, [sp, #0x130]
+    stp x8, x9, [sp, #0x140]
+    stp x10, x11, [sp, #0x150]
+    stp x12, x13, [sp, #0x160]
+    stp x14, x15, [sp, #0x170]
+    stp x16, x17, [sp, #0x180]
+    stp x18, x19, [sp, #0x190]
+    stp x20, x21, [sp, #0x1a0]
+    stp x22, x23, [sp, #0x1b0]
+    stp x24, x25, [sp, #0x1c0]
+    stp x26, x27, [sp, #0x1d0]
+    stp x28, x29, [sp, #0x1e0]
+    mrs x0, sp_el0
+    stp x30, x0, [sp, #0x1f0]
+    mov x0, #1
+    str x0, [sp, #0xb0]
     ldp x0, x1, [sp]
+    stp x0, x1, [sp, #0x100]
     sturb w0, [sp, #-0x10]          // the trap
-    msr tpidr_el1, x0               // x0 as the host left it
+    stp x0, x1, [sp]                // as the host left them
+sync:
     ldr x0, [sp, #0x38]
     cbz x0, 1f
     str xzr, [sp, #0x38]
@@ -87,13 +129,30 @@ trap:
     dsb ish
     isb
 1:
-    mrs x0, tpidr_el1
+    ldr x0, [sp, #0xa0]
+    cbz x0, 3f
+    str xzr, [sp, #0xa0]
+    mrs x1, mdscr_el1
+    msr mdscr_el1, x1               // for EL1 to own the debug registers
+.irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+    ldr x1, [sp, #0x300 + \n * 16]
+    msr dbgwvr\n\()_el1, x1
+    ldr x1, [sp, #0x308 + \n * 16]
+    msr dbgwcr\n\()_el1, x1
+    cmp x0, #\n + 1
+    b.eq 2f
+.endr
+2:
+    isb
+3:
+    ldp x0, x1, [sp]
     eret
 
 /*
- * Appends a record at x1 and moves where the next one goes past it; uses x2 and x3, with x0-x3 as they were saved.
+ * Appends a record of the kind at x1 and moves where the next one goes past it; uses x2 and x3, with x0-x3 as they
+ * were saved.
  */
-.macro RECORD
+.macro RECORD kind, far
     ldp x2, x3, [sp, #0x00]
     stp x2, x3, [x1, #0x00]
     ldp x2, x3, [sp, #0x40]
@@ -116,17 +175,43 @@ trap:
     mrs x2, elr_el1
     mrs x3, spsr_el1
     stp x2, x3, [x1, #0x100]
-    stp xzr, xzr, [x1, #0x110]
+    mov x2, #\kind
+.if \far
+    mrs x3, far_el1
+.else
+    mov x3, #0
+.endif
+    stp x2, x3, [x1, #0x110]
     add x1, x1, #0x120
     str x1, [sp, #0x60]
 .endm
 
-step:
+/*
+ * A synchronous exception of EL0, x0 and x1 saved, which leaves from 9 by the entry it came in by.
+ */
+lower:
     mrs x0, esr_el1
     lsr x0, x0, #26
+    cmp x0, #0x34                   // a watchpoint from a lower EL
+    b.eq watch
     cmp x0, #0x32                   // a software step from a lower EL
     b.ne 9f
     stp x2, x3, [sp, #0x40]
+    ldr x0, [sp, #0x90]
+    cbz x0, step
+    str xzr, [sp, #0x90]            // after the instruction that stepped over the watchpoints
+    cmp x0, #1
+    b.ne 1f
+    ldr x1, [sp, #0x60]
+    RECORD 2, 0
+1:
+    ldr x1, [sp, #0x98]
+    msr mdscr_el1, x1
+    tbnz x1, #0, step               // the host steps: this step goes on as any other
+    ldp x0, x1, [sp]
+    ldp x2, x3, [sp, #0x40]
+    eret
+step:
     ldr x0, [sp, #0x80]
     cbnz x0, 8f                     // the host wants every step
     mrs x0, elr_el1
@@ -134,6 +219,8 @@ step:
     isb
     mrs x1, par_el1
     tbnz x1, #0, 8f                 // not mapped: the fetch faults
+    mrs x2, spsr_el1
+    tbnz x2, #4, 4f                 // AArch32
     ldr w1, [x0]                    // the instruction about to run
     and w2, w1, #0x3f800000
     mov w3, #0x08000000
@@ -144,6 +231,47 @@ step:
     movk w3, #0xd503, lsl #16
     cmp w2, w3
     b.eq 8f                         // CLREX
+    b 5f
+4:
+    tbnz x2, #5, 6f                 // Thumb
+    ldr w1, [x0]
+    mov w3, #0x02f0
+    movk w3, #0x0f80, lsl #16
+    and w2, w1, w3
+    mov w3, #0x0290
+    movk w3, #0x0180, lsl #16
+    cmp w2, w3
+    b.eq 8f                         // an exclusive load or store: LDREX, STREX, LDAEX, STLEX and their sizes
+    mov w3, #0xf01f
+    movk w3, #0xf57f, lsl #16
+    cmp w1, w3
+    b.eq 8f                         // CLREX
+    b 5f
+6:
+    ldrh w1, [x0]
+    lsr w2, w1, #11
+    cmp w2, #0x1d
+    b.lo 5f                         // 16-bit
+    and x2, x0, #0xfff
+    cmp x2, #0xffe
+    b.eq 8f                         // its second halfword on the next page
+    ldrh w3, [x0, #2]
+    and w2, w1, #0xffe0
+    mov w0, #0xe840
+    cmp w2, w0
+    b.eq 8f                         // LDREX, STREX
+    mov w0, #0xe8c0
+    cmp w2, w0
+    b.ne 7f
+    tbnz w3, #6, 8f                 // the other sizes, LDAEX and STLEX
+7:
+    mov w0, #0xf3bf
+    cmp w1, w0
+    mov w0, #0x8f2f
+    ccmp w3, w0, #0, eq
+    b.eq 8f                         // CLREX
+5:
+    mrs x0, elr_el1
     ldp x1, x2, [sp, #0x50]
     cmp x0, x1
     b.lo 2f
@@ -152,7 +280,7 @@ step:
     ldp x1, x2, [sp, #0x60]
     cmp x1, x2
     b.hi 8f                         // no ring, or full
-    RECORD
+    RECORD 0, 0
     ldr x1, [sp, #0x78]
     str x1, [sp, #0x70]
     b 3f
@@ -171,8 +299,45 @@ step:
 8:
     ldp x2, x3, [sp, #0x40]
 9:
+    mrs x0, spsr_el1
+    tst x0, #0x10
     mov x0, #0x400
+    b.eq trap
+    mov x0, #0x600                  // from AArch32
     b trap
+
+watch:
+    stp x2, x3, [sp, #0x40]
+    ldr x2, [sp, #0x88]
+    cbz x2, 8b                      // no watch ring
+    mrs x0, spsr_el1
+    tbnz x0, #4, 8b                 // AArch32: the host reports it
+    mrs x0, elr_el1
+    ldr w1, [x0]                    // the instruction the watchpoint stopped, not run yet
+    tbz w1, #27, 8b                 // not a load or store: op0 is x1x0
+    tbnz w1, #25, 8b
+    tbnz w1, #26, 8b                // SIMD and FP: the values are in Q registers
+    and w0, w1, #0x3f000000
+    mov w3, #0x08000000
+    cmp w0, w3
+    b.eq 8b                         // exclusive and ordered
+    ldr x1, [sp, #0x60]
+    cmp x1, x2
+    b.hi 8b                         // no room for it and its post record
+    RECORD 1, 1
+    mov x1, #1
+    str x1, [sp, #0x90]
+    mrs x1, mdscr_el1
+    str x1, [sp, #0x98]
+    and x1, x1, #0xffffffffffff7fff // MDE off: the instruction runs unwatched
+    orr x1, x1, #1                  // SS: the step exception after it turns them back on
+    msr mdscr_el1, x1
+    mrs x1, spsr_el1
+    orr x1, x1, #0x200000
+    msr spsr_el1, x1
+    ldp x0, x1, [sp]
+    ldp x2, x3, [sp, #0x40]
+    eret
 
     .org kvm_vectors + 0x1000       // the page of the vector table, which the assembler refuses to go past
 kvm_vectors_end:

@@ -8,7 +8,7 @@ The guest's own page tables map each page with the permissions unidbg gives it, 
 
 In 32-bit code an LDRD, STRD, LDM or STM of an address that is not word aligned, which the CPU faults on, runs as it does with unicorn: the backend runs it in place of the CPU, as 32-bit Linux fixes it up.
 
-In 64-bit code, code hooks (`traceCode` and `traceKtr` among them), the debugger's single step and breakpoints that stay run by the CPU's software step over the hooked code, the code outside it running at full speed. The [Trace Limits by Backend](../../README.md#trace-limits-by-backend) table gives what they cost.
+Code hooks (`traceCode` and `traceKtr` among them), the debugger's single step and breakpoints that stay run by the CPU's software step over the hooked code, the code outside it running at full speed, in 32-bit code as in 64-bit code. In 64-bit code, read and write hooks (`traceRead` and `traceWrite` among them) each take one of the CPU's hardware watchpoints; in 32-bit code adding one throws `UnsupportedOperationException`. The [Trace Limits by Backend](../../README.md#trace-limits-by-backend) table gives what they cost.
 
 ## Supported Platforms
 

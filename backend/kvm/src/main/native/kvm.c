@@ -34,7 +34,9 @@ typedef struct kvm {
   bool comm_page;
   // Java changed a page the TLB may hold, see invalidate_tlb
   bool tlb_stale;
-  // MDSCR_EL1 as set_stepping last wrote it
+  // Java changed a watchpoint, see set_watchpoint
+  bool watchpoints_stale;
+  // MDSCR_EL1 as the host has it: SS as set_stepping, MDE as set_watching last set it
   uint64_t mdscr;
   uint64_t sp;
   uint64_t cpacr;
@@ -168,6 +170,16 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_getPageSize
 static char *get_memory_page(t_kvm kvm, uint64_t vaddr) {
   uint64_t idx = vaddr >> PAGE_BITS;
   return idx < kvm->num_page_table_entries ? (char *)kvm->page_table[idx] : NULL;
+}
+
+/*
+ * The control page while it holds the registers of EL0 the trap saved, NULL else: x0-x30 and sp_el0 from
+ * CONTROL_SNAPSHOT on, the pc and pstate at CONTROL_ELR and CONTROL_SPSR, see vectors.S. They are read from there
+ * instead of an ioctl each, and kept there as they are set; context_restore, which sets them otherwise, drops them.
+ */
+static uint64_t *snapshot(t_kvm kvm) {
+  uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
+  return control != NULL && control[CONTROL_SNAPSHOT_VALID] ? control : NULL;
 }
 
 /*
@@ -579,6 +591,10 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1sp64
   t_kvm kvm = (t_kvm) handle;
   t_kvm_cpu cpu = kvm->cpu;
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SP_EL0, value));
+  uint64_t *saved = snapshot(kvm);
+  if(saved) {
+    saved[CONTROL_SNAPSHOT_SP] = value;
+  }
   return 0;
 }
 
@@ -590,9 +606,12 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1sp64
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1sp64
   (JNIEnv *env, jclass clazz, jlong handle) {
   t_kvm kvm = (t_kvm) handle;
-  t_kvm_cpu cpu = kvm->cpu;
+  uint64_t *saved = snapshot(kvm);
+  if(saved) {
+    return saved[CONTROL_SNAPSHOT_SP];
+  }
   uint64_t sp = 0;
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_SP_EL0, &sp));
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(kvm->cpu, HV_SYS_REG_SP_EL0, &sp));
   return sp;
 }
 
@@ -604,9 +623,12 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1sp
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1pc64
   (JNIEnv *env, jclass clazz, jlong handle) {
   t_kvm kvm = (t_kvm) handle;
-  t_kvm_cpu cpu = kvm->cpu;
+  uint64_t *saved = snapshot(kvm);
+  if(saved) {
+    return saved[CONTROL_ELR];
+  }
   uint64_t pc = 0;
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_ELR_EL1, &pc));
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(kvm->cpu, HV_SYS_REG_ELR_EL1, &pc));
   return pc;
 }
 
@@ -621,6 +643,10 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1pc64
   t_kvm_cpu cpu = kvm->cpu;
   // In a trap the pc EL0 returns to, as reg_read_pc64 reads it
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, value));
+  uint64_t *saved = snapshot(kvm);
+  if(saved) {
+    saved[CONTROL_ELR] = value;
+  }
 }
 
 /*
@@ -631,9 +657,12 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1pc64
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1nzcv
   (JNIEnv *env, jclass clazz, jlong handle) {
   t_kvm kvm = (t_kvm) handle;
-  t_kvm_cpu cpu = kvm->cpu;
+  uint64_t *saved = snapshot(kvm);
+  if(saved) {
+    return saved[CONTROL_SPSR];
+  }
   uint64_t cpsr = 0;
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, &cpsr));
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(kvm->cpu, HV_SYS_REG_SPSR_EL1, &cpsr));
   return cpsr;
 }
 
@@ -660,6 +689,10 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1nzcv
   t_kvm kvm = (t_kvm) handle;
   t_kvm_cpu cpu = kvm->cpu;
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, value));
+  uint64_t *saved = snapshot(kvm);
+  if(saved) {
+    saved[CONTROL_SPSR] = value;
+  }
   return 0;
 }
 
@@ -683,6 +716,40 @@ JNIEXPORT jobject JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_memory_1buf
   return (*env)->NewDirectByteBuffer(env, get_memory_page((t_kvm) handle, address), size);
 }
 
+static void set_spsr_ss(t_kvm kvm, bool on) {
+  uint64_t *saved = snapshot(kvm);
+  uint64_t spsr = 0;
+  if(saved) {
+    spsr = saved[CONTROL_SPSR];
+  } else {
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(kvm->cpu, HV_SYS_REG_SPSR_EL1, &spsr));
+  }
+  spsr = on ? spsr | DBG_SPSR_SS : spsr & ~(uint64_t) DBG_SPSR_SS;
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(kvm->cpu, HV_SYS_REG_SPSR_EL1, spsr));
+  if(saved) {
+    saved[CONTROL_SPSR] = spsr;
+  }
+}
+
+/*
+ * Sets the bits of kvm->mdscr and writes it to MDSCR_EL1 when it changed. While an instruction steps over the
+ * watchpoints, with them off and the software step on, the step exception after it restores the value saved for it:
+ * that is what changes then.
+ */
+static void set_mdscr(t_kvm kvm, uint64_t bits, bool on) {
+  uint64_t mdscr = on ? kvm->mdscr | bits : kvm->mdscr & ~bits;
+  if(mdscr == kvm->mdscr) {
+    return;
+  }
+  kvm->mdscr = mdscr;
+  uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
+  if(control[CONTROL_STEP_OVER]) {
+    control[CONTROL_STEP_OVER_MDSCR] = mdscr;
+  } else {
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(kvm->cpu, HV_SYS_REG_MDSCR_EL1, mdscr));
+  }
+}
+
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
  * Method:    set_stepping
@@ -690,18 +757,74 @@ JNIEXPORT jobject JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_memory_1buf
  */
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1stepping
   (JNIEnv *env, jclass clazz, jlong handle, jboolean on) {
-  t_kvm kvm = (t_kvm) handle;
-  uint64_t mdscr = on ? kvm->mdscr | DBG_MDSCR_SS : kvm->mdscr & ~(uint64_t) DBG_MDSCR_SS;
-  if(mdscr != kvm->mdscr) {
-    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(kvm->cpu, HV_SYS_REG_MDSCR_EL1, mdscr));
-    kvm->mdscr = mdscr;
-  }
+  set_mdscr((t_kvm) handle, DBG_MDSCR_SS, on);
 }
 
-static void set_spsr_ss(t_kvm_cpu cpu, bool on) {
-  uint64_t spsr = 0;
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, &spsr));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, on ? spsr | DBG_SPSR_SS : spsr & ~(uint64_t) DBG_SPSR_SS));
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    set_watching
+ * Signature: (JZ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1watching
+  (JNIEnv *env, jclass clazz, jlong handle, jboolean on) {
+  set_mdscr((t_kvm) handle, DBG_MDSCR_MDE, on);
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    getWRPs
+ * Signature: (J)I
+ */
+JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_getWRPs
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  uint64_t dfr0 = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(((t_kvm) handle)->cpu, HV_SYS_REG_ID_AA64DFR0_EL1, &dfr0));
+  return (jint) ((dfr0 >> 20) & 0xf) + 1;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    set_watchpoint
+ * Signature: (JIJJ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1watchpoint
+  (JNIEnv *env, jclass clazz, jlong handle, jint n, jlong dbgwvr, jlong dbgwcr) {
+  t_kvm kvm = (t_kvm) handle;
+  // EL1 loads it, with those before it, see vectors.S
+  uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
+  control[CONTROL_WATCHPOINT + n * 2] = dbgwvr;
+  control[CONTROL_WATCHPOINT + n * 2 + 1] = dbgwcr;
+  if(control[CONTROL_WATCHPOINTS] < (uint64_t) n + 1) {
+    control[CONTROL_WATCHPOINTS] = n + 1;
+  }
+  kvm->watchpoints_stale = true;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    step_over
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_step_1over
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  t_kvm kvm = (t_kvm) handle;
+  uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
+  control[CONTROL_STEP_OVER] = 2;
+  control[CONTROL_STEP_OVER_MDSCR] = kvm->mdscr;
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(kvm->cpu, HV_SYS_REG_MDSCR_EL1, (kvm->mdscr & ~(uint64_t) DBG_MDSCR_MDE) | DBG_MDSCR_SS));
+  set_spsr_ss(kvm, true);
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    getZeroBlockSize
+ * Signature: ()I
+ */
+JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_getZeroBlockSize
+  (JNIEnv *env, jclass clazz) {
+  uint64_t dczid;
+  __asm__ volatile("mrs %0, dczid_el0" : "=r"(dczid));
+  return 4 << (dczid & 0xf);
 }
 
 /*
@@ -711,7 +834,7 @@ static void set_spsr_ss(t_kvm_cpu cpu, bool on) {
  */
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1spsr_1ss
   (JNIEnv *env, jclass clazz, jlong handle, jboolean on) {
-  set_spsr_ss(((t_kvm) handle)->cpu, on);
+  set_spsr_ss((t_kvm) handle, on);
 }
 
 /*
@@ -913,9 +1036,11 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1write
     return -1;
   }
   t_kvm kvm = (t_kvm) handle;
-  t_kvm_cpu cpu = kvm->cpu;
-  hv_reg_t reg = gprs[index];
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, reg, value));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, gprs[index], value));
+  uint64_t *saved = snapshot(kvm);
+  if(saved) {
+    saved[CONTROL_SNAPSHOT + index] = value;
+  }
   return 0;
 }
 
@@ -933,10 +1058,12 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read
     return -1;
   }
   t_kvm kvm = (t_kvm) handle;
-  t_kvm_cpu cpu = kvm->cpu;
+  uint64_t *saved = snapshot(kvm);
+  if(saved) {
+    return saved[CONTROL_SNAPSHOT + index];
+  }
   uint64_t value = 0;
-  hv_reg_t reg = gprs[index];
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, reg, &value));
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(kvm->cpu, gprs[index], &value));
   return value;
 }
 
@@ -1026,12 +1153,19 @@ static bool comm_page_read(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu, uint64_t elr, 
   for(i = 0; i < sizeof(kCommPageFields) / sizeof(kCommPageFields[0]); i++) {
     if(kCommPageFields[i].offset == offset) {
       int rt = (int) (insn & 0x1f);
+      uint64_t *saved = snapshot(kvm);
       if(rt != 31) { // the zero register keeps nothing
         HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, gprs[rt], kCommPageFields[i].value));
+        if(saved) {
+          saved[CONTROL_SNAPSHOT + rt] = kCommPageFields[i].value;
+        }
       }
       HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, elr + 4));
+      if(saved) {
+        saved[CONTROL_ELR] = elr + 4;
+      }
       if(kvm->mdscr & DBG_MDSCR_SS) { // the step exception of the next instruction comes first
-        set_spsr_ss(cpu, false);
+        set_spsr_ss(kvm, false);
       }
       return true;
     }
@@ -1059,14 +1193,18 @@ static void complete_mmio(t_kvm_cpu cpu) {
 }
 
 /*
- * Has the guest invalidate its TLB before it goes on, after Java unmapped a page or changed its permissions. In a trap
- * the code after the store does it, when the control page asks for it. Otherwise, from emu_start, EL1 runs the stub at
- * TLBI_STUB_ADDRESS, whose ERET goes where ELR_EL1 and SPSR_EL1 say: where it starts.
+ * Has EL1 do what Java asked of it before EL0 goes on, as the control page says: invalidate the TLB, after Java unmapped
+ * a page or changed its permissions, and load the watchpoints, see set_watchpoint. In a trap the code after the store
+ * does it. Otherwise, from emu_start, EL1 runs the stub at SYNC_STUB_ADDRESS, whose ERET goes where ELR_EL1 and
+ * SPSR_EL1 say: where it starts.
  */
-static void invalidate_tlb(t_kvm kvm, t_kvm_cpu cpu) {
-  kvm->tlb_stale = false;
-  if(cpu->mmio_pending) {
+static void sync_el1(t_kvm kvm, t_kvm_cpu cpu) {
+  if(kvm->tlb_stale) {
+    kvm->tlb_stale = false;
     ((uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS))[CONTROL_TLBI] = 1;
+  }
+  kvm->watchpoints_stale = false;
+  if(cpu->mmio_pending) {
     return;
   }
   uint64_t pstate = 0;
@@ -1076,7 +1214,7 @@ static void invalidate_tlb(t_kvm kvm, t_kvm_cpu cpu) {
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, pc));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, pstate));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_CPSR, PSR_D_BIT | PSR_A_BIT | PSR_I_BIT | PSR_F_BIT | PSR_MODE_EL1h));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_PC, TLBI_STUB_ADDRESS));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_PC, SYNC_STUB_ADDRESS));
 }
 
 static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
@@ -1088,8 +1226,8 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
   // The vector table's entry for the synchronous exceptions of EL0, the only ones it takes
   uint64_t synchronous = kvm->is64Bit ? 0x400 : 0x600;
   while(true) {
-    if(kvm->tlb_stale) {
-      invalidate_tlb(kvm, cpu);
+    if(kvm->tlb_stale || kvm->watchpoints_stale) {
+      sync_el1(kvm, cpu);
     }
     int ret = ioctl(cpu->fd, KVM_RUN, NULL);
     // This run completed what the last exit left
@@ -1115,6 +1253,13 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
         cpu->mmio_pending = true;
         // What the vector table saved, which spares a KVM_GET_ONE_REG for each
         uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
+        // The instruction a watchpoint stopped left the guest before the step exception after it, by an exception of
+        // its own: the watchpoints back on, and the software step as the host has it
+        control[CONTROL_STEPPED_OVER] = control[CONTROL_STEP_OVER];
+        if(control[CONTROL_STEP_OVER]) {
+          control[CONTROL_STEP_OVER] = 0;
+          HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_MDSCR_EL1, kvm->mdscr));
+        }
         uint64_t esr = control[CONTROL_ESR];
         uint64_t far = control[CONTROL_FAR];
         uint64_t elr = control[CONTROL_ELR];
@@ -1267,6 +1412,10 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_context_1save(
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_context_1restore(JNIEnv *env, jclass clazz, jlong handle, jlong context){
   t_kvm kvm = (t_kvm) handle;
   t_context ctx = (t_context) context;
+  uint64_t *saved = snapshot(kvm);
+  if(saved) { // the registers read with an ioctl each again, up to the next trap
+    saved[CONTROL_SNAPSHOT_VALID] = 0;
+  }
   HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, HV_SYS_REG_SP_EL0, ctx->sp));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, HV_REG_PC, ctx->pc));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(kvm->cpu, HV_SYS_REG_ELR_EL1, ctx->elr_el1));

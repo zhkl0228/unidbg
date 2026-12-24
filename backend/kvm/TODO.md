@@ -4,39 +4,32 @@ What the backend still lacks against unicorn2, in the order to do it. Test on a 
 unicorn2 on the same board: there, on kernel 5.4, the guest's EL1 receives the software step and watchpoint exceptions
 below from AArch64, A32 and Thumb EL0.
 
-## Phase 2: read and write hooks in 64-bit code
+## Phase 3: read and write hooks in 32-bit code
 
-`hook_add_new(ReadHook)` and `hook_add_new(WriteHook)` throw `UnsupportedOperationException`, so `traceRead` and
-`traceWrite` do too. Do them as the hypervisor backend does (`HypervisorBackend64`, `hypervisor.mm`, `stepring.S`,
-`memaccess.h`):
+Code hooks, the single step and breakpoints run in A32 and Thumb code as in 64-bit code, by the software step; adding a
+read or write hook throws `UnsupportedOperationException`.
 
-- Each range takes a hardware watchpoint (`DBGWVR<n>_EL1` / `DBGWCR<n>_EL1`, set with `KVM_SET_ONE_REG`; the A72 has
-  4), with the address mask for one aligned block of up to 2 GB; past them, or for a range no block covers, throw.
-- A watchpoint hit is EC 0x34 at the guest's EL1. The vector code records the registers, as the step ring does
-  (`vectors.S`: the record's last word is kept for it), then steps the access with the watchpoints off and turns them
-  back on at the step exception.
-- The access is decoded from the instruction, as `memaccess.h` does, ported to C for `kvm.c`: which registers move,
-  how many bytes each and from which address. A read is reported after the load ran, with the value loaded; a write
-  before the store, with the value stored. A form not decoded throws with the instruction word.
-- While every read / write hook only looks (`traceRead` and `traceWrite` without a listener, `ReplayableReadHook`,
-  `ReplayableWriteHook`), the guest records the accesses of general registers in the ring and leaves only when it is
-  full; the hooks are called afterwards, a ring at a time, as the code hooks are. Any other hook, and SIMD and FP and
-  exclusive accesses, take an exit per access.
-- Faults stay as unicorn2 has them: an access to unmapped memory or one EL0 may not make reports the same address,
-  size and pc.
+- Read and write hooks: watchpoints from A32 and Thumb EL0 (EC 0x34), which the guest sends to the host, as on the 64-bit
+  side, with a decoder of the A32 and Thumb loads and stores as unicorn2 reports them: LDM, STM, LDRD, STRD, VLDR, VSTR,
+  VLDM, VSTM, the literal loads, TBB and TBH, and VLD1-VLD4 and VST1-VST4 of multiple structures, one lane and all lanes.
+  unicorn2 has no LDA, STL, LDAEX or STLEX in 32-bit code.
+- A store that a watchpoint and an alignment fault both stop: the unaligned LDRD, STRD, LDM and STM run in the backend,
+  which must report their accesses too.
+- A `BKPT` of the guest's own in an IT block goes on with the IT state of the `BKPT`, not advanced past it.
 
-## Phase 3: code and memory hooks in 32-bit code
+## Hooks and breakpoints: what still differs
 
-In 32-bit code, adding a code hook throws `UnsupportedOperationException` (`KvmBackend32.stepInstruction`), and a
-breakpoint goes away at its first hit.
+- At a breakpoint the code hooks see its instruction before the breakpoint's callback; unicorn2 calls them in the order
+  they were added, dynarmic calls the callback first. The counts agree.
 
-- The software step works from A32 and Thumb EL0 (EC 0x32): the step handler records r0-r15 and the cpsr; `reg_read`
-  answers from the record during a replay, as on the 64-bit side.
-- Breakpoints stay: lift the `BKPT`, step its instruction, write it back, as `KvmBackend64` does with `BRK`.
-- IT blocks, as unicorn2 has them: the hooks do not see an instruction its IT block skips. A `BKPT` runs even where its
-  IT block skips it, so a breakpoint on a skipped instruction must not hit: lift it without a callback and step the
-  instruction, which the CPU then skips. The exception's SPSR holds the IT state of the `BKPT` itself, so the lifted
-  instruction steps under the right condition; a `BKPT` of the guest's own goes on with that state advanced.
-- A pc written in a callback in an IT block leaves the block, as unicorn2 and dynarmic do.
-- Read and write hooks: watchpoints from A32 and Thumb EL0 (EC 0x34) as in phase 2, with a decoder of the A32 and
-  Thumb loads and stores, LDM, STM, LDRD, STRD and VLDM, VSTM included.
+## Read and write hooks in 64-bit code: what still differs
+
+- The decoder, `A64LoadStore`, knows the forms seen in traces. A load or store of another form that a watchpoint stops
+  throws `UnsupportedOperationException` with its instruction word: LDPSW, LDNP and STNP, LDTR and STTR, the atomic
+  memory operations (LDADD, SWP, CAS and the rest), the literal loads, the SIMD loads and stores of single structures and
+  LD2-LD4 and ST2-ST4. unicorn2 reports them; hypervisor warns and reports nothing.
+- A load or store that runs into memory EL0 may not use faults with nothing done, where unicorn2 has written the bytes
+  before the fault, or loaded them into a SIMD register. The hooks hear of the same accesses.
+- Without a code hook, a store-exclusive to an address watched for writes but not for reads cannot see the
+  load-exclusive or CLREX before it: it succeeds as if the load-exclusive had just run, where after a CLREX, or with no
+  load-exclusive, unicorn2's fails. hypervisor does the same.

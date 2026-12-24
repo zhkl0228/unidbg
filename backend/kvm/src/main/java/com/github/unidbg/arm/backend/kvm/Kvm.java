@@ -38,6 +38,11 @@ public class Kvm implements Closeable {
     private static native void install_vectors(long handle);
     private static native ByteBuffer memory_buffer(long handle, long address, int size);
     private static native void set_stepping(long handle, boolean on);
+    private static native void set_watching(long handle, boolean on);
+    private static native int getWRPs(long handle);
+    private static native void set_watchpoint(long handle, int n, long dbgwvr, long dbgwcr);
+    private static native void step_over(long handle);
+    public static native int getZeroBlockSize();
     private static native void set_spsr_ss(long handle, boolean on);
     private static native void invalidate_code(long handle, long address, int size);
 
@@ -164,6 +169,35 @@ public class Kvm implements Closeable {
      */
     public void set_stepping(boolean on) {
         set_stepping(nativeHandle, on);
+    }
+
+    /**
+     * MDSCR_EL1.MDE: the watchpoints set by {@link #set_watchpoint(int, long, long)} on.
+     */
+    public void set_watching(boolean on) {
+        set_watching(nativeHandle, on);
+    }
+
+    /**
+     * The watchpoints the guest has.
+     */
+    public int getWRPs() {
+        return getWRPs(nativeHandle);
+    }
+
+    /**
+     * DBGWVR and DBGWCR of watchpoint n: a DBGWCR of 0 turns it off. EL1 loads them before EL0 goes on, see vectors.S.
+     */
+    public void set_watchpoint(int n, long dbgwvr, long dbgwcr) {
+        set_watchpoint(nativeHandle, n, dbgwvr, dbgwcr);
+    }
+
+    /**
+     * The instruction a watchpoint stopped, whose accesses have been reported, runs with the watchpoints off, which the
+     * step exception after it turns back on: see vectors.S.
+     */
+    public void step_over() {
+        step_over(nativeHandle);
     }
 
     /**

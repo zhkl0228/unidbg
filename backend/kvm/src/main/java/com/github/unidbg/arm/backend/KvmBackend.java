@@ -34,6 +34,8 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     private static final int CONTROL_STEPS_OUTSIDE = 0x70;
     private static final int CONTROL_STEPS_OUTSIDE_LIMIT = 0x78;
     private static final int CONTROL_EVERY_STEP = 0x80;
+    private static final int CONTROL_WATCH_LIMIT = 0x88;
+    private static final int CONTROL_STEPPED_OVER = 0xa8;
     /**
      * The trap's store, 16 bytes below SP_EL1, to a page stage 1 maps for EL1 and no region does.
      */
@@ -45,6 +47,10 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     private static final int STEP_RING_RECORDS = 1024;
     private static final int STEP_RECORD_SIZE = 0x120;
     private static final int STEP_RECORD_PC = 32;
+    private static final int STEP_RECORD_KIND = 34;
+    private static final long RECORD_STEP = 0;
+    private static final long RECORD_WATCH = 1;
+    private static final long RECORD_POST = 2;
     private static final long STAGE1_TABLES = REG_VBAR_EL1 + 0x800000;
     /**
      * The steps outside the window before the host turns the software step off: those of a call out of it, most of the
@@ -201,9 +207,10 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     }
 
     private void callAddedCodeHooks(HookedCode[] before, long pc) {
+        int size = codeSize(pc);
         for (HookedCode hooked : codeHooks) {
-            if (!hooked.removed && covers(hooked.begin, hooked.end, pc) && !Arrays.asList(before).contains(hooked)) {
-                hooked.callback.hook(this, pc, 4, hooked.user);
+            if (size > 0 && !hooked.removed && covers(hooked.begin, hooked.end, pc) && !Arrays.asList(before).contains(hooked)) {
+                hooked.callback.hook(this, pc, size, hooked.user);
             }
         }
     }
@@ -368,10 +375,40 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
 
     @Override
     public final byte[] mem_read(long address, long size) throws BackendException {
+        if (readSize > 0 && address == readAddress && size == readSize) {
+            byte[] bytes = new byte[readSize];
+            for (int i = 0; i < readSize; i++) {
+                bytes[i] = (byte) (readValue >>> (i * 8));
+            }
+            return bytes;
+        }
         try {
             return hideBreakPoints(address, kvm.mem_read(address, (int) size));
         } catch (KvmException e) {
             throw new BackendException(e);
+        }
+    }
+
+    /**
+     * The read being replayed, whose bytes {@link #mem_read(long, long)} gives as they were read: its address, size and
+     * value; readSize is 0 when none is.
+     */
+    private long readAddress;
+    private int readSize;
+    private long readValue;
+
+    /**
+     * Calls a read hook for a replayed read of size bytes at the address, whose value is known: reading them gives them
+     * as they were read.
+     */
+    protected final void replayRead(Runnable hook, long address, int size, long value) {
+        readAddress = address;
+        readSize = size;
+        readValue = value;
+        try {
+            hook.run();
+        } finally {
+            readSize = 0;
         }
     }
 
@@ -406,7 +443,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         }
 
         this.until = until + 4;
-        if (stepping && windowBegin == windowEnd && singleStep == 0 && !rearming) { // nothing to step any more
+        if (stepping && windowBegin == windowEnd && singleStep == 0 && !rearming && !exclusive) { // nothing to step any more
             stepOff();
         }
         ranStepping = stepping;
@@ -532,14 +569,19 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
                 ", size=" + size + ", pc=0x" + Long.toHexString(pc));
     }
 
-    @Override
-    public void hook_add_new(ReadHook callback, long begin, long end, Object user_data) throws BackendException {
-        throw new UnsupportedOperationException();
+    /**
+     * The guest records the accesses the watchpoints stop, for them to be replayed: see vectors.S.
+     */
+    protected final void setWatchRing(boolean on) {
+        control.putLong(CONTROL_WATCH_LIMIT, on ? STEP_RING + (long) (STEP_RING_RECORDS - 2) * STEP_RECORD_SIZE : 0);
     }
 
-    @Override
-    public void hook_add_new(WriteHook callback, long begin, long end, Object user_data) throws BackendException {
-        throw new UnsupportedOperationException();
+    /**
+     * Whether the exception being handled is of an instruction a watchpoint stopped, which raised it stepping over the
+     * watchpoints: its accesses were reported, see vectors.S.
+     */
+    protected final boolean steppedOver() {
+        return control.getLong(CONTROL_STEPPED_OVER) != 0;
     }
 
     /**
@@ -602,6 +644,11 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
      * {@link #liftBreakPoint(long)}.
      */
     private boolean rearming;
+    /**
+     * After a load-exclusive a watchpoint stopped, every instruction runs by a step up to the store-exclusive, which
+     * runs here: see {@link #stepExclusive(boolean)}.
+     */
+    private boolean exclusive;
     /**
      * The software step is on: MDSCR_EL1.SS.
      */
@@ -677,6 +724,16 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     }
 
     /**
+     * Every instruction runs by a step, or no longer: the step exceptions clear the exclusive monitor, which the guest
+     * steps over a watchpoint by, so a store-exclusive after a load-exclusive a watchpoint stopped would always fail,
+     * and the loop retry forever. Stepped, it runs here, see {@link #stepInstruction(long)}.
+     */
+    protected final void stepExclusive(boolean on) {
+        exclusive = on;
+        updateControl();
+    }
+
+    /**
      * The instruction a breakpoint was lifted from runs by a step, after which it goes back.
      */
     protected final void rearmAfterStep() {
@@ -735,7 +792,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
      * saw would come back by the instruction abort of its page and be seen again.
      */
     private void updateControl() {
-        boolean everyStep = singleStep > 0 || rearming;
+        boolean everyStep = singleStep > 0 || rearming || exclusive;
         boolean replayable = !everyStep && codeHooks.length > 0 && (fastDebug || debugHook == null);
         for (HookedCode hooked : codeHooks) {
             replayable &= hooked.replayable;
@@ -775,35 +832,41 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             updateControl();
         }
         boolean inWindow = Long.compareUnsigned(pc, windowBegin) >= 0 && Long.compareUnsigned(pc, windowEnd) < 0;
-        if (pc != until - 4 && tables.isMapped(pc)) { // else the fetch faults
+        int size = pc != until - 4 && tables.isMapped(pc) ? codeSize(pc) : 0; // else the fetch faults
+        pcWritten = false;
+        if (size > 0) {
             boolean stepped = singleStep > 0 && --singleStep == 0;
             if (stepped) {
                 updateControl();
             }
             DebugHook debugHook = this.debugHook;
             if (stepped && debugHook != null) {
-                debugHook.onBreak(this, pc, 4, debugUser);
+                debugHook.onBreak(this, pc, size, debugUser);
             } else if (!fastDebug && debugHook != null && covers(debugBegin, debugEnd, pc)) {
-                debugHook.hook(this, pc, 4, debugUser);
+                debugHook.hook(this, pc, size, debugUser);
             }
             if (inWindow) {
-                callCodeHooks(pc);
+                callCodeHooks(pc, size);
             }
         }
         if (inWindow) {
             control.putLong(CONTROL_STEPS_OUTSIDE, STEPS_OUTSIDE);
         }
-        if (stepping && (singleStep > 0 || rearming || everywhere || inWindow || control.getLong(CONTROL_STEPS_OUTSIDE) > 0)) {
+        if (pcWritten) { // the instruction at pc does not run: the one written takes its step exception first
+            kvm.set_spsr_ss(false);
+            return;
+        }
+        if (stepping && (singleStep > 0 || rearming || exclusive || everywhere || inWindow || control.getLong(CONTROL_STEPS_OUTSIDE) > 0)) {
             stepInstruction(pc);
         } else if (stepping) {
             stepOff();
         }
     }
 
-    private void callCodeHooks(long pc) {
+    private void callCodeHooks(long pc, int size) {
         for (HookedCode hooked : codeHooks) {
             if (!hooked.removed && covers(hooked.begin, hooked.end, pc)) {
-                hooked.callback.hook(this, pc, 4, hooked.user);
+                hooked.callback.hook(this, pc, size, hooked.user);
             }
         }
     }
@@ -815,27 +878,70 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     protected abstract void stepInstruction(long pc);
 
     /**
+     * The size the code hooks see the instruction at pc with, of the step being handled or replayed, see
+     * {@link #stepPstate()}: 0 when they do not see it, as unicorn2 does not hook an instruction its IT block skips.
+     */
+    protected abstract int codeSize(long pc);
+
+    /**
+     * The pstate EL0 has at the step being handled or replayed, before its instruction: SPSR_EL1.
+     */
+    protected final long stepPstate() {
+        return replaying() ? recorded(STEP_RECORD_PC + 1) : kvm.reg_read_nzcv();
+    }
+
+    /**
+     * A callback moved the pc, see {@link #pcWritten()}.
+     */
+    private boolean pcWritten;
+
+    /**
+     * A callback moved the pc: as on unicorn2, once the hooks of the instruction return, the instruction does not run,
+     * and the one written takes its step exception first, for the hooks to see it.
+     */
+    protected final void pcWritten() {
+        pcWritten = true;
+    }
+
+    /**
      * The offset in {@link #stepRing} of the record being replayed, -1 when none is: the registers come from it.
      */
     private int replayRecord = -1;
 
     /**
-     * Calls the code hooks for the steps recorded, each as the instruction saw the registers: see
-     * {@link #recorded(int)}. A hook added meanwhile is called for the steps after, when it is a
+     * Calls the code hooks for the steps recorded, each as the instruction saw the registers, see
+     * {@link #recorded(int)}, and the read / write hooks for the accesses of the watch records, see
+     * {@link #replayWatch(int)}. A hook added meanwhile is called for the steps after, when it is a
      * {@link ReplayableCodeHook}; otherwise for the steps after these.
      */
     @Override
     public void onSteps(int count) {
         try {
             for (int i = 0, record = 0; i < count; i++, record += STEP_RECORD_SIZE) {
+                long kind = stepRing.getLong(record + STEP_RECORD_KIND * 8);
+                if (kind == RECORD_WATCH) {
+                    // The post record is missing when the instruction left the guest before its step exception
+                    boolean post = i + 1 < count && stepRing.getLong(record + STEP_RECORD_SIZE + STEP_RECORD_KIND * 8) == RECORD_POST;
+                    replayRecord = record;
+                    replayWatch(post ? record + STEP_RECORD_SIZE : -1);
+                    if (post) {
+                        i++;
+                        record += STEP_RECORD_SIZE;
+                    }
+                    continue;
+                }
                 long pc = stepRing.getLong(record + STEP_RECORD_PC * 8);
+                if (kind != RECORD_STEP) {
+                    throw new IllegalStateException("Step ring record " + i + " of " + count + " has kind " + kind + ": pc=0x" + Long.toHexString(pc));
+                }
                 if (pc == until - 4) { // as onSoftwareStep has it
                     continue;
                 }
                 replayRecord = record;
+                int size = codeSize(pc);
                 for (HookedCode hooked : codeHooks) {
-                    if (hooked.replayable && !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
-                        hooked.callback.hook(this, pc, 4, hooked.user);
+                    if (size > 0 && hooked.replayable && !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
+                        hooked.callback.hook(this, pc, size, hooked.user);
                     }
                 }
             }
@@ -843,6 +949,13 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             replayRecord = -1;
         }
     }
+
+    /**
+     * Calls the read / write hooks for the accesses of the instruction of the watch record being replayed, with the
+     * registers before it, and those after it of the post record at the offset after in {@link #stepRing}, -1 when
+     * missing: see {@link #recordedIn(int, int)}.
+     */
+    protected abstract void replayWatch(int after);
 
     protected final boolean replaying() {
         return replayRecord >= 0;
@@ -853,6 +966,13 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
      */
     protected final long recorded(int index) {
         return stepRing.getLong(replayRecord + index * 8);
+    }
+
+    /**
+     * A register of the record at the offset in {@link #stepRing}, by its index, as {@link #recorded(int)}.
+     */
+    protected final long recordedIn(int record, int index) {
+        return stepRing.getLong(record + index * 8);
     }
 
     protected final String replayedPc() {

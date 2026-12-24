@@ -16,12 +16,27 @@
 #define CONTROL_VECTOR 6
 #define CONTROL_TLBI 7
 #define CONTROL_RING_CUR 12
+// Nonzero while an instruction a watchpoint stopped steps over the watchpoints: 1 when the guest recorded it, 2 when
+// the host reported it; then the MDSCR_EL1 the step exception after it restores
+#define CONTROL_STEP_OVER 18
+#define CONTROL_STEP_OVER_MDSCR 19
+// Nonzero for EL1 to load the watchpoints: how many, from CONTROL_WATCHPOINT on, DBGWVR<n>_EL1 and DBGWCR<n>_EL1 each
+#define CONTROL_WATCHPOINTS 20
+// Nonzero when the exception the trap reports is of an instruction stepping over the watchpoints, as CONTROL_STEP_OVER was
+#define CONTROL_STEPPED_OVER 21
+// Nonzero while CONTROL_SNAPSHOT holds the registers of EL0 the trap saved: x0-x30, then sp_el0, see snapshot in kvm.c
+#define CONTROL_SNAPSHOT_VALID 22
+#define CONTROL_SNAPSHOT 32
+#define CONTROL_SNAPSHOT_SP (CONTROL_SNAPSHOT + 31)
+#define CONTROL_WATCHPOINT 96
 // The step ring, whose records vectors.S writes from its start
 #define STEP_RING_ADDRESS (REG_VBAR_EL1 + 0x100000)
 #define STEP_RECORD_SIZE 0x120
 // MDSCR_EL1.SS turns the software step on, which takes a step exception after the instruction EL0 returns to with
 // SPSR_EL1.SS set, and before it with SPSR_EL1.SS clear
 #define DBG_MDSCR_SS (1 << 0)
+// MDSCR_EL1.MDE turns the watchpoints on
+#define DBG_MDSCR_MDE (1 << 15)
 #define DBG_SPSR_SS (1 << 21)
 
 // vectors.S
@@ -31,8 +46,8 @@ extern const char kvm_vectors_end[];
 #define MMIO_TRAP_ADDRESS (CONTROL_ADDRESS - 0x10)
 // The stage 1 tables KvmBackend writes, the level 1 table first
 #define STAGE1_TABLE_ADDRESS (REG_VBAR_EL1 + 0x800000)
-// Past the vector table: TLBI VMALLE1IS, DSB ISH, ISB, ERET, see vectors.S
-#define TLBI_STUB_ADDRESS (REG_VBAR_EL1 + 0x800)
+// Past the vector table: does what the control page asks of EL1, then ERET, see vectors.S
+#define SYNC_STUB_ADDRESS (REG_VBAR_EL1 + 0x800)
 
 #define PAGE_TABLE_ADDRESS_SPACE_BITS 36
 #define PAGE_BITS 12 // 4k
@@ -96,7 +111,7 @@ typedef enum {
     HV_SYS_REG_ID_AA64PFR0_EL1 = ARM64_SYS_REG(3, 0, 0, 4, 0),
     HV_SYS_REG_ID_AA64MMFR0_EL1 = ARM64_SYS_REG(3, 0, 0, 7, 0),
     HV_SYS_REG_ID_AA64MMFR2_EL1 = ARM64_SYS_REG(3, 0, 0, 7, 2),
-    HV_SYS_REG_ID_AA64DFR0_EL1 = ARM64_SYS_REG(0, 5, 3, 0, 0),
+    HV_SYS_REG_ID_AA64DFR0_EL1 = ARM64_SYS_REG(3, 0, 0, 5, 0),
     HV_SYS_REG_MDSCR_EL1 = ARM64_SYS_REG(2, 0, 0, 2, 2),
     HV_SYS_REG_SCTLR_EL1 = ARM64_SYS_REG(3, 0, 1, 0, 0),
     HV_SYS_REG_TTBR0_EL1 = ARM64_SYS_REG(3, 0, 2, 0, 0),
@@ -113,6 +128,8 @@ typedef enum {
     HV_SYS_REG_CNTV_CVAL_EL0 = ARM64_SYS_REG(3, 3, 14, 3, 2),
     HV_SYS_REG_FPEXC32_EL2 = ARM64_SYS_REG(3, 4, 5, 3, 0),
 } hv_sys_reg_t;
+
+// The value and control registers of watchpoint n
 
 typedef enum {
     HV_SIMD_FP_REG_Q0 = ARM64_FP_REG(fp_regs.vregs[0]),
