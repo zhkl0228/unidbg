@@ -21,6 +21,10 @@ public class ModuleSymbol {
     final ElfSymbol symbol;
     final Pointer relocationAddr;
     final String toSoName;
+    /**
+     * The addend, which counts for a hook too: a guest may keep the address of a function plus a key. With WEAK_BASE the
+     * whole value.
+     */
     final long offset;
 
     ModuleSymbol(String soName, long load_base, ElfSymbol symbol, Pointer relocationAddr, String toSoName, long offset) {
@@ -38,7 +42,7 @@ public class ModuleSymbol {
             LinuxModule module = (LinuxModule) m;
             Long symbolHook = module.hookMap.get(symbolName);
             if (symbolHook != null) {
-                return new ModuleSymbol(soName, WEAK_BASE, symbol, relocationAddr, module.name, symbolHook);
+                return new ModuleSymbol(soName, WEAK_BASE, symbol, relocationAddr, module.name, symbolHook + offset);
             }
 
             ElfSymbol elfSymbol = module.getELFSymbolByName(symbolName);
@@ -47,10 +51,10 @@ public class ModuleSymbol {
                     case ElfSymbol.BINDING_GLOBAL:
                     case ElfSymbol.BINDING_WEAK:
                         for (HookListener listener : listeners) {
-                            long hook = listener.hook(svcMemory, module.name, symbolName, module.base + elfSymbol.value + offset);
+                            long hook = listener.hook(svcMemory, module.name, symbolName, module.base + elfSymbol.value);
                             if (hook > 0) {
                                 module.hookMap.put(symbolName, hook);
-                                return new ModuleSymbol(soName, WEAK_BASE, elfSymbol, relocationAddr, module.name, hook);
+                                return new ModuleSymbol(soName, WEAK_BASE, elfSymbol, relocationAddr, module.name, hook + offset);
                             }
                         }
                         return new ModuleSymbol(soName, module.base, elfSymbol, relocationAddr, module.name, offset);
@@ -59,7 +63,7 @@ public class ModuleSymbol {
         }
 
         if (resolveWeak && symbol.getBinding() == ElfSymbol.BINDING_WEAK) {
-            return new ModuleSymbol(soName, WEAK_BASE, symbol, relocationAddr, "0", 0);
+            return new ModuleSymbol(soName, WEAK_BASE, symbol, relocationAddr, "0", offset);
         }
 
         if ("dlopen".equals(symbolName) ||
@@ -80,9 +84,9 @@ public class ModuleSymbol {
                 "dl_unwind_find_exidx".equals(symbolName)) {
             if (resolveWeak) {
                 for (HookListener listener : listeners) {
-                    long hook = listener.hook(svcMemory, "libdl.so", symbolName, offset);
+                    long hook = listener.hook(svcMemory, "libdl.so", symbolName, 0);
                     if (hook > 0) {
-                        return new ModuleSymbol(soName, WEAK_BASE, symbol, relocationAddr, "libdl.so", hook);
+                        return new ModuleSymbol(soName, WEAK_BASE, symbol, relocationAddr, "libdl.so", hook + offset);
                     }
                 }
             }
@@ -121,6 +125,14 @@ public class ModuleSymbol {
 
     public ElfSymbol getSymbol() {
         return symbol;
+    }
+
+    String getSymbolName() {
+        try {
+            return symbol.getName();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     Pointer getRelocationAddr() {

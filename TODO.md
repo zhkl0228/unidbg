@@ -24,8 +24,8 @@ take out what gets done, and add what a change leaves open.
 - Two mappings of one file with `MAP_SHARED` see what is stored to the other only after a call that reads, writes or maps
   the file, or `msync`.
 - Descriptors that `dup` made share `FD_CLOEXEC`, where each has its own.
-- Without the thread dispatcher `poll` and `ppoll` report every file as ready, `select` ignores its timeout, and a read
-  of a file with `O_NONBLOCK` waits where it would fail with `EAGAIN`.
+- Without the thread dispatcher `poll` and `ppoll` report every file as ready and `select` ignores its timeout, unless a
+  UDP socket is among the files, and a read of another file with `O_NONBLOCK` waits where it would fail with `EAGAIN`.
 - Without the thread dispatcher a signal that `tgkill` sends, which is what `raise` does, is lost.
 - `fork` fails with `ENOSYS`, or with a `ProgramRunner` works like `vfork`: the child runs on the memory of its parent, which
   goes on when the child calls `execve` or `_exit`. `getpid` gives the child the pid of its parent.
@@ -48,7 +48,6 @@ take out what gets done, and add what a change leaves open.
 - `poll` and `epoll_wait` report the end of a TCP connection (`EPOLLRDHUP`) once all before it has been read, and one that
   was reset as readable only, without `EPOLLERR` and `EPOLLHUP`.
 - `SO_SNDTIMEO` is accepted and ignored.
-- Without the thread dispatcher `poll` and `select` take each file for ready, unless a UDP socket is among them.
 - A pipe or a socket pair takes any amount, so a write never waits and never fails with `EAGAIN`.
 - A write to a closed pipe or socket fails with `EPIPE`, without the `SIGPIPE` before it.
 - Java only tells by trying whether a TCP socket has input or a connection: each check of a waiting one takes 1 ms, in
@@ -68,6 +67,15 @@ take out what gets done, and add what a change leaves open.
 
 - `dlvsym` does not look at the version it is given: it finds what `dlsym` finds.
 - An `InitFunctionListener` is not told about the init functions that run because native code calls `dlopen`.
+- Functions that a resolver picks (`STT_GNU_IFUNC`): the symbol gives the address of the resolver instead of that of the
+  function, and `R_AARCH64_IRELATIVE` and `R_ARM_IRELATIVE` are left as they are. Thread local variables of ELF
+  (`R_AARCH64_TLS_TPREL64`, TLS descriptors) are not relocated either, NDK libraries use `emutls` for them below API 29.
+- System libraries newer than those of Android 6.0. The `libc.so` of Android 13 maps, and all of its relocations but one
+  are known, but it does not start. It needs, besides the two kinds of symbols above, what the linker does for it: the
+  functions of `ld-android.so`, `__loader_shared_globals`, and the thread structures of the main thread with the TLS
+  slots of bionic. After that come `scudo`, the allocator, which reserves gigabytes of addresses, the properties, which
+  are a directory since Android 7, and `ThreadJoin` for the version. Until then a call of a function that Android 6.0
+  does not have fails with its name, and a virtual module can provide it.
 
 ## unidbg-ios
 

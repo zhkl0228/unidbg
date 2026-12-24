@@ -254,13 +254,13 @@ final class FixupChains {
                 for (HookListener listener : hookListeners) {
                     long hook = listener.hook(emulator.getSvcMemory(), mm.name, symbolName, HookListener.FIXUP_BIND);
                     if (hook > 0) {
-                        bindAt = hook;
+                        bindAt = hook + addend;
                         break;
                     }
                 }
                 return bindAt;
             }
-            long bindAt = symbol.getAddress() + addend;
+            long bindAt = symbol.getAddress();
             for (HookListener listener : mm.hookListeners) {
                 long hook = listener.hook(emulator.getSvcMemory(), symbol.getModuleName(), symbol.getName(), bindAt);
                 if (hook > 0) {
@@ -268,7 +268,7 @@ final class FixupChains {
                     break;
                 }
             }
-            return bindAt;
+            return bindAt + addend;
         }
         @Override
         public LazyFixup bind(Emulator<?> emulator, MachOModule mm, List<HookListener> hookListeners, ByteBufferKaitaiStream symbolsPool, Fixup fixup) {

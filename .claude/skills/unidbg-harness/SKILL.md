@@ -78,7 +78,7 @@ After changing only the harness, rerun the `mvn` line (it recompiles what change
 | `handleInterrupt ... NR=<n>, svcNumber=0x0` (Android) / `svcNumber=0x80` (iOS), `syscall=null` | an unimplemented syscall (on iOS a negative `NR` is a Mach trap) | a custom syscall handler |
 | a property read that returns empty or the bundled image's value | an Android system property | `SystemPropertyHook` |
 | an ObjC message answered by a stub framework (`UIDevice`, `NSUserDefaults`) | a system value on iOS | a Substrate message hook, or a file |
-| `load dependency libX.so failed` (INFO), then a call into it fails | a system library unidbg does not ship | a virtual module, or the app's own copy (Android) |
+| `load dependency libX.so failed` (INFO), then `libfoo.so calls bar, which no loaded library has` | a system library unidbg does not ship, or a function newer than the one it ships | a virtual module, or the app's own copy (Android) |
 | a libc or framework call that returns the wrong thing | a library function | a hook that replaces it (Dobby, xHook, Substrate, FishHook) |
 | `Invalid memory read/write (UC_ERR_READ_UNMAPPED ...)` | usually a null or fake value returned earlier, now dereferenced | find which earlier answer was wrong: PC and LR in the log name the module and offset |
 | `Read memory failed: address=0x... (mirror::Class of com/x/Y+0x0)`, or a name like it in the parentheses | the native code reads the Java runtime's own structures, through a `jmethodID`, a `jfieldID` or a `jobject` | [android.md](android.md), "Structures of the Java runtime" |

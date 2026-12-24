@@ -23,6 +23,13 @@ API size_t (*bound)(const char *) = strlen;
 API char *below = (char *) &daylight - 8;
 API char *above = (char *) &daylight + 0x1234;
 
+// A function that is only called with its address decoded: a hook of it has to keep the addend
+#define KEY 0x6601155
+API char *encoded = (char *) &strlen - KEY;
+API int calls_encoded(void) {
+  return ((size_t (*)(const char *)) (*(char *volatile *) &encoded + KEY))("hooked");
+}
+
 API int rebases(void) {
   return entries[0].f(1) == 101 && entries[1].f(2) == 102 && strcmp(entries[1].name, "one") == 0
       && (unsigned long) tagged - (unsigned long) data == 0x5a00000000000000UL;

@@ -1,0 +1,7 @@
+LOCAL_PATH := $(call my-dir)
+include $(CLEAR_VARS)
+LOCAL_MODULE := relocations
+LOCAL_SRC_FILES := relocations.c
+LOCAL_MODULE_PATH += $(LOCAL_PATH)
+LOCAL_ALLOW_UNDEFINED_SYMBOLS := true
+include $(BUILD_SHARED_LIBRARY)

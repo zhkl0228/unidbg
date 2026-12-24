@@ -14,6 +14,7 @@ build blocking_io.mk sdk19.mk
 build signals.mk sdk19.mk
 build files.mk sdk19.mk
 build plt_only.mk sdk19.mk
+build relocations.mk sdk19.mk
 build segments.mk sdk19.mk
 build symbols.mk sdk19.mk
 build init_order.mk sdk19.mk

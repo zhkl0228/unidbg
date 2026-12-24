@@ -3,6 +3,8 @@ package com.github.unidbg.ios;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.Symbol;
+import com.github.unidbg.arm.Arm64Hook;
+import com.github.unidbg.arm.HookStatus;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
@@ -117,6 +119,23 @@ public class FixupsTest {
             load(PROVIDER);
             assertEquals(501, call(module, "_calls_provided"));
             assertEquals(Collections.singletonList("_provided"), hooked);
+        });
+    }
+
+    /** The address of a hook gets the addend, and the hook gets the address of the function without it. */
+    @Test
+    public void hookOfEncodedPointer() throws IOException {
+        check(library -> {
+            List<String> called = new ArrayList<>();
+            emulator.getMemory().addHookListener((svcMemory, libraryName, symbolName, old) -> !"_strlen".equals(symbolName) ? 0 : svcMemory.registerSvc(new Arm64Hook() {
+                @Override
+                protected HookStatus hook(Emulator<?> emulator) {
+                    called.add(emulator.getContext().getPointerArg(0).getString(0));
+                    return HookStatus.RET(emulator, old);
+                }
+            }).peer);
+            assertEquals(6, call(load(library), "_calls_encoded"));
+            assertEquals("the other calls are those of the system libraries", 1, Collections.frequency(called, "hooked"));
         });
     }
 

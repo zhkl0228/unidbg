@@ -145,12 +145,8 @@ public class LinuxModule extends Module {
     }
 
     private boolean isSymbolMissing() {
-        try {
-            for (ModuleSymbol moduleSymbol : unresolvedSymbol) {
-                log.info("[{}]{} symbol is missing before init relocationAddr={}", name, moduleSymbol.getSymbol().getName(), moduleSymbol.getRelocationAddr());
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+        for (ModuleSymbol moduleSymbol : unresolvedSymbol) {
+            log.info("[{}]{} symbol is missing before init relocationAddr={}", name, moduleSymbol.getSymbolName(), moduleSymbol.getRelocationAddr());
         }
         return !unresolvedSymbol.isEmpty();
     }

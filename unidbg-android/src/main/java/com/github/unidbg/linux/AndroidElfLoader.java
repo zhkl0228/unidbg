@@ -5,6 +5,8 @@ import com.github.unidbg.Module;
 import com.github.unidbg.*;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.ARMEmulator;
+import com.github.unidbg.arm.Arm64Svc;
+import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.file.AbstractFileIO;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.linux.AndroidFileIO;
@@ -555,6 +557,9 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                     moduleSymbol = resolveSymbol(load_base, symbol, relocationAddr, soName, neededLibraries.values(), 0);
                     if (moduleSymbol == null) {
                         list.add(new ModuleSymbol(soName, load_base, symbol, relocationAddr, null, 0));
+                        if (type == ARMEmulator.R_ARM_JUMP_SLOT) {
+                            relocationAddr.setPointer(0, getMissingFunction());
+                        }
                     } else {
                         resolvedSymbols.add(moduleSymbol);
                     }
@@ -564,6 +569,9 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                     moduleSymbol = resolveSymbol(load_base, symbol, relocationAddr, soName, neededLibraries.values(), relocation.addend());
                     if (moduleSymbol == null) {
                         list.add(new ModuleSymbol(soName, load_base, symbol, relocationAddr, null, relocation.addend()));
+                        if (type == ARMEmulator.R_AARCH64_JUMP_SLOT) {
+                            relocationAddr.setPointer(0, getMissingFunction());
+                        }
                     } else {
                         resolvedSymbols.add(moduleSymbol);
                     }
@@ -676,6 +684,44 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         return module;
     }
 
+    private Pointer missingFunction;
+
+    /**
+     * What the PLT of a library jumps to as long as no library has the function. The slot would else hold the offset of
+     * the PLT in the file, and a call end at that address, which tells nothing.
+     */
+    private Pointer getMissingFunction() {
+        if (missingFunction == null) {
+            missingFunction = emulator.getSvcMemory().registerSvc(emulator.is64Bit() ? new Arm64Svc("MissingFunction") {
+                @Override
+                public long handle(Emulator<?> emulator) {
+                    throw createMissingFunctionException(Arm64Const.UC_ARM64_REG_X16);
+                }
+            } : new ArmSvc("MissingFunction") {
+                @Override
+                public long handle(Emulator<?> emulator) {
+                    throw createMissingFunctionException(ArmConst.UC_ARM_REG_R12);
+                }
+            });
+        }
+        return missingFunction;
+    }
+
+    /**
+     * @param slotRegister where the PLT leaves the address of the slot, as a linker that binds lazily needs it
+     */
+    private RuntimeException createMissingFunctionException(int slotRegister) {
+        Pointer slot = UnidbgPointer.register(emulator, slotRegister);
+        for (LinuxModule module : modules.values()) {
+            for (ModuleSymbol symbol : module.getUnresolvedSymbol()) {
+                if (symbol.relocationAddr.equals(slot)) {
+                    return new UnsupportedOperationException(module.name + " calls " + symbol.getSymbolName() + ", which no loaded library has, LR=" + emulator.getContext().getLRPointer());
+                }
+            }
+        }
+        return new IllegalStateException("Call of a missing function without its slot: " + slot + ", LR=" + emulator.getContext().getLRPointer());
+    }
+
     @Override
     public Module loadVirtualModule(String name, Map<String, UnidbgPointer> symbols) {
         LinuxModule module = LinuxModule.createVirtualModule(name, symbols, emulator);
@@ -696,9 +742,9 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
         if (!symbol.isUndef()) {
             for (HookListener listener : hookListeners) {
-                long hook = listener.hook(emulator.getSvcMemory(), soName, symbol.getName(), load_base + symbol.value + offset);
+                long hook = listener.hook(emulator.getSvcMemory(), soName, symbol.getName(), load_base + symbol.value);
                 if (hook > 0) {
-                    return new ModuleSymbol(soName, ModuleSymbol.WEAK_BASE, symbol, relocationAddr, soName, hook);
+                    return new ModuleSymbol(soName, ModuleSymbol.WEAK_BASE, symbol, relocationAddr, soName, hook + offset);
                 }
             }
             return new ModuleSymbol(soName, load_base, symbol, relocationAddr, soName, offset);

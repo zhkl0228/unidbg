@@ -1949,7 +1949,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 }
             }
             if (bindAt > 0) {
-                Pointer newPointer = UnidbgPointer.pointer(emulator, bindAt);
+                Pointer newPointer = UnidbgPointer.pointer(emulator, bindAt + addend);
                 switch (type) {
                     case BIND_TYPE_POINTER:
                         pointer.setPointer(0, newPointer);
@@ -1967,7 +1967,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             return false;
         }
 
-        long bindAt = symbol.getAddress() + addend;
+        long bindAt = symbol.getAddress();
         for (HookListener listener : hookListeners) {
             long hook = listener.hook(emulator.getSvcMemory(), symbol.getModuleName(), symbol.getName(), bindAt);
             if (hook > 0) {
@@ -1975,6 +1975,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 break;
             }
         }
+        bindAt += addend;
 
         if (log.isTraceEnabled()) {
             log.trace("doBindAt 0x={}, type={}, symbolName={}, addend={}, lazy=" + false + ", symbol={}, pointer={}, bindAt=0x{}", Long.toHexString(symbol.getValue()), type, symbol.getModuleName(), addend, symbol, pointer, Long.toHexString(bindAt));
