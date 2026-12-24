@@ -5,6 +5,7 @@ import com.github.unidbg.linux.android.dvm.api.AssetManager;
 import com.github.unidbg.linux.android.dvm.api.Binder;
 import com.github.unidbg.linux.android.dvm.api.Bundle;
 import com.github.unidbg.linux.android.dvm.api.ClassLoader;
+import com.github.unidbg.linux.android.dvm.api.DirectByteBuffer;
 import com.github.unidbg.linux.android.dvm.api.PackageInfo;
 import com.github.unidbg.linux.android.dvm.api.ServiceManager;
 import com.github.unidbg.linux.android.dvm.api.Signature;
@@ -583,6 +584,8 @@ public abstract class AbstractJni implements Jni {
                 return vm.resolveClass("android/app/Application", vm.resolveClass("android/content/ContextWrapper", vm.resolveClass("android/content/Context"))).newObject(signature);
             case "java/util/Locale->getDefault()Ljava/util/Locale;":
                 return dvmClass.newObject(Locale.getDefault());
+            case "java/nio/ByteBuffer->allocateDirect(I)Ljava/nio/ByteBuffer;":
+                return DirectByteBuffer.allocate(vm, vaList.getIntArg(0));
             case "android/os/ServiceManagerNative->asInterface(Landroid/os/IBinder;)Landroid/os/IServiceManager;":
                 return new ServiceManager(vm, signature);
             case "com/android/internal/telephony/ITelephony$Stub->asInterface(Landroid/os/IBinder;)Lcom/android/internal/telephony/ITelephony;":
@@ -704,7 +707,8 @@ public abstract class AbstractJni implements Jni {
                 return ((String) dvmObject.getValue()).hashCode();
             case "java/lang/String->compareToIgnoreCase(Ljava/lang/String;)I": {
                 StringObject other = vaList.getObjectArg(0);
-                return ((String) dvmObject.getValue()).compareToIgnoreCase(other == null ? null : other.value);
+                assert other != null;
+                return ((String) dvmObject.getValue()).compareToIgnoreCase(other.value);
             }
         }
 

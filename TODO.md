@@ -30,9 +30,11 @@ take out what gets done, and add what a change leaves open.
 
 ### JNI
 
-- `NewDirectByteBuffer`, `GetDirectBufferAddress` and `GetDirectBufferCapacity` throw, in 32-bit and 64-bit code
-  ([#715](https://github.com/zhkl0228/unidbg/issues/715)). So do other functions that are rarely called: search
-  `DalvikVM` and `DalvikVM64` for `UnsupportedOperationException`.
+- Functions that are rarely called throw: search `DalvikVM` and `DalvikVM64` for `UnsupportedOperationException`.
+- The memory of `ByteBuffer.allocateDirect` stays allocated until the emulator is closed, also when no reference to the
+  buffer is left.
+- With `ProxyClassFactory`, `ByteBuffer.allocateDirect` gives a buffer of the host, whose memory native code cannot reach:
+  `GetDirectBufferAddress` logs a warning and returns `NULL`.
 
 ### Loading
 

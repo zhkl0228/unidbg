@@ -3695,21 +3695,22 @@ public class DalvikVM64 extends BaseVM implements VM {
         Pointer _NewDirectByteBuffer = svcMemory.registerSvc(new Arm64Svc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                throw new UnsupportedOperationException();
+                RegisterContext context = emulator.getContext();
+                return newDirectByteBuffer(context, context.getLongArg(2));
             }
         });
 
         Pointer _GetDirectBufferAddress = svcMemory.registerSvc(new Arm64Svc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                throw new UnsupportedOperationException();
+                return getDirectBufferAddress(emulator.getContext());
             }
         });
 
         Pointer _GetDirectBufferCapacity = svcMemory.registerSvc(new Arm64Svc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                throw new UnsupportedOperationException();
+                return getDirectBufferCapacity(emulator.getContext());
             }
         });
 

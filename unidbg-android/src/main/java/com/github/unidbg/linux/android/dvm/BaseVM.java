@@ -3,8 +3,10 @@ package com.github.unidbg.linux.android.dvm;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
+import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.linux.android.ElfLibraryFile;
 import com.github.unidbg.linux.android.ElfLibraryRawFile;
+import com.github.unidbg.linux.android.dvm.api.DirectByteBuffer;
 import com.github.unidbg.linux.android.dvm.apk.Apk;
 import com.github.unidbg.linux.android.dvm.apk.ApkFactory;
 import com.github.unidbg.linux.android.dvm.apk.AssetResolver;
@@ -482,6 +484,47 @@ public abstract class BaseVM implements VM, DvmClassFactory {
     @Override
     public void callJNI_OnLoad(Emulator<?> emulator, Module module) {
         new DalvikModule(this, module).callJNI_OnLoad(emulator);
+    }
+
+    final int newDirectByteBuffer(RegisterContext context, long capacity) {
+        UnidbgPointer address = context.getPointerArg(1);
+        if (log.isDebugEnabled()) {
+            log.debug("NewDirectByteBuffer address={}, capacity={}", address, capacity);
+        }
+        if (verbose || verboseMethodOperation) {
+            System.out.printf("JNIEnv->NewDirectByteBuffer(%s, %d) was called from %s%n", address, capacity, context.getLRPointer());
+        }
+        return addLocalObject(new DirectByteBuffer(this, address, Math.toIntExact(capacity)));
+    }
+
+    final long getDirectBufferAddress(RegisterContext context) {
+        DirectByteBuffer buffer = getDirectBuffer(context, "GetDirectBufferAddress");
+        UnidbgPointer address = buffer == null ? null : buffer.getValue();
+        if (verbose || verboseFieldOperation) {
+            System.out.printf("JNIEnv->GetDirectBufferAddress(%s) => %s was called from %s%n", buffer, address, context.getLRPointer());
+        }
+        return UnidbgPointer.nativeValue(address);
+    }
+
+    final long getDirectBufferCapacity(RegisterContext context) {
+        DirectByteBuffer buffer = getDirectBuffer(context, "GetDirectBufferCapacity");
+        long capacity = buffer == null ? -1 : buffer.capacity();
+        if (verbose || verboseFieldOperation) {
+            System.out.printf("JNIEnv->GetDirectBufferCapacity(%s) => %d was called from %s%n", buffer, capacity, context.getLRPointer());
+        }
+        return capacity;
+    }
+
+    /**
+     * @return null when the object is not a direct buffer, which native code is told as on a device.
+     */
+    private DirectByteBuffer getDirectBuffer(RegisterContext context, String function) {
+        DvmObject<?> object = getObject(context.getIntArg(1));
+        if (object instanceof DirectByteBuffer) {
+            return (DirectByteBuffer) object;
+        }
+        log.warn("{} of an object that is not a DirectByteBuffer: {}, value={}, LR={}", function, object, object == null ? null : object.getValue(), context.getLRPointer());
+        return null;
     }
 
     @Override
