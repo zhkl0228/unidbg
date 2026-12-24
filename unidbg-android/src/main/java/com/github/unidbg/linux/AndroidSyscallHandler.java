@@ -3,6 +3,7 @@ package com.github.unidbg.linux;
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARM;
+import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.FileIO;
@@ -1144,6 +1145,56 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             createBreaker(emulator).debug("exit_group status=" + status);
         }
         emulator.getBackend().emu_stop();
+    }
+
+    private static final int MADV_DONTNEED = 4;
+    private static final int MADV_MERGEABLE = 12;
+
+    protected final int madvise(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        UnidbgPointer address = context.getPointerArg(0);
+        long size = (context.getLongArg(1) + ARMEmulator.PAGE_ALIGN - 1) & -ARMEmulator.PAGE_ALIGN;
+        int advice = context.getIntArg(2);
+        if (log.isDebugEnabled()) {
+            log.debug("madvise address={}, size=0x{}, advice={}", address, Long.toHexString(size), advice);
+        }
+        switch (advice) {
+            case MADV_DONTNEED:
+                discard(emulator, address, size);
+                break;
+            case MADV_MERGEABLE:
+                break;
+            default:
+                log.warn("madvise with an advice not seen yet does nothing: address={}, size=0x{}, advice={}, LR={}",
+                        address, Long.toHexString(size), advice, context.getLRPointer());
+                break;
+        }
+        return 0;
+    }
+
+    /**
+     * Anonymous memory given back reads as zero again, which the calloc of jemalloc relies on.
+     */
+    private void discard(Emulator<?> emulator, UnidbgPointer address, long size) {
+        long discarded = 0;
+        StringBuilder kept = new StringBuilder();
+        for (MemoryMap map : emulator.getMemory().getMemoryMap()) {
+            long begin = Math.max(address.peer, map.base);
+            long end = Math.min(address.peer + size, map.base + map.size);
+            if (begin >= end) {
+                continue;
+            }
+            if (map.anonymous) {
+                address.setMemory(begin - address.peer, end - begin, (byte) 0);
+                discarded += end - begin;
+            } else {
+                kept.append(' ').append(map);
+            }
+        }
+        if (discarded != size) {
+            log.warn("madvise MADV_DONTNEED leaves memory that is not anonymous as it is, where Linux reads the file again: address={}, size=0x{}, zeroed=0x{}, LR={}, mappings:{}",
+                    address, Long.toHexString(size), Long.toHexString(discarded), emulator.getContext().getLRPointer(), kept);
+        }
     }
 
     private static final int PR_GET_DUMPABLE = 3;

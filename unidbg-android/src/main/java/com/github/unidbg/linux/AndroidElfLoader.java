@@ -754,6 +754,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     }
 
     private static final int MAP_FAILED = -1;
+    private static final int MAP_SHARED = 0x1;
     public static final int MAP_FIXED = 0x10;
     public static final int MAP_ANONYMOUS = 0x20;
 
@@ -786,7 +787,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             if (mMapListener != null) {
                 mMapListener.onMap(start, aligned, prot);
             }
-            if (memoryMap.put(start, new MemoryMap(start, aligned, prot)) != null) {
+            if (memoryMap.put(start, new MemoryMap(start, aligned, prot, (flags & MAP_SHARED) == 0)) != null) {
                 log.warn("mmap2 replace exists memory map: start={}", Long.toHexString(start));
             }
             return start;
@@ -800,7 +801,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             if (mMapListener != null) {
                 mMapListener.onMap(addr, aligned, prot);
             }
-            if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot)) != null) {
+            if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot, (flags & MAP_SHARED) == 0)) != null) {
                 log.warn("memoryMap mmap2 replace exists memory map addr={}", Long.toHexString(addr));
             }
             return addr;
@@ -816,7 +817,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 if (mMapListener != null) {
                     mMapListener.onMap(addr, aligned, prot);
                 }
-                if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot)) != null) {
+                if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot, false)) != null) {
                     log.warn("mmap2 replace exists memory map addr=0x{}", Long.toHexString(addr));
                 }
                 return ret;
@@ -850,7 +851,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 if (mMapListener != null) {
                     mMapListener.onMap(start, aligned, prot);
                 }
-                if (memoryMap.put(start, new MemoryMap(start, aligned, prot)) != null) {
+                if (memoryMap.put(start, new MemoryMap(start, aligned, prot, false)) != null) {
                     log.warn("mmap2 replace exists memory map start=0x{}", Long.toHexString(start));
                 }
                 return ret;

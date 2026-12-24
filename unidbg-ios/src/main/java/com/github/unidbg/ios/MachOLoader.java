@@ -2363,7 +2363,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 if (mMapListener != null) {
                     mMapListener.onMap(addr, aligned, prot);
                 }
-                if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot)) != null) {
+                if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot, false)) != null) {
                     log.warn("mmap2 replace exists memory map addr=0x{}", Long.toHexString(addr));
                 }
                 return ret;

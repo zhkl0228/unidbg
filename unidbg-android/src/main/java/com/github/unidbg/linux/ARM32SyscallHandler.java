@@ -355,7 +355,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     return;
                 case 220:
                     syscall = "madvise";
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, 0);
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, madvise(emulator));
                     return;
                 case 221:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, fcntl(backend, emulator));

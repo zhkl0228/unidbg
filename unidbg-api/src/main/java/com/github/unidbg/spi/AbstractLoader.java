@@ -190,11 +190,11 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
                 if (log.isDebugEnabled()) {
                     log.debug("munmap aligned=0x{}, start=0x{}, base=0x{}, newSize={}", Long.toHexString(aligned), Long.toHexString(start), Long.toHexString(start + aligned), newSize);
                 }
-                if (memoryMap.put(start + aligned, new MemoryMap(start + aligned, newSize, segment.prot)) != null) {
+                if (memoryMap.put(start + aligned, segment.part(start + aligned, newSize, segment.prot)) != null) {
                     log.warn("munmap replace exists memory map addr=0x{}", Long.toHexString(start + aligned));
                 }
             }
-            if (memoryMap.put(segment.base, new MemoryMap(segment.base, start - segment.base, segment.prot)) == null) {
+            if (memoryMap.put(segment.base, segment.part(segment.base, start - segment.base, segment.prot)) == null) {
                 log.warn("munmap replace failed warning: addr=0x{}", Long.toHexString(segment.base));
             }
             if (log.isDebugEnabled()) {
@@ -222,7 +222,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
                     if (remove.size > size) {
                         long retainedBase = address + size;
                         long retainedSize = remove.size - size;
-                        if (memoryMap.put(retainedBase, new MemoryMap(retainedBase, retainedSize, remove.prot)) != null) {
+                        if (memoryMap.put(retainedBase, remove.part(retainedBase, retainedSize, remove.prot)) != null) {
                             log.warn("munmap adjacent retained mapping exists at address=0x{}", Long.toHexString(retainedBase));
                         }
                         break;
@@ -233,7 +233,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
                 return removed.prot;
             }
 
-            if (memoryMap.put(start + aligned, new MemoryMap(start + aligned, removed.size - aligned, removed.prot)) != null) {
+            if (memoryMap.put(start + aligned, removed.part(start + aligned, removed.size - aligned, removed.prot)) != null) {
                 log.warn("munmap not aligned replace exists memory map addr=0x{}", Long.toHexString(start + aligned));
             }
             if (log.isDebugEnabled()) {
@@ -292,19 +292,19 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
                 map.prot = prot;
             } else if (address <= map.base) {
                 memoryMap.remove(map.base);
-                memoryMap.put(map.base, new MemoryMap(map.base, protEnd - map.base, prot));
-                memoryMap.put(protEnd, new MemoryMap(protEnd, mapEnd - protEnd, map.prot));
+                memoryMap.put(map.base, map.part(map.base, protEnd - map.base, prot));
+                memoryMap.put(protEnd, map.part(protEnd, mapEnd - protEnd, map.prot));
             } else if (protEnd >= mapEnd) {
                 int oldProt = map.prot;
                 memoryMap.remove(map.base);
-                memoryMap.put(map.base, new MemoryMap(map.base, address - map.base, oldProt));
-                memoryMap.put(address, new MemoryMap(address, mapEnd - address, prot));
+                memoryMap.put(map.base, map.part(map.base, address - map.base, oldProt));
+                memoryMap.put(address, map.part(address, mapEnd - address, prot));
             } else {
                 int oldProt = map.prot;
                 memoryMap.remove(map.base);
-                memoryMap.put(map.base, new MemoryMap(map.base, address - map.base, oldProt));
-                memoryMap.put(address, new MemoryMap(address, aligned, prot));
-                memoryMap.put(protEnd, new MemoryMap(protEnd, mapEnd - protEnd, oldProt));
+                memoryMap.put(map.base, map.part(map.base, address - map.base, oldProt));
+                memoryMap.put(address, map.part(address, aligned, prot));
+                memoryMap.put(protEnd, map.part(protEnd, mapEnd - protEnd, oldProt));
             }
         }
         return 0;
@@ -466,7 +466,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
         if (mMapListener != null) {
             mMapListener.onMap(alignment.address, alignment.size, prot);
         }
-        if (memoryMap.put(alignment.address, new MemoryMap(alignment.address, alignment.size, prot)) != null) {
+        if (memoryMap.put(alignment.address, new MemoryMap(alignment.address, alignment.size, prot, false)) != null) {
             log.warn("mem_map replace exists memory map address={}", Long.toHexString(alignment.address));
         }
         return alignment;
