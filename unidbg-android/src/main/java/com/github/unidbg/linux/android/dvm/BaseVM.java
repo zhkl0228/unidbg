@@ -359,14 +359,27 @@ public abstract class BaseVM implements VM, DvmClassFactory {
             throw new UnsupportedOperationException();
         }
 
-        ApkLibraryFile libraryFile = findLibrary(apk, soName);
-        if (libraryFile == null) {
-            File split = new File(apk.getParentFile(), emulator.is64Bit() ? "config.arm64_v8a.apk" : "config.armeabi_v7a.apk");
-            if (split.canRead()) {
-                libraryFile = findLibrary(ApkFactory.createApk(split), soName);
-            }
+        LibraryFile libraryFile = findLibrary(apk, soName);
+        if (libraryFile != null) {
+            return libraryFile;
+        }
+        File config = new File(apk.getParentFile(), emulator.is64Bit() ? "config.arm64_v8a.apk" : "config.armeabi_v7a.apk");
+        if (config.canRead()) {
+            libraryFile = findLibrary(ApkFactory.createApk(config), soName);
+        }
+        for (Iterator<Apk> iterator = getSplits().iterator(); libraryFile == null && iterator.hasNext(); ) {
+            libraryFile = findLibrary(iterator.next(), soName);
         }
         return libraryFile;
+    }
+
+    private List<Apk> splits;
+
+    private List<Apk> getSplits() {
+        if (splits == null) {
+            splits = ApkFactory.findSplits(apk);
+        }
+        return splits;
     }
 
     @Override
@@ -422,7 +435,14 @@ public abstract class BaseVM implements VM, DvmClassFactory {
             }
         }
 
-        return apk == null ? null : apk.openAsset(fileName);
+        if (apk == null) {
+            return null;
+        }
+        byte[] asset = apk.openAsset(fileName);
+        for (Iterator<Apk> iterator = getSplits().iterator(); asset == null && iterator.hasNext(); ) {
+            asset = iterator.next().openAsset(fileName);
+        }
+        return asset;
     }
 
     @Override

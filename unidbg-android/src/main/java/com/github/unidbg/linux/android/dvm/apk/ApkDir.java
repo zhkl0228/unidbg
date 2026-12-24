@@ -138,7 +138,7 @@ class ApkDir implements Apk {
 
     @Override
     public File getParentFile() {
-        return dir.getParentFile();
+        return dir.getAbsoluteFile().getParentFile();
     }
 
     private boolean manifestParsed;

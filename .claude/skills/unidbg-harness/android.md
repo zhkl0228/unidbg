@@ -62,7 +62,7 @@ public class FooHarness extends AbstractJni {
 
 - **APK or not.** `createDalvikVM(apkFile)` lets the built-in JNI answer package name, version and signature queries from the real APK, and serves its assets. Without the APK use `createDalvikVM()`; then those queries become patches of their own.
 - **`loadLibrary(file, true)`** runs the library's init functions (`.init_array`) even when some of its imports did not resolve; with `false` such a library skips them, with an INFO line `symbol is missing before init`. `callJNI_OnLoad` is separate, so it can be skipped or delayed.
-- **The app's other libraries.** With the APK given, `vm.loadLibrary("bar", true)` loads `libbar.so` from it (or from its `config.arm64_v8a.apk` split). Load a library the target depends on before the target.
+- **The app's other libraries.** With the APK given, `vm.loadLibrary("bar", true)` loads `libbar.so` from it, or from a split of it: any APK in the same directory with the same package and version, whatever its name. Load a library the target depends on before the target.
 - **The SDK level.** `AndroidResolver(23)` is the one with both 32-bit and 64-bit system libraries.
 - **Dependencies.** A missing dependency is only an INFO line and the library still loads: `libfoo.so load dependency libandroid.so failed`. It matters once the target calls into it: then register the virtual module (see "Virtual modules") or load the app's own library first with `vm.loadLibrary`.
 

@@ -44,7 +44,10 @@ class ApkLibraryFile implements LibraryFile {
     @Override
     public LibraryFile resolveLibrary(Emulator<?> emulator, String soName) {
         byte[] libData = baseVM.loadLibraryData(apk, soName);
-        return libData == null ? null : new ApkLibraryFile(baseVM, this.apk, soName, libData, packageName, is64Bit);
+        if (libData == null) { // The app may have it in another of its APKs
+            return baseVM.findLibrary(soName);
+        }
+        return new ApkLibraryFile(baseVM, this.apk, soName, libData, packageName, is64Bit);
     }
 
     @Override

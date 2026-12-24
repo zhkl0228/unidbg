@@ -46,8 +46,6 @@ take out what gets done, and add what a change leaves open.
 
 - A symbol added with `registerSymbol` resolves the imports of other libraries, but `findSymbolByName` does not find it
   ([#694](https://github.com/zhkl0228/unidbg/pull/694)).
-- Of the splits of an APK only `config.arm64_v8a.apk` and `config.armeabi_v7a.apk` are searched for libraries
-  ([#730](https://github.com/zhkl0228/unidbg/pull/730)).
 
 ## unidbg-ios
 

@@ -121,7 +121,7 @@ class ApkFile implements Apk {
 
     @Override
     public File getParentFile() {
-        return apkFile.getParentFile();
+        return apkFile.getAbsoluteFile().getParentFile();
     }
 
     @Override
