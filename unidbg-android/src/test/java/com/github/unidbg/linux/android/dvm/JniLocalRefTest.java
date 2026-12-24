@@ -49,7 +49,7 @@ public class JniLocalRefTest extends JniGuestCode {
                 dvmClass.callStaticJniMethod(emulator, "none()V");
                 fail();
             } catch (IllegalArgumentException e) {
-                assertEquals("find method failed: none()V", e.getMessage());
+                assertEquals("find method failed: none()V, com/test/Refs has registered [run([Ljava/lang/Object;)V], and no module exports Java_com_test_Refs_none", e.getMessage());
             }
         });
         Slot afterFailedCall = code.jni(GET_OBJECT_REF_TYPE, outer);

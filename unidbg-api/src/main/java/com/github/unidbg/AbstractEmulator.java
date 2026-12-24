@@ -44,6 +44,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Stack;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 /**
@@ -396,8 +397,25 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
      */
     private static final int RED_ZONE = 128;
 
+    /**
+     * The thread whose call into the guest has not returned yet.
+     */
+    private final AtomicReference<Thread> caller = new AtomicReference<>();
+
     @Override
     public final <V> V callGuest(Supplier<V> call) {
+        Thread thread = Thread.currentThread();
+        if (caller.compareAndSet(null, thread)) {
+            try {
+                return call.get();
+            } finally {
+                caller.set(null);
+            }
+        }
+        Thread caller = this.caller.get();
+        if (caller != thread) {
+            throw new IllegalStateException(thread + " calls the emulator while " + caller + " does. An emulator takes one call at a time: synchronize the calls, or give each thread an emulator, as with WorkerPoolFactory");
+        }
         if (!running || !backend.isReentrant()) { // emulate names the reason when the backend cannot
             return call.get();
         }

@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.TreeSet;
 
 public class DvmClass extends DvmObject<Class<?>> {
 
@@ -264,7 +265,7 @@ public class DvmClass extends DvmObject<Class<?>> {
             }
         }
         if (fnPtr == null) {
-            throw new IllegalArgumentException("find method failed: " + method);
+            throw new IllegalArgumentException("find method failed: " + method + ", " + getClassName() + " has registered " + new TreeSet<>(nativesMap.keySet()) + ", and no module exports " + symbolName);
         }
         if (vm.verbose) {
             System.out.printf("Find native function %s => %s%n", symbolName, fnPtr);
