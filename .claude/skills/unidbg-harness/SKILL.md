@@ -30,12 +30,20 @@ Unicorn2 is the default when no backend factory is added. Backends trade hook su
 
 | Backend | Factory | Host | Notes |
 |---|---|---|---|
-| Unicorn2 | `Unicorn2Factory` | any | Full support: code and block hooks, read/write traces, single step. Use it while patching the environment. |
-| Dynarmic | `DynarmicFactory` | any | Faster. Code hooks, `traceCode`, `traceKtr` and single step work by stepping the hooked range; no block or memory hooks, so no `traceRead` or `traceWrite`. |
-| Hypervisor | `HypervisorFactory` | macOS on Apple Silicon | 64-bit only, one per process. Fastest on a Mac. Traces work but slowly (single step, watchpoints); no block hooks. |
-| KVM | `KvmFactory` | Linux on arm64 with `/dev/kvm` | No hooks and no traces. 32-bit needs a host CPU that still runs AArch32. |
+| Unicorn2 | `Unicorn2Factory` | any | Full support: code, block, read and write hooks, every trace, single step. Use it while patching the environment. |
+| Dynarmic | `DynarmicFactory` | any | Faster. Everything but block hooks. |
+| Hypervisor | `HypervisorFactory` | macOS on Apple Silicon | 64-bit only, one per process. Fastest on a Mac. Everything but block hooks, within the limits below. |
+| KVM | `KvmFactory` | Linux on arm64 with `/dev/kvm` | Everything but block hooks, within the limits below. 32-bit needs a host CPU that still runs AArch32. |
 
-Each factory takes `fallbackUnicorn`: `true` goes on to the next factory, and finally Unicorn2, when this one cannot be created. Breakpoints work on every backend. Patch the environment on Unicorn2, then switch for speed once the output matches.
+Hypervisor and KVM trace with the CPU's own debug hardware:
+
+- Each `traceRead` / `traceWrite` range takes one of a few hardware watchpoints and must lie in one aligned block of at most 2 GB: trace the buffer in question, not the whole address space.
+- `traceCode` and most code hooks cost a VM exit per instruction, so give them a small range, or trace on Unicorn2 or Dynarmic. `traceKtr` does not.
+- Hypervisor runs one instruction trace or code hook at a time, and has few breakpoints: past them `addBreakPoint` throws `UnsupportedOperationException: Max BKPs`.
+
+The README's "Trace Limits by Backend" has the details and the costs.
+
+Each factory takes `fallbackUnicorn`: `true` goes on to the next factory, and finally Unicorn2, when this one cannot be created. Patch the environment on Unicorn2, then switch for speed once the output matches.
 
 ## Where the harness goes and how to run it
 
@@ -71,6 +79,8 @@ After changing only the harness, rerun the `mvn` line (it recompiles what change
 | `load dependency libX.so failed` (INFO), then a call into it fails | a system library unidbg does not ship | a virtual module, or the app's own copy (Android) |
 | a libc or framework call that returns the wrong thing | a library function | a hook that replaces it (Dobby, xHook, Substrate, FishHook) |
 | `Invalid memory read/write (UC_ERR_READ_UNMAPPED ...)` | usually a null or fake value returned earlier, now dereferenced | find which earlier answer was wrong: PC and LR in the log name the module and offset |
+| `Read memory failed: address=0x... (mirror::Class of com/x/Y+0x0)`, or a name like it in the parentheses | the native code reads the Java runtime's own structures, through a `jmethodID`, a `jfieldID` or a `jobject` | [android.md](android.md), "Structures of the Java runtime" |
+| `Dynarmic cannot decode the instruction at pc=...` | an instruction this backend does not run | another backend: Unicorn2 |
 | runs to the end, output differs from the sample | an answer that was plausible but not the device's: an invented value, the time, a random number | compare every value the target read with the device's (Frida), and pin time and randomness |
 
 Rules that keep the patching honest:
@@ -82,7 +92,8 @@ Rules that keep the patching honest:
 
 ## Diagnostics
 
-- **Traces** (Unicorn2): `emulator.traceCode(begin, end)`, `emulator.traceRead(begin, end)`, `emulator.traceWrite(begin, end)` with absolute addresses (`module.base + offset`).
+- **Traces**: `emulator.traceCode(begin, end)`, `emulator.traceRead(begin, end)`, `emulator.traceWrite(begin, end)` with absolute addresses (`module.base + offset`), on every backend (see "Choose the backend" for the limits). `emulator.traceKtr(module, file)` records every instruction of a module to a KernelTrace `.ktr` file, much faster than `traceCode` prints them; call `stopTrace()` on the returned hook to finish the file.
 - **Breakpoints**: `emulator.attach().addBreakPoint(module.base + offset)` stops in the console debugger (`bt` call stack, `mx0` / `mr0` memory at a register, `s` step, `c` continue, `help` for the rest). On 32-bit, add 1 to the offset of a Thumb function.
+- **Other debuggers**: `emulator.attach(DebuggerType.GDB_SERVER)` or `LLDB_SERVER` (port 1234), `ANDROID_SERVER_V9_5` or `ANDROID_SERVER_V9_1` for IDA (port 23946). The target stops at its next instruction until the client connects, so use them only when somebody is there to connect.
 - **Who called**: the WARN line of an unhandled syscall or a failed access carries `PC=` (and on Android `LR=`) with `module+offset`; verbose file lines end with `from <module+offset>`. Open that offset in IDA or another disassembler to see what the target was doing.
 - **Memory**: `UnidbgPointer.pointer(emulator, address)`, then `getByteArray`, `getString`; `Inspector.inspect(bytes, label)` prints a hex dump.

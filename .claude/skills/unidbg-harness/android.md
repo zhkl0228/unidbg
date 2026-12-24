@@ -180,6 +180,27 @@ vm.setDvmClassFactory(factory);
 
 With a factory, `vm.setJni` is not asked for the classes it creates, so pass your JNI as the fallback. It answers with the **host** JVM: `System.getProperty`, `Locale`, `TimeZone` and the like return the PC's values, not the phone's. Patch device-specific ones in the fallback JNI anyway.
 
+### Structures of the Java runtime
+
+A `jmethodID` or `jfieldID` is the address of a structure native code can read, as on the device: an `ArtMethod` or `ArtField` with `AndroidResolver(23)`, a Dalvik `Method` or `Field` with `AndroidResolver(19)`. The Javadoc of `ArtMembers` and `DalvikMembers` lists their fields and which of them are real: the native function of a registered method is, and of the access flags static, native and constructor.
+
+What unidbg does not have is easy to tell from a real value:
+
+- **A number reads `0x88888888`** (`dex_method_index_`, the offset of a field). When it turns up in a register or a trace, the target read one: it is not the device's value.
+- **A pointer leads to an address that is never mapped** (the class, code of `libart.so`), and a read there fails with the name of what is missing:
+
+```
+WARN [com.github.unidbg.arm.AbstractARMEmulator] ... Read memory failed: address=0xe6000000 (ClassObject of com/test/Ids+0x0), size=4, value=0x0, PC=...
+```
+
+A target that gets here works on the runtime itself: it hooks Java methods, or checks whether somebody did. Find out what it does with the value before supplying one: a value read from a phone fits only when the phone runs the same Android version, as the structures change from one to the next.
+
+The object arguments of a native method are, with `AndroidResolver(23)`, addresses on the stack, valid until the method returns, as on Android 6.0. To pass an object to a function called by address, use `vm.addLocalObject(obj)`:
+
+```java
+module.callFunction(emulator, 0x1f9ca8, vm.getJNIEnv(), vm.addLocalObject(obj), vm.addLocalObject(new StringObject(vm, "input")));
+```
+
 ## Files
 
 With `emulator.getSyscallHandler().setVerbose(true)` every open is printed:
