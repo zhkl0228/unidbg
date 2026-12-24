@@ -583,6 +583,16 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         return FileResult.success(new DirectoryFileIO(oflags, pathname, new DirectoryFileIO.DirectoryEntry(false, Integer.toString(emulator.getPid()))));
     }
 
+    protected int fstatfs64(Emulator<AndroidFileIO> emulator, int fd, Pointer buf) {
+        AndroidFileIO file = fdMap.get(fd);
+        log.debug("fstatfs64 fd={}, file={}, buf={}", fd, file, buf);
+        if (file == null) {
+            emulator.getMemory().setErrno(UnixEmulator.EBADF);
+            return -1;
+        }
+        return file.statfs(emulator.is64Bit() ? new StatFS64(buf) : new StatFS32(buf));
+    }
+
     protected long statfs64(Emulator<AndroidFileIO> emulator, String path, Pointer buf) {
         FileResult<AndroidFileIO> result = resolve(emulator, path, IOConstants.O_RDONLY);
         if (result == null) {

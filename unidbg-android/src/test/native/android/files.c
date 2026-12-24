@@ -14,6 +14,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/uio.h>
 
 #ifndef TMP
@@ -248,6 +249,16 @@ int seek_nowhere() {
   return result * 10 + (lseek(open("/dev/zero", O_RDONLY), 5, SEEK_SET) == 0 && lseek(open("/dev/null", O_RDWR), 0, SEEK_END) == 0);
 }
 
+// A file is on the file system of its directory.
+int file_system() {
+  struct statfs of_directory, of_file, of_fd;
+  int fd = create(TMP "file_system");
+  int result = statfs(TMP, &of_directory) == 0 && statfs(TMP "file_system", &of_file) == 0 && fstatfs(fd, &of_fd) == 0;
+  result = result * 10 + (of_file.f_bsize > 0 && of_file.f_blocks > 0 && of_file.f_namelen == 255);
+  result = result * 10 + (of_file.f_blocks == of_directory.f_blocks && of_fd.f_blocks == of_directory.f_blocks);
+  return result * 10 + (fstatfs(-1, &of_fd) == -1 && errno == EBADF);
+}
+
 int rename_file() {
   int result = mkdir(TMP "rename_file", 0700) == 0;
   close(create(TMP "rename_file/a"));
@@ -302,6 +313,7 @@ int main() {
   RUN(read_directory);
   RUN(read_at);
   RUN(seek_nowhere);
+  RUN(file_system);
   RUN(rename_file);
   RUN(change_umask);
   RUN(map_file_offset);

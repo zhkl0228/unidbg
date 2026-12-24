@@ -113,6 +113,11 @@ public class FilesTest extends NativeLibraryTest {
     }
 
     @Test
+    public void fileSystem() throws IOException {
+        check(1111, "file_system");
+    }
+
+    @Test
     public void renameFile() throws IOException {
         check(111111, "rename_file");
     }

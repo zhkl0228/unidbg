@@ -409,6 +409,12 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, (int) statfs64(emulator, path, buf));
                     return;
                 }
+                case 267: {
+                    RegisterContext context = emulator.getContext();
+                    Pointer buf = context.getPointerArg(2).setSize(context.getIntArg(1));
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, fstatfs64(emulator, context.getIntArg(0), buf));
+                    return;
+                }
                 case 268:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, tgkill(emulator));
                     return;

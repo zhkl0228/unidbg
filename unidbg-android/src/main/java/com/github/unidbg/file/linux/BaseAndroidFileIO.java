@@ -106,9 +106,24 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
         return -UnixEmulator.ENOTSOCK;
     }
 
+    /**
+     * The file system the file is on: the one of /data, override it to tell another size.
+     */
     @Override
     public int statfs(StatFS statFS) {
-        throw new UnsupportedOperationException(getClass().getName());
+        statFS.setType(0xef53);
+        statFS.setBlockSize(0x1000);
+        statFS.f_blocks = 0x3235af;
+        statFS.f_bfree = 0x2b5763;
+        statFS.f_bavail = 0x2b5763;
+        statFS.f_files = 0xcccb0;
+        statFS.f_ffree = 0xcbd2e;
+        statFS.f_fsid = new int[] { 0xd3609fe8, 0x4970d6b };
+        statFS.setNameLen(0xff);
+        statFS.setFrSize(0x1000);
+        statFS.setFlags(0x426);
+        statFS.pack();
+        return 0;
     }
 
     @Override
