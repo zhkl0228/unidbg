@@ -89,14 +89,14 @@ public class McpTools {
         JSONArray tools = new JSONArray();
         tools.add(toolSchema("check_connection", "Check emulator status: architecture, backend, mode, state, modules. Call first."));
         tools.add(toolSchema("read_memory", "Read memory at address and return hex dump",
-                required("address", "string", "Hex address, e.g. 0x40001000"),
+                required("address", "Hex address, e.g. 0x40001000"),
                 param("size", "integer", "Number of bytes to read, default 0x70, at most 0x10000")));
         tools.add(toolSchema("write_memory", "Write hex-encoded bytes to memory at address.",
-                required("address", "string", "Hex address"),
+                required("address", "Hex address"),
                 param("hex_bytes", "string", "Hex-encoded bytes, e.g. \"48656c6c6f\". Also accepts: data, hex_data, bytes.")));
         tools.add(toolSchema("list_memory_map", "List all memory mapped regions with base, size and permissions"));
         tools.add(toolSchema("search_memory", "Search memory for hex pattern (with ?? wildcards) or text string. Searches the mapped memory in the range.",
-                required("pattern", "string", "Hex bytes with optional ?? wildcards, or text if type='string'"),
+                required("pattern", "Hex bytes with optional ?? wildcards, or text if type='string'"),
                 param("type", "string", "Optional. 'hex' (default) or 'string'"),
                 param("module_name", "string", "Optional. Limit search to this module"),
                 param("start", "string", "Optional. Hex start address"),
@@ -107,33 +107,33 @@ public class McpTools {
 
         tools.add(toolSchema("get_registers", "Read all general purpose registers"));
         tools.add(toolSchema("get_register", "Read a specific register by name",
-                required("name", "string", "Register name, e.g. X0, R0, SP, PC, LR")));
+                required("name", "Register name, e.g. X0, R0, SP, PC, LR")));
         tools.add(toolSchema("set_register", "Write a value to a specific register. ARM32 PC: an even value keeps the current instruction set, an odd one is Thumb.",
-                required("name", "string", "Register name"),
-                required("value", "string", "Hex value to write")));
+                required("name", "Register name"),
+                required("value", "Hex value to write")));
 
         tools.add(toolSchema("disassemble", "Disassemble instructions at address. Branch targets auto-annotated with symbol names. ARM32: an odd address is Thumb.",
-                required("address", "string", "Hex address"),
+                required("address", "Hex address"),
                 param("count", "integer", "Number of instructions, default 10")));
         tools.add(toolSchema("assemble", "Assemble instruction text to machine code hex (does not write to memory). ARM32: an odd address is Thumb.",
-                required("assembly", "string", "Assembly instruction text, e.g. 'mov x0, #1'"),
+                required("assembly", "Assembly instruction text, e.g. 'mov x0, #1'"),
                 param("address", "string", "Hex address for PC-relative encoding, default 0")));
         tools.add(toolSchema("patch", "Assemble instruction and write to memory at address. ARM32: an odd address is Thumb.",
-                required("address", "string", "Hex address to patch"),
-                required("assembly", "string", "Assembly instruction text")));
+                required("address", "Hex address to patch"),
+                required("assembly", "Assembly instruction text")));
         tools.add(toolSchema("add_breakpoint", "Add breakpoint at address. A breakpoint already there is kept, with its callback.",
-                required("address", "string", "Hex address"),
+                required("address", "Hex address"),
                 param("temporary", "boolean", "Auto-remove after first hit. Default false.")));
         tools.add(toolSchema("remove_breakpoint", "Remove breakpoint at address.",
-                required("address", "string", "Hex address")));
+                required("address", "Hex address")));
         tools.add(toolSchema("list_breakpoints", "List all breakpoints with address, module info and disassembly."));
         tools.add(toolSchema("add_breakpoint_by_symbol", "Add breakpoint at module symbol (preferred over find_symbol + add_breakpoint).",
-                required("module_name", "string", "Module name"),
-                required("symbol_name", "string", "Symbol name, e.g. JNI_OnLoad"),
+                required("module_name", "Module name"),
+                required("symbol_name", "Symbol name, e.g. JNI_OnLoad"),
                 param("temporary", "boolean", "Auto-remove after first hit. Default false.")));
         tools.add(toolSchema("add_breakpoint_by_offset", "Add breakpoint at module base + offset (for IDA/Ghidra offsets).",
-                required("module_name", "string", "Module name"),
-                required("offset", "string", "Hex offset, e.g. 0x1234"),
+                required("module_name", "Module name"),
+                required("offset", "Hex offset, e.g. 0x1234"),
                 param("temporary", "boolean", "Auto-remove after first hit. Default false.")));
         tools.add(toolSchema("continue_execution", "Resume execution from current PC, and return the stop it comes to."));
         tools.add(toolSchema("step_over", "Step over current instruction (skip function calls), and return the stop."));
@@ -143,24 +143,24 @@ public class McpTools {
                 "Right only before the function makes a call, which overwrites LR: at its entry, or in a leaf function."));
         tools.add(toolSchema("next_block", "Break at next basic block start, and return the stop. Unicorn only."));
         tools.add(toolSchema("step_until_mnemonic", "Break when specified mnemonic executes, and return the stop. Unicorn only.",
-                required("mnemonic", "string", "e.g. 'bl', 'ret'. Lowercase.")));
+                required("mnemonic", "e.g. 'bl', 'ret'. Lowercase.")));
         tools.add(toolSchema("poll_events", "Poll runtime events: trace_code/read/write, execution_started, emulate_error, and the stops " +
                         "(breakpoint_hit, tool_completed, execution_completed). At most " + McpServer.MAX_POLLED_EVENTS + " per call. " +
                         "For trace events, or for the stop after a tool returned 'still running'.",
                 param("timeout_ms", "integer", "Max ms to wait. Default 10000. 0=no wait.")));
 
         tools.add(toolSchema("trace_read", "Trace memory reads in address range, until the next stop. Events via poll_events.",
-                required("begin", "string", "Hex start address"),
-                required("end", "string", "Hex end address"),
+                required("begin", "Hex start address"),
+                required("end", "Hex end address"),
                 param("break_on", "string", "Optional. Hex address to pause on when hit.")));
         tools.add(toolSchema("trace_write", "Trace memory writes in address range, until the next stop. Events via poll_events.",
-                required("begin", "string", "Hex start address"),
-                required("end", "string", "Hex end address"),
+                required("begin", "Hex start address"),
+                required("end", "Hex end address"),
                 param("break_on", "string", "Optional. Hex address to pause on when hit.")));
         tools.add(toolSchema("trace_code", "Trace instruction execution in range, until the next stop. Events include regs_read (before) and " +
                         "prev_write (the registers the previous instruction wrote, when it ran right before) for data flow tracking.",
-                required("begin", "string", "Hex start address"),
-                required("end", "string", "Hex end address"),
+                required("begin", "Hex start address"),
+                required("end", "Hex end address"),
                 param("break_on", "string", "Optional. Hex PC to pause on when reached.")));
         tools.add(toolSchema("get_callstack", "Get call stack (backtrace) with PC, module, offset and nearest symbol."));
         tools.add(toolSchema("find_symbol", "Find symbol by name in module, or find nearest symbol to an address.",
@@ -168,36 +168,36 @@ public class McpTools {
                 param("symbol_name", "string", "Optional. Symbol name"),
                 param("address", "string", "Optional. Hex address to find nearest symbol for")));
         tools.add(toolSchema("read_string", "Read null-terminated C string (UTF-8) from memory.",
-                required("address", "string", "Hex address"),
+                required("address", "Hex address"),
                 param("max_length", "integer", "Max bytes. Default 256.")));
         tools.add(toolSchema("read_std_string", "Read C++ std::string (libc++ layout, auto-detects SSO/heap).",
-                required("address", "string", "Hex address of std::string object")));
+                required("address", "Hex address of std::string object")));
         tools.add(toolSchema("read_pointer", "Read pointer(s) at address, optionally follow chain (isa, vtable, etc).",
-                required("address", "string", "Hex address"),
+                required("address", "Hex address"),
                 param("depth", "integer", "Optional. Chain depth. Default 1."),
                 param("offset", "integer", "Optional. Byte offset at each dereference. Default 0.")));
         tools.add(toolSchema("read_typed", "Read memory as typed values: int8/16/32/64, uint8/16/32/64, float, double, pointer.",
-                required("address", "string", "Hex address"),
-                required("type", "string", "Data type"),
+                required("address", "Hex address"),
+                required("type", "Data type"),
                 param("count", "integer", "Optional. Number of elements. Default 1.")));
         tools.add(toolSchema("call_function", "Call native function at address. Requires isRunning=false. Arg format in instructions. " +
                         "Traces set before this call remain active. Returns function result with auto pointer preview.",
-                required("address", "string", "Hex address of function"),
+                required("address", "Hex address of function"),
                 argsParam(),
                 param("preview_size", "integer", "Optional. Hex preview bytes at return pointer. Default 64. 0=disable.")));
 
         tools.add(toolSchema("call_symbol", "Call exported function by module+symbol name. Requires isRunning=false. Same arg format as call_function.",
-                required("module_name", "string", "Module name, e.g. 'libc.so'"),
-                required("symbol_name", "string", "Symbol name, e.g. 'malloc'"),
+                required("module_name", "Module name, e.g. 'libc.so'"),
+                required("symbol_name", "Symbol name, e.g. 'malloc'"),
                 argsParam(),
                 param("preview_size", "integer", "Optional. Default 64. 0=disable.")));
 
         tools.add(toolSchema("list_modules", "List loaded modules with name, base and size.",
                 param("filter", "string", "Optional. Case-insensitive name filter.")));
         tools.add(toolSchema("get_module_info", "Get module details: base, size, exports count, dependencies.",
-                required("module_name", "string", "Module name")));
+                required("module_name", "Module name")));
         tools.add(toolSchema("list_exports", "List exported symbols of a module with addresses and demangled names.",
-                required("module_name", "string", "Module name"),
+                required("module_name", "Module name"),
                 param("filter", "string", "Optional. Case-insensitive name filter.")));
         tools.add(toolSchema("get_threads", "List all threads/tasks with IDs and status."));
         tools.add(toolSchema("allocate_memory", "Allocate RW memory. See instructions for malloc vs mmap strategy.",
@@ -205,20 +205,20 @@ public class McpTools {
                 param("data", "string", "Optional. Hex bytes to fill immediately."),
                 param("runtime", "boolean", "Optional. true=mmap, false=malloc. Auto-selected based on state.")));
         tools.add(toolSchema("free_memory", "Free memory allocated via allocate_memory.",
-                required("address", "string", "Hex address to free")));
+                required("address", "Hex address to free")));
         tools.add(toolSchema("list_allocations", "List active allocations from allocate_memory."));
 
         if (emulator.getFamily() == Family.iOS) {
             tools.add(toolSchema("inspect_objc_msg", "Show current objc_msgSend: receiver class + selector from X0/X1. Pure memory parsing, no state change."));
             tools.add(toolSchema("get_objc_class_name", "Get ObjC class name of object. Pure memory parsing, no state change.",
-                    required("address", "string", "Hex address of ObjC object")));
+                    required("address", "Hex address of ObjC object")));
             tools.add(toolSchema("dump_objc_class", "Dump ObjC class definition (properties, methods, ivars). Requires isRunning=false. Modifies registers/stack.",
-                    required("class_name", "string", "Exact ObjC class name, e.g. 'NSString'")));
+                    required("class_name", "Exact ObjC class name, e.g. 'NSString'")));
         }
 
         if (emulator.getFamily() == Family.iOS && emulator.is64Bit()) {
             tools.add(toolSchema("dump_gpb_protobuf", "Dump GPB protobuf message schema as .proto. iOS 64-bit only. Requires isRunning=false. Modifies registers/stack.",
-                    required("class_name", "string", "GPBMessage subclass name, e.g. 'GPBStruct', 'MyApp_SearchRequest'")));
+                    required("class_name", "GPBMessage subclass name, e.g. 'GPBStruct', 'MyApp_SearchRequest'")));
         }
 
         for (CustomTool ct : customTools) {
@@ -765,7 +765,7 @@ public class McpTools {
 
     private String resolveInsnTargetSymbol(Instruction insn, Memory memory, GccDemangler demangler) {
         String mnemonic = insn.getMnemonic().toLowerCase();
-        if (!isBranchMnemonic(mnemonic)) {
+        if (notBranchMnemonic(mnemonic)) {
             return null;
         }
         String opStr = insn.getOpStr();
@@ -797,24 +797,25 @@ public class McpTools {
             "eq", "ne", "cs", "hs", "cc", "lo", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al");
 
     /**
-     * Branches, with their condition and width suffixes: b, bl, blx, bx, br, blr, cbz, cbnz, tbz, tbnz, b.eq, bne.w.
+     * Whether the mnemonic is not of a branch. Branches, with their condition and width suffixes: b, bl, blx, bx, br,
+     * blr, cbz, cbnz, tbz, tbnz, b.eq, bne.w.
      */
-    private static boolean isBranchMnemonic(String mnemonic) {
+    private static boolean notBranchMnemonic(String mnemonic) {
         String m = mnemonic.endsWith(".w") || mnemonic.endsWith(".n") ? mnemonic.substring(0, mnemonic.length() - 2) : mnemonic;
         switch (m) {
             case "b": case "bl": case "blx": case "bx": case "br": case "blr":
             case "cbz": case "cbnz": case "tbz": case "tbnz":
-                return true;
+                return false;
         }
         if (m.startsWith("b.")) {
-            return CONDITIONS.contains(m.substring(2));
+            return !CONDITIONS.contains(m.substring(2));
         }
         for (String base : new String[]{"blx", "bl", "bx", "b"}) {
             if (m.startsWith(base) && CONDITIONS.contains(m.substring(base.length()))) {
-                return true;
+                return false;
             }
         }
-        return false;
+        return true;
     }
 
     /**
@@ -1022,7 +1023,7 @@ public class McpTools {
             return Outcome.of(errorResult(NOT_IN_CODE));
         }
         int count = args.containsKey("count") ? args.getIntValue("count") : 1;
-        loop.stepInto(count <= 1 ? 1 : count);
+        loop.stepInto(Math.max(count, 1));
         return Outcome.RESUMED;
     }
 
@@ -1273,7 +1274,7 @@ public class McpTools {
                 Instruction last = lastTraceInsn;
                 // The registers it wrote still hold what it wrote only when this instruction comes right after it:
                 // not after a branch, nor after code outside the range ran in between
-                if (last != null && address == last.getAddress() + last.getSize() && !isBranchMnemonic(last.getMnemonic().toLowerCase())) {
+                if (last != null && address == last.getAddress() + last.getSize() && notBranchMnemonic(last.getMnemonic().toLowerCase())) {
                     String writeValues = formatRegValues(last, last.regsAccess().getRegsWrite());
                     if (writeValues != null) {
                         event.put("prev_write", writeValues);
@@ -1814,7 +1815,7 @@ public class McpTools {
             }
             runtime = true;
         } else {
-            runtime = runtimeParam != null ? runtimeParam : false;
+            runtime = runtimeParam != null && runtimeParam;
         }
         try {
             MemoryBlock block = emulator.getMemory().malloc(size, runtime);
@@ -2233,8 +2234,11 @@ public class McpTools {
         return p;
     }
 
-    private static JSONObject required(String name, String type, String description) {
-        JSONObject p = param(name, type, description);
+    /**
+     * A parameter the tool needs: every one is a string.
+     */
+    private static JSONObject required(String name, String description) {
+        JSONObject p = param(name, "string", description);
         p.put("_required", true);
         return p;
     }

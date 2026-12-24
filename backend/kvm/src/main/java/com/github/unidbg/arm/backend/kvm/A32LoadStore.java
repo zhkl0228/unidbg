@@ -244,7 +244,7 @@ final class A32LoadStore {
             add = u;
             imm = imm8 << 2;
             single(0, doubles, first);
-        } else if (!p && u || p && !u && w) { // VLDM and VSTM, IA from the base or DB below it
+        } else if (p != u) { // VLDM and VSTM, IA from the base or DB below it, which writes back as VLDR does not
             index = p;
             add = u;
             imm = imm8 << 2;

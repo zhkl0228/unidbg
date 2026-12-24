@@ -4,6 +4,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.Family;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.ARM;
+import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.UnHook;
@@ -86,11 +87,26 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     }
 
     /**
+     * Throws for an interrupt other than a system call: EXCP_UDEF, EXCP_DATA_ABORT, and any other that is not EXCP_SWI.
+     */
+    protected final void checkSyscall(Emulator<?> emulator, Backend backend, int intno, UnidbgPointer pc) {
+        if (intno == ARMEmulator.EXCP_UDEF) {
+            throw undefinedInstruction(emulator, backend, pc);
+        }
+        if (intno == ARMEmulator.EXCP_DATA_ABORT) {
+            throw dataAbort(emulator, backend, pc);
+        }
+        if (intno != ARMEmulator.EXCP_SWI) {
+            throw new BackendException("intno=" + intno);
+        }
+    }
+
+    /**
      * Unicorn reports an instruction it does not decode, or one that traps, as EXCP_UDEF with the pc at the instruction,
      * and resuming would raise it again: after the debugger the run stops, with the pc and the instruction in the
      * exception to throw.
      */
-    protected final BackendException undefinedInstruction(Emulator<?> emulator, Backend backend, UnidbgPointer pc) {
+    private BackendException undefinedInstruction(Emulator<?> emulator, Backend backend, UnidbgPointer pc) {
         createBreaker(emulator).debug("Undefined instruction (EXCP_UDEF) at " + pc);
         backend.emu_stop();
         return new BackendException("Undefined instruction at " + pc + ": " + instruction(emulator, backend, pc));
@@ -100,7 +116,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
      * Unicorn raises EXCP_DATA_ABORT for an LDXR or an LDREX of an address that is not aligned, with the pc at the
      * instruction, where it runs other loads that are not: as for EXCP_UDEF, the run stops after the debugger.
      */
-    protected final BackendException dataAbort(Emulator<?> emulator, Backend backend, UnidbgPointer pc) {
+    private BackendException dataAbort(Emulator<?> emulator, Backend backend, UnidbgPointer pc) {
         createBreaker(emulator).debug("Data abort (EXCP_DATA_ABORT) at " + pc);
         backend.emu_stop();
         return new BackendException("Data abort at " + pc + ": " + instruction(emulator, backend, pc));
@@ -118,15 +134,11 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     }
 
     protected int getMinFd() {
-        int last_fd = -1;
-        for (int fd : fdMap.keySet()) {
-            if (last_fd + 1 == fd) {
-                last_fd = fd;
-            } else {
-                break;
-            }
+        int fd = 0;
+        while (fdMap.containsKey(fd)) {
+            fd++;
         }
-        return last_fd + 1;
+        return fd;
     }
 
     @Override
@@ -219,14 +231,14 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return System.currentTimeMillis();
     }
 
-    @SuppressWarnings("unused")
     protected int gettimeofday(Emulator<?> emulator, Pointer tv, Pointer tz) {
+        int size = emulator.getPointerSize() * 2; // of the timeval
         if (log.isDebugEnabled()) {
             log.debug("gettimeofday tv={}, tz={}", tv, tz);
         }
 
         if (log.isDebugEnabled()) {
-            byte[] before = tv.getByteArray(0, 8);
+            byte[] before = tv.getByteArray(0, size);
             Inspector.inspect(before, "gettimeofday tv=" + tv);
         }
         if (tz != null && log.isDebugEnabled()) {
@@ -237,10 +249,17 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         long currentTimeMillis = currentTimeMillis();
         long tv_sec = currentTimeMillis / 1000;
         long tv_usec = (currentTimeMillis % 1000) * 1000;
-        TimeVal32 timeVal = new TimeVal32(tv);
-        timeVal.tv_sec = (int) tv_sec;
-        timeVal.tv_usec = (int) tv_usec;
-        timeVal.pack();
+        if (emulator.is64Bit()) {
+            TimeVal64 timeVal = new TimeVal64(tv);
+            timeVal.tv_sec = tv_sec;
+            timeVal.tv_usec = tv_usec;
+            timeVal.pack();
+        } else {
+            TimeVal32 timeVal = new TimeVal32(tv);
+            timeVal.tv_sec = (int) tv_sec;
+            timeVal.tv_usec = (int) tv_usec;
+            timeVal.pack();
+        }
 
         if (tz != null) {
             Calendar calendar = Calendar.getInstance();
@@ -252,49 +271,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         }
 
         if (log.isDebugEnabled()) {
-            byte[] after = tv.getByteArray(0, 8);
-            Inspector.inspect(after, "gettimeofday tv after tv_sec=" + tv_sec + ", tv_usec=" + tv_usec + ", tv=" + tv);
-        }
-        if (tz != null && log.isDebugEnabled()) {
-            byte[] after = tz.getByteArray(0, 8);
-            Inspector.inspect(after, "gettimeofday tz after");
-        }
-        return 0;
-    }
-
-    protected int gettimeofday64(Pointer tv, Pointer tz) {
-        if (log.isDebugEnabled()) {
-            log.debug("gettimeofday64 tv={}, tz={}", tv, tz);
-        }
-
-        if (log.isDebugEnabled()) {
-            byte[] before = tv.getByteArray(0, 8);
-            Inspector.inspect(before, "gettimeofday tv=" + tv);
-        }
-        if (tz != null && log.isDebugEnabled()) {
-            byte[] before = tz.getByteArray(0, 8);
-            Inspector.inspect(before, "gettimeofday tz");
-        }
-
-        long currentTimeMillis = currentTimeMillis();
-        long tv_sec = currentTimeMillis / 1000;
-        long tv_usec = (currentTimeMillis % 1000) * 1000;
-        TimeVal64 timeVal = new TimeVal64(tv);
-        timeVal.tv_sec = tv_sec;
-        timeVal.tv_usec = tv_usec;
-        timeVal.pack();
-
-        if (tz != null) {
-            Calendar calendar = Calendar.getInstance();
-            int tz_minuteswest = -(calendar.get(Calendar.ZONE_OFFSET) + calendar.get(Calendar.DST_OFFSET)) / (60 * 1000);
-            TimeZone timeZone = new TimeZone(tz);
-            timeZone.tz_minuteswest = tz_minuteswest;
-            timeZone.tz_dsttime = 0;
-            timeZone.pack();
-        }
-
-        if (log.isDebugEnabled()) {
-            byte[] after = tv.getByteArray(0, 8);
+            byte[] after = tv.getByteArray(0, size);
             Inspector.inspect(after, "gettimeofday tv after tv_sec=" + tv_sec + ", tv_usec=" + tv_usec + ", tv=" + tv);
         }
         if (tz != null && log.isDebugEnabled()) {

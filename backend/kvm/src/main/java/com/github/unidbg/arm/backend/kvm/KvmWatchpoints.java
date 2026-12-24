@@ -82,8 +82,11 @@ final class KvmWatchpoints {
         return watching;
     }
 
-    boolean watchingWrites() {
-        return watchingWrites;
+    /**
+     * Whether no write hook is on, for the data aborts to report nothing.
+     */
+    boolean noWriteHooks() {
+        return !watchingWrites;
     }
 
     /**

@@ -145,16 +145,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
             createBreaker(emulator).brk(pc, bkpt);
             return;
         }
-        if (intno == ARMEmulator.EXCP_UDEF) {
-            throw undefinedInstruction(emulator, backend, pc);
-        }
-        if (intno == ARMEmulator.EXCP_DATA_ABORT) {
-            throw dataAbort(emulator, backend, pc);
-        }
-
-        if (intno != ARMEmulator.EXCP_SWI) {
-            throw new BackendException("intno=" + intno);
-        }
+        checkSyscall(emulator, backend, intno, pc);
 
         int NR = backend.reg_read(ArmConst.UC_ARM_REG_R12).intValue();
         String syscall = null;
@@ -1679,7 +1670,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         } else {
             Logger log = LoggerFactory.getLogger("com.github.unidbg.ios.malloc");
             if (log.isDebugEnabled()) {
-                log.debug("_kernelrpc_mach_vm_deallocate_trap target=" + target + ", address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size) + ", lr=" + UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_LR));
+                log.debug("_kernelrpc_mach_vm_deallocate_trap target={}, address=0x{}, size=0x{}, lr={}", target, Long.toHexString(address), Long.toHexString(size), UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_LR));
             }
         }
         if (size > 0) {
@@ -2893,7 +2884,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         } else {
             Logger log = LoggerFactory.getLogger("com.github.unidbg.ios.malloc");
             if (log.isDebugEnabled()) {
-                log.debug(msg + ", base=0x" + Long.toHexString(base));
+                log.debug("{}, base=0x{}", msg, Long.toHexString(base));
             }
         }
         return (int) base;

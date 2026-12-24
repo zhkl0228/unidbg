@@ -163,7 +163,7 @@ public class KvmBackend64 extends KvmBackend {
      * at a watchpoint.
      */
     private void onDataAbort(long pc, long esr, long far) {
-        if (steppedOver() || !watchpoints.watchingWrites()) {
+        if (steppedOver() || watchpoints.noWriteHooks()) {
             return;
         }
         A64LoadStore ldst = watched(pc);

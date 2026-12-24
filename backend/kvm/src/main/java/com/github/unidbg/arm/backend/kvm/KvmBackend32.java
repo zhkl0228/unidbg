@@ -432,7 +432,7 @@ public class KvmBackend32 extends KvmBackend {
      * faults, as on the 64-bit side.
      */
     private void onDataAbort(long pc, long esr, long far) {
-        if (steppedOver() || !watchpoints.watchingWrites()) {
+        if (steppedOver() || watchpoints.noWriteHooks()) {
             return;
         }
         A32LoadStore ldst = decode(pc);

@@ -151,16 +151,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             createBreaker(emulator).brk(pc, pc == null ? swi : (pc.getInt(0) >> 5) & 0xffff);
             return;
         }
-        if (intno == ARMEmulator.EXCP_UDEF) {
-            throw undefinedInstruction(emulator, backend, pc);
-        }
-        if (intno == ARMEmulator.EXCP_DATA_ABORT) {
-            throw dataAbort(emulator, backend, pc);
-        }
-
-        if (intno != ARMEmulator.EXCP_SWI) {
-            throw new BackendException("intno=" + intno);
-        }
+        checkSyscall(emulator, backend, intno, pc);
 
         int NR = backend.reg_read(Arm64Const.UC_ARM64_REG_X16).intValue();
         String syscall = null;
@@ -899,7 +890,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             }
             return ret;
         } else {
-            log.info("fchown fd={}, uid={}, gid={}", fd, uid, gid);
+            log.info("fchown bad fd={}, uid={}, gid={}", fd, uid, gid);
             Cpsr.getArm64(emulator.getBackend()).setCarry(true);
             return UnixEmulator.ENOENT;
         }
@@ -1407,7 +1398,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             }
             return ret;
         } else {
-            log.info("fchflags fd={}, flags=0x{}", null, Integer.toHexString(flags));
+            log.info("fchflags bad fd={}, flags=0x{}", fd, Integer.toHexString(flags));
             Cpsr.getArm64(emulator.getBackend()).setCarry(true);
             return UnixEmulator.ENOENT;
         }
@@ -1430,7 +1421,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             }
             return ret;
         } else {
-            log.info("chflags pathname={}, flags=0x{}", pathname, Integer.toHexString(flags));
+            log.info("chflags pathname={}, flags=0x{}, result={}", pathname, Integer.toHexString(flags), result);
             Cpsr.getArm64(emulator.getBackend()).setCarry(true);
             return UnixEmulator.ENOENT;
         }
@@ -2202,7 +2193,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             }
             case CTL_MACHDEP: {
                 int action = name.getInt(4);
-                String msg = "sysctl CTL_HW action=" + action + ", namelen=" + namelen + ", buffer=" + buffer + ", bufferSize=" + bufferSize + ", set0=" + set0 + ", set1=" + set1;
+                String msg = "sysctl CTL_MACHDEP action=" + action + ", namelen=" + namelen + ", buffer=" + buffer + ", bufferSize=" + bufferSize + ", set0=" + set0 + ", set1=" + set1;
                 if (action == VIRTUAL_ADDRESS_SIZE) {
                     log.debug("{}", msg);
                     bufferSize.setLong(0, 4);
@@ -2422,7 +2413,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (result != null && result.isSuccess()) {
             int ret = result.io.setattrlist(attrList, attrBuf, attrBufSize);
             if (ret != 0) {
-                log.info("{}, ret={}", msg, ret);
+                log.info("{}, ret={}, result={}", msg, ret, result);
             } else {
                 if (log.isDebugEnabled()) {
                     log.debug("{}, ret={}, result={}", msg, ret, result);
@@ -3336,7 +3327,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 reply.pack();
 
                 if (log.isDebugEnabled()) {
-                    log.debug("_kernelrpc_mach_port_set_attributes reply={}", reply);
+                    log.debug("_kernelrpc_mach_port_type reply={}", reply);
                 }
                 return MACH_MSG_SUCCESS;
             }
@@ -3406,7 +3397,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     reply.pack();
 
                     if (log.isDebugEnabled()) {
-                        log.debug("vm_region_64 reply={}", reply);
+                        log.debug("vm_region_64 no region at address=0x{}, reply={}", Long.toHexString(args.address), reply);
                     }
                     return MACH_MSG_SUCCESS;
                 }
@@ -3622,7 +3613,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     reply.retCode = 4;
                     reply.pack();
                     if (log.isDebugEnabled()) {
-                        log.debug("_thread_get_state reply={}", reply);
+                        log.debug("_thread_get_state unsupported flavor={}, reply={}", args.flavor, reply);
                     }
                     return MACH_MSG_SUCCESS;
                 }
