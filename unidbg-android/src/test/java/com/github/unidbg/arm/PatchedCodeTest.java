@@ -1,5 +1,6 @@
 package com.github.unidbg.arm;
 
+import capstone.api.Instruction;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.Backend;
@@ -14,10 +15,15 @@ import org.junit.Test;
 import unicorn.UnicornConst;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
 
 /**
  * Code changed after it ran: the change runs, and stays with a breakpoint on it.
@@ -91,6 +97,23 @@ public class PatchedCodeTest {
             assertEquals(5, code.call());
             code.patch(7);
             assertEquals(7, code.call());
+        });
+    }
+
+    /**
+     * What is printed is the code as it is now, and as long as asked for.
+     */
+    @Test
+    public void disassembled() throws Exception {
+        check((emulator, code) -> {
+            PrintStream out = new PrintStream(new ByteArrayOutputStream());
+            assertEquals(2, emulator.printAssemble(out, code.address, 8, 0, null).length);
+            Instruction[] insns = emulator.printAssemble(out, code.address, 4, 0, null);
+            assertEquals(1, insns.length);
+            assertSame(insns, emulator.printAssemble(out, code.address, 4, 0, null));
+            code.patch(7);
+            insns = emulator.printAssemble(out, code.address, 4, 0, null);
+            assertArrayEquals(Arrays.copyOf(code.function(7), 4), insns[0].getBytes());
         });
     }
 

@@ -38,11 +38,8 @@ import java.io.File;
 import java.io.PrintStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Date;
-import java.util.HashMap;
-import java.util.Map;
 
 public abstract class AbstractARMEmulator<T extends NewFileIO> extends AbstractEmulator<T> implements ARMEmulator<T> {
 
@@ -93,7 +90,6 @@ public abstract class AbstractARMEmulator<T extends NewFileIO> extends AbstractE
     }
 
     private Disassembler armDisassemblerCache, thumbDisassemblerCache;
-    private final Map<Long, Instruction[]> disassembleCache = new HashMap<>();
 
     private synchronized Disassembler createThumbCapstone() {
         if (thumbDisassemblerCache == null) {
@@ -161,7 +157,6 @@ public abstract class AbstractARMEmulator<T extends NewFileIO> extends AbstractE
         
         IOUtils.close(thumbDisassemblerCache);
         IOUtils.close(armDisassemblerCache);
-        disassembleCache.clear();
     }
 
     @Override
@@ -196,32 +191,13 @@ public abstract class AbstractARMEmulator<T extends NewFileIO> extends AbstractE
 
     @Override
     public Instruction[] printAssemble(PrintStream out, long address, int size, int maxLengthLibraryName, InstructionVisitor visitor) {
-        Instruction[] insns = disassembleCache.get(address);
-        byte[] currentCode = backend.mem_read(address, size);
-        boolean needUpdateCache = false;
-        if (insns != null) {
-            byte[] cachedCode = new byte[size];
-            int offset = 0;
-            for (Instruction insn : insns) {
-                byte[] insnBytes = insn.getBytes();
-                System.arraycopy(insnBytes, 0, cachedCode, offset, insnBytes.length);
-                offset += insnBytes.length;
-            }
-
-            if (!Arrays.equals(currentCode, cachedCode)) {
-                needUpdateCache = true;
-            }
-        } else {
-            needUpdateCache = true;
-        }
-        if (needUpdateCache) {
-            insns = disassemble(address, size,  0);
-            disassembleCache.put(address, insns);
-        }
-        printAssemble(out, insns, address, ARM.isThumb(backend), maxLengthLibraryName, visitor);
+        boolean thumb = ARM.isThumb(backend);
+        Instruction[] insns = disassembleCached(address, size, thumb);
+        printAssemble(out, insns, address, thumb, maxLengthLibraryName, visitor);
         return insns;
     }
 
+    @SuppressWarnings("resource")
     @Override
     public Instruction[] disassemble(long address, int size, long count) {
         boolean thumb = ARM.isThumb(backend);
@@ -229,6 +205,7 @@ public abstract class AbstractARMEmulator<T extends NewFileIO> extends AbstractE
         return thumb ? createThumbCapstone().disasm(code, address, count) : createArmCapstone().disasm(code, address, count);
     }
 
+    @SuppressWarnings("resource")
     @Override
     public Instruction[] disassemble(long address, byte[] code, boolean thumb, long count) {
         return thumb ? createThumbCapstone().disasm(code, address, count) : createArmCapstone().disasm(code, address, count);

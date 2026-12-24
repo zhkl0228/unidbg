@@ -1,5 +1,6 @@
 package com.github.unidbg;
 
+import capstone.api.Instruction;
 import com.github.unidbg.arm.ARMSvcMemory;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendFactory;
@@ -37,6 +38,7 @@ import java.io.*;
 import java.lang.management.ManagementFactory;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
@@ -358,6 +360,30 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         }
     }
 
+    private final Map<Long, Instruction[]> disassembleCache = new HashMap<>();
+
+    /**
+     * @return the instructions at an address, disassembled again only when the code is not that of the last time.
+     */
+    protected final Instruction[] disassembleCached(long address, int size, boolean thumb) {
+        byte[] code = backend.mem_read(address, size);
+        Instruction[] insns = disassembleCache.get(address);
+        if (insns == null || !Arrays.equals(code, getCode(insns))) {
+            insns = disassemble(address, code, thumb, 0);
+            disassembleCache.put(address, insns);
+        }
+        return insns;
+    }
+
+    private static byte[] getCode(Instruction[] insns) {
+        ByteArrayOutputStream code = new ByteArrayOutputStream();
+        for (Instruction insn : insns) {
+            byte[] bytes = insn.getBytes();
+            code.write(bytes, 0, bytes.length);
+        }
+        return code.toByteArray();
+    }
+
     /**
      * @return what an address stands for that nothing is mapped at, to name it when an access fails, or null.
      */
@@ -478,6 +504,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
             }
 
             closeInternal();
+            disassembleCache.clear();
 
             backend.destroy();
         } finally {
