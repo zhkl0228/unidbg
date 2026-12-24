@@ -33,12 +33,20 @@ public class TcpSocket extends InetSocketIO implements FileIO {
 
     private final Emulator<?> emulator;
 
+    private final short family;
+
     public TcpSocket(Emulator<?> emulator) {
-        this(emulator, new Socket());
+        this(emulator, AF_INET);
     }
 
-    private TcpSocket(Emulator<?> emulator, Socket socket) {
+    public TcpSocket(Emulator<?> emulator, short family) {
+        this(emulator, family, new Socket());
+    }
+
+    private TcpSocket(Emulator<?> emulator, short family, Socket socket) {
+        super(family);
         this.emulator = emulator;
+        this.family = family;
         this.socket = socket;
         if (emulator.getSyscallHandler().isVerbose()) {
             System.out.printf("Tcp opened '%s' from %s%n", this, emulator.getContext().getLRPointer());
@@ -74,6 +82,11 @@ public class TcpSocket extends InetSocketIO implements FileIO {
 
     @Override
     public int recvfrom(Backend backend, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
+        if (addrlen != null) {
+            addrlen.setInt(0, 0); // a connection does not tell where the data is from
+            return recvfrom(backend, buf, len, flags, null, null);
+        }
+
         boolean peek = (flags & MSG_PEEK) != 0;
         if (peek &&
                 (flags & ~MSG_PEEK) == 0 &&
@@ -110,6 +123,7 @@ public class TcpSocket extends InetSocketIO implements FileIO {
             if (receiveBuf == null) {
                 receiveBuf = new byte[socket.getReceiveBufferSize()];
             }
+            socket.setSoTimeout((int) getReceiveTimeout());
             int read = inputStream.read(receiveBuf, 0, Math.min(count, receiveBuf.length));
             if (read <= 0) {
                 return 0; // the end of the stream is 0 for the guest
@@ -121,6 +135,8 @@ public class TcpSocket extends InetSocketIO implements FileIO {
                 Inspector.inspect(data, "readInternal socket=" + socket);
             }
             return data.length;
+        } catch (SocketTimeoutException e) {
+            return -UnixEmulator.EAGAIN;
         } catch (IOException e) {
             log.debug("readInternal", e);
             emulator.getMemory().setErrno(UnixEmulator.ECONNRESET);
@@ -230,9 +246,10 @@ public class TcpSocket extends InetSocketIO implements FileIO {
     @Override
     public AndroidFileIO accept(Pointer addr, Pointer addrlen) {
         try {
+            serverSocket.setSoTimeout((int) getReceiveTimeout());
             Socket socket = accepted == null ? serverSocket.accept() : accepted;
             accepted = null;
-            TcpSocket io = new TcpSocket(emulator, socket);
+            TcpSocket io = new TcpSocket(emulator, family, socket);
             io.inputStream = new BufferedInputStream(socket.getInputStream());
             io.outputStream = socket.getOutputStream();
             if (addr != null) {
@@ -247,55 +264,25 @@ public class TcpSocket extends InetSocketIO implements FileIO {
     }
 
     @Override
-    protected int bind_ipv4(Pointer addr, int addrlen) {
-        try {
-            InetSocketAddress address = getAddress(addr, AF_INET);
-            if (log.isDebugEnabled()) {
-                byte[] data = addr.getByteArray(0, addrlen);
-                Inspector.inspect(data, "address=" + address);
-            }
-            socket.bind(address);
-            return 0;
-        } catch (IOException e) {
-            log.debug("bind ipv4 failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.EADDRINUSE);
-            return -1;
+    protected int bind(InetSocketAddress address) throws IOException {
+        if (socket.isBound()) {
+            return -UnixEmulator.EINVAL;
         }
-    }
-
-    @Override
-    protected int connect_ipv4(Pointer addr, int addrlen) {
-        return connect(addr, addrlen, AF_INET);
-    }
-
-    @Override
-    protected int connect_ipv6(Pointer addr, int addrlen) {
-        return connect(addr, addrlen, AF_INET6);
-    }
-
-    private int connect(Pointer addr, int addrlen, int family) {
-        if (log.isDebugEnabled()) {
-            byte[] data = addr.getByteArray(0, addrlen);
-            Inspector.inspect(data, "addr");
-        }
-
-        try {
-            socket.connect(getAddress(addr, family));
-            outputStream = socket.getOutputStream();
-            inputStream = new BufferedInputStream(socket.getInputStream());
-            return 0;
-        } catch (IOException e) {
-            log.debug("connect failed: family={}", family, e);
-            emulator.getMemory().setErrno(UnixEmulator.ECONNREFUSED);
-            return -1;
-        }
-    }
-
-    @Override
-    public int getpeername(Pointer addr, Pointer addrlen) {
-        InetSocketAddress remote = (InetSocketAddress) socket.getRemoteSocketAddress();
-        fillAddress(remote, addr, addrlen);
+        socket.bind(address);
         return 0;
+    }
+
+    @Override
+    protected int connect(InetSocketAddress address) throws IOException {
+        socket.connect(address);
+        outputStream = socket.getOutputStream();
+        inputStream = new BufferedInputStream(socket.getInputStream());
+        return 0;
+    }
+
+    @Override
+    protected InetSocketAddress getRemoteSocketAddress() {
+        return (InetSocketAddress) socket.getRemoteSocketAddress();
     }
 
     @Override

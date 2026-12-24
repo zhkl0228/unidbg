@@ -460,6 +460,12 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 292:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, recvfrom(emulator));
                     return;
+                case 296:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, sendmsg(emulator));
+                    return;
+                case 297:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, recvmsg(emulator));
+                    return;
                 case 293:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, shutdown(emulator));
                     return;

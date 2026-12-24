@@ -37,13 +37,18 @@ take out what gets done, and add what a change leaves open.
 
 ### Pipes and sockets
 
-- UDP sockets connect, tell their addresses and answer some `ioctl`s. `read`, `write`, `sendto` and `recvfrom` throw.
-- `SIOCGIFNETMASK` and `SIOCGIFMTU` are not implemented.
+- A connected UDP socket throws when it sends to another address than that of its peer, and one that joins a multicast
+  group is told that it did, but gets nothing from it.
+- `sendmsg` throws with control data, such as the descriptors of `SCM_RIGHTS`, and `recvmsg` never gives any. `sendmmsg`
+  and `recvmmsg` are not implemented.
+- Raw sockets, those for `IPPROTO_ICMP` and `shutdown` of a UDP socket throw.
+- `SIOCGIFNETMASK`, `SIOCGIFMTU` and the requests about wireless networks, such as `SIOCGIWAP`, are not implemented.
 - `connect` of a TCP socket with `O_NONBLOCK` waits for the connection and returns 0, where it would fail with
   `EINPROGRESS`.
 - `poll` and `epoll_wait` report the end of a TCP connection (`EPOLLRDHUP`) once all before it has been read, and one that
   was reset as readable only, without `EPOLLERR` and `EPOLLHUP`.
-- `SO_RCVTIMEO` and `SO_SNDTIMEO` are accepted and ignored: a receive waits without a limit.
+- `SO_SNDTIMEO` is accepted and ignored.
+- Without the thread dispatcher `poll` and `select` take each file for ready, unless a UDP socket is among them.
 - A pipe or a socket pair takes any amount, so a write never waits and never fails with `EAGAIN`.
 - A write to a closed pipe or socket fails with `EPIPE`, without the `SIGPIPE` before it.
 - Java only tells by trying whether a TCP socket has input or a connection: each check of a waiting one takes 1 ms, in

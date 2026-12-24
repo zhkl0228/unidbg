@@ -6,6 +6,7 @@ public interface UnixEmulator {
     int ENOENT = 2; /* No such file or directory */
     int ESRCH = 3; /* No such process */
     int EINTR = 4; /* Interrupted system call */
+    int EIO = 5; /* I/O error */
     int EBADF = 9; /* Bad file descriptor */
     int ECHILD = 10; /* No child processes */
     int EAGAIN = 11; /* Resource temporarily unavailable */
@@ -23,12 +24,18 @@ public interface UnixEmulator {
     int ENOSYS = 38; /* Function not implemented */
     int EOVERFLOW = 75; /* Value too large for defined data type */
     int ENOTSOCK = 88; /* Socket operation on non-socket */
+    int EDESTADDRREQ = 89; /* Destination address required */
+    int EMSGSIZE = 90; /* Message too long */
     int ENOATTR = 93; /* Attribute not found */
     int EOPNOTSUPP = 95; /* Operation not supported on transport endpoint */
     int EAFNOSUPPORT = 97; /* Address family not supported by protocol family */
     int EADDRINUSE = 98; /* Address already in use */
+    int EADDRNOTAVAIL = 99; /* Cannot assign requested address */
+    int ENETUNREACH = 101; /* Network is unreachable */
     int ECONNRESET = 104; /* Connection reset by peer */
     int ENOTCONN = 107; /* Transport endpoint is not connected */
+    int ETIMEDOUT = 110; /* Connection timed out */
     int ECONNREFUSED = 111; /* Connection refused */
+    int EHOSTUNREACH = 113; /* No route to host */
 
 }

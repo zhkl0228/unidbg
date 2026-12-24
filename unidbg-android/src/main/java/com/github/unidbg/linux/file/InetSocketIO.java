@@ -12,8 +12,13 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.PortUnreachableException;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.ToIntBiFunction;
 
 /**
@@ -24,6 +29,127 @@ public abstract class InetSocketIO extends SocketIO {
     private static final Logger log = LoggerFactory.getLogger(InetSocketIO.class);
 
     private static final short ARPHRD_ETHER = 1;
+
+    private final short family;
+
+    protected InetSocketIO(short family) {
+        this.family = family;
+    }
+
+    protected abstract int bind(InetSocketAddress address) throws IOException;
+
+    protected abstract int connect(InetSocketAddress address) throws IOException;
+
+    /**
+     * @return null when the socket is not connected.
+     */
+    protected abstract InetSocketAddress getRemoteSocketAddress() throws IOException;
+
+    @Override
+    protected int bind_ipv4(Pointer addr, int addrlen) {
+        return bindTo(addr, AF_INET);
+    }
+
+    @Override
+    protected int bind_ipv6(Pointer addr, int addrlen) {
+        return bindTo(addr, AF_INET6);
+    }
+
+    private int bindTo(Pointer addr, short family) {
+        try {
+            InetSocketAddress address = getAddress(addr, family);
+            log.debug("bind address={}", address);
+            return bind(address);
+        } catch (IOException e) {
+            return -getErrno(e);
+        }
+    }
+
+    @Override
+    protected int connect_ipv4(Pointer addr, int addrlen) {
+        return connectTo(addr, AF_INET);
+    }
+
+    @Override
+    protected int connect_ipv6(Pointer addr, int addrlen) {
+        return connectTo(addr, AF_INET6);
+    }
+
+    private int connectTo(Pointer addr, short family) {
+        try {
+            InetSocketAddress address = getAddress(addr, family);
+            log.debug("connect address={}", address);
+            return connect(address);
+        } catch (IOException e) {
+            return -getErrno(e);
+        }
+    }
+
+    @Override
+    public int getpeername(Pointer addr, Pointer addrlen) {
+        try {
+            InetSocketAddress remote = getRemoteSocketAddress();
+            if (remote == null) {
+                return -UnixEmulator.ENOTCONN;
+            }
+            fillAddress(remote, addr, addrlen);
+            return 0;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Java has one class for the addresses of each family, whatever the family of the socket is.
+     */
+    @Override
+    protected byte[] getIp(InetAddress address) {
+        byte[] ip = address.getAddress();
+        if (address.isAnyLocalAddress()) {
+            return new byte[family == AF_INET ? 4 : 16];
+        }
+        if (family == AF_INET6 && ip.length == 4) { // ::ffff:a.b.c.d
+            byte[] mapped = new byte[16];
+            mapped[10] = mapped[11] = (byte) 0xff;
+            System.arraycopy(ip, 0, mapped, 12, 4);
+            return mapped;
+        }
+        return ip;
+    }
+
+    /**
+     * The messages of the C library are all that Java tells about most failures.
+     */
+    protected static int getErrno(IOException e) {
+        if (e instanceof PortUnreachableException) {
+            log.debug("getErrno", e);
+            return UnixEmulator.ECONNREFUSED;
+        }
+        String message = String.valueOf(e.getMessage());
+        for (Map.Entry<String, Integer> entry : ERRORS.entrySet()) {
+            if (message.startsWith(entry.getKey())) {
+                log.debug("getErrno", e);
+                return entry.getValue();
+            }
+        }
+        log.warn("A socket call failed with an error without a known errno, the guest gets EIO", e);
+        return UnixEmulator.EIO;
+    }
+
+    private static final Map<String, Integer> ERRORS = new HashMap<>();
+
+    static {
+        ERRORS.put("Permission denied", UnixEmulator.EACCES);
+        ERRORS.put("Message too long", UnixEmulator.EMSGSIZE);
+        ERRORS.put("Address already in use", UnixEmulator.EADDRINUSE);
+        ERRORS.put("Cannot assign requested address", UnixEmulator.EADDRNOTAVAIL);
+        ERRORS.put("Can't assign requested address", UnixEmulator.EADDRNOTAVAIL); // macOS
+        ERRORS.put("Network is unreachable", UnixEmulator.ENETUNREACH);
+        ERRORS.put("No route to host", UnixEmulator.EHOSTUNREACH);
+        ERRORS.put("Connection refused", UnixEmulator.ECONNREFUSED);
+        ERRORS.put("Connection timed out", UnixEmulator.ETIMEDOUT);
+        ERRORS.put("Operation timed out", UnixEmulator.ETIMEDOUT); // macOS
+    }
 
     @Override
     public int ioctl(Emulator<?> emulator, long request, long argp) {

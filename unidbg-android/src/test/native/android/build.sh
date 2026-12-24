@@ -19,3 +19,4 @@ build symbols.mk sdk19.mk
 build init_order.mk sdk19.mk
 build jni_functions.mk sdk19.mk
 build dns.mk sdk19.mk
+build udp.mk sdk19.mk

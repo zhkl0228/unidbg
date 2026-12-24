@@ -37,6 +37,13 @@ public interface AndroidFileIO extends NewFileIO {
     }
 
     /**
+     * @return how many milliseconds a read may wait, SO_RCVTIMEO of a socket, 0 for no limit.
+     */
+    default long getReceiveTimeout() {
+        return 0;
+    }
+
+    /**
      * An epoll with EPOLLET reports a file again when this has grown.
      *
      * @return how much has come in so far, read or not, the end of the input included.

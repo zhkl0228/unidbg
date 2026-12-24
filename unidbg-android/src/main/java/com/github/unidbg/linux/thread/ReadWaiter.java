@@ -18,13 +18,20 @@ public class ReadWaiter extends AndroidWaiter {
 
     private final NewFileIO file;
     private final IntSupplier call;
+    private final long timeoutMillis;
+    private final long startMillis = System.currentTimeMillis();
 
-    public ReadWaiter(NewFileIO file, IntSupplier call) {
+    /**
+     * @param timeoutMillis 0 to wait without a limit
+     */
+    public ReadWaiter(NewFileIO file, IntSupplier call, long timeoutMillis) {
         this.file = file;
         this.call = call;
+        this.timeoutMillis = timeoutMillis;
     }
 
     private boolean interrupted;
+    private boolean timedOut;
 
     @Override
     public void onSignal(SignalTask task) {
@@ -40,6 +47,10 @@ public class ReadWaiter extends AndroidWaiter {
         if (interrupted || file.canRead()) {
             return true;
         }
+        if (timeoutMillis > 0 && System.currentTimeMillis() - startMillis >= timeoutMillis) {
+            timedOut = true;
+            return true;
+        }
         Thread.yield();
         return false;
     }
@@ -48,7 +59,8 @@ public class ReadWaiter extends AndroidWaiter {
     public void onContinueRun(Emulator<?> emulator) {
         super.onContinueRun(emulator);
 
-        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, interrupted ? -UnixEmulator.EINTR : call.getAsInt());
+        int ret = interrupted ? -UnixEmulator.EINTR : timedOut ? -UnixEmulator.EAGAIN : call.getAsInt();
+        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, ret);
         AndroidSyscallHandler.returnErrno(emulator);
     }
 

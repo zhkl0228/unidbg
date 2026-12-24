@@ -19,6 +19,7 @@ import java.net.InetSocketAddress;
 import java.net.SocketException;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileIO {
 
@@ -66,6 +67,8 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     private static final int TCP_MAXSEG = 2;
 
     static final int MSG_PEEK = 0x02; /* Peek at incoming messages. */
+    public static final int MSG_TRUNC = 0x20; /* The data was longer than the buffer. */
+    public static final int MSG_DONTWAIT = 0x40; /* Nonblocking IO. */
     protected static final int MSG_NOSIGNAL = 0x4000; /* Do not generate SIGPIPE. */
 
     public static short IFF_UP = 0x1; /* interface is up		*/
@@ -138,7 +141,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
                             if (optlen != 4) {
                                 throw new IllegalStateException("optlen=" + optlen);
                             }
-                            optval.getInt(0); // broadcast_pings
+                            setBroadcast(optval.getInt(0));
                             return 0;
                         case SO_SNDBUF:
                             if (optlen != 4) {
@@ -159,9 +162,10 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
                             setKeepAlive(optval.getInt(0));
                             return 0;
                         case SO_RCVTIMEO:
-                        case SO_SNDTIMEO: {
+                            receiveTimeout = getMillis(optval, optlen);
                             return 0;
-                        }
+                        case SO_SNDTIMEO:
+                            return 0;
                     }
                     break;
                 case IPPROTO_TCP:
@@ -191,21 +195,51 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         return 0;
     }
 
-    protected abstract void setTcpNoDelay(int tcpNoDelay) throws SocketException;
+    private long receiveTimeout;
 
-    protected abstract void setReuseAddress(int reuseAddress) throws SocketException;
+    @Override
+    public long getReceiveTimeout() {
+        return receiveTimeout;
+    }
 
-    protected abstract void setKeepAlive(int keepAlive) throws SocketException;
+    /**
+     * @param optlen the size of the struct timeval, which has two numbers of the size of a pointer
+     */
+    private static long getMillis(Pointer timeval, int optlen) {
+        boolean is64Bit = optlen == 16;
+        long seconds = is64Bit ? timeval.getLong(0) : timeval.getInt(0);
+        long micros = is64Bit ? timeval.getLong(8) : timeval.getInt(4);
+        return TimeUnit.SECONDS.toMillis(seconds) + (micros + 999) / 1000; // 0 is no limit
+    }
 
-    protected abstract void setSendBufferSize(int size) throws SocketException;
+    /**
+     * Only means something for datagrams.
+     */
+    protected void setBroadcast(int broadcast) throws IOException {
+    }
 
-    protected abstract void setReceiveBufferSize(int size) throws SocketException;
+    protected abstract void setTcpNoDelay(int tcpNoDelay) throws IOException;
+
+    protected abstract void setReuseAddress(int reuseAddress) throws IOException;
+
+    protected abstract void setKeepAlive(int keepAlive) throws IOException;
+
+    protected abstract void setSendBufferSize(int size) throws IOException;
+
+    protected abstract void setReceiveBufferSize(int size) throws IOException;
 
     @Override
     public int getsockname(Pointer addr, Pointer addrlen) {
-        InetSocketAddress local = getLocalSocketAddress();
-        fillAddress(local, addr, addrlen);
-        return 0;
+        try {
+            fillAddress(getLocalSocketAddress(), addr, addrlen);
+            return 0;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    protected byte[] getIp(InetAddress address) {
+        return address.getAddress();
     }
 
     /**
@@ -225,7 +259,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
      * Writes a sockaddr_in or sockaddr_in6, as much of it as the guest has space for.
      */
     protected final void fillAddress(InetSocketAddress socketAddress, Pointer addr, Pointer addrlen) {
-        byte[] ip = socketAddress.getAddress().getAddress();
+        byte[] ip = getIp(socketAddress.getAddress());
         boolean ipv4 = ip.length == 4;
         ByteBuffer buffer = ByteBuffer.allocate(ipv4 ? IPV4_ADDR_LEN : IPV6_ADDR_LEN);
         buffer.put((byte) (ipv4 ? AF_INET : AF_INET6)).put((byte) 0); // a little endian short
@@ -236,7 +270,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         addrlen.setInt(0, buffer.capacity());
     }
 
-    protected abstract InetSocketAddress getLocalSocketAddress();
+    protected abstract InetSocketAddress getLocalSocketAddress() throws IOException;
 
     @Override
     public int connect(Pointer addr, int addrlen) {
@@ -298,7 +332,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
 
     @Override
     public int sendto(byte[] data, int flags, Pointer dest_addr, int addrlen) {
-        flags &= ~MSG_NOSIGNAL;
+        flags &= ~(MSG_NOSIGNAL | MSG_DONTWAIT);
 
         if (flags == 0x0 && dest_addr == null && addrlen == 0) {
             return write(data);

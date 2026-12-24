@@ -418,6 +418,12 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 207:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, recvfrom(emulator));
                     return;
+                case 211:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sendmsg(emulator));
+                    return;
+                case 212:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, recvmsg(emulator));
+                    return;
                 case 208:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setsockopt(emulator));
                     return;

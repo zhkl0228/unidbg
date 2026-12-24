@@ -3,6 +3,7 @@ package com.github.unidbg.linux.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.FileIO;
+import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
@@ -10,23 +11,48 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.DatagramSocket;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.SocketException;
+import java.net.PortUnreachableException;
+import java.net.StandardProtocolFamily;
+import java.net.StandardSocketOptions;
+import java.nio.ByteBuffer;
+import java.nio.channels.DatagramChannel;
+import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
 
 public class UdpSocket extends InetSocketIO implements FileIO {
 
     private static final Logger log = LoggerFactory.getLogger(UdpSocket.class);
 
+    private static final int MAX_DATAGRAM_SIZE = 0x10000;
+    private static final int LONG_WAIT_MILLIS = 3000;
+
+    private static class Datagram {
+        final byte[] data;
+        final InetSocketAddress source;
+
+        Datagram(byte[] data, InetSocketAddress source) {
+            this.data = data;
+            this.source = source;
+        }
+    }
+
     private final Emulator<?> emulator;
-    private final DatagramSocket datagramSocket;
+    private final DatagramChannel channel;
 
     public UdpSocket(Emulator<?> emulator) {
+        this(emulator, AF_INET);
+    }
+
+    /**
+     * @throws UnsupportedOperationException for AF_INET6 when the host has no IPv6
+     */
+    public UdpSocket(Emulator<?> emulator, short family) {
+        super(family);
         this.emulator = emulator;
         try {
-            this.datagramSocket = new DatagramSocket();
-        } catch (SocketException e) {
+            this.channel = DatagramChannel.open(family == AF_INET ? StandardProtocolFamily.INET : StandardProtocolFamily.INET6);
+        } catch (IOException e) {
             throw new IllegalStateException(e);
         }
         if (emulator.getSyscallHandler().isVerbose()) {
@@ -36,106 +62,213 @@ public class UdpSocket extends InetSocketIO implements FileIO {
 
     @Override
     public String toString() {
-        return datagramSocket.toString();
+        return channel.toString();
     }
 
     @Override
     public void close() {
-        this.datagramSocket.close();
+        com.alibaba.fastjson.util.IOUtils.close(channel);
     }
 
     @Override
-    protected int connect_ipv4(Pointer addr, int addrlen) {
-        return connect(addr, addrlen, AF_INET);
-    }
-
-    @Override
-    protected int connect_ipv6(Pointer addr, int addrlen) {
-        return connect(addr, addrlen, AF_INET6);
-    }
-
-    private int connect(Pointer addr, int addrlen, int family) {
-        if (log.isDebugEnabled()) {
-            byte[] data = addr.getByteArray(0, addrlen);
-            Inspector.inspect(data, "addr");
+    protected int bind(InetSocketAddress address) throws IOException {
+        if (channel.getLocalAddress() != null) {
+            return -UnixEmulator.EINVAL;
         }
-
-        try {
-            datagramSocket.connect(getAddress(addr, family));
-            return 0;
-        } catch (IOException e) {
-            log.debug("connect failed: family={}", family, e);
-            emulator.getMemory().setErrno(UnixEmulator.ECONNREFUSED);
-            return -1;
-        }
+        channel.bind(address);
+        return 0;
     }
 
+    /**
+     * Unlike with TCP a socket may connect again, to another peer.
+     */
     @Override
-    public int getpeername(Pointer addr, Pointer addrlen) {
-        InetSocketAddress remote = (InetSocketAddress) datagramSocket.getRemoteSocketAddress();
-        fillAddress(remote, addr, addrlen);
+    protected int connect(InetSocketAddress address) throws IOException {
+        channel.disconnect();
+        channel.connect(address);
         return 0;
     }
 
     @Override
-    protected InetSocketAddress getLocalSocketAddress() {
-        return (InetSocketAddress) datagramSocket.getLocalSocketAddress();
+    protected InetSocketAddress getLocalSocketAddress() throws IOException {
+        InetSocketAddress address = (InetSocketAddress) channel.getLocalAddress();
+        return address == null ? new InetSocketAddress(0) : address; // not bound
+    }
+
+    @Override
+    protected InetSocketAddress getRemoteSocketAddress() throws IOException {
+        return (InetSocketAddress) channel.getRemoteAddress();
     }
 
     @Override
     public int write(byte[] data) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    public int read(Backend backend, Pointer buffer, int count) {
-        throw new AbstractMethodError();
+        if (!channel.isConnected()) {
+            return -UnixEmulator.EDESTADDRREQ;
+        }
+        try {
+            channel.write(ByteBuffer.wrap(data));
+            return data.length;
+        } catch (IOException e) {
+            return -getErrno(e);
+        }
     }
 
     @Override
     public int sendto(byte[] data, int flags, Pointer dest_addr, int addrlen) {
-        if (addrlen != 16) {
-            throw new IllegalStateException("addrlen=" + addrlen);
-        }
-
-        if (log.isDebugEnabled()) {
-            byte[] addr = dest_addr.getByteArray(0, addrlen);
-            Inspector.inspect(addr, "addr");
-        }
-
-        int sa_family = dest_addr.getInt(0);
-        if (sa_family != AF_INET) {
-            throw new AbstractMethodError("sa_family=" + sa_family);
+        if (dest_addr == null || (flags & ~(MSG_NOSIGNAL | MSG_DONTWAIT)) != 0) {
+            return super.sendto(data, flags, dest_addr, addrlen);
         }
 
         try {
-            InetAddress address = InetAddress.getByAddress(dest_addr.getByteArray(4, 4));
-            throw new UnsupportedOperationException("address=" + address);
+            InetSocketAddress address = getAddress(dest_addr, dest_addr.getShort(0));
+            if (log.isDebugEnabled()) {
+                Inspector.inspect(data, "sendto address=" + address);
+            }
+            channel.send(ByteBuffer.wrap(data), address);
+            return data.length;
         } catch (IOException e) {
-            log.debug("sendto failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.EACCES);
-            return -1;
+            return -getErrno(e);
         }
+    }
+
+    private Datagram received; // the next one to read
+    private boolean refused; // the peer of a connected socket has nobody at the port
+    private long totalReceived;
+    private ByteBuffer receiveBuffer;
+
+    @Override
+    public boolean canRead() {
+        if (received != null || refused) {
+            return true;
+        }
+        if (receiveBuffer == null) {
+            receiveBuffer = ByteBuffer.allocate(MAX_DATAGRAM_SIZE);
+        }
+        receiveBuffer.clear();
+        try {
+            channel.configureBlocking(false);
+            InetSocketAddress source = (InetSocketAddress) channel.receive(receiveBuffer);
+            channel.configureBlocking(true); // for sending
+            if (source == null) {
+                return false;
+            }
+            received = new Datagram(Arrays.copyOf(receiveBuffer.array(), receiveBuffer.position()), source);
+            totalReceived++;
+            if (log.isDebugEnabled()) {
+                Inspector.inspect(received.data, "received from " + source);
+            }
+            return true;
+        } catch (PortUnreachableException e) {
+            log.debug("canRead", e);
+            refused = true;
+            return true;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public int getPollEvents() {
+        int events = super.getPollEvents();
+        return refused ? events & ~POLLIN | POLLERR : events;
+    }
+
+    /**
+     * The number of datagrams, as one may be empty.
+     */
+    @Override
+    public long getTotalInput() {
+        canRead();
+        return totalReceived;
+    }
+
+    /**
+     * Waits in Java, when the caller has not already waited. A datagram may never come, so this keeps to the limits
+     * that the guest gave.
+     */
+    private boolean waitForDatagram() {
+        boolean dontWait = (oflags & IOConstants.O_NONBLOCK) != 0;
+        long start = System.currentTimeMillis();
+        boolean warned = false;
+        while (!canRead()) {
+            long waited = System.currentTimeMillis() - start;
+            if (dontWait || getReceiveTimeout() > 0 && waited >= getReceiveTimeout()) {
+                return false;
+            }
+            if (!warned && getReceiveTimeout() == 0 && waited >= LONG_WAIT_MILLIS) {
+                warned = true;
+                log.warn("{} waits for a datagram without a limit, and no other thread of the guest runs meanwhile", this);
+            }
+            try {
+                TimeUnit.MILLISECONDS.sleep(1);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public int read(Backend backend, Pointer buffer, int count) {
+        return receive(buffer, count, 0, null, null);
+    }
+
+    @Override
+    public int recvfrom(Backend backend, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
+        if ((flags & ~(MSG_PEEK | MSG_TRUNC | MSG_NOSIGNAL)) != 0) {
+            return super.recvfrom(backend, buf, len, flags, src_addr, addrlen);
+        }
+        return receive(buf, len, flags, src_addr, addrlen);
+    }
+
+    /**
+     * Reads one datagram. What does not fit into the buffer is lost.
+     */
+    private int receive(Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
+        if (!waitForDatagram()) {
+            return -UnixEmulator.EAGAIN;
+        }
+        if (refused) {
+            refused = false;
+            return -UnixEmulator.ECONNREFUSED;
+        }
+        Datagram datagram = received;
+        if ((flags & MSG_PEEK) == 0) {
+            received = null;
+        }
+        int size = Math.min(len, datagram.data.length);
+        if (size > 0) {
+            buf.write(0, datagram.data, 0, size);
+        }
+        if (src_addr != null) {
+            fillAddress(datagram.source, src_addr, addrlen);
+        }
+        return (flags & MSG_TRUNC) != 0 ? datagram.data.length : size;
     }
 
     @Override
     protected void setKeepAlive(int keepAlive) {
-        throw new AbstractMethodError();
+        // Linux takes it, and it means nothing without a connection
     }
 
     @Override
-    protected void setSendBufferSize(int size) {
-        throw new AbstractMethodError();
+    protected void setSendBufferSize(int size) throws IOException {
+        channel.setOption(StandardSocketOptions.SO_SNDBUF, size);
     }
 
     @Override
-    protected void setReceiveBufferSize(int size) {
-        throw new AbstractMethodError();
+    protected void setReceiveBufferSize(int size) throws IOException {
+        channel.setOption(StandardSocketOptions.SO_RCVBUF, size);
     }
 
     @Override
-    protected void setReuseAddress(int reuseAddress) {
-        throw new AbstractMethodError();
+    protected void setReuseAddress(int reuseAddress) throws IOException {
+        channel.setOption(StandardSocketOptions.SO_REUSEADDR, reuseAddress != 0);
+    }
+
+    @Override
+    protected void setBroadcast(int broadcast) throws IOException {
+        channel.setOption(StandardSocketOptions.SO_BROADCAST, broadcast != 0);
     }
 
     @Override

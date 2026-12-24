@@ -71,6 +71,7 @@ import com.github.unidbg.unix.struct.TimeSpec;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import net.dongliu.apk.parser.utils.Pair;
+import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -94,6 +95,8 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
+import java.util.function.ToIntFunction;
+import java.util.stream.IntStream;
 
 public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFileIO> implements SyscallHandler<AndroidFileIO> {
 
@@ -1038,11 +1041,16 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             emulator.getMemory().setErrno(UnixEmulator.ENOMEM);
             return -1;
         }
+        BitSet read = getFds(readfds, nfds);
+        BitSet write = getFds(writefds, nfds);
+        BooleanSupplier ready = () -> !write.isEmpty() || !getReadableFds(read).isEmpty();
+        IntSupplier result = () -> setReadyFds(readfds, getReadableFds(read), nfds) + setReadyFds(writefds, write, nfds);
         if (canWait(emulator)) {
-            BitSet read = getFds(readfds, nfds);
-            BitSet write = getFds(writefds, nfds);
-            return waitForFiles(emulator, () -> !write.isEmpty() || !getReadableFds(read).isEmpty(),
-                    () -> setReadyFds(readfds, getReadableFds(read), nfds) + setReadyFds(writefds, write, nfds), waitMillis);
+            return waitForFiles(emulator, ready, result, waitMillis);
+        }
+        if (read.stream().anyMatch(this::isDatagramSocket)) {
+            waitInJava(call, ready, waitMillis);
+            return result.getAsInt();
         }
         if (writefds != null) {
             int count = select(nfds, writefds, readfds, false);
@@ -1069,6 +1077,13 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
      */
     private static BitSet getFds(Pointer fds, int nfds) {
         return fds == null ? new BitSet() : BitSet.valueOf(fds.getByteArray(0, (nfds + 7) / 8)).get(0, nfds);
+    }
+
+    /**
+     * Such a socket is not taken for ready where no other thread of the guest runs: a datagram may never come.
+     */
+    private boolean isDatagramSocket(int fd) {
+        return fdMap.get(fd) instanceof UdpSocket;
     }
 
     private BitSet getReadableFds(BitSet fds) {
@@ -1111,13 +1126,24 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
      * Makes a call that reads from a file, once there is something to read.
      */
     private int waitToRead(Emulator<?> emulator, AndroidFileIO file, IntSupplier call) {
-        if (!canWait(emulator) || file.canRead()) {
+        return waitToRead(emulator, file, 0, call);
+    }
+
+    /**
+     * @param flags those of a receive, which can ask not to wait
+     */
+    private int waitToRead(Emulator<?> emulator, AndroidFileIO file, int flags, IntSupplier call) {
+        boolean dontWait = (flags & SocketIO.MSG_DONTWAIT) != 0;
+        if (!canWait(emulator)) {
+            return dontWait && !file.canRead() ? -UnixEmulator.EAGAIN : call.getAsInt();
+        }
+        if (file.canRead()) {
             return call.getAsInt();
         }
-        if ((file.fcntl(emulator, AbstractFileIO.F_GETFL, 0) & IOConstants.O_NONBLOCK) != 0) {
+        if (dontWait || (file.fcntl(emulator, AbstractFileIO.F_GETFL, 0) & IOConstants.O_NONBLOCK) != 0) {
             throw new ThreadContextSwitchException().setReturnValue(-UnixEmulator.EAGAIN);
         }
-        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new ReadWaiter(file, call));
+        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new ReadWaiter(file, call, file.getReceiveTimeout()));
         throw new ThreadContextSwitchException();
     }
 
@@ -1188,6 +1214,10 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     final int poll(Emulator<?> emulator, Pointer fds, int nfds, long waitMillis) {
         if (canWait(emulator)) {
             return waitForFiles(emulator, () -> poll(fds, nfds, true) > 0, () -> poll(fds, nfds, true), waitMillis);
+        }
+        if (IntStream.range(0, nfds).map(i -> fds.getInt(i * 8L)).anyMatch(this::isDatagramSocket)) {
+            waitInJava("poll", () -> poll(fds, nfds, true) > 0, waitMillis);
+            return poll(fds, nfds, true);
         }
         return poll(fds, nfds, false);
     }
@@ -1280,7 +1310,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             return -UnixEmulator.EBADF;
         }
         if (!canWait(emulator)) {
-            waitForInput(epoll, timeout);
+            waitInJava(epoll, epoll::canRead, timeout);
             return epoll.getEvents(events, maxevents);
         }
         return waitForFiles(emulator, epoll::canRead, () -> epoll.getEvents(events, maxevents), timeout);
@@ -1288,13 +1318,15 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     /**
      * Waits in Java. What makes a file ready has to come from outside: no other thread of the guest runs meanwhile.
+     *
+     * @param timeout negative to wait without a limit
      */
-    private static void waitForInput(EpollFD epoll, int timeout) {
-        if (timeout < 0 && !epoll.canRead()) {
-            log.warn("{} waits without a limit, and no other thread of the guest runs meanwhile: call setEnableThreadDispatcher(true)", epoll);
+    private static void waitInJava(Object call, BooleanSupplier ready, long timeout) {
+        if (timeout < 0 && !ready.getAsBoolean()) {
+            log.warn("{} waits without a limit, and no other thread of the guest runs meanwhile: call setEnableThreadDispatcher(true)", call);
         }
         long start = System.currentTimeMillis();
-        while (!epoll.canRead() && (timeout < 0 || System.currentTimeMillis() - start < timeout)) {
+        while (!ready.getAsBoolean() && (timeout < 0 || System.currentTimeMillis() - start < timeout)) {
             try {
                 TimeUnit.MILLISECONDS.sleep(1);
             } catch (InterruptedException e) {
@@ -1499,12 +1531,17 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
                 switch (type) {
                     case SocketIO.SOCK_STREAM:
                         fd = getMinFd();
-                        fdMap.put(fd, new TcpSocket(emulator));
+                        fdMap.put(fd, new TcpSocket(emulator, (short) domain));
                         return fd;
                     case SocketIO.SOCK_DGRAM:
-                        fd = getMinFd();
-                        fdMap.put(fd, new UdpSocket(emulator));
-                        return fd;
+                        try {
+                            fd = getMinFd();
+                            fdMap.put(fd, new UdpSocket(emulator, (short) domain));
+                            return fd;
+                        } catch (UnsupportedOperationException e) {
+                            log.debug("The host has no IPv6", e);
+                            return -UnixEmulator.EAFNOSUPPORT;
+                        }
                     case SocketIO.SOCK_RAW:
                         throw new UnsupportedOperationException();
                 }
@@ -1696,16 +1733,9 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     protected int writev(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int fd = context.getIntArg(0);
-        Pointer iov = context.getPointerArg(1);
-        int iovcnt = context.getIntArg(2);
-        int pointerSize = emulator.getPointerSize(); // of iov_base, and of iov_len, whose low word is read
+        byte[] data = gather(emulator, context.getPointerArg(1), context.getIntArg(2));
         if (log.isDebugEnabled()) {
-            for (int i = 0; i < iovcnt; i++) {
-                Pointer iov_base = iov.getPointer(i * 2L * pointerSize);
-                int iov_len = iov.getInt(i * 2L * pointerSize + pointerSize);
-                byte[] data = iov_base.getByteArray(0, iov_len);
-                Inspector.inspect(data, "writev fd=" + fd + ", iov=" + iov + ", iov_base=" + iov_base);
-            }
+            Inspector.inspect(data, "writev fd=" + fd);
         }
 
         FileIO file = fdMap.get(fd);
@@ -1715,13 +1745,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         }
 
         boolean mapped = sharedMappings.writeToFile(file);
-        int count = 0;
-        for (int i = 0; i < iovcnt; i++) {
-            Pointer iov_base = iov.getPointer(i * 2L * pointerSize);
-            int iov_len = iov.getInt(i * 2L * pointerSize + pointerSize);
-            byte[] data = iov_base.getByteArray(0, iov_len);
-            count += file.write(data);
-        }
+        int count = file.write(data); // at once, which makes one datagram
         if (mapped) {
             sharedMappings.readFromFile(file);
         }
@@ -1733,12 +1757,18 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         int fd = context.getIntArg(0);
         Pointer iov = context.getPointerArg(1);
         int iovcnt = context.getIntArg(2);
+        AndroidFileIO file = fdMap.get(fd);
+        if (file instanceof UdpSocket) {
+            int capacity = getCapacity(emulator, iov, iovcnt);
+            return waitToRead(emulator, file, () -> scatter(emulator, iov, iovcnt, buffer -> file.read(emulator.getBackend(), buffer, capacity)));
+        }
+
         int pointerSize = emulator.getPointerSize(); // of iov_base, and of iov_len, whose low word is read
         int count = 0;
         for (int i = 0; i < iovcnt; i++) {
             Pointer iov_base = iov.getPointer(i * 2L * pointerSize);
             int iov_len = iov.getInt(i * 2L * pointerSize + pointerSize);
-            if (count > 0 && !fdMap.get(fd).canRead()) {
+            if (count > 0 && !file.canRead()) {
                 break; // only the first read waits
             }
             int read = read(emulator, fd, iov_base, iov_len);
@@ -2239,7 +2269,108 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
-        return waitToRead(emulator, file, () -> file.recvfrom(emulator.getBackend(), buf, len, flags, src_addr, addrlen));
+        return waitToRead(emulator, file, flags, () -> file.recvfrom(emulator.getBackend(), buf, len, flags & ~SocketIO.MSG_DONTWAIT, src_addr, addrlen));
+    }
+
+    /**
+     * The fields of a struct msghdr, each of the size of a pointer. Those that are numbers are read as an int.
+     */
+    private static final int MSG_NAME = 0, MSG_NAMELEN = 1, MSG_IOV = 2, MSG_IOVLEN = 3, MSG_CONTROL = 4, MSG_CONTROLLEN = 5, MSG_FLAGS = 6;
+
+    protected final int sendmsg(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int sockfd = context.getIntArg(0);
+        Pointer msg = context.getPointerArg(1);
+        int flags = context.getIntArg(2);
+        long size = emulator.getPointerSize();
+        byte[] data = gather(emulator, msg.getPointer(MSG_IOV * size), msg.getInt(MSG_IOVLEN * size));
+        if (log.isDebugEnabled()) {
+            Inspector.inspect(data, "sendmsg sockfd=" + sockfd + ", msg=" + msg + ", flags=0x" + Integer.toHexString(flags));
+        }
+
+        FileIO file = fdMap.get(sockfd);
+        if (file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        int controlLength = msg.getInt(MSG_CONTROLLEN * size);
+        if (controlLength != 0) {
+            throw new UnsupportedOperationException("sendmsg file=" + file + ", control=" + Hex.encodeHexString(msg.getPointer(MSG_CONTROL * size).getByteArray(0, controlLength)));
+        }
+        return file.sendto(data, flags, msg.getPointer(MSG_NAME * size), msg.getInt(MSG_NAMELEN * size));
+    }
+
+    protected final int recvmsg(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int sockfd = context.getIntArg(0);
+        Pointer msg = context.getPointerArg(1);
+        int flags = context.getIntArg(2);
+        if (log.isDebugEnabled()) {
+            log.debug("recvmsg sockfd={}, msg={}, flags=0x{}", sockfd, msg, Integer.toHexString(flags));
+        }
+
+        AndroidFileIO file = fdMap.get(sockfd);
+        if (file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        return waitToRead(emulator, file, flags, () -> recvmsg(emulator, file, msg, flags & ~SocketIO.MSG_DONTWAIT));
+    }
+
+    private int recvmsg(Emulator<?> emulator, AndroidFileIO file, Pointer msg, int flags) {
+        long size = emulator.getPointerSize();
+        Pointer name = msg.getPointer(MSG_NAME * size);
+        Pointer iov = msg.getPointer(MSG_IOV * size);
+        int iovlen = msg.getInt(MSG_IOVLEN * size);
+        int askSize = file instanceof UdpSocket ? SocketIO.MSG_TRUNC : 0;
+        int capacity = getCapacity(emulator, iov, iovlen);
+        int received = scatter(emulator, iov, iovlen, buffer ->
+                file.recvfrom(emulator.getBackend(), buffer, capacity, flags | askSize, name, name == null ? null : msg.share(MSG_NAMELEN * size)));
+        if (received < 0) {
+            return received;
+        }
+        msg.setInt(MSG_CONTROLLEN * size, 0);
+        msg.setInt(MSG_FLAGS * size, received > capacity ? SocketIO.MSG_TRUNC : 0);
+        return (flags & SocketIO.MSG_TRUNC) != 0 ? received : Math.min(received, capacity);
+    }
+
+    private static int getCapacity(Emulator<?> emulator, Pointer iov, int iovcnt) {
+        long pointerSize = emulator.getPointerSize(); // of iov_base, and of iov_len, whose low word is read
+        int capacity = 0;
+        for (int i = 0; i < iovcnt; i++) {
+            capacity += iov.getInt((i * 2L + 1) * pointerSize);
+        }
+        return capacity;
+    }
+
+    /**
+     * What the buffers of an iovec hold, one after the other.
+     */
+    private static byte[] gather(Emulator<?> emulator, Pointer iov, int iovcnt) {
+        long pointerSize = emulator.getPointerSize();
+        ByteBuffer buffer = ByteBuffer.allocate(getCapacity(emulator, iov, iovcnt));
+        for (int i = 0; i < iovcnt; i++) {
+            int iov_len = iov.getInt((i * 2L + 1) * pointerSize);
+            if (iov_len > 0) {
+                buffer.put(iov.getPointer(i * 2L * pointerSize).getByteArray(0, iov_len));
+            }
+        }
+        return buffer.array();
+    }
+
+    /**
+     * Makes one read, and fills the buffers of an iovec with it, one after the other.
+     */
+    private static int scatter(Emulator<?> emulator, Pointer iov, int iovcnt, ToIntFunction<Pointer> read) {
+        long pointerSize = emulator.getPointerSize();
+        int capacity = getCapacity(emulator, iov, iovcnt);
+        com.sun.jna.Memory buffer = new com.sun.jna.Memory(Math.max(capacity, 1));
+        int count = read.applyAsInt(buffer);
+        int offset = 0;
+        for (int i = 0; i < iovcnt && offset < Math.min(count, capacity); i++) {
+            int length = Math.min(iov.getInt((i * 2L + 1) * pointerSize), Math.min(count, capacity) - offset);
+            iov.getPointer(i * 2L * pointerSize).write(0, buffer.getByteArray(offset, length), 0, length);
+            offset += length;
+        }
+        return count;
     }
 
     protected final int getsockopt(Emulator<?> emulator, int sockfd, int level, int optname, Pointer optval, Pointer optlen) {
