@@ -18,6 +18,7 @@ import org.junit.runners.Parameterized;
 import unicorn.UnicornConst;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.IntUnaryOperator;
 
@@ -288,6 +289,44 @@ public class JniNestedCallTest extends JniGuestCode {
         assertEquals(expected, trace);
     }
 
+    /** A call that is told to stop ends alone, and the call before it still stops when it was told to before. */
+    private void checkStop(boolean is64Bit) {
+        create(is64Bit);
+        UnidbgPointer code = emulator.getMemory().mmap(0x1000, UnicornConst.UC_PROT_ALL);
+        int[] function = is64Bit ? new int[]{0xd2800020, 0x91000800, 0xd65f03c0} : new int[]{0xe3a00001, 0xe2800002, 0xe12fff1e};
+        code.write(0, function, 0, 3); // mov x0, #1; add x0, x0, #2; ret
+        code.write(0x100, function, 0, 3);
+        List<Long> trace = new ArrayList<>();
+        boolean[] stop = new boolean[1];
+        emulator.getBackend().hook_add_new(new CodeHook() {
+            @Override
+            public void hook(Backend backend, long address, int size, Object user) {
+                trace.add(address - code.peer);
+                if (address == code.peer) {
+                    if (stop[0]) {
+                        backend.emu_stop();
+                    }
+                    Module.emulateFunction(emulator, code.peer + 0x100, 5);
+                } else if (address == code.peer + 0x100) {
+                    backend.emu_stop();
+                }
+            }
+            @Override
+            public void onAttach(UnHook unHook) {
+            }
+            @Override
+            public void detach() {
+            }
+        }, code.peer, code.peer + 0x1ff, null);
+        assertEquals(3, Module.emulateFunction(emulator, code.peer, 7).intValue());
+        assertEquals(Arrays.asList(0L, 0x100L, 4L, 8L), trace);
+
+        trace.clear();
+        stop[0] = true;
+        assertEquals("nothing ran", 7, Module.emulateFunction(emulator, code.peer, 7).intValue());
+        assertEquals(Arrays.asList(0L, 0x100L), trace);
+    }
+
     /** Java code called by a call in between changes code that the calls before it go on with. */
     private void checkPatchedCode(boolean is64Bit) {
         createWithJavaMethod(is64Bit);
@@ -360,6 +399,16 @@ public class JniNestedCallTest extends JniGuestCode {
     @Test
     public void trace64() {
         checkTrace(true);
+    }
+
+    @Test
+    public void stop32() {
+        checkStop(false);
+    }
+
+    @Test
+    public void stop64() {
+        checkStop(true);
     }
 
     @Test
