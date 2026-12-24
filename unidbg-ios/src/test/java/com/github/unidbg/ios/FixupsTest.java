@@ -21,6 +21,7 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 
 /**
  * What the loader fixes up and exports, for the same library with dyld info, and with chained fixups and an exports
@@ -126,6 +127,19 @@ public class FixupsTest {
             Module module = load(library);
             assertEquals("the initial values, in each thread", 15020603, call(module, "_thread_locals"));
             assertEquals("a new thread starts with them again", 15020706, call(module, "_thread_locals"));
+        });
+    }
+
+    /**
+     * The bootstrap needs libobjc, so the file is an image that dyld already has.
+     */
+    @Test
+    public void sameInstallPath() throws IOException {
+        check(Collections.singletonList("libobjc.A.dylib"), library -> {
+            Module module = emulator.getMemory().load(new File("src/main/resources/ios/7.1/usr/lib/" + library), true);
+            assertNull(emulator.getFailure());
+            assertSame(module, emulator.getMemory().findModuleByAddress(module.base));
+            assertEquals(1, emulator.getMemory().getLoadedModules().stream().filter(m -> library.equals(m.name)).count());
         });
     }
 

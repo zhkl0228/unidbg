@@ -318,6 +318,12 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         layout.rpathSet.addAll(parentRpath);
         final String dyId = layout.dyId;
 
+        MachOModule loaded = layout.installPath == null ? null : path_modules.get(layout.installPath);
+        if (loaded != null) { // dyld gives the image with the same install path too
+            log.info("{} is not loaded from {}, the one from {} already is", layout.installPath, libraryFile.getPath(), loaded.getPath());
+            return loaded;
+        }
+
         final long loadBase = isExecutable ? 0 : mmapBaseAddress;
         if (isExecutable) {
             long end = loadBase + layout.size;
@@ -460,6 +466,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         final Set<String> rpathSet = new LinkedHashSet<>(2);
         String dyId;
         String dylibPath;
+        String installPath; // null unless the image has an absolute one
         long size;
         boolean finalSegment;
         MachO.DyldInfoCommand dyldInfoCommand;
@@ -595,6 +602,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     private void scanDylibId(ImageLayout layout, MachO.DylibCommand dylibCommand) {
         String dylibName = dylibCommand.name();
+        if (dylibName.startsWith("/")) {
+            layout.installPath = dylibName;
+        }
         String dylibPath = layout.dylibPath;
         if (loader != null && loader.isPayloadModule(dylibPath)) {
             dylibPath = dylibPath.replace("@executable_path/", "");

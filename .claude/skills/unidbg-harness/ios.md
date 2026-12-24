@@ -86,6 +86,8 @@ Module module = emulator.loadLibrary(new File("unidbg-ios/src/test/resources/com
 
 A dylib is loaded behind a small bootstrap executable; `setObjcRuntime(true)` picks the one that links Foundation, UIKit, CoreFoundation, Security and the other common frameworks. An executable (`MH_EXECUTE`) loads as itself. For a `.framework` directory there is also `BundleLoader`.
 
+Like dyld, the loader keeps one image per install path: a file whose `LC_ID_DYLIB` is that of a loaded library, such as your own copy of CydiaSubstrate or libobjc, gives the loaded one (INFO `... is not loaded from ...`).
+
 ## Call
 
 ```java
