@@ -30,7 +30,7 @@ public class DoubleArray extends BaseArray<double[]> implements PrimitiveArray<d
         if (isCopy != null) {
             isCopy.setByte(0, (byte) VM.JNI_TRUE);
         }
-        UnidbgPointer pointer = this.allocateMemoryBlock(emulator, value.length * 8);
+        UnidbgPointer pointer = this.allocateCopy(emulator, value.length * 8);
         pointer.write(0, value, 0, value.length);
         return pointer;
     }
@@ -44,7 +44,7 @@ public class DoubleArray extends BaseArray<double[]> implements PrimitiveArray<d
             case 0:
                 this.setValue(elems.getDoubleArray(0, this.value.length));
             case VM.JNI_ABORT:
-                this.freeMemoryBlock(elems);
+                this.freeCopy(elems);
                 break;
         }
     }

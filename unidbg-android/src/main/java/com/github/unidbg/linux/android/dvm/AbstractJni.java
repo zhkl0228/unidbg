@@ -15,7 +15,6 @@ import com.github.unidbg.linux.android.dvm.array.ByteArray;
 import com.github.unidbg.linux.android.dvm.jni.ProxyDvmObject;
 import com.github.unidbg.linux.android.dvm.wrapper.DvmBoolean;
 import com.github.unidbg.linux.android.dvm.wrapper.DvmInteger;
-import com.github.unidbg.linux.android.dvm.wrapper.DvmLong;
 import net.dongliu.apk.parser.bean.CertificateMeta;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -231,8 +230,7 @@ public abstract class AbstractJni implements Jni {
     @Override
     public long callLongMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
         if ("java/lang/Long->longValue()J".equals(signature)) {
-            DvmLong val = (DvmLong) dvmObject;
-            return val.value;
+            return (Long) dvmObject.getValue();
         }
 
         throw new UnsupportedOperationException(signature);
@@ -694,8 +692,7 @@ public abstract class AbstractJni implements Jni {
                 break;
             }
             case "java/lang/Integer->intValue()I": {
-                DvmInteger integer = (DvmInteger) dvmObject;
-                return integer.value;
+                return (Integer) dvmObject.getValue();
             }
             case "java/util/List->size()I":
                 List<?> list = (List<?>) dvmObject.getValue();
@@ -743,8 +740,7 @@ public abstract class AbstractJni implements Jni {
     @Override
     public boolean callBooleanMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
         if ("java/lang/Boolean->booleanValue()Z".equals(signature)) {
-            DvmBoolean dvmBoolean = (DvmBoolean) dvmObject;
-            return dvmBoolean.value;
+            return (Boolean) dvmObject.getValue();
         }
 
         throw new UnsupportedOperationException(signature);
@@ -1095,7 +1091,7 @@ public abstract class AbstractJni implements Jni {
             }
             case "java/lang/String->getClass()Ljava/lang/Class;":
             case "java/lang/Integer->getClass()Ljava/lang/Class;": {
-                return dvmObject.getObjectType();
+                return vm.getObjectType(dvmObject);
             }
             case "java/lang/Class->getClassLoader()Ljava/lang/ClassLoader;":
                 return new ClassLoader(vm, signature);
@@ -1113,8 +1109,7 @@ public abstract class AbstractJni implements Jni {
     public int callIntMethod(BaseVM vm, DvmObject<?> dvmObject, String signature, VarArg varArg) {
         switch (signature) {
             case "java/lang/Integer->intValue()I":
-                DvmInteger integer = (DvmInteger) dvmObject;
-                return integer.value;
+                return (Integer) dvmObject.getValue();
             case "java/io/InputStream->read([B)I": {
                 try {
                     java.io.InputStream inputStream = (java.io.InputStream) dvmObject.getValue();

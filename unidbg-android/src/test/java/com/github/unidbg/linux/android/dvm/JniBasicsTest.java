@@ -1,18 +1,28 @@
 package com.github.unidbg.linux.android.dvm;
 
 import com.github.unidbg.AndroidEmulator;
+import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
+import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.dvm.array.ArrayObject;
+import com.github.unidbg.linux.android.dvm.array.ByteArray;
+import com.github.unidbg.linux.android.dvm.array.CharArray;
+import com.github.unidbg.linux.android.dvm.array.LongArray;
 import com.github.unidbg.linux.android.dvm.wrapper.DvmInteger;
+import com.sun.jna.Pointer;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** AbstractJni 常用 Java 层方法的默认实现。 */
@@ -67,6 +77,39 @@ public class JniBasicsTest {
                 "java/lang/String->compareToIgnoreCase(Ljava/lang/String;)I",
                 vaList("java/lang/String", "compareToIgnoreCase", "(Ljava/lang/String;)I",
                         new StringObject(vm, "hello world"))));
+    }
+
+    /** What a native method gets for the Java values it is called with. */
+    @Test
+    public void javaArguments() {
+        List<DvmObject<?>> received = new ArrayList<>();
+        DvmClass dvmClass = vm.resolveClass("com/test/Args");
+        dvmClass.registerNative("run", "([Ljava/lang/Object;[J[C[[B)I", emulator.getSvcMemory().registerSvc(new ArmSvc() {
+            @Override
+            public long handle(Emulator<?> emulator) {
+                RegisterContext context = emulator.getContext();
+                Pointer sp = context.getStackPointer();
+                for (int ref : new int[]{context.getIntArg(2), context.getIntArg(3), sp.getInt(0), sp.getInt(4)}) {
+                    received.add(vm.getObject(ref));
+                }
+                return 7;
+            }
+        }));
+        assertEquals(7, dvmClass.callStaticJniMethodInt(emulator, "run([Ljava/lang/Object;[J[C[[B)I",
+                new String[]{"a", null}, new long[]{1L << 40}, new char[]{'x'}, new Object[]{new byte[]{1}, 2, true}));
+
+        ArrayObject strings = (ArrayObject) received.get(0);
+        assertEquals("[Ljava/lang/String;", strings.getObjectType().getClassName());
+        assertEquals("a", strings.getValue()[0].getValue());
+        assertNull(strings.getValue()[1]);
+        assertEquals(1L << 40, ((LongArray) received.get(1)).getValue()[0]);
+        assertEquals('x', ((CharArray) received.get(2)).getValue()[0]);
+        ArrayObject objects = (ArrayObject) received.get(3);
+        assertEquals("[Ljava/lang/Object;", objects.getObjectType().getClassName());
+        assertEquals(1, ((ByteArray) objects.getValue()[0]).getValue()[0]);
+        assertEquals(2, jni.callIntMethodV(vm, objects.getValue()[1], "java/lang/Integer->intValue()I",
+                vaList("java/lang/Integer", "intValue", "()I")));
+        assertEquals("without a class", "[Ljava/lang/Object;", vm.getObjectType(new ArrayObject()).getClassName());
     }
 
     @Test

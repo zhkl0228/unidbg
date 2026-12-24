@@ -30,7 +30,7 @@ public class CharArray extends BaseArray<char[]> implements PrimitiveArray<char[
         if (isCopy != null) {
             isCopy.setByte(0, (byte) VM.JNI_TRUE);
         }
-        UnidbgPointer pointer = this.allocateMemoryBlock(emulator, value.length * 2);
+        UnidbgPointer pointer = this.allocateCopy(emulator, value.length * 2);
         for (int i = 0; i < value.length; i++) {
             pointer.setShort(i * 2, (short) value[i]);
         }
@@ -46,7 +46,7 @@ public class CharArray extends BaseArray<char[]> implements PrimitiveArray<char[
             case 0:
                 this.readFromPointer(elems);
             case VM.JNI_ABORT:
-                this.freeMemoryBlock(elems);
+                this.freeCopy(elems);
                 break;
         }
     }

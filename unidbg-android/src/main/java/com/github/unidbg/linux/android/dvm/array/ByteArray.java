@@ -31,7 +31,7 @@ public class ByteArray extends BaseArray<byte[]> implements PrimitiveArray<byte[
         if (isCopy != null) {
             isCopy.setByte(0, (byte) VM.JNI_TRUE);
         }
-        UnidbgPointer pointer = this.allocateMemoryBlock(emulator, value.length);
+        UnidbgPointer pointer = this.allocateCopy(emulator, value.length);
         pointer.write(0, value, 0, value.length);
         return pointer;
     }
@@ -45,7 +45,7 @@ public class ByteArray extends BaseArray<byte[]> implements PrimitiveArray<byte[
             case 0:
                 this.setValue(elems.getByteArray(0, this.value.length));
             case VM.JNI_ABORT:
-                this.freeMemoryBlock(elems);
+                this.freeCopy(elems);
                 break;
         }
     }

@@ -114,10 +114,13 @@ public class DvmObject<T> {
                 } else if (arg instanceof DvmAwareObject ||
                         arg instanceof String ||
                         arg instanceof byte[] ||
+                        arg instanceof char[] ||
                         arg instanceof short[] ||
                         arg instanceof int[] ||
+                        arg instanceof long[] ||
                         arg instanceof float[] ||
                         arg instanceof double[] ||
+                        arg instanceof Object[] ||
                         arg instanceof Enum) {
                     list.add(ProxyDvmObject.createObject(vm, arg));
                 } else {
@@ -166,12 +169,40 @@ public class DvmObject<T> {
         }
     }
 
+    private List<MemoryBlock> copies;
+
+    /**
+     * Allocates what a function like GetByteArrayElements copies the value to. As on a device every call gives memory of
+     * its own, which stays until the matching release frees it.
+     */
+    protected final UnidbgPointer allocateCopy(Emulator<?> emulator, int length) {
+        MemoryBlock copy = emulator.getMemory().malloc(length, true);
+        if (copies == null) {
+            copies = new ArrayList<>(1);
+        }
+        copies.add(copy);
+        return copy.getPointer();
+    }
+
+    protected final void freeCopy(Pointer pointer) {
+        for (int i = 0; copies != null && i < copies.size(); i++) {
+            if (copies.get(i).isSame(pointer)) {
+                copies.remove(i).free();
+                return;
+            }
+        }
+    }
+
     final boolean hasMemoryBlock() {
-        return memoryBlock != null;
+        return memoryBlock != null || (copies != null && !copies.isEmpty());
     }
 
     final void onDeleteRef() {
         freeMemoryBlock(null);
+        if (copies != null) {
+            copies.forEach(MemoryBlock::free);
+            copies = null;
+        }
     }
 
 }

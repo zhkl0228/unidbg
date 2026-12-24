@@ -36,7 +36,9 @@ public interface VM {
     Pointer getJNIEnv();
 
     /**
-     * @param interfaceClasses 如果不为空的话，第一个为superClass，其它的为interfaces
+     * @param className the name of the class, like com/test/Test or com.test.Test
+     * @param interfaceClasses the super class followed by the interfaces, none when they are not known. A class that exists
+     *                         already without them gets them.
      */
     DvmClass resolveClass(String className, DvmClass... interfaceClasses);
 

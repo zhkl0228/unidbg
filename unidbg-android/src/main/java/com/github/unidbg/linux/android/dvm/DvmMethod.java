@@ -7,7 +7,7 @@ import java.util.UUID;
 
 public class DvmMethod {
 
-    private final DvmClass dvmClass;
+    final DvmClass dvmClass;
     final String methodName;
     final String args;
     final boolean isStatic;

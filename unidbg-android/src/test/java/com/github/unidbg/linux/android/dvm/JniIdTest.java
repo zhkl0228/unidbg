@@ -2,9 +2,11 @@ package com.github.unidbg.linux.android.dvm;
 
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
+import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.linux.android.dvm.array.ArrayObject;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -32,6 +34,7 @@ public class JniIdTest {
     private static final int IS_SAME_OBJECT = 24;
     private static final int NEW_LOCAL_REF = 25;
     private static final int GET_OBJECT_CLASS = 31;
+    private static final int IS_INSTANCE_OF = 32;
     private static final int GET_METHOD_ID = 33;
     private static final int CALL_INT_METHOD = 49;
     private static final int GET_FIELD_ID = 94;
@@ -147,6 +150,91 @@ public class JniIdTest {
 
         assertNotEquals(id(GET_METHOD_ID, "aa", "()I"), id(GET_STATIC_METHOD_ID, "aa", "()I"));
         assertNotEquals(id(GET_FIELD_ID, "aa", "I"), id(GET_STATIC_FIELD_ID, "aa", "I"));
+    }
+
+    /** The id tells the member, whatever is known of the class of the object. */
+    private void checkUnrelatedObjects(boolean is64Bit) {
+        create(is64Bit, 23);
+        UnidbgPointer method = id(GET_METHOD_ID, "aa", "()I");
+        UnidbgPointer field = id(GET_FIELD_ID, "bB", "I");
+        DvmObject<?> other = vm.resolveClass("com/test/Other").newObject(null);
+        for (DvmObject<?> obj : new DvmObject<?>[]{dvmClass, other, new ArrayObject(other)}) {
+            vm.addLocalObject(obj);
+            assertEquals('a', jni(CALL_INT_METHOD, obj.hashCode(), method).intValue());
+            assertEquals('b' + 0x200, jni(GET_INT_FIELD, obj.hashCode(), field).intValue());
+        }
+        UnidbgPointer staticMethod = id(GET_STATIC_METHOD_ID, "aa", "()I");
+        assertEquals('a' + 0x100, jni(CALL_STATIC_INT_METHOD, other.getObjectType().hashCode(), staticMethod).intValue());
+
+        assertEquals("the emulation fails", -1, jni(CALL_INT_METHOD, 0, method).intValue());
+        checkFailure(CLASS_NAME + "->aa()I on null", () -> vm.getMethod(null, null, method));
+        UnidbgPointer deleted = UnidbgPointer.pointer(emulator, 0x7fffffdL);
+        checkFailure(CLASS_NAME + "->bB:I on a reference that was deleted or was local to a native method that returned: " + deleted,
+                () -> vm.getField(deleted, vm.getObject(deleted), field));
+        UnidbgPointer ref = UnidbgPointer.pointer(emulator, other.hashCode() & 0xffffffffL);
+        checkFailure("jmethodID=" + staticMethod + " is " + CLASS_NAME + "->aa()I, not from GetMethodID, object=" + other + ", ref=" + ref,
+                () -> vm.getMethod(ref, other, staticMethod));
+        checkFailure("jfieldID=null is not known, not from GetFieldID, object=" + other + ", ref=" + ref, () -> vm.getField(ref, other, null));
+        checkFailure("The object is null", () -> vm.requireObject(null));
+        checkFailure("The class is the object " + other, () -> vm.requireDvmClass(ref));
+    }
+
+    private static void checkFailure(String message, Runnable call) {
+        try {
+            call.run();
+        } catch (BackendException e) {
+            assertEquals(message, e.getMessage());
+            return;
+        }
+        fail(message);
+    }
+
+    @Test
+    public void unrelatedObjects32() {
+        checkUnrelatedObjects(false);
+    }
+
+    @Test
+    public void unrelatedObjects64() {
+        checkUnrelatedObjects(true);
+    }
+
+    private void checkIsInstanceOf(boolean is64Bit) {
+        create(is64Bit, 23);
+        DvmClass object = vm.resolveClass("java/lang/Object");
+        DvmClass sequence = vm.resolveClass("java/lang/CharSequence");
+        DvmClass editable = vm.resolveClass("android/text/Editable", object, sequence);
+        DvmObject<?> obj = vm.resolveClass("com/test/Text", object, editable).newObject(null);
+        vm.addLocalObject(obj);
+        assertEquals("the interface of its interface", 1, jni(IS_INSTANCE_OF, obj.hashCode(), sequence.hashCode()).intValue());
+        assertEquals(1, jni(IS_INSTANCE_OF, obj.hashCode(), object.hashCode()).intValue());
+        assertEquals(0, jni(IS_INSTANCE_OF, obj.hashCode(), dvmClass.hashCode()).intValue());
+        assertEquals("null is of every class", 1, jni(IS_INSTANCE_OF, 0, dvmClass.hashCode()).intValue());
+        DvmObject<?> unknown = dvmClass.newObject(null);
+        vm.addLocalObject(unknown);
+        assertEquals("without a known super class", 1, jni(IS_INSTANCE_OF, unknown.hashCode(), object.hashCode()).intValue());
+
+        jni(FIND_CLASS, string("com/test/Found")); // which makes the class
+        DvmClass found = vm.resolveClass("com/test/Found", dvmClass, sequence);
+        assertSame(dvmClass, found.getSuperclass());
+        DvmObject<?> late = found.newObject(null);
+        vm.addLocalObject(late);
+        assertEquals("a super class given later", 1, jni(IS_INSTANCE_OF, late.hashCode(), dvmClass.hashCode()).intValue());
+        assertEquals("an interface given later", 1, jni(IS_INSTANCE_OF, late.hashCode(), sequence.hashCode()).intValue());
+        assertSame("the first one stays", dvmClass, vm.resolveClass("com/test/Found", object).getSuperclass());
+        assertNull("not its own super class", vm.resolveClass(CLASS_NAME, dvmClass).getSuperclass());
+        assertNull("nor one below it", vm.resolveClass(CLASS_NAME, found, found).getSuperclass());
+        assertEquals(0, dvmClass.getInterfaces().length);
+    }
+
+    @Test
+    public void isInstanceOf32() {
+        checkIsInstanceOf(false);
+    }
+
+    @Test
+    public void isInstanceOf64() {
+        checkIsInstanceOf(true);
     }
 
     private void checkMapped(UnidbgPointer id) {

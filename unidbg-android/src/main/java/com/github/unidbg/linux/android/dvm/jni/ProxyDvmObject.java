@@ -6,9 +6,11 @@ import com.github.unidbg.linux.android.dvm.StringObject;
 import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.linux.android.dvm.array.ArrayObject;
 import com.github.unidbg.linux.android.dvm.array.ByteArray;
+import com.github.unidbg.linux.android.dvm.array.CharArray;
 import com.github.unidbg.linux.android.dvm.array.DoubleArray;
 import com.github.unidbg.linux.android.dvm.array.FloatArray;
 import com.github.unidbg.linux.android.dvm.array.IntArray;
+import com.github.unidbg.linux.android.dvm.array.LongArray;
 import com.github.unidbg.linux.android.dvm.array.ShortArray;
 
 public class ProxyDvmObject extends DvmObject<Object> {
@@ -43,11 +45,17 @@ public class ProxyDvmObject extends DvmObject<Object> {
         if (value instanceof byte[]) {
             return new ByteArray(vm, (byte[]) value);
         }
+        if (value instanceof char[]) {
+            return new CharArray(vm, (char[]) value);
+        }
         if (value instanceof short[]) {
             return new ShortArray(vm, (short[]) value);
         }
         if (value instanceof int[]) {
             return new IntArray(vm, (int[]) value);
+        }
+        if (value instanceof long[]) {
+            return new LongArray(vm, (long[]) value);
         }
         if (value instanceof float[]) {
             return new FloatArray(vm, (float[]) value);
@@ -68,7 +76,7 @@ public class ProxyDvmObject extends DvmObject<Object> {
             for (int i = 0; i < array.length; i++) {
                 dvmArray[i] = createObject(vm, array[i]);
             }
-            return new ArrayObject(dvmArray);
+            return ArrayObject.newObjectArray(getObjectType(vm, clazz.getComponentType()), dvmArray);
         }
 
         return new ProxyDvmObject(vm, value);

@@ -7,19 +7,20 @@ import com.github.unidbg.pointer.UnidbgPointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.function.Function;
 
 public class DvmClass extends DvmObject<Class<?>> {
 
     private static final Logger log = LoggerFactory.getLogger(DvmClass.class);
 
     private static final String ROOT_CLASS = "java/lang/Class";
+    private static final String OBJECT_CLASS = "java/lang/Object";
 
     public final BaseVM vm;
-    private final DvmClass superClass;
-    private final DvmClass[] interfaceClasses;
+    private DvmClass superClass;
+    private DvmClass[] interfaceClasses;
     private final String className;
 
     protected DvmClass(BaseVM vm, String className, DvmClass superClass, DvmClass[] interfaceClasses) {
@@ -32,6 +33,26 @@ public class DvmClass extends DvmObject<Class<?>> {
         this.superClass = superClass;
         this.interfaceClasses = interfaceClasses;
         this.className = className;
+    }
+
+    /**
+     * Completes a class that was made without them, like one that native code found first.
+     */
+    final void setSuperClasses(DvmClass superClass, DvmClass[] interfaceClasses) {
+        if (this.superClass == null && isNotInstance(superClass)) {
+            this.superClass = superClass;
+        }
+        if (this.interfaceClasses.length == 0 && Arrays.stream(interfaceClasses).allMatch(this::isNotInstance)) {
+            this.interfaceClasses = interfaceClasses;
+        }
+    }
+
+    private boolean isNotInstance(DvmClass superClass) {
+        if (superClass.isInstance(this)) {
+            log.warn("{} is not made a super class of {}, which is one of its own", superClass, this);
+            return false;
+        }
+        return true;
     }
 
     @SuppressWarnings("unused")
@@ -73,40 +94,11 @@ public class DvmClass extends DvmObject<Class<?>> {
         return checkJni().allocObject(vm, this, signature);
     }
 
-    private final MemberTable<DvmMethod> staticMethods = new MemberTable<>();
-    private final MemberTable<DvmMethod> methods = new MemberTable<>();
-    private final MemberTable<DvmField> staticFields = new MemberTable<>();
-    private final MemberTable<DvmField> fields = new MemberTable<>();
-
-    /**
-     * @return the member of this class, its super classes and interfaces that has the id, null without one.
-     */
-    private <T> T findMember(Function<DvmClass, MemberTable<T>> table, long id) {
-        T member = table.apply(this).get(id);
-        if (member == null && superClass != null) {
-            member = superClass.findMember(table, id);
-        }
-        for (int i = 0; member == null && i < interfaceClasses.length; i++) {
-            member = interfaceClasses[i].findMember(table, id);
-        }
-        return member;
-    }
-
-    final DvmMethod getStaticMethod(long id) {
-        return findMember(dvmClass -> dvmClass.staticMethods, id);
-    }
-
-    final DvmMethod getMethod(long id) {
-        return findMember(dvmClass -> dvmClass.methods, id);
-    }
-
-    final DvmField getStaticField(long id) {
-        return findMember(dvmClass -> dvmClass.staticFields, id);
-    }
-
-    final DvmField getField(long id) {
-        return findMember(dvmClass -> dvmClass.fields, id);
-    }
+    // The ids of the members, by their signature.
+    private final Map<String, Long> staticMethods = new HashMap<>();
+    private final Map<String, Long> methods = new HashMap<>();
+    private final Map<String, Long> staticFields = new HashMap<>();
+    private final Map<String, Long> fields = new HashMap<>();
 
     long getStaticMethodID(String methodName, String args) {
         String signature = getClassName() + "->" + methodName + args;
@@ -124,12 +116,11 @@ public class DvmClass extends DvmObject<Class<?>> {
         return getMethodID(methods, signature, methodName, args, false);
     }
 
-    private long getMethodID(MemberTable<DvmMethod> table, String signature, String methodName, String args, boolean isStatic) {
-        Long id = table.getId(signature);
+    private long getMethodID(Map<String, Long> ids, String signature, String methodName, String args, boolean isStatic) {
+        Long id = ids.get(signature);
         if (id == null) {
-            DvmMethod method = new DvmMethod(this, methodName, args, isStatic);
-            id = vm.getMembers().addMethod(method, findNative(methodName, args));
-            table.put(signature, id, method);
+            id = vm.addMethod(new DvmMethod(this, methodName, args, isStatic), findNative(methodName, args));
+            ids.put(signature, id);
         }
         if (log.isDebugEnabled()) {
             log.debug("getMethodID signature={}, isStatic={}, id=0x{}", signature, isStatic, Long.toHexString(id));
@@ -145,16 +136,15 @@ public class DvmClass extends DvmObject<Class<?>> {
         return getFieldID(fields, fieldName, fieldType, false);
     }
 
-    private long getFieldID(MemberTable<DvmField> table, String fieldName, String fieldType, boolean isStatic) {
+    private long getFieldID(Map<String, Long> ids, String fieldName, String fieldType, boolean isStatic) {
         String signature = getClassName() + "->" + fieldName + ":" + fieldType;
         if (vm.jni != null && !vm.jni.acceptField(this, signature, isStatic)) {
             return 0;
         }
-        Long id = table.getId(signature);
+        Long id = ids.get(signature);
         if (id == null) {
-            DvmField field = new DvmField(this, fieldName, fieldType, isStatic);
-            id = vm.getMembers().addField(field);
-            table.put(signature, id, field);
+            id = vm.addField(new DvmField(this, fieldName, fieldType, isStatic));
+            ids.put(signature, id);
         }
         if (log.isDebugEnabled()) {
             log.debug("getFieldID signature={}, isStatic={}, id=0x{}", signature, isStatic, Long.toHexString(id));
@@ -177,10 +167,10 @@ public class DvmClass extends DvmObject<Class<?>> {
         registerNative(methods, signature, fnPtr);
     }
 
-    private void registerNative(MemberTable<DvmMethod> table, String signature, UnidbgPointer fnPtr) {
-        Long id = table.getId(signature);
+    private void registerNative(Map<String, Long> ids, String signature, UnidbgPointer fnPtr) {
+        Long id = ids.get(signature);
         if (id != null) {
-            vm.getMembers().registerNative(id, table.get(id), fnPtr);
+            vm.registerNative(id, fnPtr);
         }
     }
 
@@ -301,12 +291,12 @@ public class DvmClass extends DvmObject<Class<?>> {
     }
 
     final boolean isInstance(DvmClass dvmClass) {
-        if (dvmClass == this) {
+        if (dvmClass == this || OBJECT_CLASS.equals(dvmClass.className)) {
             return true;
         }
 
         for (DvmClass dc : interfaceClasses) {
-            if (dc == dvmClass) {
+            if (dc.isInstance(dvmClass)) {
                 return true;
             }
         }

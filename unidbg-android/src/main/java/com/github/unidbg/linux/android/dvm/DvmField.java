@@ -5,10 +5,10 @@ import java.lang.reflect.Modifier;
 
 public class DvmField {
 
-    private final DvmClass dvmClass;
+    final DvmClass dvmClass;
     final String fieldName;
     final String fieldType;
-    private final boolean isStatic;
+    final boolean isStatic;
 
     DvmField(DvmClass dvmClass, String fieldName, String fieldType, boolean isStatic) {
         this.dvmClass = dvmClass;
@@ -35,7 +35,7 @@ public class DvmField {
 
     private volatile String signatureCache;
 
-    final String getSignature() {
+    public final String getSignature() {
         String signature = signatureCache;
         if (signature != null) {
             return signature;

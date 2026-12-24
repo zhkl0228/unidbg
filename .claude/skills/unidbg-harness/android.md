@@ -86,7 +86,7 @@ DvmObject<?> obj = cls.newObject(null);
 boolean ok = obj.callJniMethodBoolean(emulator, "check(Ljava/lang/String;)Z", "abc");
 ```
 
-The families are `callStaticJniMethod` / `callJniMethod` (void), `...Int`, `...Long`, `...Boolean`, `...Object`. A `String` or `byte[]` argument is wrapped for you; when the native code writes into an array and you need what it wrote, pass a `ByteArray` and read `getValue()` afterwards:
+The families are `callStaticJniMethod` / `callJniMethod` (void), `...Int`, `...Long`, `...Boolean`, `...Object`. A `String`, an array of a primitive type, a `String[]` or an `Object[]` is wrapped for you; when the native code writes into an array and you need what it wrote, pass a `ByteArray` and read `getValue()` afterwards:
 
 ```java
 ByteArray dst = new ByteArray(vm, new byte[64]);
@@ -175,7 +175,7 @@ Values to return:
 - A real JDK object: `ProxyDvmObject.createObject(vm, new HashMap<>())`.
 - Primitives are returned as they are; `boolean` as `true` / `false`.
 
-Class hierarchy: when the native code calls a method through an interface or a base class (`java/util/Map->put` on a `HashMap`), declare the relation: `vm.resolveClass("java/util/HashMap", vm.resolveClass("java/util/Map"))`. The first class after the name is the superclass, the rest are interfaces.
+Class hierarchy: a method or field is found by its id, so a call through an interface or a base class (`java/util/Map->put` on a `HashMap`) reaches the `Jni` callback with the class the native code got the id from. A WARN tells when the class of the object is not known to be one: `IsInstanceOf` and `GetSuperclass` answer from what is declared, so declare the relation, `vm.resolveClass("java/util/HashMap", vm.resolveClass("java/util/Map"))`, also after the class was used. The first class after the name is the superclass, the rest are interfaces. When the WARN says the object is the class itself, the harness returned `vm.resolveClass("X")` where an object belongs: return `vm.resolveClass("X").newObject(value)`.
 
 A class the device does not have (an Xposed or Frida class the target probes for with `FindClass`): `vm.addNotFoundClass("de/robv/android/xposed/XposedBridge")` makes `FindClass` fail with `NoClassDefFoundError`, as on a clean phone.
 

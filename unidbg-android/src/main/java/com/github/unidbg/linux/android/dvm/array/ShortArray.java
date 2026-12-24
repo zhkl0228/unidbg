@@ -30,7 +30,7 @@ public class ShortArray extends BaseArray<short[]> implements PrimitiveArray<sho
         if (isCopy != null) {
             isCopy.setByte(0, (byte) VM.JNI_TRUE);
         }
-        UnidbgPointer pointer = this.allocateMemoryBlock(emulator, value.length * 2);
+        UnidbgPointer pointer = this.allocateCopy(emulator, value.length * 2);
         pointer.write(0, value, 0, value.length);
         return pointer;
     }
@@ -44,7 +44,7 @@ public class ShortArray extends BaseArray<short[]> implements PrimitiveArray<sho
             case 0:
                 this.setValue(elems.getShortArray(0, this.value.length));
             case VM.JNI_ABORT:
-                this.freeMemoryBlock(elems);
+                this.freeCopy(elems);
                 break;
         }
     }

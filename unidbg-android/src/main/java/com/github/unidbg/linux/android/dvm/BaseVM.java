@@ -3,6 +3,7 @@ package com.github.unidbg.linux.android.dvm;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
+import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.linux.android.ElfLibraryFile;
 import com.github.unidbg.linux.android.ElfLibraryRawFile;
@@ -118,6 +119,130 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         return members;
     }
 
+    private final Map<Long, DvmMethod> methods = new HashMap<>();
+    private final Map<Long, DvmField> fields = new HashMap<>();
+
+    final long addMethod(DvmMethod method, UnidbgPointer fnPtr) {
+        long id = getMembers().addMethod(method, fnPtr);
+        methods.put(id, method);
+        return id;
+    }
+
+    final long addField(DvmField field) {
+        long id = getMembers().addField(field);
+        fields.put(id, field);
+        return id;
+    }
+
+    final void registerNative(long id, UnidbgPointer fnPtr) {
+        getMembers().registerNative(id, methods.get(id), fnPtr);
+    }
+
+    /**
+     * @return the method to call on an object. As on a device the id alone tells it: the class of the object may not be
+     * known to have it.
+     */
+    final DvmMethod getMethod(UnidbgPointer ref, DvmObject<?> object, UnidbgPointer id) {
+        return getMethod(ref, object, object == null ? null : getObjectType(object), id, false);
+    }
+
+    final DvmMethod getConstructor(UnidbgPointer clazz, DvmClass dvmClass, UnidbgPointer id) {
+        return getMethod(clazz, dvmClass, dvmClass, id, false);
+    }
+
+    final DvmMethod getStaticMethod(UnidbgPointer clazz, DvmClass dvmClass, UnidbgPointer id) {
+        return getMethod(clazz, dvmClass, dvmClass, id, true);
+    }
+
+    private DvmMethod getMethod(UnidbgPointer ref, DvmObject<?> object, DvmClass type, UnidbgPointer id, boolean isStatic) {
+        DvmMethod method = methods.get(UnidbgPointer.nativeValue(id));
+        if (method == null || method.isStatic != isStatic) {
+            throw new BackendException("jmethodID=" + id + " is " + (method == null ? "not known" : method.getSignature()) +
+                    ", not from " + (isStatic ? "GetStaticMethodID" : "GetMethodID") + ", object=" + object + ", ref=" + ref);
+        }
+        checkObject(ref, object, type, method.dvmClass, method.getSignature());
+        return method;
+    }
+
+    final DvmMethod getReflectedMethod(UnidbgPointer id) {
+        DvmMethod method = methods.get(UnidbgPointer.nativeValue(id));
+        if (method == null) {
+            throw new BackendException("jmethodID=" + id + " is not known");
+        }
+        return method;
+    }
+
+    final DvmField getField(UnidbgPointer ref, DvmObject<?> object, UnidbgPointer id) {
+        return getField(ref, object, object == null ? null : getObjectType(object), id, false);
+    }
+
+    final DvmField getStaticField(UnidbgPointer clazz, DvmClass dvmClass, UnidbgPointer id) {
+        return getField(clazz, dvmClass, dvmClass, id, true);
+    }
+
+    private DvmField getField(UnidbgPointer ref, DvmObject<?> object, DvmClass type, UnidbgPointer id, boolean isStatic) {
+        DvmField field = fields.get(UnidbgPointer.nativeValue(id));
+        if (field == null || field.isStatic != isStatic) {
+            throw new BackendException("jfieldID=" + id + " is " + (field == null ? "not known" : field.getSignature()) +
+                    ", not from " + (isStatic ? "GetStaticFieldID" : "GetFieldID") + ", object=" + object + ", ref=" + ref);
+        }
+        checkObject(ref, object, type, field.dvmClass, field.getSignature());
+        return field;
+    }
+
+    private final Set<String> warnedMembers = new HashSet<>();
+
+    /**
+     * Warns once when the class of the object is not known to have the member: a class has the super classes that
+     * resolveClass was given, or the object is not the one it should be.
+     */
+    private void checkObject(UnidbgPointer ref, DvmObject<?> object, DvmClass type, DvmClass memberClass, String signature) {
+        if (object == null) {
+            throw new BackendException(signature + " on " + describeMissingObject(ref));
+        }
+        if (type.isInstance(memberClass) || !warnedMembers.add(type + signature)) {
+            return;
+        }
+        if (object instanceof DvmClass && object != type) {
+            log.warn("{} on {}, which is the class itself: for an object of it return resolveClass(\"{}\").newObject(value)",
+                    signature, object, ((DvmClass) object).getClassName());
+        } else {
+            log.warn("{} on {}, whose class is not known to be a {}: if it is one, resolveClass(\"{}\", resolveClass(\"{}\")) tells so",
+                    signature, object, memberClass.getName(), type.getClassName(), memberClass.getClassName());
+        }
+    }
+
+    /**
+     * @return the class of an object. An array of objects that was made without one is an Object[].
+     */
+    final DvmClass getObjectType(DvmObject<?> object) {
+        DvmClass type = object.getObjectType();
+        return type == null ? resolveClass("[Ljava/lang/Object;") : type;
+    }
+
+    private static String describeMissingObject(UnidbgPointer ref) {
+        return ref == null ? "null" : "a reference that was deleted or was local to a native method that returned: " + ref;
+    }
+
+    /**
+     * @return the object of a jobject that must not be null.
+     */
+    final DvmObject<?> requireObject(UnidbgPointer ref) {
+        DvmObject<?> object = getObject(ref);
+        if (object == null) {
+            throw new BackendException("The object is " + describeMissingObject(ref));
+        }
+        return object;
+    }
+
+    final DvmClass requireDvmClass(UnidbgPointer clazz) {
+        DvmClass dvmClass = getDvmClass(clazz);
+        if (dvmClass == null) {
+            throw new BackendException("The class is " + (clazz == null || getObject(clazz) == null ? describeMissingObject(clazz) : "the object " + getObject(clazz)));
+        }
+        return dvmClass;
+    }
+
     /**
      * @return the object of the Java runtime an address stands for that native code read from a method or a field, null
      * when it is none.
@@ -169,6 +294,8 @@ public abstract class BaseVM implements VM, DvmClassFactory {
                 dvmClass = this.createClass(this, className, superClass, interfaceClasses);
             }
             classMap.put(className, dvmClass);
+        } else if (superClass != null) {
+            dvmClass.setSuperClasses(superClass, interfaceClasses);
         }
         addGlobalObject(dvmClass);
         classRefMap.put(dvmClass.getRefEntry(), dvmClass);
@@ -293,6 +420,10 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         return objRef == null ? null : (T) objRef.obj;
     }
 
+    final DvmObject<?> getObject(UnidbgPointer ref) {
+        return getObject((int) UnidbgPointer.nativeValue(ref));
+    }
+
     final boolean isSameObject(UnidbgPointer ref1, UnidbgPointer ref2) {
         return getEntry((int) UnidbgPointer.nativeValue(ref1)) == getEntry((int) UnidbgPointer.nativeValue(ref2));
     }
@@ -335,7 +466,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
      * @return the class of a jclass, null when it is not the reference of a class.
      */
     final DvmClass getDvmClass(UnidbgPointer clazz) {
-        return classRefMap.get(getEntry(clazz.toIntPeer()));
+        return classRefMap.get(getEntry((int) UnidbgPointer.nativeValue(clazz)));
     }
 
     final void checkVersion(int version) {
