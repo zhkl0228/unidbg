@@ -27,6 +27,7 @@ import com.github.unidbg.spi.Dlfcn;
 import com.github.unidbg.thread.*;
 import com.github.unidbg.unix.UnixSyscallHandler;
 import com.github.unidbg.utils.Inspector;
+import com.github.unidbg.utils.LeftoverLibraries;
 import com.sun.jna.Pointer;
 import org.apache.commons.io.FileUtils;
 import org.slf4j.Logger;
@@ -53,6 +54,10 @@ import java.util.function.Supplier;
 public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<T>, MemoryWriteListener {
 
     private static final Logger log = LoggerFactory.getLogger(AbstractEmulator.class);
+
+    static {
+        LeftoverLibraries.delete();
+    }
 
     public static final long DEFAULT_TIMEOUT = 0;
 
