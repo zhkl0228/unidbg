@@ -95,8 +95,9 @@ static const Dynarmic::HaltReason MEMORY_PC = Dynarmic::HaltReason::UserDefined4
 
 // The words of what reg_read_batch64 reads: x0-x30, sp, pc and pstate
 static const size_t REGISTER_WORDS = 34;
-// The words of a record of the step ring: the registers, its kind with the size of an access in the bits above 8, and
-// the address and the value of an access
+// The words of a record of the step ring: the registers, its kind with the size of the instruction or of the access in
+// the bits above 8, and the address and the value of an access. On A32 r0-r14 are in the words of x0-x14, the pc and
+// the cpsr in those of the pc and pstate
 static const size_t RING_RECORD_WORDS = REGISTER_WORDS + 3;
 // The kinds of the records: a step of code the code hooks cover, a read or a write the read or write hooks cover
 static const u64 RECORD_STEP = 0;
@@ -138,8 +139,8 @@ struct step_state {
     bool force_step = false;
     // Java asked the run to stop, by emu_stop, which another thread may call: see run_loop for one in an IT block
     std::atomic<bool> stop{false};
-    // The step ring of set_step_ring: an A64 instance's only. Its records, ring_count of them, are the steps and the
-    // accesses run since Java last saw them, as each instruction saw the registers
+    // The step ring of set_step_ring. Its records, ring_count of them, are the steps and the accesses run since Java
+    // last saw them, as each instruction saw the registers
     u64 *ring = NULL;
     u32 ring_capacity = 0;
     u32 ring_count = 0;
@@ -433,6 +434,15 @@ public:
             return;
         }
         bool isBkpt = exception == Dynarmic::A32::Exception::Breakpoint;
+        if(isBkpt && steps.recording) {
+            // A bkpt, as a soft breakpoint is, in a recorded step: its record goes, and it runs again by a step
+            // without one, as on A64. The ITSTATE is still the instruction's
+            steps.ring_count--;
+            steps.redo = true;
+            cpu->Regs()[15] = pc;
+            cpu->HaltExecution(STEP_CODE);
+            return;
+        }
         // The PC is after the instruction: the hooks see it at the instruction, as on A64. The ITSTATE is the
         // instruction's, which the translator leaves for an exception
         u32 next = cpu->Regs()[15];
@@ -443,7 +453,8 @@ public:
         if(isBkpt && skipped_by_it(cpu)) {
             // A BKPT runs where its IT block skips it: under a soft breakpoint, an instruction unicorn calls no hook
             // for, which run_loop steps, as the step over does, and the step skips
-            bool lifted = env->CallBooleanMethod(callback, liftSkippedBreakPoint, (jlong) pc) == JNI_TRUE;
+            bool lifted = steps.flush(env, callback) &&
+                          env->CallBooleanMethod(callback, liftSkippedBreakPoint, (jlong) pc) == JNI_TRUE;
             if(env->ExceptionCheck()) {
                 cpu->HaltExecution();
                 cachedJVM->DetachCurrentThread();
@@ -456,7 +467,8 @@ public:
                 return;
             }
         }
-        bool breakpoint = env->CallBooleanMethod(callback, handleExceptionRaised, pc, exception) == JNI_TRUE;
+        bool breakpoint = steps.flush(env, callback) &&
+                          env->CallBooleanMethod(callback, handleExceptionRaised, pc, exception) == JNI_TRUE;
         if(!isBkpt) { // The debugger saw it: the run stops there
             fail_at(env, pc, "Dynarmic raised " + exception_name(exception) + " for the instruction");
             cachedJVM->DetachCurrentThread();
@@ -480,7 +492,9 @@ public:
     void CallSVC(u32 swi) override {
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
-        env->CallVoidMethod(callback, callSVC, cpu->Regs()[15], swi);
+        if(steps.flush(env, callback)) { // The hooks see the svc, recorded, before its callback
+            env->CallVoidMethod(callback, callSVC, cpu->Regs()[15], swi);
+        }
         if (env->ExceptionCheck()) {
             cpu->HaltExecution();
         }
@@ -919,19 +933,33 @@ static void read_registers(Dynarmic::A64::Jit *jit, u64 *out) {
 }
 
 /*
- * Records the step about to run, with the registers as the instruction at the pc sees them: false when a hook threw for
- * the records before. Only an A64 instance has a ring: see set_step_ring.
+ * Reads r0-r14, the pc and the cpsr, laid out as a record of the step ring: see RING_RECORD_WORDS.
  */
-template <typename Jit>
-static bool record_step(JNIEnv *env, jobject callback, Jit *jit, step_state &steps) {
-  if constexpr (std::is_same_v<Jit, Dynarmic::A64::Jit>) {
-    u64 *record = steps.next_record(env, callback);
-    if(record == NULL) {
-      return false;
-    }
-    read_registers(jit, record);
-    record[REGISTER_WORDS] = RECORD_STEP;
+static void read_registers(Dynarmic::A32::Jit *jit, u64 *out) {
+  const std::array<u32, 16> &regs = jit->Regs();
+  for(int i = 0; i < 15; i++) {
+    out[i] = regs[i];
   }
+  for(int i = 15; i < 32; i++) {
+    out[i] = 0;
+  }
+  out[32] = regs[15];
+  out[33] = jit->Cpsr();
+}
+
+/*
+ * Records the step about to run, with the registers as the instruction at the pc sees them: false when a hook threw for
+ * the records before.
+ */
+template <typename Jit, typename Callbacks>
+static bool record_step(JNIEnv *env, Callbacks *cb, Jit *jit) {
+  step_state &steps = cb->steps;
+  u64 *record = steps.next_record(env, cb->callback);
+  if(record == NULL) {
+    return false;
+  }
+  read_registers(jit, record);
+  record[REGISTER_WORDS] = RECORD_STEP | ((u64) instruction_size(cb, jit, current_pc(jit)) << 8);
   return true;
 }
 
@@ -1078,19 +1106,17 @@ static void report_access(Callbacks *cb, bool write, u64 address, int size, u64 
   if(env->ExceptionCheck()) { // A hook threw for an access of the instruction before: the run stops after it
     return;
   }
-  if constexpr (std::is_same_v<Callbacks, DynarmicCallbacks64>) {
-    if(steps.record_memory) {
-      u64 *record = steps.next_record(env, cb->callback);
-      if(record == NULL) {
-        cb->cpu->HaltExecution(EMU_STOP);
-        return;
-      }
-      read_registers(cb->cpu, record);
-      record[REGISTER_WORDS] = (write ? RECORD_WRITE : RECORD_READ) | ((u64) size << 8);
-      record[REGISTER_WORDS + 1] = address;
-      record[REGISTER_WORDS + 2] = value;
+  if(steps.record_memory) {
+    u64 *record = steps.next_record(env, cb->callback);
+    if(record == NULL) {
+      cb->cpu->HaltExecution(EMU_STOP);
       return;
     }
+    read_registers(cb->cpu, record);
+    record[REGISTER_WORDS] = (write ? RECORD_WRITE : RECORD_READ) | ((u64) size << 8);
+    record[REGISTER_WORDS + 1] = address;
+    record[REGISTER_WORDS + 2] = value;
+    return;
   }
   if(steps.flush(env, cb->callback)) {
     steps.in_memory_hook = true;
@@ -1204,7 +1230,8 @@ static void breakpoint_stepped(JNIEnv *env, jobject callback) {
  *
  * With a step ring, the steps of the code the hooks cover are recorded instead, and Java calls the hooks for them a
  * ring at a time: when the ring is full, before any other call into Java that the run goes on after, and when the run
- * ends. See set_step_ring.
+ * ends. See set_step_ring. A Thumb instruction its IT block skips runs without a record, as the hooks do not see it,
+ * and a stop in an IT block goes on without the ring, as above.
  */
 template <typename Jit, typename Callbacks>
 static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
@@ -1226,15 +1253,16 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
     u64 pc = current_pc(jit);
     // As in unicorn, code nothing maps faults before the hooks see it: the run reaches it and stops, see NoExecuteFault
     bool hooked = (steps.single_step || steps.covers(pc)) && !code_fault(cb, pc);
-    if(hooked && steps.records()) {
+    if(hooked && steps.records() && !(steps.stop && in_it_block(jit))) {
       steps.force_step = false;
-      if(!record_step(env, cb->callback, jit, steps)) {
+      bool recorded = !skipped_by_it(jit);
+      if(recorded && !record_step(env, cb, jit)) {
         return;
       }
-      steps.recording = true;
+      steps.recording = recorded;
       hr = step(jit, cb);
       steps.recording = false;
-      if(!Dynarmic::Has(hr, Dynarmic::HaltReason::Step)) { // A halt was pending: the step did not run
+      if(recorded && !Dynarmic::Has(hr, Dynarmic::HaltReason::Step)) { // A halt was pending: the step did not run
         steps.ring_count--;
       }
       if(steps.ring_count == steps.ring_capacity && !steps.flush(env, cb->callback)) {
@@ -1903,11 +1931,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_set_
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_set_1step_1ring
   (JNIEnv *env, jclass clazz, jlong handle, jobject ring) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  if(!dynarmic->is64Bit) {
-    env->ThrowNew(cDynarmicException, "set_step_ring: not 64-bit mode");
-    return;
-  }
-  set_step_ring(env, dynarmic->cb64->steps, ring);
+  set_step_ring(env, steps_of(dynarmic), ring);
 }
 
 /*

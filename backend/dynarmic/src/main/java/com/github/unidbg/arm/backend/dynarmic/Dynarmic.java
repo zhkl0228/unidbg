@@ -17,8 +17,9 @@ public class Dynarmic implements Closeable {
 
     /**
      * A record of the step ring, in the native byte order: the registers, laid out as {@link #REGISTER_WORDS} has
-     * them, as the instruction saw them; its kind, a RECORD_ constant, with the size of an access in the bits above 8;
-     * and the address and the value of an access, the value as read or as written.
+     * them, as the instruction saw them, on A32 r0-r14 in the words of x0-x14 and the cpsr in that of pstate; its
+     * kind, a RECORD_ constant, with the size of the instruction or of the access in the bits above 8; and the address
+     * and the value of an access, the value as read or as written.
      */
     public static final int STEP_RECORD_WORDS = REGISTER_WORDS + 3;
     public static final int STEP_RECORD_SIZE = STEP_RECORD_WORDS * 8;
@@ -384,8 +385,7 @@ public class Dynarmic implements Closeable {
      * by its address. {@link DynarmicCallback#onMemoryAccess} is called at each access, a read before it reads and a
      * write before it writes, and the run halts after the instruction when a hook stops it or writes the pc; with
      * record, the accesses are recorded in the ring {@link #set_step_ring(ByteBuffer)} installed instead, a read with
-     * the value it read, and {@link DynarmicCallback#onSteps(int)} called for them a ring at a time. ARM64 only, with
-     * record.
+     * the value it read, and {@link DynarmicCallback#onSteps(int)} called for them a ring at a time.
      */
     public void set_memory_hooks(long[] reads, long[] writes, boolean record) {
         set_memory_hooks(nativeHandle, reads, writes, record);
@@ -401,7 +401,7 @@ public class Dynarmic implements Closeable {
 
     /**
      * Installs the ring, a direct buffer of {@link #STEP_RECORD_SIZE} records, that {@link #set_code_ranges(long[],
-     * boolean)} and {@link #set_memory_hooks(long[], long[], boolean)} record in. ARM64 only.
+     * boolean)} and {@link #set_memory_hooks(long[], long[], boolean)} record in.
      */
     public void set_step_ring(ByteBuffer ring) {
         set_step_ring(nativeHandle, ring);

@@ -330,7 +330,7 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
         boolean debugged = !fastDebug && debugHook != null;
         long[] ranges = new long[codeHooks.length * 2 + (debugged ? 2 : 0)];
         int i = 0;
-        boolean replayable = recordsSteps() && !debugged && codeHooks.length > 0;
+        boolean replayable = !debugged && codeHooks.length > 0;
         for (HookedCode hooked : codeHooks) {
             ranges[i++] = hooked.begin;
             ranges[i++] = hooked.end;
@@ -345,12 +345,6 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
         }
         dynarmic.set_code_ranges(ranges, replayable);
     }
-
-    /**
-     * Whether the native code can record the steps of the code {@link ReplayableCodeHook}s cover, and the accesses of
-     * the memory {@link ReplayableReadHook}s and {@link ReplayableWriteHook}s cover: ARM64 only.
-     */
-    protected abstract boolean recordsSteps();
 
     private void installStepRing() {
         if (stepRing == null) {
@@ -396,7 +390,7 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
                 int size = (int) (kind >>> 8);
                 switch ((int) (kind & 0xff)) {
                     case Dynarmic.RECORD_STEP:
-                        replayStep(stepRing.getLong(record + Dynarmic.STEP_RECORD_PC));
+                        replayStep(stepRing.getLong(record + Dynarmic.STEP_RECORD_PC), size);
                         break;
                     case Dynarmic.RECORD_READ:
                         replayRead(stepRing.getLong(record + Dynarmic.STEP_RECORD_ADDRESS), size, stepRing.getLong(record + Dynarmic.STEP_RECORD_VALUE));
@@ -413,13 +407,13 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
         }
     }
 
-    private void replayStep(long pc) {
+    private void replayStep(long pc, int size) {
         if (pc == until - 4) { // As onStep has it
             return;
         }
         for (HookedCode hooked : codeHooks) {
             if (hooked.replayable && !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
-                hooked.callback.hook(this, pc, 4, hooked.user);
+                hooked.callback.hook(this, pc, size, hooked.user);
             }
         }
     }
@@ -597,7 +591,7 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
      */
     private void updateMemoryHooks() {
         int reads = 0;
-        boolean replayable = recordsSteps();
+        boolean replayable = memoryHooks.length > 0;
         for (HookedMemory hooked : memoryHooks) {
             if (hooked.readHook != null) {
                 reads++;
@@ -616,7 +610,6 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
                 writeRanges[w++] = hooked.end;
             }
         }
-        replayable &= memoryHooks.length > 0;
         if (replayable) {
             installStepRing();
         }

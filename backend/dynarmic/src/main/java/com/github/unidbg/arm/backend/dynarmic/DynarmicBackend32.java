@@ -33,15 +33,44 @@ public class DynarmicBackend32 extends DynarmicBackend {
     }
 
     /**
-     * As unicorn reads them: zero-extended to a long, whose longValue is the unsigned value.
+     * The index of the register in a record of the step ring: r0-r14 in the words of x0-x14, the pc and the cpsr in
+     * those of the pc and pstate. -1 for any other register.
      */
-    @Override
-    protected boolean recordsSteps() {
-        return false;
+    private static int registerIndex(int regId) {
+        if (regId >= ArmConst.UC_ARM_REG_R0 && regId <= ArmConst.UC_ARM_REG_R12) {
+            return regId - ArmConst.UC_ARM_REG_R0;
+        }
+        switch (regId) {
+            case ArmConst.UC_ARM_REG_SP:
+                return 13;
+            case ArmConst.UC_ARM_REG_LR:
+                return 14;
+            case ArmConst.UC_ARM_REG_PC:
+                return 32;
+            case ArmConst.UC_ARM_REG_CPSR:
+                return 33;
+            default:
+                return -1;
+        }
     }
 
+    private IllegalStateException notRecorded(int regId) {
+        return new IllegalStateException("A replayed step has r0-r15 and cpsr only, not regId=" + regId + ": " + replayedPc());
+    }
+
+    /**
+     * As unicorn reads them: zero-extended to a long, whose longValue is the unsigned value. A replayed step reads them
+     * from its record.
+     */
     @Override
     public Number reg_read(int regId) throws BackendException {
+        if (replaying()) {
+            int index = registerIndex(regId);
+            if (index < 0) {
+                throw notRecorded(regId);
+            }
+            return recorded(index);
+        }
         try {
             switch (regId) {
                 case ArmConst.UC_ARM_REG_R0:
@@ -78,6 +107,7 @@ public class DynarmicBackend32 extends DynarmicBackend {
 
     @Override
     public void reg_write(int regId, Number value) throws BackendException {
+        checkNotReplaying("regId=" + regId);
         try {
             switch (regId) {
                 case ArmConst.UC_ARM_REG_R0:
@@ -123,6 +153,9 @@ public class DynarmicBackend32 extends DynarmicBackend {
 
     @Override
     public byte[] reg_read_vector(int regId) throws BackendException {
+        if (replaying()) {
+            throw notRecorded(regId);
+        }
         checkVectorRegId(regId, false);
         try {
             return dynarmic.reg_read_vector(regId - ArmConst.UC_ARM_REG_D0);
@@ -133,6 +166,7 @@ public class DynarmicBackend32 extends DynarmicBackend {
 
     @Override
     public void reg_write_vector(int regId, byte[] vector) throws BackendException {
+        checkNotReplaying("regId=" + regId);
         if (vector.length != 16) {
             throw new IllegalStateException("Invalid vector size");
         }

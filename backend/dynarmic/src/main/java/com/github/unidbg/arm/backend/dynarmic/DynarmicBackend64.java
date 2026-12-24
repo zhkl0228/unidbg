@@ -29,11 +29,6 @@ public class DynarmicBackend64 extends DynarmicBackend {
         interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_SWI, swi);
     }
 
-    @Override
-    protected boolean recordsSteps() {
-        return true;
-    }
-
     /**
      * The index of the register in a record of the step ring, and in what {@link Dynarmic#reg_read_batch64(long[])}
      * reads: a w register has that of its x register. -1 for any other register.
