@@ -423,10 +423,25 @@ public interface Backend {
     }
 
     /**
-     * @return whether a callback of a run may start another run, which ends before the callback returns.
+     * @return whether a callback of a run may start another run, which ends before the callback returns: see
+     * {@link #suspendRun()}.
      */
     default boolean isReentrant() {
         return false;
+    }
+
+    /**
+     * Suspends the run whose callback called Java, for Java to start others, which begin with its registers.
+     *
+     * @return what has the run go on as it was when its callback returns, called after the others ended.
+     */
+    default Runnable suspendRun() {
+        long context = context_alloc();
+        context_save(context);
+        return () -> {
+            context_restore(context);
+            context_free(context);
+        };
     }
 
 }

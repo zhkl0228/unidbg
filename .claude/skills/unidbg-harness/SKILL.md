@@ -30,10 +30,12 @@ Unicorn2 is the default when no backend factory is added. Backends trade hook su
 
 | Backend | Factory | Host | Notes |
 |---|---|---|---|
-| Unicorn2 | `Unicorn2Factory` | any | Full support: code, block, read and write hooks, every trace, single step. The only one where Java code that the native code called can call native code again. Use it while patching the environment. |
+| Unicorn2 | `Unicorn2Factory` | any | Full support: code, block, read and write hooks, every trace, single step. Use it while patching the environment. |
 | Dynarmic | `DynarmicFactory` | any | Faster. Everything but block hooks. |
 | Hypervisor | `HypervisorFactory` | macOS on Apple Silicon | 64-bit only, one per process. Fastest on a Mac. Everything but block hooks, within the limits below. |
 | KVM | `KvmFactory` | Linux on arm64 with `/dev/kvm` | Everything but block hooks, within the limits below. 32-bit needs a host CPU that still runs AArch32. |
+
+On Unicorn2 and Dynarmic, Java code that the native code called, a JNI patch or a hook callback, can call native code again, up to 64 calls within each other; on Hypervisor and KVM it cannot.
 
 Hypervisor and KVM trace with the CPU's own debug hardware:
 
@@ -80,7 +82,7 @@ After changing only the harness, rerun the `mvn` line (it recompiles what change
 | a libc or framework call that returns the wrong thing | a library function | a hook that replaces it (Dobby, xHook, Substrate, FishHook) |
 | `Invalid memory read/write (UC_ERR_READ_UNMAPPED ...)` | usually a null or fake value returned earlier, now dereferenced | find which earlier answer was wrong: PC and LR in the log name the module and offset |
 | `Read memory failed: address=0x... (mirror::Class of com/x/Y+0x0)`, or a name like it in the parentheses | the native code reads the Java runtime's own structures, through a `jmethodID`, a `jfieldID` or a `jobject` | [android.md](android.md), "Structures of the Java runtime" |
-| `The guest called Java, which cannot call the guest again on this backend: ...` | a JNI patch or a hook callback calls native code | another backend: Unicorn2 |
+| `The guest called Java, which cannot call the guest again on this backend: ...` | a JNI patch or a hook callback calls native code | another backend: Unicorn2 or Dynarmic |
 | `Dynarmic cannot decode the instruction at pc=...` | an instruction this backend does not run | another backend: Unicorn2 |
 | runs to the end, output differs from the sample | an answer that was plausible but not the device's: an invented value, the time, a random number | compare every value the target read with the device's (Frida), and pin time and randomness |
 

@@ -145,28 +145,49 @@ static bool covered(const std::vector<std::pair<u64, u64>> &ranges, u64 address)
 }
 
 /*
- * The code the code hooks of Java cover, and the single step of the debugger: run_loop runs them by steps, an
- * instruction at a time, with Java called before each. The translated blocks end before the code the hooks cover, so
- * that a run reaching it halts: see MemoryReadCode.
+ * What belongs to one run: a run that Java suspends for others keeps its own, see suspend_run.
  */
-struct step_state {
-    // As unicorn has them: end is inclusive, and begin > end covers every address
-    std::vector<std::pair<u64, u64>> ranges;
-    // The debugger single-steps: every instruction runs by a step
-    bool single_step = false;
+struct run_state {
     // A step runs: MemoryReadCode reads the code the hooks cover, which the step translates
     bool stepping = false;
     // A run, not a step, runs: a halt makes it stop for the steps
     bool running = false;
     // The run halted at code it could not translate, which the next step runs: see NoExecuteFault
     bool force_step = false;
+    // The records of the step ring, which are the steps and the accesses run since Java last saw them
+    u32 ring_count = 0;
+    // The JNIEnv of the run, for the memory callbacks
+    JNIEnv *env = NULL;
+    // Java runs a read or write hook: a pc it writes takes effect after the instruction, see reg_write_pc
+    bool in_memory_hook = false;
+    bool memory_pc_written = false;
+    u64 memory_pc = 0;
+    // The step that runs has a record: see ExceptionRaised
+    bool recording = false;
+    // The next step runs without a record, with Java called before it: see ExceptionRaised
+    bool redo = false;
+    // Java wrote the pc, which was pc_written_from, as pc_value has them: see take_pc_written
+    bool pc_written = false;
+    u64 pc_written_from = 0;
+    // Java lifted a soft breakpoint the run hit, whose instruction it steps: see run_steps
+    bool step_over = false;
+};
+
+/*
+ * The code the code hooks of Java cover, and the single step of the debugger: run_loop runs them by steps, an
+ * instruction at a time, with Java called before each. The translated blocks end before the code the hooks cover, so
+ * that a run reaching it halts: see MemoryReadCode.
+ */
+struct step_state : run_state {
+    // As unicorn has them: end is inclusive, and begin > end covers every address
+    std::vector<std::pair<u64, u64>> ranges;
+    // The debugger single-steps: every instruction runs by a step
+    bool single_step = false;
     // Java asked the run to stop, by emu_stop, which another thread may call: see run_loop for one in an IT block
     std::atomic<bool> stop{false};
-    // The step ring of set_step_ring. Its records, ring_count of them, are the steps and the accesses run since Java
-    // last saw them, as each instruction saw the registers
+    // The step ring of set_step_ring. Its records, ring_count of them, have the registers as each instruction saw them
     u64 *ring = NULL;
     u32 ring_capacity = 0;
-    u32 ring_count = 0;
     // The steps of the code the hooks cover are recorded in the ring, with Java calling the hooks after: see
     // set_code_ranges
     bool record_steps = false;
@@ -182,19 +203,6 @@ struct step_state {
     // Each instruction that accesses memory ends its block, for a halt a read or write hook asks for to take effect
     // after it: see set_memory_hooks
     bool end_blocks = false;
-    // The JNIEnv of the run, for the memory callbacks
-    JNIEnv *env = NULL;
-    // Java runs a read or write hook: a pc it writes takes effect after the instruction, see reg_write_pc
-    bool in_memory_hook = false;
-    bool memory_pc_written = false;
-    u64 memory_pc = 0;
-    // The step that runs has a record: see ExceptionRaised
-    bool recording = false;
-    // The next step runs without a record, with Java called before it: see ExceptionRaised
-    bool redo = false;
-    // Java wrote the pc, which was pc_written_from, as pc_value has them: see take_pc_written
-    bool pc_written = false;
-    u64 pc_written_from = 0;
 
     // Whether a step of code the hooks cover is recorded, for Java to call them after it: not while the debugger
     // single-steps
@@ -227,6 +235,14 @@ struct step_state {
         return !env->ExceptionCheck();
     }
 
+    /*
+     * Leaves the run of before behind, which a Java exception or a failed assertion may have ended anywhere.
+     */
+    void begin_run() {
+        static_cast<run_state &>(*this) = run_state();
+        stop = false;
+    }
+
     bool covers(u64 pc) const {
         return covered(ranges, pc);
     }
@@ -239,6 +255,64 @@ struct step_state {
             }
         }
         return false;
+    }
+};
+
+/*
+ * The JITs, each with the monitor of its exclusive accesses. A JIT cannot run again while it runs: the first one runs
+ * what Java starts, and each next one what Java starts in a callback of a run of the one before, see suspend_run. They
+ * share the callbacks, and with them the memory, the hooks and the thread registers.
+ */
+template <typename Jit, typename Config, typename Context>
+struct jit_levels {
+    struct suspended_run {
+        run_state run;
+        bool stop;
+        Context context;
+    };
+
+    Config config;
+    std::vector<Jit *> jits;
+    std::vector<Dynarmic::ExclusiveMonitor *> monitors;
+    // The runs suspended, of the first JITs
+    std::vector<suspended_run> suspended;
+
+    /*
+     * Makes the next JIT, with the settings the hooks have.
+     */
+    Jit *add(const step_state &steps) {
+        monitors.push_back(new Dynarmic::ExclusiveMonitor(1));
+        config.global_monitor = monitors.back();
+        config.keep_sets_before_memory_access = steps.keep_sets;
+        config.end_block_after_memory_access = steps.end_blocks;
+        jits.push_back(new Jit(config));
+        return jits.back();
+    }
+
+    void destroy() {
+        for(Jit *jit : jits) {
+            jit->ClearCache();
+            jit->Reset();
+            delete jit;
+        }
+        for(Dynarmic::ExclusiveMonitor *monitor : monitors) {
+            delete monitor;
+        }
+    }
+
+    /*
+     * Drops the code translated from the range, by every JIT: a run suspended drops it when it goes on.
+     */
+    void invalidate(u64 address, size_t size) {
+        for(Jit *jit : jits) {
+            jit->InvalidateCacheRange(address, size);
+        }
+    }
+
+    void clear_cache() {
+        for(Jit *jit : jits) {
+            jit->ClearCache();
+        }
     }
 };
 
@@ -490,7 +564,7 @@ public:
                 return;
             }
             if(lifted) {
-                step_over = true;
+                steps.step_over = true;
                 cpu->HaltExecution(STEP_OVER);
                 cachedJVM->DetachCurrentThread();
                 return;
@@ -508,7 +582,7 @@ public:
         }
         cachedJVM->DetachCurrentThread();
         if(breakpoint) { // The PC is at the instruction under the breakpoint, which run_loop steps
-            step_over = true;
+            steps.step_over = true;
             cpu->HaltExecution(STEP_OVER);
         } else if(cpu->Regs()[15] == pc) { // A BKPT of the guest's own: on after it, unless the hooks moved the PC
             cpu->Regs()[15] = next;
@@ -541,8 +615,9 @@ public:
     void **page_table = NULL;
     far_page_map *far_pages = NULL;
     jobject callback = NULL;
+    // The JIT of the run, or of the next one
     Dynarmic::A32::Jit *cpu;
-    bool step_over = false;
+    jit_levels<Dynarmic::A32::Jit, Dynarmic::A32::UserConfig, context32> levels;
     step_state steps;
     // The pages the JIT read code from, whose code written over goes from its cache, see read_code
     std::unordered_set<u64> code_pages;
@@ -730,7 +805,7 @@ public:
         }
         cachedJVM->DetachCurrentThread();
         if(breakpoint) { // The PC is at the instruction under the breakpoint, which run_loop steps
-            step_over = true;
+            steps.step_over = true;
             cpu->HaltExecution(STEP_OVER);
         }
     }
@@ -765,11 +840,11 @@ public:
     void InstructionCacheOperationRaised(Dynarmic::A64::InstructionCacheOperation op, u64 value) override {
         switch(op) {
           case Dynarmic::A64::InstructionCacheOperation::InvalidateByVAToPoU:
-            cpu->InvalidateCacheRange(value & ~(u64) 63, 64);
+            levels.invalidate(value & ~(u64) 63, 64);
             break;
           case Dynarmic::A64::InstructionCacheOperation::InvalidateAllToPoU:
           case Dynarmic::A64::InstructionCacheOperation::InvalidateAllToPoUInnerSharable:
-            cpu->ClearCache();
+            levels.clear_cache();
             break;
         }
     }
@@ -780,8 +855,9 @@ public:
     void **page_table = NULL;
     far_page_map *far_pages = NULL;
     jobject callback = NULL;
+    // The JIT of the run, or of the next one
     Dynarmic::A64::Jit *cpu;
-    bool step_over = false;
+    jit_levels<Dynarmic::A64::Jit, Dynarmic::A64::UserConfig, context64> levels;
     step_state steps;
     // The pages the JIT read code from, whose code written over goes from its cache, see read_code
     std::unordered_set<u64> code_pages;
@@ -799,10 +875,9 @@ typedef struct dynarmic {
   void **jit_page_table;
   u64 mapped_pages;
   DynarmicCallbacks64 *cb64;
-  Dynarmic::A64::Jit *jit64;
+  Dynarmic::A64::Jit *jit64; // The cpu of cb64
   DynarmicCallbacks32 *cb32;
-  Dynarmic::A32::Jit *jit32;
-  Dynarmic::ExclusiveMonitor *monitor;
+  Dynarmic::A32::Jit *jit32; // The cpu of cb32
 } *t_dynarmic;
 
 static void dump_block_instructions(std::string &msg, u64 pc,
@@ -1277,17 +1352,6 @@ template <typename Jit, typename Callbacks>
 static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
   const Dynarmic::HaltReason resume = Dynarmic::HaltReason::CacheInvalidation | STEP_OVER | STEP_CODE | MEMORY_PC | Dynarmic::HaltReason::Step;
   step_state &steps = cb->steps;
-  // A run before that a Java exception or a failed assertion ended can leave these set
-  steps.stepping = false;
-  steps.running = false;
-  steps.force_step = false;
-  steps.stop = false;
-  steps.ring_count = 0;
-  steps.recording = false;
-  steps.redo = false;
-  steps.pc_written = false;
-  steps.in_memory_hook = false;
-  steps.memory_pc_written = false;
   for(;;) {
     Dynarmic::HaltReason hr;
     u64 pc = current_pc(jit);
@@ -1350,8 +1414,8 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
       steps.running = false;
     }
     take_memory_pc(jit, steps);
-    if(cb->step_over) { // A soft breakpoint the run or the step hit, which Java lifted
-      cb->step_over = false;
+    if(steps.step_over) { // A soft breakpoint the run or the step hit, which Java lifted
+      steps.step_over = false;
       // The breakpoint's callback moved the pc, or the code hooks did: the instruction does not run, as for a step
       bool moved = take_pc_written(jit, steps);
       if(!moved && !Dynarmic::Has(hr, ~resume)) {
@@ -1390,6 +1454,7 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
  */
 template <typename Jit, typename Callbacks>
 static void run_loop(JNIEnv *env, Jit *jit, Callbacks *cb) {
+  cb->steps.begin_run();
   cb->steps.env = env;
   run_steps(env, jit, cb);
   if(!env->ExceptionCheck()) {
@@ -1401,23 +1466,24 @@ static void run_loop(JNIEnv *env, Jit *jit, Callbacks *cb) {
  * Drops the code translated from the ranges: blocks that run into code the hooks now cover, or that end before code
  * they no longer cover.
  */
-template <typename Jit>
-static void invalidate_ranges(Jit *jit, const std::vector<std::pair<u64, u64>> &ranges) {
+template <typename Callbacks>
+static void invalidate_ranges(Callbacks *cb, const std::vector<std::pair<u64, u64>> &ranges) {
   for(const auto &range : ranges) {
     size_t length = range.second - range.first + 1;
     if(range.first > range.second || length == 0) { // Every address, or all 2^64 of them
-      jit->ClearCache();
+      cb->levels.clear_cache();
       return;
     }
-    jit->InvalidateCacheRange(range.first, length);
+    cb->levels.invalidate(range.first, length);
   }
 }
 
-template <typename Jit>
-static void set_code_ranges(Jit *jit, step_state &steps, std::vector<std::pair<u64, u64>> &ranges, bool record) {
-  invalidate_ranges(jit, steps.ranges);
+template <typename Callbacks>
+static void set_code_ranges(Callbacks *cb, std::vector<std::pair<u64, u64>> &ranges, bool record) {
+  step_state &steps = cb->steps;
+  invalidate_ranges(cb, steps.ranges);
   steps.ranges.swap(ranges);
-  invalidate_ranges(jit, steps.ranges);
+  invalidate_ranges(cb, steps.ranges);
   steps.record_steps = record;
 }
 
@@ -1445,6 +1511,116 @@ static std::vector<std::pair<u64, u64>> ranges_of(JNIEnv *env, jlongArray ranges
   return list;
 }
 
+
+/*
+ * The registers of the threads, which the JITs share.
+ */
+static void load_thread_registers(DynarmicCallbacks64 *cb, const context64 *ctx) {
+  cb->tpidr_el0 = ctx->tpidr_el0;
+  cb->tpidrro_el0 = ctx->tpidrro_el0;
+}
+
+static void load_thread_registers(DynarmicCallbacks32 *cb, const context32 *ctx) {
+  cb->cp15.get()->uro = ctx->uro;
+}
+
+static void load_context(DynarmicCallbacks64 *cb, const context64 *ctx) {
+  Dynarmic::A64::Jit *jit = cb->cpu;
+  jit->SetSP(ctx->sp);
+  jit->SetPC(ctx->pc);
+  jit->SetRegisters(ctx->registers);
+  jit->SetVectors(ctx->vectors);
+  jit->SetFpcr(ctx->fpcr);
+  jit->SetFpsr(ctx->fpsr);
+  jit->SetPstate(ctx->pstate);
+  load_thread_registers(cb, ctx);
+}
+
+static void load_context(DynarmicCallbacks32 *cb, const context32 *ctx) {
+  Dynarmic::A32::Jit *jit = cb->cpu;
+  jit->Regs() = ctx->regs;
+  jit->ExtRegs() = ctx->extRegs;
+  jit->SetCpsr(ctx->cpsr);
+  jit->SetFpscr(ctx->fpscr);
+  load_thread_registers(cb, ctx);
+}
+
+static void save_context(DynarmicCallbacks64 *cb, context64 *ctx) {
+  Dynarmic::A64::Jit *jit = cb->cpu;
+  ctx->sp = jit->GetSP();
+  ctx->pc = jit->GetPC();
+  ctx->registers = jit->GetRegisters();
+  ctx->vectors = jit->GetVectors();
+  ctx->fpcr = jit->GetFpcr();
+  ctx->fpsr = jit->GetFpsr();
+  ctx->pstate = jit->GetPstate();
+  ctx->tpidr_el0 = cb->tpidr_el0;
+  ctx->tpidrro_el0 = cb->tpidrro_el0;
+}
+
+static void save_context(DynarmicCallbacks32 *cb, context32 *ctx) {
+  Dynarmic::A32::Jit *jit = cb->cpu;
+  ctx->regs = jit->Regs();
+  ctx->extRegs = jit->ExtRegs();
+  ctx->cpsr = jit->Cpsr();
+  ctx->fpscr = jit->Fpscr();
+  ctx->uro = cb->cp15.get()->uro;
+}
+
+// The JITs one dynarmic has at most, as many as the runs unicorn nests
+static const size_t MAX_LEVELS = 64;
+// The code cache of the JITs after the first, whose runs are short: 128 MB, the default, for each would be 8 GB
+static const size_t NESTED_CODE_CACHE_SIZE = 16 * 1024 * 1024;
+
+static void leave_it_block(Dynarmic::A64::Jit *) {
+}
+
+static void leave_it_block(Dynarmic::A32::Jit *jit) {
+  jit->SetCpsr(jit->Cpsr() & ~CPSR_IT_MASK);
+}
+
+/*
+ * Suspends the run whose callback called Java, for Java to start others until resume_run: the next JIT takes over, with
+ * the registers as they are, out of any IT block, and nothing of the run but its hooks. The JIT suspended keeps its
+ * registers. False when there are too many.
+ */
+template <typename Callbacks>
+static bool suspend_run(Callbacks *cb) {
+  auto &levels = cb->levels;
+  if(levels.suspended.size() + 1 == MAX_LEVELS) {
+    return false;
+  }
+  levels.suspended.push_back({cb->steps, cb->steps.stop, {}});
+  auto &context = levels.suspended.back().context;
+  save_context(cb, &context);
+  cb->steps.begin_run();
+  size_t level = levels.suspended.size();
+  if(level == levels.jits.size()) {
+    levels.config.code_cache_size = NESTED_CODE_CACHE_SIZE;
+    levels.add(cb->steps);
+  }
+  cb->cpu = levels.jits[level];
+  load_context(cb, &context);
+  leave_it_block(cb->cpu);
+  return true;
+}
+
+/*
+ * Has the run suspended last go on when its callback returns.
+ */
+template <typename Callbacks>
+static void resume_run(Callbacks *cb) {
+  auto &levels = cb->levels;
+  auto &suspended = levels.suspended.back();
+  static_cast<run_state &>(cb->steps) = suspended.run;
+  cb->steps.stop = suspended.stop;
+  load_thread_registers(cb, &suspended.context);
+  levels.suspended.pop_back();
+  cb->cpu = levels.jits[levels.suspended.size()];
+  if(cb->steps.single_step && cb->steps.running) { // Asked meanwhile, see set_single_step
+    cb->cpu->HaltExecution(STEP_CODE);
+  }
+}
 
 template <typename Jit>
 static void set_single_step(Jit *jit, step_state &steps, bool single_step) {
@@ -1487,6 +1663,17 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_setD
     }
   }
   return 0;
+}
+
+/*
+ * Has jit64 or jit32 be the JIT the callbacks have.
+ */
+static void sync_cpu(t_dynarmic dynarmic) {
+  if(dynarmic->is64Bit) {
+    dynarmic->jit64 = dynarmic->cb64->cpu;
+  } else {
+    dynarmic->jit32 = dynarmic->cb32->cpu;
+  }
 }
 
 static void *page_at(t_dynarmic dynarmic, u64 idx) {
@@ -1579,18 +1766,26 @@ static void set_memory_hooks(t_dynarmic dynarmic, std::vector<std::pair<u64, u64
   if(hooked != steps.keep_sets) {
     steps.keep_sets = hooked;
     if(dynarmic->is64Bit) {
-      dynarmic->jit64->SetKeepSetsBeforeMemoryAccess(hooked);
+      for(auto *jit : dynarmic->cb64->levels.jits) {
+        jit->SetKeepSetsBeforeMemoryAccess(hooked);
+      }
     } else {
-      dynarmic->jit32->SetKeepSetsBeforeMemoryAccess(hooked);
+      for(auto *jit : dynarmic->cb32->levels.jits) {
+        jit->SetKeepSetsBeforeMemoryAccess(hooked);
+      }
     }
   }
   bool end_blocks = hooked && !record;
   if(end_blocks != steps.end_blocks) {
     steps.end_blocks = end_blocks;
     if(dynarmic->is64Bit) {
-      dynarmic->jit64->SetEndBlockAfterMemoryAccess(end_blocks);
+      for(auto *jit : dynarmic->cb64->levels.jits) {
+        jit->SetEndBlockAfterMemoryAccess(end_blocks);
+      }
     } else {
-      dynarmic->jit32->SetEndBlockAfterMemoryAccess(end_blocks);
+      for(auto *jit : dynarmic->cb32->levels.jits) {
+        jit->SetEndBlockAfterMemoryAccess(end_blocks);
+      }
     }
   }
 }
@@ -1638,7 +1833,6 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
   }
   dynarmic->is64Bit = is64Bit == JNI_TRUE;
   dynarmic->far_pages = new far_page_map();
-  dynarmic->monitor = new Dynarmic::ExclusiveMonitor(1);
   if(dynarmic->is64Bit) {
     DynarmicCallbacks64 *callbacks = new DynarmicCallbacks64();
 
@@ -1647,7 +1841,6 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     config.tpidrro_el0 = &callbacks->tpidrro_el0;
     config.tpidr_el0 = &callbacks->tpidr_el0;
     config.processor_id = 0;
-    config.global_monitor = dynarmic->monitor;
     config.wall_clock_cntpct = true;
 //    config.page_table_pointer_mask_bits = DYN_PAGE_BITS;
 
@@ -1686,7 +1879,8 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     config.enable_cycle_counting = false;
 
     dynarmic->cb64 = callbacks;
-    dynarmic->jit64 = new Dynarmic::A64::Jit(config);
+    callbacks->levels.config = config;
+    dynarmic->jit64 = callbacks->levels.add(callbacks->steps);
     callbacks->cpu = dynarmic->jit64;
   } else {
     DynarmicCallbacks32 *callbacks = new DynarmicCallbacks32();
@@ -1695,7 +1889,6 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     config.callbacks = callbacks;
     config.coprocessors[15] = callbacks->cp15;
     config.processor_id = 0;
-    config.global_monitor = dynarmic->monitor;
     config.always_little_endian = false;
     config.wall_clock_cntpct = true;
 //    config.page_table_pointer_mask_bits = DYN_PAGE_BITS;
@@ -1733,7 +1926,8 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     config.enable_cycle_counting = false;
 
     dynarmic->cb32 = callbacks;
-    dynarmic->jit32 = new Dynarmic::A32::Jit(config);
+    callbacks->levels.config = config;
+    dynarmic->jit32 = callbacks->levels.add(callbacks->steps);
     callbacks->cpu = dynarmic->jit32;
   }
   return (jlong) dynarmic;
@@ -1759,25 +1953,15 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nati
       unmap_pages(dynarmic, idx, 1);
     }
   }
-  Dynarmic::A64::Jit *jit64 = dynarmic->jit64;
-  if(jit64) {
-    jit64->ClearCache();
-    jit64->Reset();
-    delete jit64;
-  }
   DynarmicCallbacks64 *cb64 = dynarmic->cb64;
   if(cb64) {
+    cb64->levels.destroy();
     env->DeleteGlobalRef(cb64->callback);
     cb64->destroy();
   }
-  Dynarmic::A32::Jit *jit32 = dynarmic->jit32;
-  if(jit32) {
-    jit32->ClearCache();
-    jit32->Reset();
-    delete jit32;
-  }
   DynarmicCallbacks32 *cb32 = dynarmic->cb32;
   if(cb32) {
+    cb32->levels.destroy();
     env->DeleteGlobalRef(cb32->callback);
     cb32->destroy();
   }
@@ -1788,7 +1972,6 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nati
     fprintf(stderr, "munmap failed[%s->%s:%d]: jit_page_table=%p, errno=%d\n", __FILE__, __func__, __LINE__, dynarmic->jit_page_table, errno);
   }
   delete dynarmic->far_pages;
-  delete dynarmic->monitor;
   free(dynarmic);
 }
 
@@ -1800,10 +1983,10 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nati
 static void invalidate_code(t_dynarmic dynarmic, u64 address, u64 size) {
   if(dynarmic->is64Bit) {
     if(dynarmic->cb64->code_pages.count(address >> DYN_PAGE_BITS)) {
-      dynarmic->jit64->InvalidateCacheRange(address, (size_t) size);
+      dynarmic->cb64->levels.invalidate(address, (size_t) size);
     }
   } else if(dynarmic->cb32->code_pages.count(address >> DYN_PAGE_BITS)) {
-    dynarmic->jit32->InvalidateCacheRange((u32) address, (size_t) size);
+    dynarmic->cb32->levels.invalidate(address, (size_t) size);
   }
 }
 
@@ -1943,9 +2126,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_set_
   }
   std::vector<std::pair<u64, u64>> list = ranges_of(env, ranges);
   if(dynarmic->is64Bit) {
-    set_code_ranges(dynarmic->jit64, dynarmic->cb64->steps, list, record == JNI_TRUE);
+    set_code_ranges(dynarmic->cb64, list, record == JNI_TRUE);
   } else {
-    set_code_ranges(dynarmic->jit32, dynarmic->cb32->steps, list, record == JNI_TRUE);
+    set_code_ranges(dynarmic->cb32, list, record == JNI_TRUE);
   }
 }
 
@@ -2018,9 +2201,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_inva
   (JNIEnv *env, jclass clazz, jlong handle, jlong address, jint size) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
   if(dynarmic->is64Bit) {
-    dynarmic->jit64->InvalidateCacheRange((u64) address, (size_t) size);
+    dynarmic->cb64->levels.invalidate((u64) address, (size_t) size);
   } else {
-    dynarmic->jit32->InvalidateCacheRange((u32) address, (size_t) size);
+    dynarmic->cb32->levels.invalidate((u32) address, (size_t) size);
   }
 }
 
@@ -2479,12 +2662,37 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_
 
 /*
  * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
- * Method:    emu_start
- * Signature: (JJ)I
+ * Method:    suspend_run
+ * Signature: (J)V
  */
-JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_emu_1start
-  (JNIEnv *env, jclass clazz, jlong handle, jlong pc) {
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_suspend_1run
+  (JNIEnv *env, jclass clazz, jlong handle) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
+  bool suspended = dynarmic->is64Bit ? suspend_run(dynarmic->cb64) : suspend_run(dynarmic->cb32);
+  if(!suspended) {
+    env->ThrowNew(cDynarmicException, fmt::format("Too many runs, each started in a callback of the one before: {}", MAX_LEVELS).c_str());
+    return;
+  }
+  sync_cpu(dynarmic);
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    resume_run
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_resume_1run
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(dynarmic->is64Bit) {
+    resume_run(dynarmic->cb64);
+  } else {
+    resume_run(dynarmic->cb32);
+  }
+  sync_cpu(dynarmic);
+}
+
+static jint start_run(JNIEnv *env, t_dynarmic dynarmic, jlong pc) {
   if (setjmp(t_jmp_buf) != 0) {
     fprintf(stderr, "%s\n", t_jmp_msg);
     jobject cb = NULL;
@@ -2535,6 +2743,25 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_emu_
   t_jmp_set = false;
   t_current_dynarmic = NULL;
   return 0;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    emu_start
+ * Signature: (JJ)I
+ */
+JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_emu_1start
+  (JNIEnv *env, jclass clazz, jlong handle, jlong pc) {
+  // A failed assertion of the run suspended, if any, goes back to its own start_run
+  jmp_buf suspended_buf;
+  memcpy(&suspended_buf, &t_jmp_buf, sizeof(jmp_buf));
+  bool suspended_set = t_jmp_set;
+  t_dynarmic suspended = t_current_dynarmic;
+  jint ret = start_run(env, (t_dynarmic) handle, pc);
+  memcpy(&t_jmp_buf, &suspended_buf, sizeof(jmp_buf));
+  t_jmp_set = suspended_set;
+  t_current_dynarmic = suspended;
+  return ret;
 }
 
 /*
@@ -2591,29 +2818,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_cont
   (JNIEnv *env, jclass clazz, jlong handle, jlong context) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
   if(dynarmic->is64Bit) {
-    Dynarmic::A64::Jit *jit = dynarmic->jit64;
-    t_context64 ctx = (t_context64) context;
-    jit->SetSP(ctx->sp);
-    jit->SetPC(ctx->pc);
-    jit->SetRegisters(ctx->registers);
-    jit->SetVectors(ctx->vectors);
-    jit->SetFpcr(ctx->fpcr);
-    jit->SetFpsr(ctx->fpsr);
-    jit->SetPstate(ctx->pstate);
-
-    DynarmicCallbacks64 *cb = dynarmic->cb64;
-    cb->tpidr_el0 = ctx->tpidr_el0;
-    cb->tpidrro_el0 = ctx->tpidrro_el0;
+    load_context(dynarmic->cb64, (t_context64) context);
   } else {
-    Dynarmic::A32::Jit *jit = dynarmic->jit32;
-    t_context32 ctx = (t_context32) context;
-    jit->Regs() = ctx->regs;
-    jit->ExtRegs() = ctx->extRegs;
-    jit->SetCpsr(ctx->cpsr);
-    jit->SetFpscr(ctx->fpscr);
-
-    DynarmicCallbacks32 *cb = dynarmic->cb32;
-    cb->cp15.get()->uro = ctx->uro;
+    load_context(dynarmic->cb32, (t_context32) context);
   }
 }
 
@@ -2626,29 +2833,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_cont
   (JNIEnv *env, jclass clazz, jlong handle, jlong context) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
   if(dynarmic->is64Bit) {
-    Dynarmic::A64::Jit *jit = dynarmic->jit64;
-    t_context64 ctx = (t_context64) context;
-    ctx->sp = jit->GetSP();
-    ctx->pc = jit->GetPC();
-    ctx->registers = jit->GetRegisters();
-    ctx->vectors = jit->GetVectors();
-    ctx->fpcr = jit->GetFpcr();
-    ctx->fpsr = jit->GetFpsr();
-    ctx->pstate = jit->GetPstate();
-
-    DynarmicCallbacks64 *cb = dynarmic->cb64;
-    ctx->tpidr_el0 = cb->tpidr_el0;
-    ctx->tpidrro_el0 = cb->tpidrro_el0;
+    save_context(dynarmic->cb64, (t_context64) context);
   } else {
-    Dynarmic::A32::Jit *jit = dynarmic->jit32;
-    t_context32 ctx = (t_context32) context;
-    ctx->regs = jit->Regs();
-    ctx->extRegs = jit->ExtRegs();
-    ctx->cpsr = jit->Cpsr();
-    ctx->fpscr = jit->Fpscr();
-
-    DynarmicCallbacks32 *cb = dynarmic->cb32;
-    ctx->uro = cb->cp15.get()->uro;
+    save_context(dynarmic->cb32, (t_context32) context);
   }
 }
 

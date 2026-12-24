@@ -400,16 +400,14 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         Memory memory = getMemory();
         long spBackup = memory.getStackPoint();
         long sp = getContext().getStackPointer().peer;
-        long context = backend.context_alloc();
-        backend.context_save(context);
+        Runnable resume = backend.suspendRun();
         running = false;
         try {
             memory.setStackPoint((sp - RED_ZONE) & -16L);
             return threadDispatcher.callGuest(call);
         } finally {
             memory.setStackPoint(spBackup);
-            backend.context_restore(context); // after the stack point, which is the register too
-            backend.context_free(context);
+            resume.run(); // after the stack point, which is the register too
             running = true;
         }
     }

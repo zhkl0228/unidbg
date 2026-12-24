@@ -7,6 +7,7 @@ import com.github.unidbg.Module;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
@@ -49,8 +50,12 @@ abstract class JniGuestCode {
     private int used;
 
     void create(boolean is64Bit, int sdk) {
+        create(is64Bit, sdk, new Unicorn2Factory(false));
+    }
+
+    void create(boolean is64Bit, int sdk, BackendFactory factory) {
         AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
-        emulator = builder.addBackendFactory(new Unicorn2Factory(true)).build();
+        emulator = builder.addBackendFactory(factory).build();
         emulator.getMemory().setLibraryResolver(new AndroidResolver(sdk));
         emulator.getSyscallHandler().setEnableThreadDispatcher(true);
         vm = emulator.createDalvikVM();
@@ -188,14 +193,17 @@ abstract class JniGuestCode {
         Module.emulateFunction(emulator, function.peer, vm.getJNIEnv(), dvmClass.hashCode(), argument);
     }
 
-    void registerNative(String name, String signature, Code code) {
+    /** @return the code of the method. */
+    UnidbgPointer registerNative(String name, String signature, Code code) {
+        UnidbgPointer function = code.end();
         int pointerSize = emulator.getPointerSize();
         UnidbgPointer method = emulator.getMemory().mmap(0x1000, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
         method.setPointer(0, string(name));
         method.setPointer(pointerSize, string(signature));
-        method.setPointer(pointerSize * 2L, code.end());
+        method.setPointer(pointerSize * 2L, function);
         UnidbgPointer env = (UnidbgPointer) vm.getJNIEnv();
         Module.emulateFunction(emulator, env.getPointer(0).getPointer((long) REGISTER_NATIVES * pointerSize).peer, env, dvmClass.hashCode(), method, 1);
+        return function;
     }
 
     DvmObject<?>[] objects(int count) {

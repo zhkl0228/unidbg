@@ -107,6 +107,31 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     }
 
     @Override
+    public boolean isReentrant() {
+        return true;
+    }
+
+    /**
+     * The run suspended keeps its registers, as the others have their own: see {@link Dynarmic#suspend_run()}.
+     */
+    @Override
+    public Runnable suspendRun() {
+        checkNotReplaying("suspend_run");
+        try {
+            dynarmic.suspend_run();
+        } catch (DynarmicException e) {
+            throw new BackendException(e);
+        }
+        long until = this.until;
+        Runnable lift = suspendLift();
+        return () -> {
+            lift.run();
+            this.until = until;
+            dynarmic.resume_run();
+        };
+    }
+
+    @Override
     public void emu_stop() throws BackendException {
         checkNotReplaying("emu_stop");
         try {

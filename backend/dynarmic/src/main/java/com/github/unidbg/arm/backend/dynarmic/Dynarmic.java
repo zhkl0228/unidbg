@@ -89,6 +89,8 @@ public class Dynarmic implements Closeable {
     private static native long reg_read_fp(long handle, int reg);
     private static native void reg_write_fp(long handle, int reg, long value);
 
+    private static native void suspend_run(long handle);
+    private static native void resume_run(long handle);
     private static native int emu_start(long handle, long pc);
     private static native int emu_stop(long handle);
 
@@ -127,6 +129,22 @@ public class Dynarmic implements Closeable {
         if (ret != 0) {
             throw new DynarmicException("ret=" + ret);
         }
+    }
+
+    /**
+     * Suspends the run whose callback called Java, for {@link #emu_start(long)} to start others until
+     * {@link #resume_run()}: they run on a JIT of their own, which begins with the registers of the run and is the one
+     * every other method is for until then.
+     */
+    public void suspend_run() {
+        suspend_run(nativeHandle);
+    }
+
+    /**
+     * Has the run suspended last go on when its callback returns, with the registers it had.
+     */
+    public void resume_run() {
+        resume_run(nativeHandle);
     }
 
     public void emu_start(long begin) {

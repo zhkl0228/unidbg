@@ -204,6 +204,26 @@ abstract class FastBackend extends AbstractBackend {
         }
     }
 
+    /**
+     * Puts the breakpoint {@link #liftBreakPoint(long)} lifted back, for the runs started before the instruction under
+     * it ran to hit it, as on unicorn.
+     *
+     * @return what lifts it again after them, for that instruction to run.
+     */
+    protected final Runnable suspendLift() {
+        SoftBreakPoint breakPoint = lifted;
+        if (breakPoint == null) {
+            return () -> {
+            };
+        }
+        rearmBreakPoint();
+        return () -> {
+            if (!liftBreakPoint(breakPoint.address)) { // Removed meanwhile, which rearmBreakPoint finds
+                lifted = breakPoint;
+            }
+        };
+    }
+
     @Override
     public boolean removeBreakPoint(long address) {
         address &= (~1);

@@ -2,27 +2,50 @@ package com.github.unidbg.linux.android.dvm;
 
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.arm.backend.CodeHook;
+import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.ReadHook;
+import com.github.unidbg.arm.backend.ReplayableCodeHook;
 import com.github.unidbg.arm.backend.UnHook;
+import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.arm.backend.WriteHook;
+import com.github.unidbg.debugger.Debugger;
 import com.github.unidbg.linux.android.dvm.array.ArrayObject;
 import com.github.unidbg.pointer.UnidbgPointer;
 import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
+import unicorn.UnicornConst;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.IntUnaryOperator;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 
 /** Java code that native code calls calls native code again, as on a device. */
+@RunWith(Parameterized.class)
 public class JniNestedCallTest extends JniGuestCode {
+
+    @Parameterized.Parameters(name = "{0}")
+    public static Object[] backends() {
+        return new Object[]{"Unicorn2", "Dynarmic"};
+    }
+
+    @Parameterized.Parameter
+    public String backendName;
+
+    private void create(boolean is64Bit) {
+        create(is64Bit, 23, backendName.equals("Dynarmic") ? new DynarmicFactory(false) : new Unicorn2Factory(false));
+    }
 
     /** What the Java method that native code calls does. */
     private IntUnaryOperator javaMethod;
     private UnidbgPointer javaMethodId;
 
     private void createWithJavaMethod(boolean is64Bit) {
-        create(is64Bit, 23);
+        create(is64Bit);
         vm.setJni(new AbstractJni() {
             @Override
             public int callStaticIntMethod(BaseVM vm, DvmClass dvmClass, DvmMethod dvmMethod, VarArg varArg) {
@@ -36,7 +59,7 @@ public class JniNestedCallTest extends JniGuestCode {
     }
 
     /** sum(n) = n + (n &lt;&lt; 16) + java(n), with n in a callee-saved register and on the stack during the call. */
-    private void registerSum() {
+    private UnidbgPointer registerSum() {
         Code code = new Code();
         code.line(code.is64Bit ? "stp x19, x2, [sp, #-16]!" : "push {r2, r4}");
         code.line(code.is64Bit ? "mov x19, x2" : "mov r4, r2");
@@ -45,7 +68,7 @@ public class JniNestedCallTest extends JniGuestCode {
         code.line(code.is64Bit ? "add x0, x0, x19" : "add r0, r0, r4");
         code.line(code.is64Bit ? "ldp x19, x1, [sp], #16" : "pop {r1, r4}");
         code.line(code.is64Bit ? "add x0, x0, x1, lsl #16" : "add r0, r0, r1, lsl #16");
-        registerNative("sum", "(I)I", code);
+        return registerNative("sum", "(I)I", code);
     }
 
     private int sum(int n) {
@@ -188,6 +211,165 @@ public class JniNestedCallTest extends JniGuestCode {
                 assertEquals(i, hit);
             }
         }
+    }
+
+    /** The breakpoint of a function whose callback calls that function again, and another with a breakpoint. */
+    private void checkBreakPoints(boolean is64Bit) {
+        createWithJavaMethod(is64Bit);
+        UnidbgPointer[] functions = new UnidbgPointer[2];
+        int[] hits = new int[2];
+        boolean[] calling = new boolean[1];
+        Debugger debugger = emulator.attach();
+        for (int i = 0; i < functions.length; i++) {
+            int index = i;
+            functions[i] = emulator.getMemory().mmap(0x1000, UnicornConst.UC_PROT_ALL);
+            functions[i].write(0, is64Bit ? new int[]{0xd2800020, 0x91000800, 0xd65f03c0} : new int[]{0xe3a00001, 0xe2800002, 0xe12fff1e}, 0, 3);
+            debugger.addBreakPoint(functions[i].peer + 4, (emulator, address) -> { // mov x0, #1; add x0, x0, #2; ret
+                hits[index]++;
+                if (!calling[0]) {
+                    calling[0] = true;
+                    assertEquals(3, Module.emulateFunction(emulator, functions[0].peer).intValue());
+                    assertEquals(3, Module.emulateFunction(emulator, functions[1].peer).intValue());
+                    calling[0] = false;
+                }
+                return true;
+            });
+        }
+        for (int i = 1; i <= 3; i++) {
+            assertEquals(3, Module.emulateFunction(emulator, functions[0].peer).intValue());
+            assertEquals(i * 2, hits[0]);
+            assertEquals(i, hits[1]);
+        }
+    }
+
+    /** The code hooks see each instruction once, before and after the calls in between. */
+    private void checkTrace(boolean is64Bit) {
+        createWithJavaMethod(is64Bit);
+        UnidbgPointer function = registerSum();
+        List<String> trace = new ArrayList<>();
+        javaMethod = n -> {
+            trace.add("java " + n);
+            return n == 0 ? 0 : sum(n - 1);
+        };
+        int call = 0;
+        while (function.getInt(call) != (is64Bit ? 0xd63f0200 : 0xe12fff3c)) { // blr x16, blx ip
+            call += 4;
+        }
+        int end = call;
+        while (function.getInt(end) != (is64Bit ? 0xd65f03c0 : 0xe8bd8190)) { // ret, pop {r4, r7, r8, pc}
+            end += 4;
+        }
+        class Trace implements ReplayableCodeHook {
+            @Override
+            public void hook(Backend backend, long address, int size, Object user) {
+                trace.add(Long.toHexString(address - function.peer));
+            }
+            @Override
+            public void onAttach(UnHook unHook) {
+            }
+            @Override
+            public void detach() {
+            }
+        }
+        emulator.getBackend().hook_add_new(new Trace(), function.peer, function.peer + end, null);
+        assertEquals(6 + (6 << 16), sum(3));
+        List<String> expected = new ArrayList<>();
+        for (int n = 3; n >= 0; n--) {
+            for (int offset = 0; offset <= call; offset += 4) {
+                expected.add(Integer.toHexString(offset));
+            }
+            expected.add("java " + n);
+        }
+        for (int n = 0; n <= 3; n++) {
+            for (int offset = call + 4; offset <= end; offset += 4) {
+                expected.add(Integer.toHexString(offset));
+            }
+        }
+        assertEquals(expected, trace);
+    }
+
+    /** Java code called by a call in between changes code that the calls before it go on with. */
+    private void checkPatchedCode(boolean is64Bit) {
+        createWithJavaMethod(is64Bit);
+        Code code = new Code();
+        code.line(is64Bit ? "sub x3, x2, #1" : "sub r3, r2, #1");
+        code.jni(CALL_STATIC_INT_METHOD, dvmClass.hashCode(), javaMethodId);
+        code.line(is64Bit ? "add x0, x0, #1" : "add r0, r0, #1");
+        UnidbgPointer function = registerNative("sum", "(I)I", code);
+        int add = 0;
+        while (function.getInt(add) != (is64Bit ? 0x91000400 : 0xe2800001)) {
+            add += 4;
+        }
+        int offset = add;
+        javaMethod = n -> n == 0 ? 0 : sum(n);
+        assertEquals(4, sum(4));
+        assertEquals(4, sum(4));
+        javaMethod = n -> {
+            if (n == 0) {
+                function.setInt(offset, is64Bit ? 0x91004000 : 0xe2800010); // add x0, x0, #16
+                return 0;
+            }
+            return sum(n);
+        };
+        assertEquals(4 * 16, sum(4));
+        assertEquals(16, sum(1));
+    }
+
+    /** A code hook within an IT block calls a function, whose own instructions are in none. */
+    @Test
+    public void itBlock() {
+        create(false);
+        UnidbgPointer code = emulator.getMemory().mmap(0x1000, UnicornConst.UC_PROT_ALL);
+        // cmp r0, #1; movs r0, #0x77; bx lr
+        code.write(0, new short[]{0x2801, 0x2077, 0x4770}, 0, 3);
+        // movs r0, #0; cmp r0, #0; ittt eq; addeq r0, #1; addeq r0, #2; addeq r0, #4; bx lr
+        code.write(0x100, new short[]{0x2000, 0x2800, (short) 0xbf02, 0x3001, 0x3002, 0x3004, 0x4770}, 0, 7);
+        int[] hits = new int[1];
+        emulator.getBackend().hook_add_new(new CodeHook() {
+            @Override
+            public void hook(Backend backend, long address, int size, Object user) {
+                hits[0]++;
+                assertEquals(0x77, Module.emulateFunction(emulator, code.peer + 1, 0).intValue());
+            }
+            @Override
+            public void onAttach(UnHook unHook) {
+            }
+            @Override
+            public void detach() {
+            }
+        }, code.peer + 0x106, code.peer + 0x10a, null);
+        assertEquals(7, Module.emulateFunction(emulator, code.peer + 0x101).intValue());
+        assertEquals(3, hits[0]);
+    }
+
+    @Test
+    public void breakPoints32() {
+        checkBreakPoints(false);
+    }
+
+    @Test
+    public void breakPoints64() {
+        checkBreakPoints(true);
+    }
+
+    @Test
+    public void trace32() {
+        checkTrace(false);
+    }
+
+    @Test
+    public void trace64() {
+        checkTrace(true);
+    }
+
+    @Test
+    public void patchedCode32() {
+        checkPatchedCode(false);
+    }
+
+    @Test
+    public void patchedCode64() {
+        checkPatchedCode(true);
     }
 
     @Test
