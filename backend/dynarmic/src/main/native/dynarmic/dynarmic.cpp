@@ -68,15 +68,38 @@ static jmethodID onMemoryFailed = NULL;
 static jclass cDynarmicException = NULL;
 
 /*
+ * An entry of page_table, or of far_pages, is the host memory of a page with its permissions, UC_PROT_ bits, in the low
+ * bits, which are 0 in the address; null when the page is not mapped.
+ */
+static void *page_entry(char *memory, int perms) {
+    return memory + (perms & UC_PROT_ALL);
+}
+
+static char *entry_memory(void *entry) {
+    return (char *)((uintptr_t) entry & ~(uintptr_t) UC_PROT_ALL);
+}
+
+static int entry_perms(void *entry) {
+    return (int)((uintptr_t) entry & UC_PROT_ALL);
+}
+
+/*
+ * The entry of the page holding the address, null when it is not mapped.
+ */
+static void *get_page_entry(u64 vaddr, size_t num_page_table_entries, void **page_table, far_page_map *far_pages) {
+    u64 idx = vaddr >> DYN_PAGE_BITS;
+    if(idx < num_page_table_entries) {
+      return page_table[idx];
+    }
+    auto it = far_pages->find(idx);
+    return it == far_pages->end() ? NULL : it->second;
+}
+
+/*
  * The host memory of the page holding the address, null when it is not mapped.
  */
 static char *get_memory_page(u64 vaddr, size_t num_page_table_entries, void **page_table, far_page_map *far_pages) {
-    u64 idx = vaddr >> DYN_PAGE_BITS;
-    if(idx < num_page_table_entries) {
-      return (char *)page_table[idx];
-    }
-    auto it = far_pages->find(idx);
-    return it == far_pages->end() ? NULL : (char *)it->second;
+    return entry_memory(get_page_entry(vaddr, num_page_table_entries, page_table, far_pages));
 }
 
 static inline void *get_memory(u64 vaddr, size_t num_page_table_entries, void **page_table, far_page_map *far_pages) {
@@ -278,11 +301,17 @@ static u32 advance_it(u32 cpsr) {
   return (cpsr & ~CPSR_IT_MASK) | ((it & 0xfc) << 8) | ((it & 0x3) << 25);
 }
 
+// Where an access faults: at memory nothing maps, or when mapped at a page whose permissions do not allow it
+struct access_fault {
+    u64 address;
+    bool mapped;
+};
+
 // The memory accesses of the callbacks: see their definitions
 template <typename Callbacks> static char *page_of(Callbacks *cb, u64 vaddr);
 template <typename T, typename Callbacks> static std::optional<T> read_code(Callbacks *cb, u64 vaddr);
-template <typename Callbacks> static std::optional<u64> code_fault(Callbacks *cb, u64 pc);
-template <typename Callbacks> static void fault_access(Callbacks *cb, int type, u64 address, int size, u64 value);
+template <typename Callbacks> static std::optional<access_fault> code_fault(Callbacks *cb, u64 pc);
+template <typename Callbacks> static void fault_access(Callbacks *cb, int type, const access_fault &fault, int size, u64 value);
 template <typename Callbacks> static bool hooked_read(Callbacks *cb, u64 vaddr, int size, u64 &value);
 template <typename Callbacks> static bool hooked_write(Callbacks *cb, u64 vaddr, int size, u64 value);
 template <typename Callbacks> static bool exclusive_write(Callbacks *cb, u64 vaddr, int size, const u64 *values);
@@ -310,7 +339,7 @@ public:
         if(!steps.stepping && steps.covers_word(vaddr)) {
             return std::nullopt; // Ends the block before code a hook covers: the run halts there, see NoExecuteFault
         }
-        return read_code<u32>(this, vaddr); // None for memory nothing maps: see NoExecuteFault
+        return read_code<u32>(this, vaddr); // None for memory not mapped or not executable: see NoExecuteFault
     }
 
 #ifndef DYNARMIC_MASTER
@@ -377,7 +406,7 @@ public:
      */
     std::string instruction_at(u32 pc) {
         if(code_fault(this, pc)) {
-            return "not mapped";
+            return "not executable";
         }
         if((cpu->Cpsr() & 0x20) == 0) {
             return fmt::format("{:08x}", *read_code<u32>(this, pc));
@@ -425,7 +454,7 @@ public:
     void ExceptionRaised(u32 pc, Dynarmic::A32::Exception exception) override {
         if(exception == Dynarmic::A32::Exception::NoExecuteFault) {
             cpu->Regs()[15] = pc;
-            if(std::optional<u64> fault = code_fault(this, pc)) { // Code nothing maps: the run stops, as in unicorn
+            if(std::optional<access_fault> fault = code_fault(this, pc)) { // Not executable: the run stops, as in unicorn
                 fault_access(this, ACCESS_FETCH, *fault, 4, 0);
                 return;
             }
@@ -541,7 +570,7 @@ public:
         if(!steps.stepping && steps.covers_word(vaddr)) {
             return std::nullopt; // Ends the block before code a hook covers: the run halts there, see NoExecuteFault
         }
-        return read_code<u32>(this, vaddr); // None for memory nothing maps: see NoExecuteFault
+        return read_code<u32>(this, vaddr); // None for memory not mapped or not executable: see NoExecuteFault
     }
 
     u8 MemoryRead8(u64 vaddr) override {
@@ -625,7 +654,7 @@ public:
         cpu->SetPC(pc);
         if(!env->ExceptionCheck() && steps.flush(env, callback)) {
             std::optional<u32> insn = read_code<u32>(this, pc);
-            std::string msg = fmt::format("{} at pc=0x{:x}: {}", what, pc, insn ? fmt::format("{:08x}", *insn) : "not mapped");
+            std::string msg = fmt::format("{} at pc=0x{:x}: {}", what, pc, insn ? fmt::format("{:08x}", *insn) : "not executable");
             env->ThrowNew(cDynarmicException, msg.c_str());
         }
         cpu->HaltExecution(EMU_STOP);
@@ -654,7 +683,7 @@ public:
     void ExceptionRaised(u64 pc, Dynarmic::A64::Exception exception) override {
         if(exception == Dynarmic::A64::Exception::NoExecuteFault) {
             cpu->SetPC(pc);
-            if(std::optional<u64> fault = code_fault(this, pc)) { // Code nothing maps: the run stops, as in unicorn
+            if(std::optional<access_fault> fault = code_fault(this, pc)) { // Not executable: the run stops, as in unicorn
                 fault_access(this, ACCESS_FETCH, *fault, 4, 0);
                 return;
             }
@@ -760,12 +789,13 @@ public:
 
 typedef struct dynarmic {
   bool is64Bit;
-  // By page number: the host memory of each page mapped, null when not
+  // By page number: the host memory and the permissions of each page mapped, null when not, see page_entry
   size_t num_page_table_entries;
   void **page_table;
   far_page_map *far_pages;
-  // The page table of the JIT: page_table, but null at the pages the read and write hooks cover, whose accesses then
-  // go by the callbacks, see sync_jit_page. The JIT takes the callbacks for the far pages.
+  // The page tables of the JIT, one for the reads and one after it for the writes: the host memory of the pages, but null
+  // where the permissions do not allow the access or a hook covers it, for it to go by the callbacks, see sync_jit_page.
+  // The JIT takes the callbacks for the far pages.
   void **jit_page_table;
   u64 mapped_pages;
   DynarmicCallbacks64 *cb64;
@@ -827,7 +857,7 @@ static int instruction_size(DynarmicCallbacks32 *cb, Dynarmic::A32::Jit *jit, u6
   if((jit->Cpsr() & 0x20) == 0) {
     return 4;
   }
-  return *read_code<u16>(cb, pc) >= 0xe800 ? 4 : 2; // Mapped: see code_fault
+  return *read_code<u16>(cb, pc) >= 0xe800 ? 4 : 2; // Executable: see code_fault
 }
 
 /*
@@ -973,14 +1003,28 @@ static char *page_of(Callbacks *cb, u64 vaddr) {
 }
 
 /*
- * The bytes at vaddr, little-endian: false when a page is not mapped, with fault where unicorn finds it, the address
- * when its page is not mapped, else the start of the next page, which the access goes into.
+ * Where an access that needs the permission, a UC_PROT_ bit, faults, as unicorn finds it: at its address, or else at the
+ * start of the next page, which it goes into. None when it does not.
  */
 template <typename Callbacks>
-static bool read_bytes(Callbacks *cb, u64 vaddr, int size, u64 &value, u64 &fault) {
+static std::optional<access_fault> find_fault(Callbacks *cb, u64 vaddr, int size, int perm) {
+  for(u64 offset = 0; offset < (u64) size; offset += DYN_PAGE_SIZE - ((vaddr + offset) & DYN_PAGE_MASK)) {
+    u64 address = vaddr + offset;
+    void *entry = get_page_entry(address, cb->num_page_table_entries, cb->page_table, cb->far_pages);
+    if((entry_perms(entry) & perm) == 0) {
+      return access_fault{address, entry != NULL};
+    }
+  }
+  return std::nullopt;
+}
+
+/*
+ * The bytes at vaddr, little-endian, whatever the permissions: false when a page is not mapped.
+ */
+template <typename Callbacks>
+static bool read_bytes(Callbacks *cb, u64 vaddr, int size, u64 &value) {
   char *page = page_of(cb, vaddr);
   if(page == NULL) {
-    fault = vaddr;
     return false;
   }
   u64 offset = vaddr & DYN_PAGE_MASK;
@@ -992,7 +1036,6 @@ static bool read_bytes(Callbacks *cb, u64 vaddr, int size, u64 &value, u64 &faul
   }
   char *next = page_of(cb, vaddr + head);
   if(next == NULL) {
-    fault = vaddr + head;
     return false;
   }
   memcpy(&value, page + offset, head);
@@ -1001,39 +1044,25 @@ static bool read_bytes(Callbacks *cb, u64 vaddr, int size, u64 &value, u64 &faul
 }
 
 /*
- * Writes the bytes at vaddr, little-endian: false when a page is not mapped, with fault as read_bytes has it. Unicorn
- * stores the bytes of an access that goes into the next page one at a time: those before it go in.
+ * Writes the bytes at vaddr, little-endian, in pages that are mapped: see find_fault.
  */
 template <typename Callbacks>
-static bool write_bytes(Callbacks *cb, u64 vaddr, int size, u64 value, u64 &fault) {
-  char *page = page_of(cb, vaddr);
-  if(page == NULL) {
-    fault = vaddr;
-    return false;
-  }
+static void write_bytes(Callbacks *cb, u64 vaddr, int size, u64 value) {
   u64 offset = vaddr & DYN_PAGE_MASK;
-  u64 head = DYN_PAGE_SIZE - offset; // The bytes left in the page
-  if((u64) size <= head) {
-    memcpy(page + offset, &value, size);
-    return true;
+  u64 head = std::min<u64>(size, DYN_PAGE_SIZE - offset); // The bytes in the page
+  memcpy(page_of(cb, vaddr) + offset, &value, head);
+  if((u64) size > head) {
+    memcpy(page_of(cb, vaddr + head), (char *) &value + head, size - head);
   }
-  memcpy(page + offset, &value, head);
-  char *next = page_of(cb, vaddr + head);
-  if(next == NULL) {
-    fault = vaddr + head;
-    return false;
-  }
-  memcpy(next, (char *) &value + head, size - head);
-  return true;
 }
 
 /*
- * The code at vaddr, which no hook sees: none when it is not mapped.
+ * The code at vaddr, which no hook sees: none when it is not mapped or not executable.
  */
 template <typename T, typename Callbacks>
 static std::optional<T> read_code(Callbacks *cb, u64 vaddr) {
-  u64 value, fault;
-  if(!read_bytes(cb, vaddr, sizeof(T), value, fault)) {
+  u64 value;
+  if(find_fault(cb, vaddr, sizeof(T), UC_PROT_EXEC) || !read_bytes(cb, vaddr, sizeof(T), value)) {
     return std::nullopt;
   }
   cb->code_pages.insert(vaddr >> DYN_PAGE_BITS);
@@ -1042,20 +1071,19 @@ static std::optional<T> read_code(Callbacks *cb, u64 vaddr) {
 }
 
 /*
- * Where the instruction at the pc is not mapped, as unicorn fetches it: none when it is. A 32-bit Thumb one, which
- * begins with a halfword of 0b11101, 0b11110 or 0b11111, has its second halfword fetched after the first.
+ * Where the instruction at the pc is not mapped or not executable, as unicorn fetches it: none when it can run. A 32-bit
+ * Thumb one, which begins with a halfword of 0b11101, 0b11110 or 0b11111, has its second halfword fetched after the
+ * first.
  */
 template <typename Callbacks>
-static std::optional<u64> code_fault(Callbacks *cb, u64 pc) {
-  if(page_of(cb, pc) == NULL) {
-    return pc;
-  }
+static std::optional<access_fault> code_fault(Callbacks *cb, u64 pc) {
+  std::optional<access_fault> fault = find_fault(cb, pc, 1, UC_PROT_EXEC);
   if constexpr (std::is_same_v<Callbacks, DynarmicCallbacks32>) {
-    if((cb->cpu->Cpsr() & 0x20) != 0 && *read_code<u16>(cb, pc) >= 0xe800 && page_of(cb, pc + 2) == NULL) {
-      return pc + 2;
+    if(!fault && (cb->cpu->Cpsr() & 0x20) != 0 && *read_code<u16>(cb, pc) >= 0xe800) {
+      fault = find_fault(cb, pc + 2, 1, UC_PROT_EXEC);
     }
   }
-  return std::nullopt;
+  return fault;
 }
 
 /*
@@ -1071,51 +1099,60 @@ static void notify_unmapped(Callbacks *cb, int type, u64 address, int size, u64 
 }
 
 /*
- * Stops the run at the instruction of an access to memory nothing maps, as unicorn stops it, with a DynarmicException;
- * with the Java exception pending, if any. The JIT stops the instruction at the access: see precise_memory_callbacks.
+ * Stops the run at the instruction of an access that faults, as unicorn stops it, with a DynarmicException, after the
+ * hooks saw the records before; with the Java exception pending, if any. The JIT stops the instruction at the access: see
+ * precise_memory_callbacks.
  */
 template <typename Callbacks>
-static void abort_access(Callbacks *cb, int type, u64 address, int size) {
+static void abort_access(Callbacks *cb, int type, const access_fault &fault, int size) {
   JNIEnv *env = cb->steps.env;
-  if(!env->ExceptionCheck()) {
-    const char *name = type == ACCESS_READ ? "read" : type == ACCESS_WRITE ? "write" : "fetch";
-    std::string msg = fmt::format("Invalid memory {}: address=0x{:x}, size={}, pc=0x{:x}", name, address, size, current_pc(cb->cpu));
+  if(!env->ExceptionCheck() && cb->steps.flush(env, cb->callback)) {
+    std::string what;
+    if(fault.mapped) {
+      what = type == ACCESS_READ ? "Read from non-readable memory" : type == ACCESS_WRITE ? "Write to write-protected memory" : "Fetch from non-executable memory";
+    } else {
+      what = type == ACCESS_READ ? "Invalid memory read" : type == ACCESS_WRITE ? "Invalid memory write" : "Invalid memory fetch";
+    }
+    std::string msg = fmt::format("{}: address=0x{:x}, size={}, pc=0x{:x}", what, fault.address, size, current_pc(cb->cpu));
     env->ThrowNew(cDynarmicException, msg.c_str());
   }
   cb->cpu->HaltExecution(Dynarmic::HaltReason::MemoryAbort);
 }
 
 /*
- * An access to memory nothing maps: the EventMemHook sees it, then the run stops there.
+ * An access that faults: the EventMemHook sees one to memory nothing maps, not one the permissions do not allow, which
+ * unicorn reports to no hook of its types. Then the run stops there.
  */
 template <typename Callbacks>
-static void fault_access(Callbacks *cb, int type, u64 address, int size, u64 value) {
-  notify_unmapped(cb, type, address, size, value);
-  abort_access(cb, type, address, size);
+static void fault_access(Callbacks *cb, int type, const access_fault &fault, int size, u64 value) {
+  if(!fault.mapped) {
+    notify_unmapped(cb, type, fault.address, size, value);
+  }
+  abort_access(cb, type, fault, size);
 }
 
 /*
- * An access the read or write hooks of Java cover: recorded in the ring, for Java to call them after, or reported to
+ * An access the read or write hooks of Java cover: with record in the ring, for Java to call them after, or reported to
  * Java now, after the records before. A Java exception, an emu_stop or a pc a hook writes halts the run after the
  * instruction, whose block ends there: see set_memory_hooks.
  */
 template <typename Callbacks>
-static void report_access(Callbacks *cb, bool write, u64 address, int size, u64 value) {
+static void report_access(Callbacks *cb, bool record, bool write, u64 address, int size, u64 value) {
   step_state &steps = cb->steps;
   JNIEnv *env = steps.env;
   if(env->ExceptionCheck()) { // A hook threw for an access of the instruction before: the run stops after it
     return;
   }
-  if(steps.record_memory) {
-    u64 *record = steps.next_record(env, cb->callback);
-    if(record == NULL) {
+  if(record) {
+    u64 *words = steps.next_record(env, cb->callback);
+    if(words == NULL) {
       cb->cpu->HaltExecution(EMU_STOP);
       return;
     }
-    read_registers(cb->cpu, record);
-    record[REGISTER_WORDS] = (write ? RECORD_WRITE : RECORD_READ) | ((u64) size << 8);
-    record[REGISTER_WORDS + 1] = address;
-    record[REGISTER_WORDS + 2] = value;
+    read_registers(cb->cpu, words);
+    words[REGISTER_WORDS] = (write ? RECORD_WRITE : RECORD_READ) | ((u64) size << 8);
+    words[REGISTER_WORDS + 1] = address;
+    words[REGISTER_WORDS + 2] = value;
     return;
   }
   if(steps.flush(env, cb->callback)) {
@@ -1131,57 +1168,60 @@ static void report_access(Callbacks *cb, bool write, u64 address, int size, u64 
 }
 
 /*
- * A read of the JIT, of 8 bytes at most. As in unicorn, the read hooks see it when the page of its address is mapped:
- * before it reads, or after, with the value, when they are recorded. A read of memory nothing maps stops the run
- * there: false.
+ * A read of the JIT, of 8 bytes at most. As in unicorn, the read hooks see it when the page of its address is mapped,
+ * readable or not: before it reads, or after, with the value, when they are recorded, unless it goes into a page not
+ * mapped and so has none. A read that faults stops the run there: false.
  */
 template <typename Callbacks>
 static bool hooked_read(Callbacks *cb, u64 vaddr, int size, u64 &value) {
   step_state &steps = cb->steps;
   bool hooked = covered(steps.read_ranges, vaddr) && page_of(cb, vaddr) != NULL;
   if(hooked && !steps.record_memory) {
-    report_access(cb, false, vaddr, size, 0);
+    report_access(cb, false, false, vaddr, size, 0);
   }
-  u64 fault;
-  if(!read_bytes(cb, vaddr, size, value, fault)) {
-    value = 0;
-    fault_access(cb, ACCESS_READ, fault, size, 0);
-    return false;
-  }
+  bool whole = read_bytes(cb, vaddr, size, value);
   if(hooked && steps.record_memory) {
-    report_access(cb, false, vaddr, size, value);
+    report_access(cb, whole, false, vaddr, size, value);
+  }
+  if(std::optional<access_fault> fault = find_fault(cb, vaddr, size, UC_PROT_READ)) {
+    value = 0;
+    fault_access(cb, ACCESS_READ, *fault, size, 0);
+    return false;
   }
   return true;
 }
 
 /*
- * A write of the JIT, of 8 bytes at most. As in unicorn, the write hooks see it before it writes, even to memory
- * nothing maps. A write to memory nothing maps stops the run there: false. When it goes into a page that is not mapped,
- * each of its bytes there is reported, as unicorn stores them, a byte at a time.
+ * A write of the JIT, of 8 bytes at most. As in unicorn, the write hooks see it before it writes, even when it faults. A
+ * write that faults stops the run there: false. Unicorn stores the bytes of one that goes into the next page one at a
+ * time: when it faults there, those before go in, and each of those in a page not mapped is reported.
  */
 template <typename Callbacks>
 static bool hooked_write(Callbacks *cb, u64 vaddr, int size, u64 value) {
   if(covered(cb->steps.write_ranges, vaddr)) {
-    report_access(cb, true, vaddr, size, value);
+    report_access(cb, cb->steps.record_memory, true, vaddr, size, value);
   }
-  u64 fault;
-  if(write_bytes(cb, vaddr, size, value, fault)) {
+  std::optional<access_fault> fault = find_fault(cb, vaddr, size, UC_PROT_WRITE);
+  if(!fault) {
+    write_bytes(cb, vaddr, size, value);
     return true;
   }
-  if(fault == vaddr) {
-    fault_access(cb, ACCESS_WRITE, vaddr, size, value);
+  if(fault->address == vaddr) {
+    fault_access(cb, ACCESS_WRITE, *fault, size, value);
     return false;
   }
-  for(int i = (int) (fault - vaddr); i < size; i++) {
+  int head = (int) (fault->address - vaddr);
+  write_bytes(cb, vaddr, head, value);
+  for(int i = head; !fault->mapped && i < size; i++) {
     notify_unmapped(cb, ACCESS_WRITE, vaddr + i, 1, (value >> (i * 8)) & 0xff);
   }
-  abort_access(cb, ACCESS_WRITE, fault, 1);
+  abort_access(cb, ACCESS_WRITE, *fault, 1);
   return false;
 }
 
 /*
  * A store exclusive the monitor lets through, of size bytes, values 8 of them each: as in unicorn, a read then a write
- * of its bytes, 8 at a time. Passes: an access to memory nothing maps stops the run.
+ * of its bytes, 8 at a time. Passes: an access that faults stops the run.
  */
 template <typename Callbacks>
 static bool exclusive_write(Callbacks *cb, u64 vaddr, int size, const u64 *values) {
@@ -1251,7 +1291,8 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
   for(;;) {
     Dynarmic::HaltReason hr;
     u64 pc = current_pc(jit);
-    // As in unicorn, code nothing maps faults before the hooks see it: the run reaches it and stops, see NoExecuteFault
+    // As in unicorn, code that cannot run faults before the hooks see it: the run reaches it and stops, see
+    // NoExecuteFault
     bool hooked = (steps.single_step || steps.covers(pc)) && !code_fault(cb, pc);
     if(hooked && steps.records() && !(steps.stop && in_it_block(jit))) {
       steps.force_step = false;
@@ -1457,48 +1498,52 @@ static step_state &steps_of(t_dynarmic dynarmic) {
 }
 
 /*
- * Whether a read or write hook covers an address of the page.
+ * Whether a range of the read or of the write hooks covers an address of the page.
  */
-static bool page_hooked(const step_state &steps, u64 idx) {
+static bool page_hooked(const std::vector<std::pair<u64, u64>> &ranges, u64 idx) {
   u64 begin = idx << DYN_PAGE_BITS;
   u64 end = begin | DYN_PAGE_MASK;
-  for(const auto *ranges : {&steps.read_ranges, &steps.write_ranges}) {
-    for(const auto &range : *ranges) {
-      if(range.first > range.second || (range.first <= end && range.second >= begin)) {
-        return true;
-      }
+  for(const auto &range : ranges) {
+    if(range.first > range.second || (range.first <= end && range.second >= begin)) {
+      return true;
     }
   }
   return false;
 }
 
 /*
- * Has the page table of the JIT follow page_table at a page of the table: null where a hook covers it.
+ * Has the page tables of the JIT follow page_table at a page of the table, for the reads and for the writes: null where
+ * the permissions do not allow them or a hook covers them.
  */
 static void sync_jit_page(t_dynarmic dynarmic, u64 idx) {
-  void *addr = dynarmic->page_table[idx];
-  dynarmic->jit_page_table[idx] = addr && !page_hooked(steps_of(dynarmic), idx) ? addr : NULL;
+  void *entry = dynarmic->page_table[idx];
+  int perms = entry_perms(entry);
+  const step_state &steps = steps_of(dynarmic);
+  void **reads = dynarmic->jit_page_table;
+  void **writes = reads + dynarmic->num_page_table_entries;
+  reads[idx] = (perms & UC_PROT_READ) && !page_hooked(steps.read_ranges, idx) ? entry_memory(entry) : NULL;
+  writes[idx] = (perms & UC_PROT_WRITE) && !page_hooked(steps.write_ranges, idx) ? entry_memory(entry) : NULL;
 }
 
 /*
- * Puts the host memory of a page, or with null takes the page out.
+ * Puts the entry of a page, see page_entry, or with null takes the page out.
  */
-static void set_page(t_dynarmic dynarmic, u64 idx, void *addr) {
+static void set_page(t_dynarmic dynarmic, u64 idx, void *entry) {
   if(idx < dynarmic->num_page_table_entries) {
-    dynarmic->page_table[idx] = addr;
+    dynarmic->page_table[idx] = entry;
     sync_jit_page(dynarmic, idx);
-  } else if(addr) {
-    (*dynarmic->far_pages)[idx] = addr;
+  } else if(entry) {
+    (*dynarmic->far_pages)[idx] = entry;
   } else {
     dynarmic->far_pages->erase(idx);
   }
 }
 
 /*
- * Installs the ranges of the read and write hooks: their pages go by the callbacks, the page table of the JIT null at
- * them, and the hooks see the registers as the instruction does, which costs a store of each register written before
- * each memory access, of any page: without hooks, a fault shows the registers a block wrote before it and writes again
- * after as they were. With record, the accesses are recorded in the step ring, for Java to call the hooks after, which
+ * Installs the ranges of the read and write hooks: their accesses go by the callbacks, the page tables of the JIT null
+ * at their pages, and the hooks see the registers as the instruction does, which costs a store of each register written
+ * before each memory access, of any page: without hooks, a fault shows the registers a block wrote before it and writes
+ * again after as they were. With record, the accesses are recorded in the step ring, for Java to call the hooks after, which
  * only look; otherwise Java calls them at each access, and each instruction that accesses memory ends its block, for a
  * halt a hook asks for to take effect after it.
  */
@@ -1613,7 +1658,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     dynarmic->num_page_table_entries = 1ULL << (PAGE_TABLE_ADDRESS_SPACE_BITS - DYN_PAGE_BITS);
     size_t size = dynarmic->num_page_table_entries * sizeof(void*);
     dynarmic->page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-    dynarmic->jit_page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+    dynarmic->jit_page_table = (void **)mmap(NULL, 2 * size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
     if(dynarmic->page_table == MAP_FAILED || dynarmic->jit_page_table == MAP_FAILED) {
       fprintf(stderr, "nativeInitialize mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, size, errno, strerror(errno));
       abort();
@@ -1628,13 +1673,14 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
 
     // Memory
     config.page_table = dynarmic->jit_page_table;
+    config.separate_page_table_for_writes = true;
     config.page_table_address_space_bits = PAGE_TABLE_ADDRESS_SPACE_BITS;
     config.silently_mirror_page_table = false;
     config.absolute_offset_page_table = false;
     config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
     config.only_detect_misalignment_via_page_table_on_page_boundary = true;
-    // The callbacks see the pc of the instruction that accesses memory, and an access to memory nothing maps stops it
-    // there: see fault_access. The other registers as set_memory_hooks has them
+    // The callbacks see the pc of the instruction that accesses memory, and an access that faults stops it there: see
+    // fault_access. The other registers as set_memory_hooks has them
     config.precise_memory_callbacks = true;
     // A LinkBlock checks for a halt only without cycle counting: see set_memory_hooks
     config.enable_cycle_counting = false;
@@ -1661,7 +1707,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     dynarmic->num_page_table_entries = Dynarmic::A32::UserConfig::NUM_PAGE_TABLE_ENTRIES;
     size_t size = dynarmic->num_page_table_entries * sizeof(void*);
     dynarmic->page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-    dynarmic->jit_page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+    dynarmic->jit_page_table = (void **)mmap(NULL, 2 * size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
     if(dynarmic->page_table == MAP_FAILED || dynarmic->jit_page_table == MAP_FAILED) {
       fprintf(stderr, "nativeInitialize mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, size, errno, strerror(errno));
       abort();
@@ -1676,11 +1722,12 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
 
     // Memory
     config.page_table = reinterpret_cast<std::array<std::uint8_t*, Dynarmic::A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>*>(dynarmic->jit_page_table);
+    config.separate_page_table_for_writes = true;
     config.absolute_offset_page_table = false;
     config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
     config.only_detect_misalignment_via_page_table_on_page_boundary = true;
-    // The callbacks see the pc of the instruction that accesses memory, and an access to memory nothing maps stops it
-    // there: see fault_access. The other registers as set_memory_hooks has them
+    // The callbacks see the pc of the instruction that accesses memory, and an access that faults stops it there: see
+    // fault_access. The other registers as set_memory_hooks has them
     config.precise_memory_callbacks = true;
     // A LinkBlock checks for a halt only without cycle counting: see set_memory_hooks
     config.enable_cycle_counting = false;
@@ -1737,12 +1784,27 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nati
   if(munmap(dynarmic->page_table, dynarmic->num_page_table_entries * sizeof(void*)) != 0) {
     fprintf(stderr, "munmap failed[%s->%s:%d]: page_table=%p, errno=%d\n", __FILE__, __func__, __LINE__, dynarmic->page_table, errno);
   }
-  if(munmap(dynarmic->jit_page_table, dynarmic->num_page_table_entries * sizeof(void*)) != 0) {
+  if(munmap(dynarmic->jit_page_table, 2 * dynarmic->num_page_table_entries * sizeof(void*)) != 0) {
     fprintf(stderr, "munmap failed[%s->%s:%d]: jit_page_table=%p, errno=%d\n", __FILE__, __func__, __LINE__, dynarmic->jit_page_table, errno);
   }
   delete dynarmic->far_pages;
   delete dynarmic->monitor;
   free(dynarmic);
+}
+
+/*
+ * What the JIT translated from bytes of one page goes: they are written, for code written over code that ran to run as
+ * written, or no longer executable, for it to fault. Only in the pages the JIT read code from, as an invalidation also
+ * halts the run when a callback asks for it.
+ */
+static void invalidate_code(t_dynarmic dynarmic, u64 address, u64 size) {
+  if(dynarmic->is64Bit) {
+    if(dynarmic->cb64->code_pages.count(address >> DYN_PAGE_BITS)) {
+      dynarmic->jit64->InvalidateCacheRange(address, (size_t) size);
+    }
+  } else if(dynarmic->cb32->code_pages.count(address >> DYN_PAGE_BITS)) {
+    dynarmic->jit32->InvalidateCacheRange((u32) address, (size_t) size);
+  }
 }
 
 /*
@@ -1766,6 +1828,9 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
     return 3;
   }
   unmap_pages(dynarmic, first, count);
+  for(u64 idx = first; idx < first + count; idx++) { // Code left there faults
+    invalidate_code(dynarmic, idx << DYN_PAGE_BITS, DYN_PAGE_SIZE);
+  }
   return 0;
 }
 
@@ -1796,7 +1861,7 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
       unmap_pages(dynarmic, first, i);
       return 4;
     }
-    set_page(dynarmic, first + i, addr);
+    set_page(dynarmic, first + i, page_entry((char *) addr, perms));
     dynarmic->mapped_pages++;
   }
   return 0;
@@ -1816,26 +1881,19 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
     return 2;
   }
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  // The JIT does not check permissions: only that the pages are mapped
-  if(!pages_mapped(dynarmic, (u64) address >> DYN_PAGE_BITS, (u64) size >> DYN_PAGE_BITS, true)) {
+  u64 first = (u64) address >> DYN_PAGE_BITS;
+  u64 count = (u64) size >> DYN_PAGE_BITS;
+  if(!pages_mapped(dynarmic, first, count, true)) {
     fprintf(stderr, "mem_protect failed[%s->%s:%d]: address=%p, size=0x%llx, a page is not mapped\n", __FILE__, __func__, __LINE__, (void*)address, (unsigned long long) size);
     return 3;
   }
-  return 0;
-}
-
-/*
- * Bytes written in one page: what the JIT translated from them goes, so code written over code that ran runs as written.
- * Only in the pages the JIT read code from, as an invalidation also halts the run when a callback writes.
- */
-static void invalidate_written(t_dynarmic dynarmic, u64 address, u64 size) {
-  if(dynarmic->is64Bit) {
-    if(dynarmic->cb64->code_pages.count(address >> DYN_PAGE_BITS)) {
-      dynarmic->jit64->InvalidateCacheRange(address, (size_t) size);
+  for(u64 idx = first; idx < first + count; idx++) {
+    set_page(dynarmic, idx, page_entry((char *) page_at(dynarmic, idx), perms));
+    if((perms & UC_PROT_EXEC) == 0) { // Code there faults
+      invalidate_code(dynarmic, idx << DYN_PAGE_BITS, DYN_PAGE_SIZE);
     }
-  } else if(dynarmic->cb32->code_pages.count(address >> DYN_PAGE_BITS)) {
-    dynarmic->jit32->InvalidateCacheRange((u32) address, (size_t) size);
   }
+  return 0;
 }
 
 /*
@@ -1864,7 +1922,7 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
     }
     char *dest = &addr[start];
     memcpy(dest, src, len);
-    invalidate_written(dynarmic, vaddr + start, len);
+    invalidate_code(dynarmic, vaddr + start, len);
     src += len;
   }
   env->ReleaseByteArrayElements(bytes, data, JNI_ABORT);
@@ -2634,11 +2692,11 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem
   unsigned char vec[16];
   std::vector<void *> pages;
   for(auto &entry : *dynarmic->far_pages) {
-    pages.push_back(entry.second);
+    pages.push_back(entry_memory(entry.second));
   }
   for(u64 idx = 0; pages.size() < dynarmic->mapped_pages && idx < dynarmic->num_page_table_entries; idx++) {
     if(dynarmic->page_table[idx] != NULL) {
-      pages.push_back(dynarmic->page_table[idx]);
+      pages.push_back(entry_memory(dynarmic->page_table[idx]));
     }
   }
   for(void *page : pages) {

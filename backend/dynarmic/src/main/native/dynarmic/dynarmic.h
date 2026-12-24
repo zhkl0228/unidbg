@@ -27,10 +27,13 @@
 #define DYN_PAGE_BITS 12 // 4k
 #define DYN_PAGE_SIZE (1ULL << DYN_PAGE_BITS)
 #define DYN_PAGE_MASK (DYN_PAGE_SIZE-1)
+#define UC_PROT_READ 1
 #define UC_PROT_WRITE 2
+#define UC_PROT_EXEC 4
+#define UC_PROT_ALL 7
 
-// Pages past the page table, by page number: the iOS kernel pages at _KERNEL_BASE64. Only the callbacks reach them,
-// the JIT reads the page table alone.
+// Pages past the page table, by page number, with the entries page_table has: the iOS kernel pages at _KERNEL_BASE64.
+// Only the callbacks reach them, the JIT reads its page tables alone.
 typedef std::unordered_map<std::uint64_t, void *> far_page_map;
 
 using Vector = std::array<std::uint64_t, 2>;
