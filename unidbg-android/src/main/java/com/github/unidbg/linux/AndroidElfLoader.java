@@ -368,6 +368,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                     }
 
                     final long begin = load_base + ph.virtual_address;
+                    final long end = begin + ph.mem_size;
                     if (load_virtual_address == 0) {
                         load_virtual_address = begin;
                     }
@@ -386,14 +387,10 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                             perms = mMapListener.onProtect(check.address, overallSize, perms);
                         }
                         backend.mem_protect(check.address, overallSize, perms);
-                        if (ph.mem_size > overallSize) {
-                            Alignment alignment = this.mem_map(begin + overallSize, ph.mem_size - overallSize, prot, libraryFile.getName(), Math.max(emulator.getPageAlign(), ph.alignment));
+                        if (end > overall.end) {
+                            Alignment alignment = this.mem_map(overall.end, end - overall.end, prot, libraryFile.getName(), Math.max(emulator.getPageAlign(), ph.alignment));
                             regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, libraryFile, ph.virtual_address));
-                            if (lastAlignment != null && lastAlignment.begin + lastAlignment.dataSize > begin) {
-                                throw new UnsupportedOperationException();
-                            }
                             lastAlignment = alignment;
-                            lastAlignment.begin = begin;
                         }
                     } else {
                         Alignment alignment = this.mem_map(begin, ph.mem_size, prot, libraryFile.getName(), Math.max(emulator.getPageAlign(), ph.alignment));
@@ -415,13 +412,17 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                             }
                         }
                         lastAlignment = alignment;
-                        lastAlignment.begin = begin;
                     }
 
                     PtLoadData loadData = ph.getPtLoadData();
                     loadData.writeTo(pointer(begin));
-                    if (lastAlignment != null) {
-                        lastAlignment.dataSize = loadData.getDataSize();
+                    if (overall != null && (prot & UnicornConst.UC_PROT_WRITE) != 0) {
+                        // as the linker does: what the segment before left behind the data here reads as zero
+                        long dataEnd = begin + loadData.getDataSize();
+                        int left = (int) (Math.min(ARM.alignSize(end, emulator.getPageAlign()), overall.end) - dataEnd);
+                        if (left > 0) {
+                            pointer(dataEnd).write(0, new byte[left], 0, left);
+                        }
                     }
                     break;
                 case ElfSegment.PT_DYNAMIC:
