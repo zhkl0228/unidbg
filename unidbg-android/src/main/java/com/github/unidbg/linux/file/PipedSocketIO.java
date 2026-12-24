@@ -10,6 +10,7 @@ import java.io.IOException;
 public class PipedSocketIO extends TcpSocket implements FileIO {
 
     private final PipeBuffer incoming = new PipeBuffer();
+    private PipeBuffer outgoing;
 
     public PipedSocketIO(Emulator<?> emulator) {
         super(emulator);
@@ -17,13 +18,42 @@ public class PipedSocketIO extends TcpSocket implements FileIO {
     }
 
     public void connectPeer(PipedSocketIO io) {
-        this.outputStream = io.incoming.getWriter();
-        io.outputStream = this.incoming.getWriter();
+        this.setOutgoing(io.incoming);
+        io.setOutgoing(this.incoming);
+    }
+
+    private void setOutgoing(PipeBuffer outgoing) {
+        this.outgoing = outgoing;
+        this.outputStream = outgoing.getWriter();
     }
 
     @Override
     protected boolean hasInput() throws IOException {
         return incoming.canRead() || inputStream.available() > 0;
+    }
+
+    @Override
+    public int getPollEvents() {
+        int events = super.getPollEvents();
+        if (incoming.isWriterClosed()) {
+            events |= outgoing.isReaderClosed() ? POLLRDHUP | POLLHUP : POLLRDHUP;
+        }
+        return events;
+    }
+
+    @Override
+    public long getTotalInput() {
+        return incoming.getTotalInput();
+    }
+
+    @Override
+    protected void shutdownInput() {
+        incoming.close();
+    }
+
+    @Override
+    protected void shutdownOutput() throws IOException {
+        outgoing.getWriter().close();
     }
 
     @Override

@@ -124,6 +124,25 @@ public class BlockingIoTest {
         check(() -> {
             assertCall(2, "udp_peer");
             assertCall(1271616, "tcp_addresses");
+            assertCall(119, "interface_address"); // ENODEV for a name that is not there
+        });
+    }
+
+    @Test
+    public void shutdown() throws IOException {
+        check(() -> assertCall(10732507, "tcp_half_close")); // ENOTCONN and EPIPE, then the reply
+    }
+
+    @Test
+    public void epoll() throws IOException {
+        check(() -> {
+            assertCall(110110110, "epoll_level");
+            assertCall(101040505, "epoll_edge");
+            assertCall(0x1120c3, "epoll_end"); // the events of closed pipes and sockets
+            assertCall(217010909, "epoll_errors"); // ENOENT, EEXIST, EPERM and EBADF
+            assertCall(1231110110, "epoll_control");
+            assertCall(54054, "epoll_tcp");
+            assertCall(14, "epoll_signal");
         });
     }
 

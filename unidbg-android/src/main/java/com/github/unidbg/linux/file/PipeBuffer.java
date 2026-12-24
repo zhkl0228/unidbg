@@ -16,6 +16,7 @@ public class PipeBuffer extends InputStream {
 
     private final Deque<ByteBuffer> chunks = new ArrayDeque<>();
     private int available;
+    private long written;
     private boolean writerClosed;
     private boolean readerClosed;
 
@@ -27,12 +28,13 @@ public class PipeBuffer extends InputStream {
 
         @Override
         public void write(byte[] b, int off, int len) throws IOException {
-            if (readerClosed) {
+            if (readerClosed || writerClosed) {
                 throw new IOException("Pipe closed");
             }
             if (len > 0) {
                 chunks.add(ByteBuffer.wrap(Arrays.copyOfRange(b, off, off + len)));
                 available += len;
+                written += len;
             }
         }
 
@@ -47,10 +49,26 @@ public class PipeBuffer extends InputStream {
     }
 
     /**
-     * @return whether a read has something to give at once, which may be the end: the writer is closed.
+     * @return whether a read has something to give at once, which may be the end: the writer is closed, or the reader of
+     * a socket pair has shut down its input.
      */
     public boolean canRead() {
-        return available > 0 || writerClosed;
+        return available > 0 || writerClosed || readerClosed;
+    }
+
+    public boolean isWriterClosed() {
+        return writerClosed;
+    }
+
+    public boolean isReaderClosed() {
+        return readerClosed;
+    }
+
+    /**
+     * @return how much was written so far, and one more for the end.
+     */
+    public long getTotalInput() {
+        return writerClosed ? written + 1 : written;
     }
 
     @Override

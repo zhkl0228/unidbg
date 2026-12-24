@@ -10,6 +10,13 @@ public interface AndroidFileIO extends NewFileIO {
     int SIOCGIFNAME = 0x8910;		/* get iface name		*/
     int SIOCGIFCONF = 0x8912;		/* get iface list		*/
     int SIOCGIFFLAGS = 0x8913;		/* get flags			*/
+    int SIOCGIFADDR = 0x8915;		/* get PA address		*/
+
+    int POLLIN = 0x1;
+    int POLLOUT = 0x4;
+    int POLLERR = 0x8;
+    int POLLHUP = 0x10;
+    int POLLRDHUP = 0x2000;
 
     int fstat(Emulator<?> emulator, StatStructure stat);
 
@@ -18,4 +25,20 @@ public interface AndroidFileIO extends NewFileIO {
     AndroidFileIO accept(Pointer addr, Pointer addrlen);
 
     int statfs(StatFS statFS);
+
+    /**
+     * @return what poll and epoll report of this file now, whatever they were asked for.
+     */
+    default int getPollEvents() {
+        return canRead() ? POLLIN | POLLOUT : POLLOUT;
+    }
+
+    /**
+     * An epoll with EPOLLET reports a file again when this has grown.
+     *
+     * @return how much has come in so far, read or not, the end of the input included.
+     */
+    default long getTotalInput() {
+        throw new UnsupportedOperationException("EPOLLET of " + getClass().getName());
+    }
 }

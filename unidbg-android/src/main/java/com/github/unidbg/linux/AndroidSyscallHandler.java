@@ -17,6 +17,7 @@ import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
 import com.github.unidbg.linux.file.DirectoryFileIO;
 import com.github.unidbg.linux.file.DriverFileIO;
+import com.github.unidbg.linux.file.EpollFD;
 import com.github.unidbg.linux.file.EventFD;
 import com.github.unidbg.linux.file.LocalAndroidUdpSocket;
 import com.github.unidbg.linux.file.LocalSocketIO;
@@ -25,6 +26,7 @@ import com.github.unidbg.linux.file.PipeBuffer;
 import com.github.unidbg.linux.file.PipedReadFileIO;
 import com.github.unidbg.linux.file.PipedSocketIO;
 import com.github.unidbg.linux.file.PipedWriteFileIO;
+import com.github.unidbg.linux.file.SimpleFileIO;
 import com.github.unidbg.linux.file.SocketIO;
 import com.github.unidbg.linux.file.TcpSocket;
 import com.github.unidbg.linux.file.UdpSocket;
@@ -220,7 +222,6 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     private static final int EFD_SEMAPHORE = 1;
     private static final int EFD_NONBLOCK = IOConstants.O_NONBLOCK;
-    private static final int EFD_CLOEXEC = IOConstants.O_CLOEXEC;
 
     final int eventfd2(Emulator<?> emulator) {
         RegisterContext ctx = emulator.getContext();
@@ -228,9 +229,6 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         int flags = ctx.getIntArg(1);
         if (log.isDebugEnabled()) {
             log.debug("eventfd2 initval={}, flags=0x{}", initval, Integer.toHexString(flags));
-        }
-        if ((flags & EFD_CLOEXEC) != 0) {
-            throw new UnsupportedOperationException("eventfd2 flags=0x" + Integer.toHexString(flags));
         }
         boolean nonblock = (flags & EFD_NONBLOCK) != 0;
         boolean semaphore = (flags & EFD_SEMAPHORE) != 0;
@@ -602,7 +600,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     protected Pair<AndroidFileIO, AndroidFileIO> getPipePair(Emulator<?> emulator, int writefd) throws IOException {
         PipeBuffer buffer = new PipeBuffer();
-        AndroidFileIO writeIO = new PipedWriteFileIO(buffer.getWriter(), writefd);
+        AndroidFileIO writeIO = new PipedWriteFileIO(buffer, writefd);
         AndroidFileIO readIO = new PipedReadFileIO(buffer, writefd);
         log.info("Return default pipe pair.");
         return new Pair<>(writeIO, readIO);
@@ -1048,9 +1046,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         return waitToRead(emulator, file, () -> super.read(emulator, fd, buffer, count));
     }
 
-    private static final short POLLIN = 0x0001;
-    private static final short POLLOUT = 0x0004;
-    private static final short POLLNVAL = 0x0020;
+    private static final int POLLNVAL = 0x20;
 
     protected final int ppoll(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
@@ -1092,7 +1088,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
                 pollfd.setShort(6, (short) 0);
                 continue;
             }
-            int revents = checkRead ? getReadyEvents(fd, events) : (events & POLLOUT) != 0 ? POLLOUT : events & POLLIN;
+            int revents = checkRead ? getReadyEvents(fd, events) : (events & AndroidFileIO.POLLOUT) != 0 ? AndroidFileIO.POLLOUT : events & AndroidFileIO.POLLIN;
             pollfd.setShort(6, (short) revents); // returned events
             if (revents != 0 || !checkRead) {
                 count++;
@@ -1106,11 +1102,85 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (file == null) {
             return POLLNVAL;
         }
-        int revents = events & POLLOUT;
-        if ((events & POLLIN) != 0 && file.canRead()) {
-            revents |= POLLIN;
+        return file.getPollEvents() & (events | AndroidFileIO.POLLERR | AndroidFileIO.POLLHUP);
+    }
+
+    final int epoll_create1(Emulator<?> emulator, int flags) {
+        if (log.isDebugEnabled()) {
+            log.debug("epoll_create1 flags=0x{}", Integer.toHexString(flags));
         }
-        return revents;
+        if ((flags & ~IOConstants.O_CLOEXEC) != 0) {
+            throw new UnsupportedOperationException("epoll_create1 flags=0x" + Integer.toHexString(flags));
+        }
+        int fd = getMinFd();
+        fdMap.put(fd, new EpollFD(fdMap));
+        if (verbose) {
+            System.out.printf("epoll_create1 with flags=0x%x fd=%d from %s%n", flags, fd, emulator.getContext().getLRPointer());
+        }
+        return fd;
+    }
+
+    final int epoll_ctl(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int epfd = context.getIntArg(0);
+        int op = context.getIntArg(1);
+        int fd = context.getIntArg(2);
+        Pointer event = context.getPointerArg(3);
+        EpollFD epoll = (EpollFD) fdMap.get(epfd);
+        AndroidFileIO file = fdMap.get(fd);
+        if (log.isDebugEnabled()) {
+            log.debug("epoll_ctl epfd={}, op={}, fd={}, event={}, file={}", epfd, op, fd, event, file);
+        }
+        if (epoll == null || file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        if (file instanceof SimpleFileIO || file instanceof ByteArrayFileIO || file instanceof DirectoryFileIO) {
+            return -UnixEmulator.EPERM; // nothing to wait for
+        }
+        return epoll.control(op, fd, event);
+    }
+
+    /**
+     * epoll_wait and epoll_pwait, which has a mask for the signals.
+     */
+    final int epoll_wait(Emulator<?> emulator, Pointer sigmask) {
+        RegisterContext context = emulator.getContext();
+        int epfd = context.getIntArg(0);
+        Pointer events = context.getPointerArg(1);
+        int maxevents = context.getIntArg(2);
+        int timeout = context.getIntArg(3);
+        EpollFD epoll = (EpollFD) fdMap.get(epfd);
+        if (log.isDebugEnabled()) {
+            log.debug("epoll_wait epfd={}, events={}, maxevents={}, timeout={}, sigmask={}, epoll={}", epfd, events, maxevents, timeout, sigmask, epoll);
+        }
+        if (sigmask != null) {
+            throw new UnsupportedOperationException("epoll_pwait sigmask=0x" + Long.toHexString(sigmask.getLong(0)));
+        }
+        if (epoll == null) {
+            return -UnixEmulator.EBADF;
+        }
+        if (!canWait(emulator)) {
+            waitForInput(epoll, timeout);
+            return epoll.getEvents(events, maxevents);
+        }
+        return waitForFiles(emulator, epoll::canRead, () -> epoll.getEvents(events, maxevents), timeout);
+    }
+
+    /**
+     * Waits in Java. What makes a file ready has to come from outside: no other thread of the guest runs meanwhile.
+     */
+    private static void waitForInput(EpollFD epoll, int timeout) {
+        if (timeout < 0 && !epoll.canRead()) {
+            log.warn("{} waits without a limit, and no other thread of the guest runs meanwhile: call setEnableThreadDispatcher(true)", epoll);
+        }
+        long start = System.currentTimeMillis();
+        while (!epoll.canRead() && (timeout < 0 || System.currentTimeMillis() - start < timeout)) {
+            try {
+                TimeUnit.MILLISECONDS.sleep(1);
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
     }
 
     protected int getpeername(Emulator<?> emulator) {
@@ -1145,6 +1215,22 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             return -1;
         }
         return file.getsockname(addr, addrlen);
+    }
+
+    final int shutdown(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int sockfd = context.getIntArg(0);
+        int how = context.getIntArg(1);
+        if (log.isDebugEnabled()) {
+            log.debug("shutdown sockfd={}, how={}", sockfd, how);
+        }
+
+        FileIO io = fdMap.get(sockfd);
+        if (io == null) {
+            emulator.getMemory().setErrno(UnixEmulator.EBADF);
+            return -1;
+        }
+        return io.shutdown(how);
     }
 
     protected int accept4(Emulator<AndroidFileIO> emulator) {

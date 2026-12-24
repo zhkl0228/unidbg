@@ -9,19 +9,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.io.OutputStream;
 
 public class PipedWriteFileIO extends BaseAndroidFileIO implements AndroidFileIO {
 
     private static final Logger log = LoggerFactory.getLogger(PipedWriteFileIO.class);
 
     private final int writefd;
-    private final OutputStream outputStream;
+    private final PipeBuffer buffer;
 
-    public PipedWriteFileIO(OutputStream outputStream, int writefd) {
+    public PipedWriteFileIO(PipeBuffer buffer, int writefd) {
         super(IOConstants.O_WRONLY);
 
-        this.outputStream = outputStream;
+        this.buffer = buffer;
         this.writefd = writefd;
     }
 
@@ -31,7 +30,7 @@ public class PipedWriteFileIO extends BaseAndroidFileIO implements AndroidFileIO
             if (log.isDebugEnabled()) {
                 log.debug(Inspector.inspectString(data, "write fd=" + writefd));
             }
-            outputStream.write(data);
+            buffer.getWriter().write(data);
             return data.length;
         } catch (IOException e) {
             log.debug("write failed", e);
@@ -40,9 +39,19 @@ public class PipedWriteFileIO extends BaseAndroidFileIO implements AndroidFileIO
     }
 
     @Override
+    public int getPollEvents() {
+        return buffer.isReaderClosed() ? POLLOUT | POLLERR : POLLOUT;
+    }
+
+    @Override
+    public long getTotalInput() {
+        return 0;
+    }
+
+    @Override
     public void close() {
         try {
-            outputStream.close();
+            buffer.getWriter().close();
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

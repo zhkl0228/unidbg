@@ -115,6 +115,15 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 19:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, eventfd2(emulator));
                     return;
+                case 20:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, epoll_create1(emulator, emulator.getContext().getIntArg(0)));
+                    return;
+                case 21:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, epoll_ctl(emulator));
+                    return;
+                case 22:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, epoll_wait(emulator, emulator.getContext().getPointerArg(4)));
+                    return;
                 case 64:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, write(emulator));
                     return;
@@ -355,6 +364,9 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                     return;
                 case 209:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getsockopt(emulator));
+                    return;
+                case 210:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, shutdown(emulator));
                     return;
                 case 228:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, mlock(emulator));

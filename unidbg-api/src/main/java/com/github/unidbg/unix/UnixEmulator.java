@@ -12,6 +12,7 @@ public interface UnixEmulator {
     int EACCES = 13; /* Permission denied */
     int EFAULT = 14; /* Bad address */
     int EEXIST = 17; /* File exists */
+    int ENODEV = 19; /* No such device */
     int ENOTDIR = 20; /* Not a directory */
     int EINVAL = 22; /* Invalid argument */
     int ENOTTY = 25; /* Inappropriate ioctl for device */
@@ -22,6 +23,7 @@ public interface UnixEmulator {
     int EAFNOSUPPORT = 97; /* Address family not supported by protocol family */
     int EADDRINUSE = 98; /* Address already in use */
     int ECONNRESET = 104; /* Connection reset by peer */
+    int ENOTCONN = 107; /* Transport endpoint is not connected */
     int ECONNREFUSED = 111; /* Connection refused */
 
 }

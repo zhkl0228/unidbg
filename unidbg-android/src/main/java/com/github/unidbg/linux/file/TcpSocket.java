@@ -98,7 +98,11 @@ public class TcpSocket extends SocketIO implements FileIO {
 
     @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        return readInternal(buffer, count, true);
+        int read = readInternal(buffer, count, true);
+        if (read > 0) {
+            totalRead += read;
+        }
+        return read;
     }
 
     protected int readInternal(Pointer buffer, int count, boolean logRead) {
@@ -157,6 +161,34 @@ public class TcpSocket extends SocketIO implements FileIO {
         }
     }
 
+    @Override
+    public int getPollEvents() {
+        if (serverSocket != null) {
+            return canRead() ? POLLIN : 0;
+        }
+        if (inputStream == null) { // not connected
+            return POLLOUT | POLLHUP;
+        }
+        int events = super.getPollEvents();
+        return inputEnded ? events | POLLRDHUP : events;
+    }
+
+    private long totalAccepted; // the connections of a listening socket
+    private long totalRead;
+    private boolean inputEnded;
+
+    @Override
+    public long getTotalInput() {
+        try {
+            if (serverSocket != null) {
+                return totalAccepted;
+            }
+            return inputStream == null ? totalRead : totalRead + inputStream.available() + (inputEnded ? 1 : 0);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static final int PROBE_MILLIS = 1; // Java only tells by trying, and 0 is no limit
 
     private boolean hasConnection() throws IOException {
@@ -166,6 +198,7 @@ public class TcpSocket extends SocketIO implements FileIO {
         serverSocket.setSoTimeout(PROBE_MILLIS);
         try {
             accepted = serverSocket.accept();
+            totalAccepted++;
             return true;
         } catch (SocketTimeoutException e) {
             return false;
@@ -181,7 +214,9 @@ public class TcpSocket extends SocketIO implements FileIO {
         socket.setSoTimeout(PROBE_MILLIS);
         try {
             inputStream.mark(1);
-            if (inputStream.read() != -1) {
+            if (inputStream.read() == -1) {
+                inputEnded = true;
+            } else {
                 inputStream.reset();
             }
             return true;
@@ -301,21 +336,36 @@ public class TcpSocket extends SocketIO implements FileIO {
 
     @Override
     public int shutdown(int how) {
-        switch (how) {
-            case SHUT_RD:
-            case SHUT_WR:
-                com.alibaba.fastjson.util.IOUtils.close(outputStream);
-                outputStream = null;
-                return 0;
-            case SHUT_RDWR:
-                com.alibaba.fastjson.util.IOUtils.close(outputStream);
-                IOUtils.close(inputStream);
-                outputStream = null;
-                inputStream = null;
-                return 0;
+        try {
+            switch (how) {
+                case SHUT_RD:
+                    shutdownInput();
+                    return 0;
+                case SHUT_WR:
+                    shutdownOutput();
+                    return 0;
+                case SHUT_RDWR:
+                    com.alibaba.fastjson.util.IOUtils.close(outputStream);
+                    IOUtils.close(inputStream);
+                    outputStream = null;
+                    inputStream = null;
+                    return 0;
+            }
+        } catch (IOException e) {
+            log.debug("shutdown failed: how={}", how, e);
+            emulator.getMemory().setErrno(UnixEmulator.ENOTCONN);
+            return -1;
         }
 
         return super.shutdown(how);
+    }
+
+    protected void shutdownInput() throws IOException {
+        socket.shutdownInput();
+    }
+
+    protected void shutdownOutput() throws IOException {
+        socket.shutdownOutput();
     }
 
     @Override

@@ -22,6 +22,7 @@ import java.nio.BufferOverflowException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 
 public class UdpSocket extends SocketIO implements FileIO {
 
@@ -169,6 +170,9 @@ public class UdpSocket extends SocketIO implements FileIO {
         if (request == SIOCGIFFLAGS) {
             return getIFaceFlags(emulator, argp);
         }
+        if (request == SIOCGIFADDR) {
+            return getIFaceAddress(emulator, argp);
+        }
         if (request == SIOCGIFNAME) {
             return getIFaceName(emulator, argp);
         }
@@ -195,12 +199,7 @@ public class UdpSocket extends SocketIO implements FileIO {
                 ifReq.setName(networkIF.ifName);
                 ifReq.pack();
 
-                SockAddr sockAddr = new SockAddr(ifReq.getAddrPointer());
-                sockAddr.sin_family = AF_INET;
-                sockAddr.sin_port = 0;
-                sockAddr.sin_addr = Arrays.copyOf(networkIF.ipv4.getAddress(), IPV4_ADDR_LEN - 4);
-                sockAddr.pack();
-
+                setAddress(ifReq, networkIF);
                 pointer = pointer.share(ifReq.size());
             }
 
@@ -210,37 +209,50 @@ public class UdpSocket extends SocketIO implements FileIO {
         }
     }
 
-    protected int getIFaceFlags(Emulator<?> emulator, long argp) {
+    private static void setAddress(IFReq req, NetworkIF networkIF) {
+        SockAddr sockAddr = new SockAddr(req.getAddrPointer());
+        sockAddr.sin_family = AF_INET;
+        sockAddr.sin_port = 0;
+        sockAddr.sin_addr = Arrays.copyOf(networkIF.ipv4.getAddress(), IPV4_ADDR_LEN - 4);
+        sockAddr.pack();
+    }
+
+    /**
+     * Makes the call for the interface with the name in the request.
+     */
+    private int callIFace(Emulator<?> emulator, long argp, BiConsumer<IFReq, NetworkIF> call) {
         IFReq req = IFReq.createIFReq(emulator, UnidbgPointer.pointer(emulator, argp));
-        req.unpack();
-        String ifName = new String(req.ifrn_name).trim();
-        if (log.isDebugEnabled()) {
-            log.debug("get iface flags: {}", ifName);
-        }
-        NetworkIF selected = null;
+        String ifName = req.getPointer().getString(0);
         try {
-            for (NetworkIF networkIF : getNetworkIFs(emulator)) {
+            List<NetworkIF> list = getNetworkIFs(emulator);
+            for (NetworkIF networkIF : list) {
                 if (ifName.equals(networkIF.ifName)) {
-                    selected = networkIF;
-                    break;
+                    call.accept(req, networkIF);
+                    return 0;
                 }
             }
+            log.warn("No network interface {} with an IPv4 address, the call fails with ENODEV. The host has: {}", ifName, list);
+            return -UnixEmulator.ENODEV;
         } catch (SocketException e) {
             throw new IllegalStateException(e);
         }
-        if (selected == null) {
-            throw new UnsupportedOperationException("getIFaceFlags: " + ifName);
-        }
-        Pointer ptr = req.getAddrPointer();
-        int flags = IFF_UP | IFF_RUNNING;
-        if (selected.isLoopback()) {
-            flags |= IFF_LOOPBACK;
-        } else if(selected.broadcast != null) {
-            flags |= IFF_BROADCAST;
-            flags |= IFF_MULTICAST;
-        }
-        ptr.setShort(0, (short) flags);
-        return 0;
+    }
+
+    protected int getIFaceAddress(Emulator<?> emulator, long argp) {
+        return callIFace(emulator, argp, UdpSocket::setAddress);
+    }
+
+    protected int getIFaceFlags(Emulator<?> emulator, long argp) {
+        return callIFace(emulator, argp, (req, networkIF) -> {
+            int flags = IFF_UP | IFF_RUNNING;
+            if (networkIF.isLoopback()) {
+                flags |= IFF_LOOPBACK;
+            } else if(networkIF.broadcast != null) {
+                flags |= IFF_BROADCAST;
+                flags |= IFF_MULTICAST;
+            }
+            req.getAddrPointer().setShort(0, (short) flags);
+        });
     }
 
     protected int getIFaceName(Emulator<?> emulator, long argp) {

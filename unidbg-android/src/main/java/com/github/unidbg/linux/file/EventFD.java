@@ -4,6 +4,7 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
+import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,7 +34,7 @@ public class EventFD extends BaseAndroidFileIO implements NewFileIO {
         }
         if (counter == 0) {
             if (nonblock) {
-                return -1;
+                return -UnixEmulator.EAGAIN;
             } else {
                 throw new UnsupportedOperationException();
             }
@@ -53,6 +54,13 @@ public class EventFD extends BaseAndroidFileIO implements NewFileIO {
         return counter > 0;
     }
 
+    private long totalWrites;
+
+    @Override
+    public long getTotalInput() {
+        return totalWrites;
+    }
+
     @Override
     public int write(byte[] data) {
         if (data.length != 8) {
@@ -63,6 +71,7 @@ public class EventFD extends BaseAndroidFileIO implements NewFileIO {
         buffer.order(ByteOrder.LITTLE_ENDIAN);
         long cnt = buffer.getLong();
         counter += cnt;
+        totalWrites++;
         log.debug("write cnt={}, counter={}", cnt, counter);
         return 8;
     }

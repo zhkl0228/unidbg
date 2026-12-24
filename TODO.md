@@ -12,8 +12,9 @@ take out what gets done, and add what a change leaves open.
 
 ### System calls
 
-- `epoll_create1`, `epoll_ctl` and `epoll_pwait` are not implemented
-  ([#714](https://github.com/zhkl0228/unidbg/issues/714)).
+- `timerfd` and `signalfd4` are not implemented.
+- `epoll_pwait` throws with a signal mask, `epoll_ctl` with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file
+  that is not a pipe, a socket pair, a TCP socket or an `eventfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` with `exceptfds` fail with `ENOMEM`.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready, `select` ignores its timeout, and a read
   of a file with `O_NONBLOCK` waits where it would fail with `EAGAIN`.
@@ -21,7 +22,12 @@ take out what gets done, and add what a change leaves open.
 ### Pipes and sockets
 
 - UDP sockets connect, tell their addresses and answer some `ioctl`s. `read`, `write`, `sendto` and `recvfrom` throw.
-- `ioctl` `SIOCGIFADDR` (0x8915) throws ([#711](https://github.com/zhkl0228/unidbg/issues/711)).
+- The `ioctl`s for network interfaces, such as `SIOCGIFCONF` and `SIOCGIFADDR`, only work with a UDP socket. A TCP socket
+  throws.
+- `connect` of a TCP socket with `O_NONBLOCK` waits for the connection and returns 0, where it would fail with
+  `EINPROGRESS`.
+- `poll` and `epoll_wait` report the end of a TCP connection (`EPOLLRDHUP`) once all before it has been read, and one that
+  was reset as readable only, without `EPOLLERR` and `EPOLLHUP`.
 - `SO_RCVTIMEO` and `SO_SNDTIMEO` are accepted and ignored: a receive waits without a limit.
 - A pipe or a socket pair takes any amount, so a write never waits and never fails with `EAGAIN`.
 - A write to a closed pipe or socket fails with `EPIPE`, without the `SIGPIPE` before it.

@@ -44,6 +44,16 @@ public class PipedReadFileIO extends BaseAndroidFileIO implements AndroidFileIO 
     }
 
     @Override
+    public int getPollEvents() {
+        return (buffer.available() > 0 ? POLLIN : 0) | (buffer.isWriterClosed() ? POLLHUP : 0);
+    }
+
+    @Override
+    public long getTotalInput() {
+        return buffer.getTotalInput();
+    }
+
+    @Override
     public void close() {
         buffer.close();
     }

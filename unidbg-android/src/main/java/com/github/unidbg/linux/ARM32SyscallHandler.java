@@ -434,7 +434,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, recvfrom(emulator));
                     return;
                 case 293:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, shutdown(backend, emulator));
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, shutdown(emulator));
                     return;
                 case 294:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, setsockopt(emulator));
@@ -475,8 +475,25 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 348:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, utimensat(backend, emulator));
                     return;
+                case 250: // epoll_create, whose size does not matter
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, epoll_create1(emulator, 0));
+                    return;
+                case 251:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, epoll_ctl(emulator));
+                    return;
+                case 252:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, epoll_wait(emulator, null));
+                    return;
+                case 346: {
+                    Arm32RegisterContext context = emulator.getContext();
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, epoll_wait(emulator, context.getR4Pointer()));
+                    return;
+                }
                 case 356:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, eventfd2(emulator));
+                    return;
+                case 357:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, epoll_create1(emulator, emulator.getContext().getIntArg(0)));
                     return;
                 case 352:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, fallocate(emulator));
@@ -795,21 +812,6 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
             this.persona = persona;
         }
         return old;
-    }
-
-    private int shutdown(Backend backend, Emulator<?> emulator) {
-        int sockfd = backend.reg_read(ArmConst.UC_ARM_REG_R0).intValue();
-        int how = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue();
-        if (log.isDebugEnabled()) {
-            log.debug("shutdown sockfd={}, how={}", sockfd, how);
-        }
-
-        FileIO io = fdMap.get(sockfd);
-        if (io == null) {
-            emulator.getMemory().setErrno(UnixEmulator.EBADF);
-            return -1;
-        }
-        return io.shutdown(how);
     }
 
     private int dup(Emulator<?> emulator) {

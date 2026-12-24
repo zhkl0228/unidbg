@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/futex.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
@@ -10,7 +11,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -584,5 +587,325 @@ API long broken_pipe(void) {
   close(fds[0]);
   ret = ret * 100 + (write(fds[1], "x", 1) == -1 ? errno : 0);
   close(fds[1]);
+  return ret;
+}
+
+static int watch(int epoll, int op, int fd, uint32_t events) {
+  struct epoll_event event = {.events = events, .data.u64 = 0x100000000ULL * fd + events};
+  return epoll_ctl(epoll, op, fd, &event) ? errno : 0;
+}
+
+// The events of fd when the epoll reports that alone, 0 when it reports nothing, else -1
+static long events_of(int epoll, int fd, uint32_t watched, int timeout) {
+  struct epoll_event event[4];
+  int count = epoll_wait(epoll, event, 4, timeout);
+  if (count == 0) {
+    return 0;
+  }
+  return count == 1 && event[0].data.u64 == 0x100000000ULL * fd + watched ? event[0].events : -1;
+}
+
+struct epoll_wait_args {
+  int epoll, fd, timeout;
+  uint32_t watched;
+};
+
+static void *waits(void *arg) {
+  struct epoll_wait_args *args = arg;
+  return (void *) events_of(args->epoll, args->fd, args->watched, args->timeout);
+}
+
+// A thread waits for what another one writes, each time in between with nothing to read
+API long epoll_level(void) {
+  int fds[2];
+  char buf[16];
+  pthread_t id;
+  long ret = 0;
+  int epoll = (int) syscall(__NR_epoll_create1, O_CLOEXEC); // not in the library of sdk 19
+  pipe(fds);
+  watch(epoll, EPOLL_CTL_ADD, fds[0], EPOLLIN);
+  struct epoll_wait_args args = {epoll, fds[0], -1, EPOLLIN};
+  for (int i = 0; i < 3; i++) {
+    run(waits, &args, &id);
+    write(fds[1], "abc", 3);
+    ret = ret * 10 + join(id);
+    read(fds[0], buf, 1);
+    ret = ret * 10 + events_of(epoll, fds[0], EPOLLIN, 0); // there is more to read
+    read(fds[0], buf, sizeof(buf));
+    ret = ret * 10 + events_of(epoll, fds[0], EPOLLIN, 5);
+  }
+  close(fds[0]);
+  close(fds[1]);
+  close(epoll);
+  return ret;
+}
+
+// An event that is only reported again for more input, whether it was read or not
+API long epoll_edge(void) {
+  int fds[2];
+  char buf[16];
+  uint64_t one = 1;
+  long ret = 0;
+  int epoll = epoll_create(1);
+  int event = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  watch(epoll, EPOLL_CTL_ADD, event, EPOLLIN | EPOLLET);
+  for (int i = 0; i < 2; i++) {
+    write(event, &one, sizeof(one));
+    ret = ret * 10 + events_of(epoll, event, EPOLLIN | EPOLLET, 0);
+    ret = ret * 10 + events_of(epoll, event, EPOLLIN | EPOLLET, 0);
+  }
+  close(event);
+  socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+  uint32_t watched = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET;
+  watch(epoll, EPOLL_CTL_ADD, fds[0], watched);
+  ret = ret * 10 + events_of(epoll, fds[0], watched, 0);
+  ret = ret * 10 + events_of(epoll, fds[0], watched, 5);
+  send(fds[1], "abc", 3, 0);
+  ret = ret * 10 + events_of(epoll, fds[0], watched, 0);
+  read(fds[0], buf, 1);
+  ret = ret * 10 + events_of(epoll, fds[0], watched, 0);
+  read(fds[0], buf, sizeof(buf));
+  send(fds[1], "abc", 3, 0);
+  ret = ret * 10 + events_of(epoll, fds[0], watched, 0);
+  close(fds[0]);
+  close(fds[1]);
+  close(epoll);
+  return ret;
+}
+
+// The end of a pipe and of socket pairs, for epoll and for poll
+API long epoll_end(void) {
+  int fds[2];
+  char buf[16];
+  uint32_t watched = EPOLLIN | EPOLLOUT | EPOLLRDHUP;
+  int epoll = epoll_create(1);
+  pipe(fds);
+  watch(epoll, EPOLL_CTL_ADD, fds[0], EPOLLIN);
+  write(fds[1], "a", 1);
+  close(fds[1]);
+  long ret = events_of(epoll, fds[0], EPOLLIN, 0);
+  read(fds[0], buf, 1);
+  struct pollfd p = {.fd = fds[0], .events = POLLIN};
+  poll(&p, 1, 0);
+  ret = ret * 0x100 + events_of(epoll, fds[0], EPOLLIN, 0) + p.revents;
+  close(fds[0]);
+  pipe(fds);
+  close(fds[0]);
+  watch(epoll, EPOLL_CTL_ADD, fds[1], EPOLLOUT);
+  ret = ret * 0x10 + events_of(epoll, fds[1], EPOLLOUT, 0);
+  close(fds[1]);
+  socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+  watch(epoll, EPOLL_CTL_ADD, fds[0], watched);
+  shutdown(fds[1], SHUT_WR);
+  long half = events_of(epoll, fds[0], watched, 0);
+  close(fds[1]);
+  long full = events_of(epoll, fds[0], watched, 0);
+  ret = ret * 0x10 + (half == (EPOLLIN | EPOLLOUT | EPOLLRDHUP)) * 2 + (full == (EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLHUP));
+  close(fds[0]);
+  close(epoll);
+  return ret;
+}
+
+API long epoll_errors(void) {
+  int fds[2];
+  int epoll = epoll_create(1);
+  int maps = open("/proc/self/maps", O_RDONLY);
+  struct epoll_event event;
+  pipe(fds);
+  long ret = watch(epoll, EPOLL_CTL_MOD, fds[0], EPOLLIN) | watch(epoll, EPOLL_CTL_DEL, fds[0], 0);
+  ret = ret * 100 + (watch(epoll, EPOLL_CTL_ADD, fds[0], EPOLLIN) | watch(epoll, EPOLL_CTL_ADD, fds[0], EPOLLIN));
+  ret = ret * 100 + watch(epoll, EPOLL_CTL_ADD, maps, EPOLLIN);
+  close(maps);
+  close(fds[0]);
+  close(fds[1]);
+  ret = ret * 100 + watch(epoll, EPOLL_CTL_DEL, fds[0], 0);
+  close(epoll);
+  return ret * 100 + (epoll_wait(epoll, &event, 1, 0) == -1 ? errno : 0);
+}
+
+// One event at a time from three files that are ready: each has its turn. Then EPOLL_CTL_MOD, EPOLLONESHOT and
+// EPOLL_CTL_DEL, a file closed that was not taken out, and an epoll that watches another one
+API long epoll_control(void) {
+  int fds[3][2];
+  struct epoll_event event;
+  long ret = 0;
+  int epoll = epoll_create(1);
+  for (int i = 0; i < 3; i++) {
+    pipe(fds[i]);
+    event.events = EPOLLIN;
+    event.data.u32 = i + 1;
+    epoll_ctl(epoll, EPOLL_CTL_ADD, fds[i][0], &event);
+    write(fds[i][1], "x", 1);
+  }
+  for (int i = 0; i < 4; i++) {
+    epoll_wait(epoll, &event, 1, 0);
+    ret = ret * 10 + event.data.u32;
+  }
+  close(fds[0][0]);
+  epoll_ctl(epoll, EPOLL_CTL_DEL, fds[1][0], NULL);
+  watch(epoll, EPOLL_CTL_MOD, fds[2][0], EPOLLIN | EPOLLONESHOT);
+  int outer = epoll_create(1);
+  watch(outer, EPOLL_CTL_ADD, epoll, EPOLLIN);
+  for (int i = 0; i < 2; i++) {
+    ret = ret * 10 + events_of(outer, epoll, EPOLLIN, 0);
+    ret = ret * 10 + events_of(epoll, fds[2][0], EPOLLIN | EPOLLONESHOT, 0);
+    ret = ret * 10 + events_of(outer, epoll, EPOLLIN, 0);
+    watch(epoll, EPOLL_CTL_MOD, fds[2][0], EPOLLIN | EPOLLONESHOT);
+  }
+  for (int i = 0; i < 3; i++) {
+    close(fds[i][1]);
+  }
+  close(fds[1][0]);
+  close(fds[2][0]);
+  close(outer);
+  close(epoll);
+  return ret;
+}
+
+// An echo server with one epoll for its connections, each edge-triggered
+static void *serves_all(void *arg) {
+  int server = (int) (long) arg;
+  int left = 2;
+  long total = 0;
+  char buf[4];
+  struct epoll_event events[8];
+  int epoll = epoll_create(1);
+  watch(epoll, EPOLL_CTL_ADD, server, EPOLLIN);
+  while (left > 0) {
+    int count = epoll_wait(epoll, events, 8, 5000);
+    if (count <= 0) {
+      return (void *) -1L;
+    }
+    for (int i = 0; i < count; i++) {
+      int fd = (int) (events[i].data.u64 >> 32);
+      if (fd == server) {
+        int client = accept(server, NULL, NULL);
+        fcntl(client, F_SETFL, O_NONBLOCK);
+        watch(epoll, EPOLL_CTL_ADD, client, EPOLLIN | EPOLLRDHUP | EPOLLET);
+        continue;
+      }
+      ssize_t size;
+      while ((size = read(fd, buf, sizeof(buf))) > 0) {
+        write(fd, buf, size);
+        total += size;
+      }
+      if (size == 0 && (events[i].events & EPOLLRDHUP) != 0) {
+        close(fd);
+        left--;
+      }
+    }
+  }
+  close(epoll);
+  return (void *) total;
+}
+
+API long epoll_tcp(void) {
+  struct sockaddr_in addr = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  socklen_t len = sizeof(addr);
+  pthread_t id;
+  char buf[64];
+  int clients[2];
+  long received = 0;
+  int server = socket(AF_INET, SOCK_STREAM, 0);
+  if (bind(server, (struct sockaddr *) &addr, sizeof(addr)) || listen(server, 5) || getsockname(server, (struct sockaddr *) &addr, &len)) {
+    return -errno;
+  }
+  run(serves_all, (void *) (long) server, &id);
+  for (int i = 0; i < 2; i++) {
+    clients[i] = socket(AF_INET, SOCK_STREAM, 0);
+    connect(clients[i], (struct sockaddr *) &addr, sizeof(addr));
+  }
+  for (int i = 0; i < 6; i++) {
+    send(clients[i % 2], "a request", 9, 0);
+    for (int size = 0; size < 9;) {
+      size += recv(clients[i % 2], buf, sizeof(buf), 0);
+      received += size == 9 ? 9 : 0;
+    }
+  }
+  close(clients[0]);
+  close(clients[1]);
+  long ret = received * 1000 + join(id);
+  close(server);
+  return ret;
+}
+
+// A signal ends the wait, with SA_RESTART as well
+static void *waits_errno(void *arg) {
+  struct epoll_event event;
+  return (void *) (long) (epoll_wait((int) (long) arg, &event, 1, -1) == -1 ? errno : 0);
+}
+
+API long epoll_signal(void) {
+  pthread_t id;
+  struct sigaction action = {.sa_handler = handler, .sa_flags = SA_RESTART};
+  handled = 0;
+  sigaction(SIGUSR1, &action, NULL);
+  int epoll = epoll_create(1);
+  run(waits_errno, (void *) (long) epoll, &id);
+  pthread_kill(id, SIGUSR1);
+  long ret = join(id) + handled * 10;
+  close(epoll);
+  return ret;
+}
+
+// The address of each interface in the list, and the error for one that is not there
+API long interface_address(void) {
+  struct ifreq list[16], one;
+  struct ifconf conf = {.ifc_len = sizeof(list), .ifc_req = list};
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  ioctl(fd, SIOCGIFCONF, &conf);
+  int count = conf.ifc_len / (int) sizeof(struct ifreq);
+  int same = 0;
+  for (int i = 0; i < count; i++) {
+    memset(&one, 0xff, sizeof(one));
+    strcpy(one.ifr_name, list[i].ifr_name);
+    if (ioctl(fd, SIOCGIFADDR, &one) == 0 && memcmp(&one.ifr_addr, &list[i].ifr_addr, sizeof(one.ifr_addr)) == 0) {
+      same++;
+    }
+  }
+  strcpy(one.ifr_name, "none0");
+  long ret = (count > 0 && same == count) * 100 + (ioctl(fd, SIOCGIFADDR, &one) == -1 ? errno : 0);
+  close(fd);
+  return ret;
+}
+
+static void *replies(void *arg) {
+  char buf[16];
+  long total = 0;
+  ssize_t size;
+  int client = accept((int) (long) arg, NULL, NULL);
+  while ((size = read(client, buf, sizeof(buf))) > 0) {
+    total += size;
+  }
+  write(client, "reply", 5);
+  close(client);
+  return (void *) total;
+}
+
+// A client that is done sending reads the reply
+API long tcp_half_close(void) {
+  struct sockaddr_in addr = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+  socklen_t len = sizeof(addr);
+  pthread_t id;
+  char buf[16];
+  signal(SIGPIPE, SIG_IGN);
+  int server = socket(AF_INET, SOCK_STREAM, 0);
+  if (bind(server, (struct sockaddr *) &addr, sizeof(addr)) || listen(server, 5) || getsockname(server, (struct sockaddr *) &addr, &len)) {
+    return -errno;
+  }
+  run(replies, (void *) (long) server, &id);
+  int client = socket(AF_INET, SOCK_STREAM, 0);
+  long ret = shutdown(client, SHUT_WR) ? errno : 0;
+  close(client);
+  client = socket(AF_INET, SOCK_STREAM, 0);
+  connect(client, (struct sockaddr *) &addr, sizeof(addr));
+  write(client, "request", 7);
+  shutdown(client, SHUT_WR);
+  ret = ret * 100 + (write(client, "x", 1) == -1 ? errno : 0);
+  ret = ret * 10 + read(client, buf, sizeof(buf));
+  ret = ret * 10 + read(client, buf, sizeof(buf));
+  ret = ret * 10 + join(id);
+  close(client);
+  close(server);
   return ret;
 }
