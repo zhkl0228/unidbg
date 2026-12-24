@@ -279,7 +279,7 @@ static t_kvm_cpu create_kvm_cpu(t_kvm kvm) {
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SCTLR_EL1, 0x4c5d865)); // M on
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_CNTV_CVAL_EL0, 0x0));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_CNTV_CTL_EL0, 0x0));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_CNTKCTL_EL1, 0x0));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_CNTKCTL_EL1, 0x3)); // EL0 reads the counters, as Linux lets it
   // MIDR_EL1 stays the host's: KVM refuses another CPU's value unless the VM enables
   // KVM_CAP_ARM_WRITABLE_IMP_ID_REGS, so the Cortex-A72 value the hypervisor backend sets failed on
   // every host but a Cortex-A72 one, and nothing the guest runs reads it

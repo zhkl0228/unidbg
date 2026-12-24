@@ -830,7 +830,7 @@ public:
     }
 
     u64 GetCNTPCT() override {
-        return 0x10000000000ULL;
+        return counter();
     }
 
     /*
@@ -1840,6 +1840,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     config.callbacks = callbacks;
     config.tpidrro_el0 = &callbacks->tpidrro_el0;
     config.tpidr_el0 = &callbacks->tpidr_el0;
+    config.cntfrq_el0 = COUNTER_FREQUENCY;
     config.processor_id = 0;
     config.wall_clock_cntpct = true;
 //    config.page_table_pointer_mask_bits = DYN_PAGE_BITS;

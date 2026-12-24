@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <optional>
 
@@ -18,6 +19,17 @@ using u8 = std::uint8_t;
 using u16 = std::uint16_t;
 using u32 = std::uint32_t;
 using u64 = std::uint64_t;
+
+/*
+ * The counter of the generic timer: the frequency of unicorn2, one tick each 16 ns, and nothing between the physical
+ * and the virtual count.
+ */
+constexpr u32 COUNTER_FREQUENCY = 62500000;
+
+inline u64 counter() {
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(now).count() / (1000000000 / COUNTER_FREQUENCY);
+}
 
 class DynarmicCP15 final : public Dynarmic::A32::Coprocessor {
 public:

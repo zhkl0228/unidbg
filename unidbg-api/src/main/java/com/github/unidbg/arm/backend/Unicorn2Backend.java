@@ -10,6 +10,8 @@ import unicorn.ArmConst;
 import unicorn.UnicornConst;
 import unicorn.UnicornException;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
@@ -32,10 +34,31 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
             } else {
                 this.unicorn = new Unicorn(UnicornConst.UC_ARCH_ARM, UnicornConst.UC_MODE_ARM);
                 unicorn.reg_write(ArmConst.UC_ARM_REG_CPSR, unicorn.reg_read(ArmConst.UC_ARM_REG_CPSR) & ~0xf8000000L); // NZCVQ
+                enableCounters();
             }
         } catch (UnicornException e) {
             throw new BackendException(e);
         }
+    }
+
+    private static final int UC_ARM_REG_CP_REG = 139;
+
+    /**
+     * User code reads the counters of the generic timer, as Linux lets it: PL0PCTEN and PL0VCTEN of CNTKCTL. 64-bit code
+     * does not need it, unicorn runs that at EL1.
+     */
+    private void enableCounters() {
+        ByteBuffer cntkctl = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN); // uc_arm_cp_reg
+        cntkctl.putInt(15); // cp
+        cntkctl.putInt(0); // is64
+        cntkctl.putInt(0); // sec
+        cntkctl.putInt(14); // crn
+        cntkctl.putInt(1); // crm
+        cntkctl.putInt(0); // opc1
+        cntkctl.putInt(0); // opc2
+        cntkctl.putInt(0); // padding
+        cntkctl.putLong(3);
+        unicorn.reg_write(UC_ARM_REG_CP_REG, cntkctl.array());
     }
 
     @Override

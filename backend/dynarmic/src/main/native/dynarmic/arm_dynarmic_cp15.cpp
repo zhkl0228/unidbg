@@ -9,6 +9,7 @@ using CallbackOrAccessOneWord = Dynarmic::A32::Coprocessor::CallbackOrAccessOneW
 using CallbackOrAccessTwoWords = Dynarmic::A32::Coprocessor::CallbackOrAccessTwoWords;
 
 static u32 dummy_value;
+static u32 counter_frequency = COUNTER_FREQUENCY;
 
 std::optional<Callback> DynarmicCP15::CompileInternalOperation(bool two, unsigned opc1,
                                                                CoprocReg CRd, CoprocReg CRn,
@@ -65,20 +66,25 @@ CallbackOrAccessOneWord DynarmicCP15::CompileGetOneWord(bool two, unsigned opc1,
         }
     }
 
+    if (!two && CRn == CoprocReg::C14 && opc1 == 0 && CRm == CoprocReg::C0 && opc2 == 0) {
+        // CNTFRQ
+        return &counter_frequency;
+    }
+
     return {};
 }
 
 CallbackOrAccessTwoWords DynarmicCP15::CompileGetTwoWords(bool two, unsigned opc, CoprocReg CRm) {
-    printf("CompileGetTwoWords two=%d, opc=%u, CRm=%d\n", two, opc, CRm);
-    if (!two && opc == 0 && CRm == CoprocReg::C14) {
-        // CNTPCT
+    if (!two && opc <= 1 && CRm == CoprocReg::C14) {
+        // CNTPCT and CNTVCT
         const auto callback = static_cast<u64 (*)(void*, u32, u32)>(
-            [](void* arg, u32, u32) -> u64 {
-                return 0x10000000000;
+            [](void*, u32, u32) -> u64 {
+                return counter();
             });
         return Dynarmic::A32::Coprocessor::Callback{callback, nullptr};
     }
 
+    printf("CompileGetTwoWords two=%d, opc=%u, CRm=%d\n", two, opc, CRm);
     return {};
 }
 
