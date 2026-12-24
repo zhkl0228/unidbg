@@ -1,6 +1,8 @@
 package com.github.unidbg.linux.thread;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.signal.SignalTask;
+import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
@@ -15,9 +17,25 @@ public abstract class FutexWaiter extends AndroidWaiter {
         this.val = val;
     }
 
+    private boolean interrupted;
+
+    @Override
+    public void onSignal(SignalTask task) {
+        super.onSignal(task);
+
+        if (!wokenUp && isInterruptedBy(task)) {
+            interrupted = true;
+        }
+    }
+
+    /**
+     * @return whether the signal ends the wait
+     */
+    protected abstract boolean isInterruptedBy(SignalTask task);
+
     @Override
     public boolean canDispatch() {
-        if (wokenUp) {
+        if (wokenUp || interrupted) {
             return true;
         }
         int old = uaddr.getInt(0);
@@ -28,7 +46,9 @@ public abstract class FutexWaiter extends AndroidWaiter {
     public final void onContinueRun(Emulator<?> emulator) {
         super.onContinueRun(emulator);
 
-        if (wokenUp) {
+        if (interrupted) {
+            emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, -UnixEmulator.EINTR);
+        } else if (wokenUp) {
             emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, 0);
         } else {
             onContinueRunInternal(emulator);
@@ -41,7 +61,7 @@ public abstract class FutexWaiter extends AndroidWaiter {
     protected boolean wokenUp;
 
     public boolean wakeUp(Pointer uaddr) {
-        if (this.uaddr.equals(uaddr)) {
+        if (!interrupted && this.uaddr.equals(uaddr)) {
             this.wokenUp = true;
             return true;
         } else {

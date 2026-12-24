@@ -15,11 +15,13 @@ public interface UnixEmulator {
     int ENOTDIR = 20; /* Not a directory */
     int EINVAL = 22; /* Invalid argument */
     int ENOTTY = 25; /* Inappropriate ioctl for device */
+    int EPIPE = 32; /* Broken pipe */
     int ENOSYS = 38; /* Function not implemented */
     int ENOATTR = 93; /* Attribute not found */
     int EOPNOTSUPP = 95; /* Operation not supported on transport endpoint */
     int EAFNOSUPPORT = 97; /* Address family not supported by protocol family */
     int EADDRINUSE = 98; /* Address already in use */
+    int ECONNRESET = 104; /* Connection reset by peer */
     int ECONNREFUSED = 111; /* Connection refused */
 
 }

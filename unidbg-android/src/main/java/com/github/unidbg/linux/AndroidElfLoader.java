@@ -867,15 +867,26 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     private Pointer errno;
 
     private int lastErrno;
+    private int syscallErrno;
 
     @Override
     public int getLastErrno() {
         return lastErrno;
     }
 
+    /**
+     * @return the errno set since the last time this was asked, 0 for none
+     */
+    final int takeSyscallErrno() {
+        int errno = syscallErrno;
+        syscallErrno = 0;
+        return errno;
+    }
+
     @Override
     public void setErrno(int errno) {
         this.lastErrno = errno;
+        this.syscallErrno = errno;
         Task task = emulator.get(Task.TASK_KEY);
         if (task != null && task.setErrno(emulator, errno)) {
             return;

@@ -1,6 +1,7 @@
 package com.github.unidbg.linux.thread;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.signal.SignalTask;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 import unicorn.Arm64Const;
@@ -10,6 +11,11 @@ public class FutexIndefinitelyWaiter extends FutexWaiter {
 
     public FutexIndefinitelyWaiter(Pointer uaddr, int val) {
         super(uaddr, val);
+    }
+
+    @Override
+    protected boolean isInterruptedBy(SignalTask task) {
+        return !isRestart(task);
     }
 
     @Override

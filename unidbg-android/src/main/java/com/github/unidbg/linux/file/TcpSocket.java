@@ -16,11 +16,12 @@ import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketAddress;
 import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.util.Arrays;
 
 public class TcpSocket extends SocketIO implements FileIO {
@@ -53,6 +54,7 @@ public class TcpSocket extends SocketIO implements FileIO {
         IOUtils.close(inputStream);
         IOUtils.close(socket);
         IOUtils.close(serverSocket);
+        IOUtils.close(accepted);
     }
 
     @Override
@@ -65,6 +67,7 @@ public class TcpSocket extends SocketIO implements FileIO {
             return data.length;
         } catch (IOException e) {
             log.debug("write failed", e);
+            emulator.getMemory().setErrno(UnixEmulator.EPIPE);
             return -1;
         }
     }
@@ -105,7 +108,7 @@ public class TcpSocket extends SocketIO implements FileIO {
             }
             int read = inputStream.read(receiveBuf, 0, Math.min(count, receiveBuf.length));
             if (read <= 0) {
-                return read;
+                return 0; // the end of the stream is 0 for the guest
             }
 
             byte[] data = Arrays.copyOf(receiveBuf, read);
@@ -116,6 +119,7 @@ public class TcpSocket extends SocketIO implements FileIO {
             return data.length;
         } catch (IOException e) {
             log.debug("readInternal", e);
+            emulator.getMemory().setErrno(UnixEmulator.ECONNRESET);
             return -1;
         }
     }
@@ -123,9 +127,10 @@ public class TcpSocket extends SocketIO implements FileIO {
     @Override
     public int listen(int backlog) {
         try {
+            SocketAddress address = socket.getLocalSocketAddress(); // a closed one gives the wildcard address
             serverSocket = new ServerSocket();
             com.alibaba.fastjson.util.IOUtils.close(socket);
-            serverSocket.bind(socket.getLocalSocketAddress(), backlog);
+            serverSocket.bind(address, backlog);
             return 0;
         } catch (IOException e) {
             log.debug("listen failed", e);
@@ -134,10 +139,64 @@ public class TcpSocket extends SocketIO implements FileIO {
         }
     }
 
+    private Socket accepted;
+
+    /**
+     * Whether a read or an accept has something to give at once: data, the end of the stream or a connection.
+     */
+    @Override
+    public boolean canRead() {
+        try {
+            if (serverSocket != null) {
+                return hasConnection();
+            }
+            return inputStream == null || hasInput();
+        } catch (IOException e) {
+            log.debug("canRead", e);
+            return true; // the call itself reports it
+        }
+    }
+
+    private static final int PROBE_MILLIS = 1; // Java only tells by trying, and 0 is no limit
+
+    private boolean hasConnection() throws IOException {
+        if (accepted != null) {
+            return true;
+        }
+        serverSocket.setSoTimeout(PROBE_MILLIS);
+        try {
+            accepted = serverSocket.accept();
+            return true;
+        } catch (SocketTimeoutException e) {
+            return false;
+        } finally {
+            serverSocket.setSoTimeout(0);
+        }
+    }
+
+    protected boolean hasInput() throws IOException {
+        if (inputStream.available() > 0) {
+            return true;
+        }
+        socket.setSoTimeout(PROBE_MILLIS);
+        try {
+            inputStream.mark(1);
+            if (inputStream.read() != -1) {
+                inputStream.reset();
+            }
+            return true;
+        } catch (SocketTimeoutException e) {
+            return false;
+        } finally {
+            socket.setSoTimeout(0);
+        }
+    }
+
     @Override
     public AndroidFileIO accept(Pointer addr, Pointer addrlen) {
         try {
-            Socket socket = serverSocket.accept();
+            Socket socket = accepted == null ? serverSocket.accept() : accepted;
+            accepted = null;
             TcpSocket io = new TcpSocket(emulator, socket);
             io.inputStream = new BufferedInputStream(socket.getInputStream());
             io.outputStream = socket.getOutputStream();
@@ -154,14 +213,8 @@ public class TcpSocket extends SocketIO implements FileIO {
 
     @Override
     protected int bind_ipv4(Pointer addr, int addrlen) {
-        int sa_family = addr.getShort(0);
-        if (sa_family != AF_INET) {
-            throw new AbstractMethodError("sa_family=" + sa_family);
-        }
-
         try {
-            int port = Short.reverseBytes(addr.getShort(2)) & 0xffff;
-            InetSocketAddress address = new InetSocketAddress(InetAddress.getByAddress(addr.getByteArray(4, 4)), port);
+            InetSocketAddress address = getAddress(addr, AF_INET);
             if (log.isDebugEnabled()) {
                 byte[] data = addr.getByteArray(0, addrlen);
                 Inspector.inspect(data, "address=" + address);
@@ -177,51 +230,27 @@ public class TcpSocket extends SocketIO implements FileIO {
 
     @Override
     protected int connect_ipv4(Pointer addr, int addrlen) {
-        if (log.isDebugEnabled()) {
-            byte[] data = addr.getByteArray(0, addrlen);
-            Inspector.inspect(data, "addr");
-        }
-
-        int sa_family = addr.getShort(0);
-        if (sa_family != AF_INET) {
-            throw new AbstractMethodError("sa_family=" + sa_family);
-        }
-
-        try {
-            int port = Short.reverseBytes(addr.getShort(2)) & 0xffff;
-            InetSocketAddress address = new InetSocketAddress(InetAddress.getByAddress(addr.getByteArray(4, 4)), port);
-            socket.connect(address);
-            outputStream = socket.getOutputStream();
-            inputStream = new BufferedInputStream(socket.getInputStream());
-            return 0;
-        } catch (IOException e) {
-            log.debug("connect ipv4 failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.ECONNREFUSED);
-            return -1;
-        }
+        return connect(addr, addrlen, AF_INET);
     }
 
     @Override
     protected int connect_ipv6(Pointer addr, int addrlen) {
+        return connect(addr, addrlen, AF_INET6);
+    }
+
+    private int connect(Pointer addr, int addrlen, int family) {
         if (log.isDebugEnabled()) {
             byte[] data = addr.getByteArray(0, addrlen);
             Inspector.inspect(data, "addr");
         }
 
-        int sa_family = addr.getShort(0);
-        if (sa_family != AF_INET6) {
-            throw new AbstractMethodError("sa_family=" + sa_family);
-        }
-
         try {
-            int port = Short.reverseBytes(addr.getShort(2)) & 0xffff;
-            InetSocketAddress address = new InetSocketAddress(InetAddress.getByAddress(addr.getByteArray(8, 16)), port);
-            socket.connect(address);
+            socket.connect(getAddress(addr, family));
             outputStream = socket.getOutputStream();
             inputStream = new BufferedInputStream(socket.getInputStream());
             return 0;
         } catch (IOException e) {
-            log.debug("connect ipv6 failed", e);
+            log.debug("connect failed: family={}", family, e);
             emulator.getMemory().setErrno(UnixEmulator.ECONNREFUSED);
             return -1;
         }
@@ -236,7 +265,7 @@ public class TcpSocket extends SocketIO implements FileIO {
 
     @Override
     protected InetSocketAddress getLocalSocketAddress() {
-        return (InetSocketAddress) socket.getLocalSocketAddress();
+        return (InetSocketAddress) (serverSocket == null ? socket.getLocalSocketAddress() : serverSocket.getLocalSocketAddress());
     }
 
     @Override

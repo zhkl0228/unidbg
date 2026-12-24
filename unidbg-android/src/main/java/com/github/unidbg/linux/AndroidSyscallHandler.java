@@ -4,8 +4,10 @@ import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.ARMEmulator;
+import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.RegisterContext;
+import com.github.unidbg.file.AbstractFileIO;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.IOResolver;
@@ -19,7 +21,9 @@ import com.github.unidbg.linux.file.EventFD;
 import com.github.unidbg.linux.file.LocalAndroidUdpSocket;
 import com.github.unidbg.linux.file.LocalSocketIO;
 import com.github.unidbg.linux.file.NetLinkSocket;
+import com.github.unidbg.linux.file.PipeBuffer;
 import com.github.unidbg.linux.file.PipedReadFileIO;
+import com.github.unidbg.linux.file.PipedSocketIO;
 import com.github.unidbg.linux.file.PipedWriteFileIO;
 import com.github.unidbg.linux.file.SocketIO;
 import com.github.unidbg.linux.file.TcpSocket;
@@ -38,6 +42,8 @@ import com.github.unidbg.linux.thread.FutexWaiter;
 import com.github.unidbg.linux.thread.KitKatThread;
 import com.github.unidbg.linux.thread.MarshmallowThread;
 import com.github.unidbg.linux.thread.NanoSleepWaiter;
+import com.github.unidbg.linux.thread.PollWaiter;
+import com.github.unidbg.linux.thread.ReadWaiter;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -62,16 +68,20 @@ import net.dongliu.apk.parser.utils.Pair;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import unicorn.Arm64Const;
+import unicorn.ArmConst;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.PipedInputStream;
-import java.io.PipedOutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 
 public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFileIO> implements SyscallHandler<AndroidFileIO> {
 
@@ -563,19 +573,26 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     }
 
     protected int pipe2(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        return pipe(emulator, context.getPointerArg(0), context.getIntArg(1));
+    }
+
+    /**
+     * pipe and pipe2, the former without flags.
+     */
+    final int pipe(Emulator<?> emulator, Pointer pipefd, int flags) {
         try {
-            RegisterContext context = emulator.getContext();
-            Pointer pipefd = context.getPointerArg(0);
-            int flags = context.getIntArg(1);
             int writefd = getMinFd();
             Pair<AndroidFileIO, AndroidFileIO> pair = getPipePair(emulator, writefd);
+            setNonBlock(emulator, pair.getLeft(), flags);
+            setNonBlock(emulator, pair.getRight(), flags);
             this.fdMap.put(writefd, pair.getLeft());
             int readfd = getMinFd();
             this.fdMap.put(readfd, pair.getRight());
             pipefd.setInt(0, readfd);
             pipefd.setInt(4, writefd);
             if (log.isDebugEnabled()) {
-                log.debug("pipe2 pipefd={}, flags=0x{}, readfd={}, writefd={}", pipefd, flags, readfd, writefd);
+                log.debug("pipe pipefd={}, flags=0x{}, readfd={}, writefd={}", pipefd, Integer.toHexString(flags), readfd, writefd);
             }
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -584,10 +601,9 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     }
 
     protected Pair<AndroidFileIO, AndroidFileIO> getPipePair(Emulator<?> emulator, int writefd) throws IOException {
-        PipedInputStream inputStream = new PipedInputStream();
-        PipedOutputStream outputStream = new PipedOutputStream(inputStream);
-        AndroidFileIO writeIO = new PipedWriteFileIO(outputStream, writefd);
-        AndroidFileIO readIO = new PipedReadFileIO(inputStream, writefd);
+        PipeBuffer buffer = new PipeBuffer();
+        AndroidFileIO writeIO = new PipedWriteFileIO(buffer.getWriter(), writefd);
+        AndroidFileIO readIO = new PipedReadFileIO(buffer, writefd);
         log.info("Return default pipe pair.");
         return new Pair<>(writeIO, readIO);
     }
@@ -868,7 +884,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             throw new ThreadContextSwitchException().setReturnValue(0);
         } else {
             try {
-                java.lang.Thread.sleep(timeSpec.toMillis());
+                TimeUnit.MILLISECONDS.sleep(timeSpec.toMillis());
             } catch (InterruptedException ignored) {
             }
             return 0;
@@ -901,13 +917,32 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     }
 
     /**
-     * newselect and pselect6, the call being which of them it is.
+     * The C library sets errno itself, from what a system call returns: that has to be the negative errno, where the
+     * handlers of the calls set errno and return -1.
      */
-    final int select(Emulator<?> emulator, String call, int nfds, Pointer readfds, Pointer writefds, Pointer exceptfds, Pointer timeout) {
+    public static void returnErrno(Emulator<?> emulator) {
+        int errno = ((AndroidElfLoader) emulator.getMemory()).takeSyscallErrno();
+        int reg = emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0;
+        Backend backend = emulator.getBackend();
+        if (errno != 0 && backend.reg_read(reg).intValue() == -1) {
+            backend.reg_write(reg, -errno);
+        }
+    }
+
+    static long toMillis(TimeSpec timeout) {
+        return timeout == null ? -1 : timeout.toMillis();
+    }
+
+    /**
+     * newselect and pselect6, the call being which of them it is.
+     *
+     * @param waitMillis negative to wait without a limit
+     */
+    final int select(Emulator<?> emulator, String call, int nfds, Pointer readfds, Pointer writefds, Pointer exceptfds, long waitMillis) {
         int size = (nfds - 1) / 8 + 1;
         UnidbgPointer lr = emulator.getContext().getLRPointer();
         if (log.isDebugEnabled()) {
-            log.debug("{} nfds={}, readfds={}, writefds={}, exceptfds={}, timeout={}, LR={}", call, nfds, readfds, writefds, exceptfds, timeout, lr);
+            log.debug("{} nfds={}, readfds={}, writefds={}, exceptfds={}, waitMillis={}, LR={}", call, nfds, readfds, writefds, exceptfds, waitMillis, lr);
             if (readfds != null) {
                 byte[] data = readfds.getByteArray(0, size);
                 Inspector.inspect(data, "readfds");
@@ -920,6 +955,12 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (exceptfds != null) {
             emulator.getMemory().setErrno(UnixEmulator.ENOMEM);
             return -1;
+        }
+        if (canWait(emulator)) {
+            BitSet read = getFds(readfds, nfds);
+            BitSet write = getFds(writefds, nfds);
+            return waitForFiles(emulator, () -> !write.isEmpty() || !getReadableFds(read).isEmpty(),
+                    () -> setReadyFds(readfds, getReadableFds(read), nfds) + setReadyFds(writefds, write, nfds), waitMillis);
         }
         if (writefds != null) {
             int count = select(nfds, writefds, readfds, false);
@@ -938,16 +979,107 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             }
             return count;
         }
-        throw new AbstractMethodError(call + " nfds=" + nfds + ", readfds=null, writefds=" + writefds + ", exceptfds=null, timeout=" + timeout + ", LR=" + lr);
+        throw new AbstractMethodError(call + " nfds=" + nfds + ", readfds=null, writefds=" + writefds + ", exceptfds=null, waitMillis=" + waitMillis + ", LR=" + lr);
+    }
+
+    /**
+     * @return the files in the bitmap of a select, none without one.
+     */
+    private static BitSet getFds(Pointer fds, int nfds) {
+        return fds == null ? new BitSet() : BitSet.valueOf(fds.getByteArray(0, (nfds + 7) / 8)).get(0, nfds);
+    }
+
+    private BitSet getReadableFds(BitSet fds) {
+        BitSet readable = new BitSet();
+        fds.stream().filter(fd -> fdMap.get(fd).canRead()).forEach(readable::set);
+        return readable;
+    }
+
+    /**
+     * Leaves the files that are ready in the bitmap.
+     */
+    private static int setReadyFds(Pointer fds, BitSet ready, int nfds) {
+        if (fds != null) {
+            int size = (nfds + 7) / 8;
+            fds.write(0, Arrays.copyOf(ready.toByteArray(), size), 0, size);
+        }
+        return ready.cardinality();
+    }
+
+    /**
+     * Whether a call may let the other threads of the guest run while it waits. They all share one Java thread, so none
+     * of them runs while the call waits in Java, the one it waits for among them.
+     */
+    private boolean canWait(Emulator<?> emulator) {
+        return threadDispatcherEnabled && emulator.getThreadDispatcher().getRunningTask() != null;
+    }
+
+    /**
+     * Makes a poll or a select, once a file is ready or the time is up.
+     */
+    private int waitForFiles(Emulator<?> emulator, BooleanSupplier ready, IntSupplier call, long waitMillis) {
+        if (ready.getAsBoolean()) {
+            return call.getAsInt();
+        }
+        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new PollWaiter(ready, call, waitMillis));
+        throw new ThreadContextSwitchException();
+    }
+
+    /**
+     * Makes a call that reads from a file, once there is something to read.
+     */
+    private int waitToRead(Emulator<?> emulator, AndroidFileIO file, IntSupplier call) {
+        if (!canWait(emulator) || file.canRead()) {
+            return call.getAsInt();
+        }
+        if ((file.fcntl(emulator, AbstractFileIO.F_GETFL, 0) & IOConstants.O_NONBLOCK) != 0) {
+            throw new ThreadContextSwitchException().setReturnValue(-UnixEmulator.EAGAIN);
+        }
+        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new ReadWaiter(file, call));
+        throw new ThreadContextSwitchException();
+    }
+
+    @Override
+    protected final int read(Emulator<?> emulator, int fd, Pointer buffer, int count) {
+        AndroidFileIO file = fdMap.get(fd);
+        if (file == null) {
+            return super.read(emulator, fd, buffer, count);
+        }
+        return waitToRead(emulator, file, () -> super.read(emulator, fd, buffer, count));
     }
 
     private static final short POLLIN = 0x0001;
     private static final short POLLOUT = 0x0004;
+    private static final short POLLNVAL = 0x0020;
+
+    protected final int ppoll(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        Pointer fds = context.getPointerArg(0);
+        int nfds = context.getIntArg(1);
+        Pointer tmo_p = context.getPointerArg(2);
+        Pointer sigmask = context.getPointerArg(3);
+        if (log.isDebugEnabled()) {
+            log.debug("ppoll fds={}, nfds={}, tmo_p={}, sigmask={}", fds, nfds, tmo_p, sigmask);
+        }
+        return poll(emulator, fds, nfds, toMillis(TimeSpec.createTimeSpec(emulator, tmo_p)));
+    }
 
     /**
      * poll and ppoll, which log their arguments themselves.
+     *
+     * @param waitMillis negative to wait without a limit
      */
-    final int poll(Pointer fds, int nfds) {
+    final int poll(Emulator<?> emulator, Pointer fds, int nfds, long waitMillis) {
+        if (canWait(emulator)) {
+            return waitForFiles(emulator, () -> poll(fds, nfds, true) > 0, () -> poll(fds, nfds, true), waitMillis);
+        }
+        return poll(fds, nfds, false);
+    }
+
+    /**
+     * @param checkRead false to take each file for ready: nothing would change while the call waits
+     */
+    private int poll(Pointer fds, int nfds, boolean checkRead) {
         int count = 0;
         for (int i = 0; i < nfds; i++) {
             Pointer pollfd = fds.share(i * 8L);
@@ -958,18 +1090,27 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             }
             if (fd < 0) {
                 pollfd.setShort(6, (short) 0);
-            } else {
-                short revents = 0;
-                if ((events & POLLOUT) != 0) {
-                    revents = POLLOUT;
-                } else if ((events & POLLIN) != 0) {
-                    revents = POLLIN;
-                }
-                pollfd.setShort(6, revents); // returned events
+                continue;
+            }
+            int revents = checkRead ? getReadyEvents(fd, events) : (events & POLLOUT) != 0 ? POLLOUT : events & POLLIN;
+            pollfd.setShort(6, (short) revents); // returned events
+            if (revents != 0 || !checkRead) {
                 count++;
             }
         }
         return count;
+    }
+
+    private int getReadyEvents(int fd, short events) {
+        AndroidFileIO file = fdMap.get(fd);
+        if (file == null) {
+            return POLLNVAL;
+        }
+        int revents = events & POLLOUT;
+        if ((events & POLLIN) != 0 && file.canRead()) {
+            revents |= POLLIN;
+        }
+        return revents;
     }
 
     protected int getpeername(Emulator<?> emulator) {
@@ -1025,14 +1166,16 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
-        AndroidFileIO newIO = file.accept(addr, addrlen);
-        if (newIO == null) {
-            return -1;
-        } else {
+        return waitToRead(emulator, file, () -> {
+            AndroidFileIO newIO = file.accept(addr, addrlen);
+            if (newIO == null) {
+                return -1;
+            }
+            setNonBlock(emulator, newIO, flags);
             int fd = getMinFd();
             fdMap.put(fd, newIO);
             return fd;
-        }
+        });
     }
 
     protected final int setsockopt(Emulator<?> emulator, int sockfd, int level, int optname, Pointer optval, int optlen) {
@@ -1075,9 +1218,24 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     protected int socket(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        int domain = context.getIntArg(0);
-        int type = context.getIntArg(1) & 0x7ffff;
-        int protocol = context.getIntArg(2);
+        int flags = context.getIntArg(1);
+        int fd = socket(emulator, context.getIntArg(0), flags & SocketIO.SOCK_TYPE_MASK, context.getIntArg(2));
+        if (fd != -1) {
+            setNonBlock(emulator, fdMap.get(fd), flags);
+        }
+        return fd;
+    }
+
+    /**
+     * Keeps O_NONBLOCK of the flags a file is made with; SOCK_NONBLOCK is the same value.
+     */
+    private static void setNonBlock(Emulator<?> emulator, AndroidFileIO file, int flags) {
+        if ((flags & IOConstants.O_NONBLOCK) != 0) {
+            file.fcntl(emulator, AbstractFileIO.F_SETFL, IOConstants.O_NONBLOCK);
+        }
+    }
+
+    private int socket(Emulator<?> emulator, int domain, int type, int protocol) {
         log.debug("socket domain={}, type={}, protocol={}", domain, type, protocol);
 
         if (protocol == SocketIO.IPPROTO_ICMP) {
@@ -1131,6 +1289,42 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         log.info("socket domain={}, type={}, protocol={}", domain, type, protocol);
         emulator.getMemory().setErrno(UnixEmulator.EAFNOSUPPORT);
         return -1;
+    }
+
+    protected final int socketpair(Emulator<AndroidFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        int domain = context.getIntArg(0);
+        int flags = context.getIntArg(1);
+        int type = flags & SocketIO.SOCK_TYPE_MASK;
+        int protocol = context.getIntArg(2);
+        Pointer sv = context.getPointerArg(3);
+        log.debug("socketpair domain={}, type={}, protocol={}, sv={}", domain, type, protocol, sv);
+
+        if (protocol != SocketIO.AF_UNSPEC) {
+            throw new UnsupportedOperationException();
+        }
+        if (domain == SocketIO.AF_LOCAL) {
+            switch (type) {
+                case SocketIO.SOCK_STREAM:
+                case SocketIO.SOCK_SEQPACKET: {
+                    int fd0 = getMinFd();
+                    PipedSocketIO one = new PipedSocketIO(emulator);
+                    fdMap.put(fd0, one);
+                    int fd1 = getMinFd();
+                    PipedSocketIO two = new PipedSocketIO(emulator);
+                    fdMap.put(fd1, two);
+                    one.connectPeer(two);
+                    setNonBlock(emulator, one, flags);
+                    setNonBlock(emulator, two, flags);
+                    sv.setInt(0, fd0);
+                    sv.setInt(4, fd1);
+                    return 0;
+                }
+                default:
+                    break;
+            }
+        }
+        throw new UnsupportedOperationException("domain=" + domain + ", type=" + type + ", LR=" + context.getLRPointer());
     }
 
     protected void exit_group(Emulator<?> emulator) {
@@ -1543,12 +1737,12 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (log.isDebugEnabled()) {
             log.debug("recvfrom sockfd={}, buf={}, len={}, flags={}, src_addr={}, addrlen={}", sockfd, buf, len, flags, src_addr, addrlen);
         }
-        FileIO file = fdMap.get(sockfd);
+        AndroidFileIO file = fdMap.get(sockfd);
         if (file == null) {
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
-        return file.recvfrom(emulator.getBackend(), buf, len, flags, src_addr, addrlen);
+        return waitToRead(emulator, file, () -> file.recvfrom(emulator.getBackend(), buf, len, flags, src_addr, addrlen));
     }
 
     protected final int getsockopt(Emulator<?> emulator, int sockfd, int level, int optname, Pointer optval, Pointer optlen) {

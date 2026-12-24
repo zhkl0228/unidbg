@@ -9,59 +9,43 @@ import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
-import java.io.PipedInputStream;
-import java.util.Arrays;
-
 public class PipedReadFileIO extends BaseAndroidFileIO implements AndroidFileIO {
 
     private static final Logger log = LoggerFactory.getLogger(PipedReadFileIO.class);
 
     private final int writefd;
-    private final PipedInputStream inputStream;
+    private final PipeBuffer buffer;
 
-    public PipedReadFileIO(PipedInputStream inputStream, int writefd) {
+    public PipedReadFileIO(PipeBuffer buffer, int writefd) {
         super(IOConstants.O_RDONLY);
-        this.inputStream = inputStream;
+        this.buffer = buffer;
         this.writefd = writefd;
     }
 
     @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        try {
-            byte[] receiveBuf = new byte[Math.min(count, inputStream.available())];
-            int read = inputStream.read(receiveBuf, 0, receiveBuf.length);
-            if (read <= 0) {
-                return read;
-            }
-
-            byte[] data = Arrays.copyOf(receiveBuf, read);
-            buffer.write(0, data, 0, data.length);
-            if (log.isDebugEnabled()) {
-                log.debug(Inspector.inspectString(data, "read fd=" + writefd));
-            }
-            return data.length;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+        int size = Math.min(count, this.buffer.available());
+        if (size == 0) {
+            return 0;
         }
+
+        byte[] data = new byte[size];
+        int read = this.buffer.read(data, 0, size);
+        buffer.write(0, data, 0, read);
+        if (log.isDebugEnabled()) {
+            log.debug(Inspector.inspectString(data, "read fd=" + writefd));
+        }
+        return read;
     }
 
     @Override
     public boolean canRead() {
-        try {
-            return inputStream.available() > 0;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+        return buffer.canRead();
     }
 
     @Override
     public void close() {
-        try {
-            inputStream.close();
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+        buffer.close();
     }
 
     @Override

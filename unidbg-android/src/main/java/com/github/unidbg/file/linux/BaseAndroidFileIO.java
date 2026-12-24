@@ -41,6 +41,8 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
         }
         if ((IOConstants.O_NONBLOCK & arg) != 0) {
             oflags |= IOConstants.O_NONBLOCK;
+        } else {
+            oflags &= ~IOConstants.O_NONBLOCK;
         }
     }
 }

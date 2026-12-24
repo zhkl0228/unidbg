@@ -14,8 +14,6 @@ import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
-import com.github.unidbg.linux.file.PipedSocketIO;
-import com.github.unidbg.linux.file.SocketIO;
 import com.github.unidbg.linux.struct.RLimit64;
 import com.github.unidbg.linux.struct.Stat64;
 import com.github.unidbg.memory.Memory;
@@ -26,6 +24,7 @@ import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.struct.TimeSpec;
 import com.sun.jna.Pointer;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
@@ -58,6 +57,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
             return;
         }
         checkSyscall(emulator, backend, intno, pc);
+        ((AndroidElfLoader) emulator.getMemory()).takeSyscallErrno(); // of the time before this call
 
         int NR = backend.reg_read(Arm64Const.UC_ARM64_REG_X8).intValue();
         String syscall = null;
@@ -378,9 +378,14 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         } catch (Throwable e) {
             backend.emu_stop();
             exception = e;
+        } finally {
+            if (swi == 0 && NR != 0) { // not the function that a callback follows
+                returnErrno(emulator);
+            }
         }
 
         if (exception == null && handleUnknownSyscall(emulator, NR)) {
+            returnErrno(emulator);
             return;
         }
 
@@ -486,19 +491,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
 
     private int pselect6(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        return select(emulator, "pselect6", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), context.getPointerArg(4));
-    }
-
-    private int ppoll(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer fds = context.getPointerArg(0);
-        int nfds = context.getIntArg(1);
-        Pointer tmo_p = context.getPointerArg(2);
-        Pointer sigmask = context.getPointerArg(3);
-        if (log.isDebugEnabled()) {
-            log.debug("ppoll fds={}, nfds={}, tmo_p={}, sigmask={}", fds, nfds, tmo_p, sigmask);
-        }
-        return poll(fds, nfds);
+        return select(emulator, "pselect6", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), toMillis(TimeSpec.createTimeSpec(emulator, context.getPointerArg(4))));
     }
 
     private int recvfrom(Emulator<?> emulator) {
@@ -534,39 +527,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
     private int setsockopt(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         return setsockopt(emulator, context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getIntArg(4));
-    }
-
-    private long socketpair(Emulator<AndroidFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        int domain = context.getIntArg(0);
-        int type = context.getIntArg(1) & 0x7ffff;
-        int protocol = context.getIntArg(2);
-        Pointer sv = context.getPointerArg(3);
-        log.debug("socketpair domain={}, type={}, protocol={}, sv={}", domain, type, protocol, sv);
-
-        if (protocol != SocketIO.AF_UNSPEC) {
-            throw new UnsupportedOperationException();
-        }
-        if (domain == SocketIO.AF_LOCAL) {
-            switch (type) {
-                case SocketIO.SOCK_STREAM:
-                case SocketIO.SOCK_SEQPACKET: {
-                    int fd0 = getMinFd();
-                    PipedSocketIO one = new PipedSocketIO(emulator);
-                    fdMap.put(fd0, one);
-                    int fd1 = getMinFd();
-                    PipedSocketIO two = new PipedSocketIO(emulator);
-                    fdMap.put(fd1, two);
-                    one.connectPeer(two);
-                    sv.setInt(0, fd0);
-                    sv.setInt(4, fd1);
-                    return 0;
-                }
-                default:
-                    break;
-            }
-        }
-        throw new UnsupportedOperationException("domain=" + domain + ", type=" + type + ", LR=" + context.getLRPointer());
     }
 
     private int getppid(Emulator<AndroidFileIO> emulator) {

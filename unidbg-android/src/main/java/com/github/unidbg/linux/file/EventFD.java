@@ -20,7 +20,7 @@ public class EventFD extends BaseAndroidFileIO implements NewFileIO {
     private long counter;
 
     public EventFD(int initval, boolean semaphore, boolean nonblock) {
-        super(IOConstants.O_RDWR);
+        super(nonblock ? IOConstants.O_RDWR | IOConstants.O_NONBLOCK : IOConstants.O_RDWR);
         this.counter = initval;
         this.semaphore = semaphore;
         this.nonblock = nonblock;
@@ -46,6 +46,11 @@ public class EventFD extends BaseAndroidFileIO implements NewFileIO {
             counter = 0;
         }
         return 8;
+    }
+
+    @Override
+    public boolean canRead() {
+        return counter > 0;
     }
 
     @Override

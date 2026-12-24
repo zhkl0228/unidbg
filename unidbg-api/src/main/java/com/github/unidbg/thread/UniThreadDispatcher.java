@@ -179,6 +179,43 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     /**
      * @param main the task to return the result of, null to run until the timeout.
      */
+    /**
+     * Runs the signal handlers of a task, also while a call of it waits.
+     *
+     * @return whether they all returned, the code they interrupt must not go on before
+     */
+    private boolean runSignalHandlers(Task task) {
+        List<SignalTask> signalTasks = task.getSignalTaskList();
+        if (signalTasks.isEmpty() || !task.isContextSaved()) {
+            return true;
+        }
+        setRunning(task, task);
+        task.restoreContext(emulator);
+        for (SignalTask signalTask : signalTasks) {
+            if (signalTask.canDispatch()) {
+                log.debug("Start run signalTask={}", signalTask);
+                SignalOps ops = getThread(task).isMainThread() ? this : getThread(task);
+                try {
+                    this.runningTask = signalTask;
+                    Number ret = signalTask.callHandler(ops, emulator);
+                    log.debug("End run signalTask={}, ret={}", signalTask, ret);
+                    if (ret != null) {
+                        signalTask.setResult(emulator, ret);
+                        signalTask.destroy(emulator);
+                        task.removeSignalTask(signalTask);
+                    } else {
+                        signalTask.saveContext(emulator);
+                    }
+                } catch (PopContextException e) {
+                    this.runningTask.popContext(emulator);
+                }
+            } else {
+                log.debug("Skip call handler signalTask={}", signalTask);
+            }
+        }
+        return task.getSignalTaskList().isEmpty();
+    }
+
     private Number run(MainTask main, long timeout, TimeUnit unit) {
         Task caller = dispatchedTask;
         RunnableTask callerRunning = runningTask;
@@ -192,38 +229,14 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                     if (task.isFinish() || waitingTasks.contains(task) || !taskList.contains(task)) {
                         continue;
                     }
+                    if (!runSignalHandlers(task)) {
+                        continue;
+                    }
                     if (task.canDispatch()) {
                         log.debug("Start dispatch task={}", task);
                         setRunning(task, task);
 
-                        if(task.isContextSaved()) {
-                            task.restoreContext(emulator);
-                            for (SignalTask signalTask : task.getSignalTaskList()) {
-                                if (signalTask.canDispatch()) {
-                                    log.debug("Start run signalTask={}", signalTask);
-                                    SignalOps ops = getThread(task).isMainThread() ? this : getThread(task);
-                                    try {
-                                        this.runningTask = signalTask;
-                                        Number ret = signalTask.callHandler(ops, emulator);
-                                        log.debug("End run signalTask={}, ret={}", signalTask, ret);
-                                        if (ret != null) {
-                                            signalTask.setResult(emulator, ret);
-                                            signalTask.destroy(emulator);
-                                            task.removeSignalTask(signalTask);
-                                        } else {
-                                            signalTask.saveContext(emulator);
-                                        }
-                                    } catch (PopContextException e) {
-                                        this.runningTask.popContext(emulator);
-                                    }
-                                } else {
-                                    log.debug("Skip call handler signalTask={}", signalTask);
-                                }
-                            }
-                        }
-
                         try {
-                            this.runningTask = task;
                             Number ret = task.dispatch(emulator);
                             log.debug("End dispatch task={}, ret={}", task, ret);
                             if (ret != null) {

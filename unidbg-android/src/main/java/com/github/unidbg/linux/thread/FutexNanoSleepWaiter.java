@@ -2,6 +2,7 @@ package com.github.unidbg.linux.thread;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.linux.AndroidSyscallHandler;
+import com.github.unidbg.signal.SignalTask;
 import com.github.unidbg.unix.struct.TimeSpec;
 import com.sun.jna.Pointer;
 import unicorn.Arm64Const;
@@ -34,6 +35,11 @@ public class FutexNanoSleepWaiter extends FutexWaiter {
         }
         Thread.yield();
         return false;
+    }
+
+    @Override
+    protected boolean isInterruptedBy(SignalTask task) {
+        return true; // with a time limit not even SA_RESTART lets it go on
     }
 
     @Override

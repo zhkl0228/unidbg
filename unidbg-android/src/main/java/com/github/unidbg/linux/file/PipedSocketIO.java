@@ -6,26 +6,24 @@ import com.sun.jna.Pointer;
 
 import java.io.BufferedInputStream;
 import java.io.IOException;
-import java.io.PipedInputStream;
-import java.io.PipedOutputStream;
 
 public class PipedSocketIO extends TcpSocket implements FileIO {
 
-    private final PipedInputStream pipedInputStream = new PipedInputStream();
+    private final PipeBuffer incoming = new PipeBuffer();
 
     public PipedSocketIO(Emulator<?> emulator) {
         super(emulator);
-        this.inputStream = new BufferedInputStream(pipedInputStream);
-        this.outputStream = new PipedOutputStream();
+        this.inputStream = new BufferedInputStream(incoming); // which can peek
     }
 
     public void connectPeer(PipedSocketIO io) {
-        try {
-            ((PipedOutputStream) this.outputStream).connect(io.pipedInputStream);
-            ((PipedOutputStream) io.outputStream).connect(this.pipedInputStream);
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+        this.outputStream = io.incoming.getWriter();
+        io.outputStream = this.incoming.getWriter();
+    }
+
+    @Override
+    protected boolean hasInput() throws IOException {
+        return incoming.canRead() || inputStream.available() > 0;
     }
 
     @Override

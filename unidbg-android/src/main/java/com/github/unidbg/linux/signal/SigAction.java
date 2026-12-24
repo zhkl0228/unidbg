@@ -7,6 +7,7 @@ import com.sun.jna.Pointer;
 public abstract class SigAction extends UnidbgStructure {
 
     private static final int SA_SIGINFO = 0x00000004;
+    private static final int SA_RESTART = 0x10000000;
 
     public static SigAction create(Emulator<?> emulator, Pointer ptr) {
         if (ptr == null) {
@@ -30,6 +31,13 @@ public abstract class SigAction extends UnidbgStructure {
 
     public boolean needSigInfo() {
         return (getFlags() & SA_SIGINFO) != 0;
+    }
+
+    /**
+     * @return whether a call that the signal interrupts goes on waiting, where it would fail with EINTR
+     */
+    public boolean isRestart() {
+        return (getFlags() & SA_RESTART) != 0;
     }
 
     public abstract long getMask();

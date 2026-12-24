@@ -27,6 +27,10 @@ public class SignalTask extends AbstractSignalTask {
         this.sig_info = sig_info;
     }
 
+    public boolean isRestart() {
+        return action.isRestart();
+    }
+
     private Pointer sig_info;
     private UnidbgPointer stack;
 

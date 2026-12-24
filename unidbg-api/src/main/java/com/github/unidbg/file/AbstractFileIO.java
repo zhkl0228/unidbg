@@ -15,8 +15,8 @@ public abstract class AbstractFileIO implements NewFileIO {
 
     private static final int F_GETFD = 1; /* get file descriptor flags */
     private static final int F_SETFD = 2; /* set file descriptor flags */
-    private static final int F_GETFL = 3; /* get file status flags */
-    private static final int F_SETFL = 4; /* set file status flags */
+    public static final int F_GETFL = 3; /* get file status flags */
+    public static final int F_SETFL = 4; /* set file status flags */
     private static final int F_SETLK = 6; /* Set record locking info (non-blocking).  */
     private static final int F_SETLKW = 7; /* Set record locking info (blocking).	*/
     private static final int F_ADDFILESIGS = 61; /* add signature from same file (used by dyld for shared libs) */

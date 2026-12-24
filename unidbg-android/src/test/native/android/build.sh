@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -e
 
-$NDK_HOME/ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=./Android.mk NDK_APPLICATION_MK=./Application.mk
-$NDK_HOME/ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=./signal.mk NDK_APPLICATION_MK=./sdk19.mk
-$NDK_HOME/ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=./library.mk NDK_APPLICATION_MK=./Application.mk
+# ndk-build deletes what the former one installed, so each installs to a directory of its own
+build() {
+  $NDK_HOME/ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=./$1 NDK_APPLICATION_MK=./$2 NDK_LIBS_OUT=./obj/libs
+  cp -r obj/libs/. libs/
+}
+
+build Android.mk Application.mk
+build signal.mk sdk19.mk
+build library.mk Application.mk
+build blocking_io.mk sdk19.mk

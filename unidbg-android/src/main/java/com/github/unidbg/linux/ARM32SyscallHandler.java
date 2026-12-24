@@ -26,6 +26,7 @@ import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.struct.TimeSpec;
 import com.sun.jna.Pointer;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
@@ -66,6 +67,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
             return;
         }
         checkSyscall(emulator, backend, intno, pc);
+        ((AndroidElfLoader) emulator.getMemory()).takeSyscallErrno(); // of the time before this call
 
         int NR = backend.reg_read(ArmConst.UC_ARM_REG_R7).intValue();
         String syscall = null;
@@ -293,8 +295,10 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, mremap(emulator));
                     return;
                 case 168:
-                case 336:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, poll(emulator));
+                    return;
+                case 336:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, ppoll(emulator));
                     return;
                 case 172:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, prctl(emulator));
@@ -414,6 +418,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 285:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, accept(emulator));
                     return;
+                case 288:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, socketpair(emulator));
+                    return;
                 case 286:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, getsockname(emulator));
                     return;
@@ -502,9 +509,14 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         } catch (Throwable e) {
             backend.emu_stop();
             exception = e;
+        } finally {
+            if (swi == 0 && NR != 0) { // not the function that a callback follows
+                returnErrno(emulator);
+            }
         }
 
         if (exception == null && handleUnknownSyscall(emulator, NR)) {
+            returnErrno(emulator);
             return;
         }
 
@@ -671,12 +683,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
     }
 
     private int pipe(Emulator<?> emulator) {
-        Pointer pipefd = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R0);
-        int readfd = pipefd.getInt(0);
-        int writefd = pipefd.getInt(4);
-        log.info("pipe readfd={}, writefd={}", readfd, writefd);
-        emulator.getMemory().setErrno(UnixEmulator.EFAULT);
-        return -1;
+        return pipe(emulator, emulator.getContext().getPointerArg(0), 0);
     }
 
     private int set_tls(Backend backend, Emulator<?> emulator) {
@@ -859,12 +866,14 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
 
     private int newselect(Emulator<?> emulator) {
         Arm32RegisterContext context = emulator.getContext();
-        return select(emulator, "newselect", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), context.getR4Pointer());
+        Pointer timeout = context.getR4Pointer(); // a timeval
+        long waitMillis = timeout == null ? -1 : timeout.getInt(0) * 1000L + timeout.getInt(4) / 1000;
+        return select(emulator, "newselect", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), waitMillis);
     }
 
     protected int pselect6(Emulator<?> emulator) {
         Arm32RegisterContext context = emulator.getContext();
-        return select(emulator, "pselect6", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), context.getR4Pointer());
+        return select(emulator, "pselect6", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), toMillis(TimeSpec.createTimeSpec(emulator, context.getR4Pointer())));
     }
 
     private int poll(Emulator<?> emulator) {
@@ -875,7 +884,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("poll fds={}, nfds={}, timeout={}", fds, nfds, timeout);
         }
-        return poll(fds, nfds);
+        return poll(emulator, fds, nfds, timeout);
     }
 
     private int mask = 0x12;

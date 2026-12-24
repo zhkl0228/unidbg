@@ -289,7 +289,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return -1;
     }
 
-    protected final int read(Emulator<?> emulator, int fd, Pointer buffer, int count) {
+    protected int read(Emulator<?> emulator, int fd, Pointer buffer, int count) {
         if (log.isDebugEnabled()) {
             log.debug("read fd={}, buffer={}, count={}, from={}", fd, buffer, count, emulator.getContext().getLRPointer());
         }
