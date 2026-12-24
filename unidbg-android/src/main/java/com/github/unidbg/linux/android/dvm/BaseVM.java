@@ -8,6 +8,7 @@ import com.github.unidbg.linux.android.ElfLibraryRawFile;
 import com.github.unidbg.linux.android.dvm.apk.Apk;
 import com.github.unidbg.linux.android.dvm.apk.ApkFactory;
 import com.github.unidbg.linux.android.dvm.apk.AssetResolver;
+import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.LibraryFile;
 import net.dongliu.apk.parser.bean.CertificateMeta;
 import org.slf4j.Logger;
@@ -50,7 +51,8 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         return false;
     }
 
-    final Map<Integer, DvmClass> classMap = new HashMap<>();
+    private final Map<String, DvmClass> classMap = new HashMap<>();
+    private final Map<Integer, DvmClass> classRefMap = new HashMap<>();
 
     Jni jni;
 
@@ -98,6 +100,26 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         this.apk = apkFile == null ? null : ApkFactory.createApk(apkFile);
     }
 
+    private RuntimeMembers members;
+
+    /**
+     * Created with the first id, when the library resolver that decides the runtime is set.
+     */
+    final RuntimeMembers getMembers() {
+        if (members == null) {
+            members = RuntimeMembers.create(emulator);
+        }
+        return members;
+    }
+
+    /**
+     * @return the object of the Java runtime an address stands for that native code read from a method or a field, null
+     * when it is none.
+     */
+    public final String describeMissing(long address) {
+        return members == null ? null : members.describeMissing(address);
+    }
+
     final static class ObjRef {
         final DvmObject<?> obj;
         final boolean weak;
@@ -124,28 +146,10 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         this.dvmClassFactory = factory;
     }
 
-    private HashFunction hashFunction = Hasher.Default;
-
-    @Override
-    public void setHashFunction(HashFunction hashFunction) {
-        if (hashFunction == null) {
-            throw new NullPointerException("hashFunction == null");
-        }
-        if (!classMap.isEmpty()) {
-            throw new IllegalStateException("Must set hash function before resolving any class");
-        }
-        this.hashFunction = hashFunction;
-    }
-
-    public final int hash(String className) {
-        return hashFunction.hash(className);
-    }
-
     @Override
     public final DvmClass resolveClass(String className, DvmClass... interfaceClasses) {
         className = className.replace('.', '/');
-        int hash = this.hash(className);
-        DvmClass dvmClass = classMap.get(hash);
+        DvmClass dvmClass = classMap.get(className);
         DvmClass superClass = null;
         if (interfaceClasses != null && interfaceClasses.length > 0) {
             superClass = interfaceClasses[0];
@@ -158,12 +162,10 @@ public abstract class BaseVM implements VM, DvmClassFactory {
             if (dvmClass == null) {
                 dvmClass = this.createClass(this, className, superClass, interfaceClasses);
             }
-            DvmClass oldClass = classMap.put(hash, dvmClass);
-            if (oldClass != null && !oldClass.getClassName().equals(className)) {
-                throw new IllegalStateException("Hash collision: " + oldClass.getClassName() + " and " + className + " have the same hash=0x" + Integer.toHexString(hash));
-            }
+            classMap.put(className, dvmClass);
         }
         addGlobalObject(dvmClass);
+        classRefMap.put(dvmClass.getRefEntry(), dvmClass);
         return dvmClass;
     }
 
@@ -172,31 +174,41 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         return new DvmClass(vm, className, superClass, interfaceClasses);
     }
 
+    /**
+     * @return the reference to the object, of the kind asked for.
+     */
     final int addObject(DvmObject<?> object, boolean global, boolean weak) {
-        int hash = object.hashCode();
+        while (isEntryOfAnother(object)) { // the entry numbers started over
+            object.renewRefEntry();
+        }
+        int entry = object.getRefEntry();
+        int ref = entry | (weak ? IndirectRef.WEAK_GLOBAL : global ? IndirectRef.GLOBAL : IndirectRef.LOCAL);
         if (log.isDebugEnabled()) {
-            log.debug("addObject hash=0x{}, global={}", Long.toHexString(hash), global);
+            log.debug("addObject ref=0x{}, global={}", Integer.toHexString(ref), global);
         }
         Object value = object.getValue();
         if (value instanceof DvmAwareObject) {
             ((DvmAwareObject) value).initializeDvm(emulator, this, object);
         }
         if (global) {
-            ObjRef old = weak ? weakGlobalObjectMap.get(hash) : globalObjectMap.get(hash);
+            Map<Integer, ObjRef> map = weak ? weakGlobalObjectMap : globalObjectMap;
+            ObjRef old = map.get(entry);
             if (old == null) {
-                old = new ObjRef(object, weak);
+                map.put(entry, new ObjRef(object, weak));
             } else {
                 old.refCount++;
             }
-            if (weak) {
-                weakGlobalObjectMap.put(hash, old);
-            } else {
-                globalObjectMap.put(hash, old);
-            }
         } else {
-            localObjectMap.put(hash, new ObjRef(object, weak));
+            localObjectMap.put(entry, new ObjRef(object, weak));
         }
-        return hash;
+        return ref;
+    }
+
+    private boolean isEntryOfAnother(DvmObject<?> object) {
+        int entry = object.getRefEntry();
+        ObjRef ref = findEntry(entry);
+        DvmClass dvmClass = classRefMap.get(entry);
+        return ref != null && ref.obj != object || dvmClass != null && dvmClass != object;
     }
 
     @Override
@@ -217,23 +229,112 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         return addObject(object, true, false);
     }
 
+    /**
+     * The objects of the jobjects of the running native method that lie in a handle scope.
+     */
+    private final Map<Integer, DvmObject<?>> handleScope = new HashMap<>();
+
+    /**
+     * Replace the objects among the arguments of a native method by the jobjects the runtime passes.
+     */
+    final void toReferences(List<Object> args) {
+        List<DvmObject<?>> objects = new ArrayList<>();
+        for (Object arg : args) {
+            if (arg instanceof DvmObject) {
+                objects.add((DvmObject<?>) arg);
+            }
+        }
+        UnidbgPointer references = getMembers().pushHandleScope(objects);
+        int index = 0;
+        for (ListIterator<Object> iterator = args.listIterator(); iterator.hasNext(); ) {
+            Object arg = iterator.next();
+            if (!(arg instanceof DvmObject)) {
+                continue;
+            }
+            DvmObject<?> object = (DvmObject<?>) arg;
+            int ref = addLocalObject(object);
+            if (references == null) {
+                iterator.set(ref);
+            } else {
+                long address = references.peer + index++ * 4L;
+                handleScope.put((int) address, object);
+                iterator.set(UnidbgPointer.pointer(emulator, address));
+            }
+        }
+    }
+
+    /**
+     * @return the entry number of the object of a jobject, 0 for null, -1 when it is no reference.
+     */
+    private int getEntry(int ref) {
+        if (ref == JNI_NULL || IndirectRef.getKind(ref) != IndirectRef.HANDLE_SCOPE) {
+            return IndirectRef.getEntry(ref);
+        }
+        DvmObject<?> object = handleScope.get(ref);
+        return object == null ? -1 : object.getRefEntry();
+    }
+
+    /**
+     * Whatever the kind of the reference: {@link DvmObject#hashCode()} is a local one for an object that is global too.
+     */
+    private ObjRef findEntry(int entry) {
+        ObjRef objRef = localObjectMap.get(entry);
+        if (objRef == null) {
+            objRef = globalObjectMap.get(entry);
+        }
+        return objRef == null ? weakGlobalObjectMap.get(entry) : objRef;
+    }
+
     @SuppressWarnings("unchecked")
     @Override
-    public final <T extends DvmObject<?>> T getObject(int hash) {
-        ObjRef ref;
-        if (localObjectMap.containsKey(hash)) {
-            ref = localObjectMap.get(hash);
-        } else if(globalObjectMap.containsKey(hash)) {
-            ref = globalObjectMap.get(hash);
-        } else {
-            ref = weakGlobalObjectMap.get(hash);
+    public final <T extends DvmObject<?>> T getObject(int ref) {
+        ObjRef objRef = findEntry(getEntry(ref));
+        return objRef == null ? null : (T) objRef.obj;
+    }
+
+    final boolean isSameObject(UnidbgPointer ref1, UnidbgPointer ref2) {
+        return getEntry((int) UnidbgPointer.nativeValue(ref1)) == getEntry((int) UnidbgPointer.nativeValue(ref2));
+    }
+
+    /**
+     * @return the object with the number of its global references that are left, null when it had none.
+     */
+    final ObjRef deleteGlobalRef(int ref) {
+        int entry = getEntry(ref);
+        ObjRef objRef = globalObjectMap.get(entry);
+        if (objRef != null) {
+            objRef.refCount--;
+            if (objRef.refCount <= 0) {
+                globalObjectMap.remove(entry);
+                objRef.obj.onDeleteRef();
+            }
         }
-        return ref == null ? null : (T) ref.obj;
+        return objRef;
+    }
+
+    final int getObjectRefType(int ref) {
+        int entry = getEntry(ref);
+        int kind = IndirectRef.getKind(ref);
+        switch (kind) {
+            case IndirectRef.GLOBAL:
+                return globalObjectMap.containsKey(entry) ? kind : JNIInvalidRefType;
+            case IndirectRef.WEAK_GLOBAL:
+                return weakGlobalObjectMap.containsKey(entry) ? kind : JNIInvalidRefType;
+            default: // a reference in a handle scope is a local one
+                return findEntry(entry) != null ? JNILocalRefType : JNIInvalidRefType;
+        }
     }
 
     @Override
     public final DvmClass findClass(String className) {
-        return classMap.get(this.hash(className));
+        return classMap.get(className);
+    }
+
+    /**
+     * @return the class of a jclass, null when it is not the reference of a class.
+     */
+    final DvmClass getDvmClass(UnidbgPointer clazz) {
+        return classRefMap.get(getEntry(clazz.toIntPeer()));
     }
 
     final void deleteLocalRefs() {
@@ -241,6 +342,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
             ref.obj.onDeleteRef();
         }
         localObjectMap.clear();
+        handleScope.clear();
 
         if (throwable != null) {
             throwable.onDeleteRef();
@@ -373,7 +475,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         MemoryUsage heap = memoryMXBean.getHeapMemoryUsage();
         MemoryUsage nonHeap = memoryMXBean.getNonHeapMemoryUsage();
         Map<Integer, ObjRef> map = new HashMap<>(globalObjectMap);
-        for (Integer key : classMap.keySet()) {
+        for (Integer key : classRefMap.keySet()) {
             map.remove(key);
         }
         System.err.println("globalObjectSize=" + globalObjectMap.size() + ", localObjectSize=" + localObjectMap.size() + ", weakGlobalObjectSize=" + weakGlobalObjectMap.size() + ", classSize=" + classMap.size() + ", globalObjectSize=" + map.size());

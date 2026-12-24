@@ -3,6 +3,7 @@ package com.github.unidbg.linux.android.dvm;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.linux.android.dvm.jni.ProxyDvmObject;
+import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
@@ -10,7 +11,7 @@ import com.sun.jna.Pointer;
 import java.util.ArrayList;
 import java.util.List;
 
-public class DvmObject<T> extends Hashable {
+public class DvmObject<T> {
 
     private final DvmClass objectType;
     protected T value;
@@ -33,6 +34,27 @@ public class DvmObject<T> extends Hashable {
 
     public T getValue() {
         return value;
+    }
+
+    private int refEntry;
+
+    final int getRefEntry() {
+        if (refEntry == 0) {
+            refEntry = IndirectRef.newEntry();
+        }
+        return refEntry;
+    }
+
+    final void renewRefEntry() {
+        refEntry = IndirectRef.newEntry();
+    }
+
+    /**
+     * @return the local reference to this object, to pass to a native function: the object must have been added to the vm.
+     */
+    @Override
+    public int hashCode() {
+        return getRefEntry() | IndirectRef.LOCAL;
     }
 
     public DvmClass getObjectType() {
@@ -99,22 +121,13 @@ public class DvmObject<T> extends Hashable {
 
     protected static Number callJniMethod(Emulator<?> emulator, VM vm, DvmClass objectType, DvmObject<?> thisObj, String method, Object...args) {
         UnidbgPointer fnPtr = objectType.findNativeFunction(emulator, method);
-        vm.addLocalObject(thisObj);
         List<Object> list = new ArrayList<>(10);
         list.add(vm.getJNIEnv());
-        list.add(thisObj.hashCode());
+        list.add(thisObj);
         if (args != null) {
             for (Object arg : args) {
                 if (arg instanceof Boolean) {
                     list.add((Boolean) arg ? VM.JNI_TRUE : VM.JNI_FALSE);
-                    continue;
-                } else if(arg instanceof Hashable) {
-                    list.add(arg.hashCode()); // dvm object
-
-                    if(arg instanceof DvmObject) {
-                        vm.addLocalObject((DvmObject<?>) arg);
-                    }
-                    continue;
                 } else if (arg instanceof DvmAwareObject ||
                         arg instanceof String ||
                         arg instanceof byte[] ||
@@ -123,16 +136,20 @@ public class DvmObject<T> extends Hashable {
                         arg instanceof float[] ||
                         arg instanceof double[] ||
                         arg instanceof Enum) {
-                    DvmObject<?> obj = ProxyDvmObject.createObject(vm, arg);
-                    list.add(obj.hashCode());
-                    vm.addLocalObject(obj);
-                    continue;
+                    list.add(ProxyDvmObject.createObject(vm, arg));
+                } else {
+                    list.add(arg);
                 }
-
-                list.add(arg);
             }
         }
-        return Module.emulateFunction(emulator, fnPtr.peer, list.toArray());
+        Memory memory = emulator.getMemory();
+        long sp = memory.getStackPoint();
+        try {
+            ((BaseVM) vm).toReferences(list);
+            return Module.emulateFunction(emulator, fnPtr.peer, list.toArray());
+        } finally {
+            memory.setStackPoint(sp);
+        }
     }
 
     @Override

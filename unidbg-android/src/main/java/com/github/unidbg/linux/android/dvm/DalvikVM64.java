@@ -76,11 +76,11 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
 
                 DvmClass dvmClass = resolveClass(name);
-                long hash = dvmClass.hashCode() & 0xffffffffL;
+                long ref = dvmClass.hashCode() & 0xffffffffL;
                 if (log.isDebugEnabled()) {
-                    log.debug("FindClass env={}, className={}, hash=0x{}", env, name, Long.toHexString(hash));
+                    log.debug("FindClass env={}, className={}, jclass=0x{}", env, name, Long.toHexString(ref));
                 }
-                return hash;
+                return ref;
             }
         });
 
@@ -104,12 +104,12 @@ public class DalvikVM64 extends BaseVM implements VM {
                 RegisterContext context = emulator.getContext();
                 UnidbgPointer clazz = context.getPointerArg(1);
                 UnidbgPointer jmethodID = context.getPointerArg(2);
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
                 DvmMethod dvmMethod = null;
                 if (dvmClass != null) {
-                    dvmMethod = dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                    dvmMethod = dvmClass.getStaticMethod(jmethodID.peer);
                     if (dvmMethod == null) {
-                        dvmMethod = dvmClass.getMethod(jmethodID.toIntPeer());
+                        dvmMethod = dvmClass.getMethod(jmethodID.peer);
                     }
                 }
                 if (log.isDebugEnabled()) {
@@ -132,7 +132,7 @@ public class DalvikVM64 extends BaseVM implements VM {
             public long handle(Emulator<?> emulator) {
                 RegisterContext context = emulator.getContext();
                 UnidbgPointer clazz = context.getPointerArg(1);
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
                 if (verbose || verboseMethodOperation) {
                     System.out.printf("JNIEnv->GetSuperClass(%s) was called from %s%n", dvmClass, context.getLRPointer());
                 }
@@ -193,7 +193,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 RegisterContext context = emulator.getContext();
                 UnidbgPointer clazz = context.getPointerArg(1);
                 Pointer message = context.getPointerArg(2);
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
                 DvmObject<?> dvmObject = dvmClass.newObject(message);
                 log.debug("ThrowNew clazz={}, lr={}", dvmClass, context.getLRPointer());
                 throwable = dvmObject;
@@ -204,7 +204,7 @@ public class DalvikVM64 extends BaseVM implements VM {
         Pointer _ExceptionOccurred = svcMemory.registerSvc(new Arm64Svc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                long exception = throwable == null ? JNI_NULL : (throwable.hashCode() & 0xffffffffL);
+                long exception = addLocalObject(throwable) & 0xffffffffL;
                 if (log.isDebugEnabled()) {
                     log.debug("ExceptionOccurred: 0x{}", Long.toHexString(exception));
                 }
@@ -257,7 +257,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("PopLocalFrame jresult={}", jresult);
                 }
-                return jresult == null ? 0 : jresult.toIntPeer();
+                return jresult == null ? 0 : addLocalObject(getObject(jresult.toIntPeer()));
             }
         });
 
@@ -291,14 +291,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("DeleteGlobalRef object={}", object);
                 }
-                ObjRef ref = object == null ? null : globalObjectMap.get(object.toIntPeer());
-                if (ref != null) {
-                    ref.refCount--;
-                    if (ref.refCount <= 0) {
-                        globalObjectMap.remove(object.toIntPeer());
-                        ref.obj.onDeleteRef();
-                    }
-                }
+                ObjRef ref = object == null ? null : deleteGlobalRef(object.toIntPeer());
                 if (verbose) {
                     System.out.printf("JNIEnv->DeleteGlobalRef(%s) was called from %s%n", ref == null ? object : ref, context.getLRPointer());
                 }
@@ -327,7 +320,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("IsSameObject ref1={}, ref2={}", ref1, ref2);
                 }
-                return ref1 == ref2 || ref1.equals(ref2) ? JNI_TRUE : JNI_FALSE;
+                return isSameObject(ref1, ref2) ? JNI_TRUE : JNI_FALSE;
             }
         });
 
@@ -346,7 +339,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (verbose) {
                     System.out.printf("JNIEnv->NewLocalRef(%s) was called from %s%n", dvmObject, context.getLRPointer());
                 }
-                return object.toIntPeer();
+                return addLocalObject(dvmObject);
             }
         });
 
@@ -367,7 +360,7 @@ public class DalvikVM64 extends BaseVM implements VM {
             public long handle(Emulator<?> emulator) {
                 RegisterContext context = emulator.getContext();
                 UnidbgPointer clazz = context.getPointerArg(1);
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
                 if (log.isDebugEnabled()) {
                     log.debug("AllocObject clazz={}, lr={}", dvmClass, context.getLRPointer());
                 }
@@ -389,8 +382,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 RegisterContext context = emulator.getContext();
                 UnidbgPointer clazz = context.getPointerArg(1);
                 UnidbgPointer jmethodID = context.getPointerArg(2);
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (log.isDebugEnabled()) {
                     log.debug("NewObject clazz={}, jmethodID={}, lr={}", dvmClass, jmethodID, context.getLRPointer());
                 }
@@ -414,8 +407,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 UnidbgPointer clazz = context.getPointerArg(1);
                 UnidbgPointer jmethodID = context.getPointerArg(2);
                 UnidbgPointer va_list = context.getPointerArg(3);
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (log.isDebugEnabled()) {
                     log.debug("NewObjectV clazz={}, jmethodID={}, va_list={}, lr={}", dvmClass, jmethodID, va_list, context.getLRPointer());
                 }
@@ -439,8 +432,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 UnidbgPointer clazz = context.getPointerArg(1);
                 UnidbgPointer jmethodID = context.getPointerArg(2);
                 UnidbgPointer jvalue = context.getPointerArg(3);
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (log.isDebugEnabled()) {
                     log.debug("NewObjectA clazz={}, jmethodID={}, jvalue={}, lr={}", dvmClass, jmethodID, jvalue, context.getLRPointer());
                 }
@@ -485,7 +478,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (clazz == null) {
                     throw new IllegalStateException("LR=" + context.getLRPointer());
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
                 if (dvmObject == null || dvmClass == null) {
                     throw new BackendException();
                 }
@@ -507,15 +500,15 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("GetMethodID class={}, methodName={}, args={}, LR={}", clazz, name, args, context.getLRPointer());
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
                 if (dvmClass == null) {
                     throw new BackendException();
                 } else {
-                    int hash = dvmClass.getMethodID(name, args);
-                    if (verbose && hash != 0) {
-                        System.out.printf("JNIEnv->GetMethodID(%s.%s%s) => 0x%x was called from %s%n", dvmClass.getClassName(), name, args, hash & 0xffffffffL, context.getLRPointer());
+                    long id = dvmClass.getMethodID(name, args);
+                    if (verbose && id != 0) {
+                        System.out.printf("JNIEnv->GetMethodID(%s.%s%s) => 0x%x was called from %s%n", dvmClass.getClassName(), name, args, id, context.getLRPointer());
                     }
-                    return hash;
+                    return id;
                 }
             }
         });
@@ -531,7 +524,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -557,7 +550,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException("dvmObject=" + dvmObject + ", dvmClass=" + dvmClass + ", jmethodID=" + jmethodID);
                 } else {
@@ -583,7 +576,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException("dvmObject=" + dvmObject + ", dvmClass=" + dvmClass + ", jmethodID=" + jmethodID);
                 } else {
@@ -608,7 +601,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -634,7 +627,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -660,7 +653,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -693,7 +686,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -754,7 +747,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -786,7 +779,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -812,7 +805,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -838,7 +831,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -863,7 +856,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -889,7 +882,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -915,7 +908,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -948,7 +941,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -984,7 +977,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1021,7 +1014,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException("dvmObject=" + dvmObject + ", dvmClass=" + dvmClass + ", jmethodID=" + jmethodID);
                 } else {
@@ -1050,7 +1043,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1076,7 +1069,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1102,7 +1095,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1163,8 +1156,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                     log.debug("CallNonvirtualBooleanMethodA object={}, clazz={}, jmethodID={}, jvalue={}", object, clazz, jmethodID, jvalue);
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1347,8 +1340,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                     log.debug("CallNonvirtualVoidMethodV object={}, clazz={}, jmethodID={}, va_list={}", object, clazz, jmethodID, va_list);
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1379,8 +1372,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                     log.debug("CallNonVirtualVoidMethodA object={}, clazz={}, jmethodID={}, jvalue={}", object, clazz, jmethodID, jvalue);
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1411,15 +1404,15 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("GetFieldID class={}, fieldName={}, args={}", clazz, name, args);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
                 if (dvmClass == null) {
                     throw new BackendException();
                 } else {
-                    int hash = dvmClass.getFieldID(name, args);
-                    if (verbose && hash != 0) {
-                        System.out.printf("JNIEnv->GetFieldID(%s.%s %s) => 0x%x was called from %s%n", dvmClass.getClassName(), name, args, hash & 0xffffffffL, context.getLRPointer());
+                    long id = dvmClass.getFieldID(name, args);
+                    if (verbose && id != 0) {
+                        System.out.printf("JNIEnv->GetFieldID(%s.%s %s) => 0x%x was called from %s%n", dvmClass.getClassName(), name, args, id, context.getLRPointer());
                     }
-                    return hash;
+                    return id;
                 }
             }
         });
@@ -1435,7 +1428,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1459,7 +1452,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1483,7 +1476,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1521,7 +1514,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1545,7 +1538,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1569,7 +1562,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1605,7 +1598,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1631,7 +1624,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1678,7 +1671,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1703,7 +1696,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1732,7 +1725,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1761,7 +1754,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 }
                 DvmObject<?> dvmObject = getObject(object.toIntPeer());
                 DvmClass dvmClass = dvmObject == null ? null : dvmObject.getObjectType();
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.toIntPeer());
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -1786,15 +1779,15 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("GetStaticMethodID class={}, methodName={}, args={}, LR={}", clazz, name, args, context.getLRPointer());
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
                 if (dvmClass == null) {
                     throw new BackendException();
                 } else {
-                    int hash = dvmClass.getStaticMethodID(name, args);
-                    if (verbose && hash != 0) {
-                        System.out.printf("JNIEnv->GetStaticMethodID(%s.%s%s) => 0x%x was called from %s%n", dvmClass.getClassName(), name, args, hash & 0xffffffffL, context.getLRPointer());
+                    long id = dvmClass.getStaticMethodID(name, args);
+                    if (verbose && id != 0) {
+                        System.out.printf("JNIEnv->GetStaticMethodID(%s.%s%s) => 0x%x was called from %s%n", dvmClass.getClassName(), name, args, id, context.getLRPointer());
                     }
-                    return hash;
+                    return id;
                 }
             }
         });
@@ -1808,8 +1801,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticObjectMethod clazz={}, jmethodID={}", clazz, jmethodID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1833,8 +1826,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticObjectMethodV clazz={}, jmethodID={}, va_list={}", clazz, jmethodID, va_list);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1858,8 +1851,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticObjectMethodA clazz={}, jmethodID={}, jvalue={}", clazz, jmethodID, jvalue);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1882,8 +1875,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticBooleanMethod clazz={}, jmethodID={}", clazz, jmethodID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1907,8 +1900,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticBooleanMethodV clazz={}, jmethodID={}, va_list={}", clazz, jmethodID, va_list);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -1932,8 +1925,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticBooleanMethodA clazz={}, jmethodID={}, jvalue={}", clazz, jmethodID, jvalue);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2019,8 +2012,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticIntMethodV clazz={}, jmethodID={}", clazz, jmethodID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2044,8 +2037,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticIntMethodV clazz={}, jmethodID={}, va_list={}", clazz, jmethodID, va_list);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2069,8 +2062,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticIntMethodA clazz={}, jmethodID={}, jvalue={}", clazz, jmethodID, jvalue);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2093,8 +2086,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticLongMethod clazz={}, jmethodID={}", clazz, jmethodID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2118,8 +2111,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticLongMethodV clazz={}, jmethodID={}, va_list={}, lr={}", clazz, jmethodID, va_list, context.getLRPointer());
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2143,8 +2136,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticLongMethodA clazz={}, jmethodID={}, jvalue={}", clazz, jmethodID, jvalue);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2167,8 +2160,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticFloatMethod clazz={}, jmethodID={}", clazz, jmethodID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2209,8 +2202,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticDoubleMethod clazz={}, jmethodID={}", clazz, jmethodID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2251,8 +2244,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticVoidMethod clazz={}, jmethodID={}", clazz, jmethodID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2276,8 +2269,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticVoidMethodV clazz={}, jmethodID={}, va_list={}", clazz, jmethodID, va_list);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2301,8 +2294,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("CallStaticVoidMethodA clazz={}, jmethodID={}, jvalue={}", clazz, jmethodID, jvalue);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmMethod dvmMethod = dvmClass == null ? null : dvmClass.getStaticMethod(jmethodID.peer);
                 if (dvmMethod == null) {
                     throw new BackendException();
                 } else {
@@ -2328,15 +2321,15 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("GetStaticFieldID class={}, fieldName={}, args={}", clazz, name, args);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
                 if (dvmClass == null) {
                     throw new BackendException();
                 } else {
-                    int hash = dvmClass.getStaticFieldID(name, args);
-                    if (verbose && hash != 0) {
-                        System.out.printf("JNIEnv->GetStaticFieldID(%s.%s%s) => 0x%x was called from %s%n", dvmClass.getClassName(), name, args, hash & 0xffffffffL, context.getLRPointer());
+                    long id = dvmClass.getStaticFieldID(name, args);
+                    if (verbose && id != 0) {
+                        System.out.printf("JNIEnv->GetStaticFieldID(%s.%s%s) => 0x%x was called from %s%n", dvmClass.getClassName(), name, args, id, context.getLRPointer());
                     }
-                    return hash;
+                    return id;
                 }
             }
         });
@@ -2350,8 +2343,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("GetStaticObjectField clazz={}, jfieldID={}", clazz, jfieldID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -2373,8 +2366,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("GetStaticBooleanField clazz={}, jfieldID={}", clazz, jfieldID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -2396,8 +2389,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("GetStaticByteField clazz={}, jfieldID={}", clazz, jfieldID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -2433,8 +2426,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("GetStaticIntField clazz={}, jfieldID={}", clazz, jfieldID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -2456,8 +2449,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("GetStaticLongField clazz={}, jfieldID={}", clazz, jfieldID);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException();
                 } else {
@@ -2495,8 +2488,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                     log.debug("SetStaticObjectField clazz={}, jfieldID={}, value={}", clazz, jfieldID, value);
                 }
                 DvmObject<?> dvmObject = value == null ? null : getObject(value.toIntPeer());
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException("dvmClass=" + dvmClass);
                 } else {
@@ -2519,8 +2512,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("SetStaticBooleanField clazz={}, jfieldID={}, value={}", clazz, jfieldID, value);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException("dvmClass=" + dvmClass);
                 } else {
@@ -2565,8 +2558,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("SetStaticIntField clazz={}, jfieldID={}, value={}", clazz, jfieldID, value);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException("dvmClass=" + dvmClass);
                 } else {
@@ -2589,8 +2582,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("SetStaticLongField clazz={}, jfieldID={}, value={}", clazz, jfieldID, value);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException("dvmClass=" + dvmClass);
                 } else {
@@ -2690,7 +2683,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("NewObjectArray size={}, elementClass={}, initialElement={}", size, elementClass, initialElement);
                 }
-                DvmClass dvmClass = classMap.get(elementClass.toIntPeer());
+                DvmClass dvmClass = getDvmClass(elementClass);
                 if (dvmClass == null) {
                     throw new BackendException("elementClass=" + elementClass);
                 }
@@ -2925,8 +2918,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("SetStaticFloatField clazz={}, jfieldID={}, value={}", clazz, jfieldID, value);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException("dvmClass=" + dvmClass);
                 } else {
@@ -2953,8 +2946,8 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (log.isDebugEnabled()) {
                     log.debug("SetStaticDoubleField clazz={}, jfieldID={}, value={}", clazz, jfieldID, value);
                 }
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
-                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
+                DvmField dvmField = dvmClass == null ? null : dvmClass.getStaticField(jfieldID.peer);
                 if (dvmField == null) {
                     throw new BackendException("dvmClass=" + dvmClass);
                 } else {
@@ -3490,7 +3483,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                 UnidbgPointer clazz = context.getPointerArg(1);
                 Pointer methods = context.getPointerArg(2);
                 int nMethods = context.getIntArg(3);
-                DvmClass dvmClass = classMap.get(clazz.toIntPeer());
+                DvmClass dvmClass = getDvmClass(clazz);
                 if (log.isDebugEnabled()) {
                     log.debug("RegisterNatives dvmClass={}, methods={}, nMethods={}", dvmClass, methods, nMethods);
                 }
@@ -3507,7 +3500,7 @@ public class DalvikVM64 extends BaseVM implements VM {
                     if (log.isDebugEnabled()) {
                         log.debug("RegisterNatives dvmClass={}, name={}, signature={}, fnPtr={}", dvmClass, methodName, signatureValue, fnPtr);
                     }
-                    dvmClass.nativesMap.put(methodName + signatureValue, (UnidbgPointer) fnPtr);
+                    dvmClass.registerNative(methodName, signatureValue, (UnidbgPointer) fnPtr);
 
                     if (verbose || verboseMethodOperation) {
                         System.out.printf("RegisterNative(%s, %s%s, %s)%n", dvmClass.getClassName(), methodName, signatureValue, fnPtr);
@@ -3722,24 +3715,11 @@ public class DalvikVM64 extends BaseVM implements VM {
                 if (object == null) {
                     return JNIInvalidRefType;
                 }
-                int hash = object.toIntPeer();
-                ObjRef dvmLocalObject = localObjectMap.get(object.toIntPeer());
-                ObjRef dvmGlobalObject;
-                if (globalObjectMap.containsKey(hash)) {
-                    dvmGlobalObject = globalObjectMap.get(hash);
-                } else {
-                    dvmGlobalObject = weakGlobalObjectMap.getOrDefault(hash, null);
-                }
+                int type = getObjectRefType(object.toIntPeer());
                 if (log.isDebugEnabled()) {
-                    log.debug("GetObjectRefType object={}, dvmGlobalObject={}, dvmLocalObject={}", object, dvmGlobalObject, dvmLocalObject);
+                    log.debug("GetObjectRefType object={}, type={}", object, type);
                 }
-                if (dvmGlobalObject != null) {
-                    return dvmGlobalObject.weak ? JNIWeakGlobalRefType : JNIGlobalRefType;
-                } else if(dvmLocalObject != null) {
-                    return JNILocalRefType;
-                } else {
-                    return JNIInvalidRefType;
-                }
+                return type;
             }
         });
 

@@ -9,6 +9,7 @@ import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.LinuxFileSystem;
 import com.github.unidbg.linux.ARM64SyscallHandler;
 import com.github.unidbg.linux.AndroidElfLoader;
+import com.github.unidbg.linux.android.dvm.BaseVM;
 import com.github.unidbg.linux.android.dvm.DalvikVM64;
 import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.memory.Memory;
@@ -53,7 +54,7 @@ public class AndroidARM64Emulator extends AbstractARM64Emulator<AndroidFileIO> i
         return new ARM64SyscallHandler(svcMemory);
     }
 
-    private VM createDalvikVMInternal(File apkFile) {
+    private BaseVM createDalvikVMInternal(File apkFile) {
         return new DalvikVM64(this, apkFile);
     }
 
@@ -67,7 +68,7 @@ public class AndroidARM64Emulator extends AbstractARM64Emulator<AndroidFileIO> i
         return false;
     }
 
-    private VM vm;
+    private BaseVM vm;
 
     @Override
     public VM createDalvikVM() {
@@ -91,6 +92,11 @@ public class AndroidARM64Emulator extends AbstractARM64Emulator<AndroidFileIO> i
     @Override
     public final VM getDalvikVM() {
         return vm;
+    }
+
+    @Override
+    protected String describeUnmapped(long address) {
+        return vm == null ? null : vm.describeMissing(address);
     }
 
     @Override

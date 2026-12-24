@@ -358,6 +358,13 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         }
     }
 
+    /**
+     * @return what an address stands for that nothing is mapped at, to name it when an access fails, or null.
+     */
+    protected String describeUnmapped(long address) {
+        return null;
+    }
+
     protected final Number runMainForResult(MainTask task) {
         notifyMcpExecutionStarted(task.getAddress());
         Memory memory = getMemory();

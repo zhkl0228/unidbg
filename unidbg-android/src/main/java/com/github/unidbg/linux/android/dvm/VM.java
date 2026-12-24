@@ -40,11 +40,12 @@ public interface VM {
      */
     DvmClass resolveClass(String className, DvmClass... interfaceClasses);
 
-    void setHashFunction(HashFunction hashFunction);
-
     DvmClass findClass(String className);
 
-    <T extends DvmObject<?>> T getObject(int hash);
+    /**
+     * @param ref the jobject.
+     */
+    <T extends DvmObject<?>> T getObject(int ref);
 
     /**
      * Use vm.setDvmClassFactory(new ProxyClassFactory()) instead

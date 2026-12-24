@@ -22,8 +22,7 @@ public abstract class VarArg {
      * @param index 0 based
      */
     public final <T extends DvmObject<?>> T getObjectArg(int index) {
-        int hash = getIntArg(index);
-        return vm.getObject(hash);
+        return vm.getObject(getIntArg(index));
     }
 
     /**

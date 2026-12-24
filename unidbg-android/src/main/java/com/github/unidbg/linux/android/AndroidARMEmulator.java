@@ -9,6 +9,7 @@ import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.LinuxFileSystem;
 import com.github.unidbg.linux.ARM32SyscallHandler;
 import com.github.unidbg.linux.AndroidElfLoader;
+import com.github.unidbg.linux.android.dvm.BaseVM;
 import com.github.unidbg.linux.android.dvm.DalvikVM;
 import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.memory.Memory;
@@ -55,12 +56,12 @@ public class AndroidARMEmulator extends AbstractARMEmulator<AndroidFileIO> imple
         return new ARM32SyscallHandler(svcMemory);
     }
 
-    private VM createDalvikVMInternal(File apkFile) {
+    private BaseVM createDalvikVMInternal(File apkFile) {
         return new DalvikVM(this, apkFile);
     }
 
     /**
-     * https://github.com/lunixbochs/usercorn/blob/master/go/arch/arm/linux.go
+     * The user helpers of the kernel, as in <a href="https://github.com/lunixbochs/usercorn/blob/master/go/arch/arm/linux.go">usercorn</a>
      */
     @Override
     protected final void setupTraps() {
@@ -93,7 +94,7 @@ public class AndroidARMEmulator extends AbstractARMEmulator<AndroidFileIO> imple
         return true;
     }
 
-    private VM vm;
+    private BaseVM vm;
 
     @Override
     public VM createDalvikVM() {
@@ -117,6 +118,11 @@ public class AndroidARMEmulator extends AbstractARMEmulator<AndroidFileIO> imple
     @Override
     public final VM getDalvikVM() {
         return vm;
+    }
+
+    @Override
+    protected String describeUnmapped(long address) {
+        return vm == null ? null : vm.describeMissing(address);
     }
 
     @Override

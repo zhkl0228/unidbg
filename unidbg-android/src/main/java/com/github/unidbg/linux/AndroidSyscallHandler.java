@@ -1059,6 +1059,13 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     }
 
     /**
+     * @return the sdk of the {@link AndroidResolver}, 0 without one.
+     */
+    public final int getSdk() {
+        return sdk;
+    }
+
+    /**
      * create AF_UNIX local SOCK_STREAM
      */
     protected AndroidFileIO createLocalSocketIO(Emulator<?> emulator, int sdk) {

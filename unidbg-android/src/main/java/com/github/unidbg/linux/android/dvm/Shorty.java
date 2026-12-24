@@ -1,20 +1,55 @@
 package com.github.unidbg.linux.android.dvm;
 
 import java.lang.reflect.Array;
+import java.util.ArrayList;
+import java.util.List;
 
 public class Shorty {
 
     private final int arrayDimensions;
     private final char type;
-    private String binaryName;
+    private final String binaryName;
 
-    Shorty(int arrayDimensions, char type) {
+    private Shorty(int arrayDimensions, char type, String binaryName) {
         this.arrayDimensions = arrayDimensions;
         this.type = type;
+        this.binaryName = binaryName;
     }
 
-    final void setBinaryName(String binaryName) {
-        this.binaryName = binaryName;
+    /**
+     * @param descriptors type descriptors one after the other: that of a field, or those of the arguments of a method
+     */
+    static Shorty[] parse(String descriptors) {
+        List<Shorty> list = new ArrayList<>(descriptors.length());
+        int arrayDimensions = 0;
+        for (int i = 0; i < descriptors.length(); i++) {
+            char c = descriptors.charAt(i);
+            switch (c) {
+                case '[':
+                    arrayDimensions++;
+                    continue;
+                case 'L': {
+                    int end = descriptors.indexOf(';', i);
+                    list.add(new Shorty(arrayDimensions, c, descriptors.substring(i + 1, end)));
+                    i = end;
+                    break;
+                }
+                case 'B':
+                case 'C':
+                case 'I':
+                case 'S':
+                case 'Z':
+                case 'D':
+                case 'F':
+                case 'J':
+                    list.add(new Shorty(arrayDimensions, c, null));
+                    break;
+                default:
+                    throw new IllegalStateException("i=" + i + ", char=" + c + ", descriptors=" + descriptors);
+            }
+            arrayDimensions = 0;
+        }
+        return list.toArray(new Shorty[0]);
     }
 
     public char getType() {

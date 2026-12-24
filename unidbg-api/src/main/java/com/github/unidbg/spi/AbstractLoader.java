@@ -133,6 +133,9 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     protected final long allocateMapAddress(long mask, long length) {
         Map.Entry<Long, MemoryMap> lastEntry = null;
         for (Map.Entry<Long, MemoryMap> entry : memoryMap.entrySet()) {
+            if (entry.getKey() >= mmapBaseAddress) {
+                break; // mapped at a fixed address: the gap below it is what the base moves through
+            }
             if (lastEntry == null) {
                 lastEntry = entry;
             } else {
@@ -154,11 +157,20 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             }
         }
 
-        long addr = mmapBaseAddress;
+        long addr = alignMapAddress(mmapBaseAddress, mask);
+        for (MemoryMap map : memoryMap.values()) {
+            if (addr < map.base + map.size && addr + length > map.base) {
+                addr = alignMapAddress(map.base + map.size, mask);
+            }
+        }
+        setMMapBaseAddress(addr + length);
+        return addr;
+    }
+
+    private long alignMapAddress(long addr, long mask) {
         while ((addr & mask) != 0) {
             addr += emulator.getPageAlign();
         }
-        setMMapBaseAddress(addr + length);
         return addr;
     }
 
