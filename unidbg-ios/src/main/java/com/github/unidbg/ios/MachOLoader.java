@@ -40,6 +40,7 @@ import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixSyscallHandler;
 import com.github.unidbg.utils.Inspector;
+import com.github.unidbg.virtualmodule.VirtualSymbol;
 import com.sun.jna.Pointer;
 import io.kaitai.MachO;
 import io.kaitai.struct.ByteBufferKaitaiStream;
@@ -113,7 +114,10 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     private Pointer errno;
 
     final void setErrnoPointer(Pointer errno) {
-        this.errno = errno.getPointer(0);
+        Task task = emulator.get(Task.TASK_KEY);
+        if (task == null || task.isMainThread()) { // the task of any other thread knows where its errno is
+            this.errno = errno.getPointer(0);
+        }
         this.setErrno(0);
     }
 
@@ -1865,7 +1869,29 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return targetImage;
     }
 
+    private UnidbgPointer tlvBootstrap;
+
+    /**
+     * What dyld makes the thunk of the thread local variables: it gives their address in the current thread.
+     */
+    private UnidbgPointer getTlvBootstrap() {
+        if (tlvBootstrap == null) {
+            tlvBootstrap = emulator.getSvcMemory().registerSvc(new Arm64Svc("tlv_bootstrap") {
+                @Override
+                public long handle(Emulator<?> emulator) {
+                    UnidbgPointer descriptor = emulator.getContext().getPointerArg(0);
+                    MachOModule module = (MachOModule) emulator.getMemory().findModuleByAddress(descriptor.peer);
+                    return module.getThreadLocal(descriptor);
+                }
+            });
+        }
+        return tlvBootstrap;
+    }
+
     final Symbol findSymbolInternal(MachOModule targetImage, String symbolName) {
+        if (emulator.is64Bit() && "libSystem.B.dylib".equals(targetImage.name) && "__tlv_bootstrap".equals(symbolName)) { // iOS 7.1 lacks it
+            return new VirtualSymbol(symbolName, targetImage, getTlvBootstrap().peer);
+        }
         if ("CoreFoundation".equals(targetImage.name)) {
             if ("___kCFBooleanFalse".equals(symbolName) ||
                     "___kCFBooleanTrue".equals(symbolName)) {

@@ -114,7 +114,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
      * What the thunk of a thread local variable gives: its address in the current thread. The descriptor holds the thunk,
      * a key, which is not used here, and the offset of the variable.
      */
-    public final long getThreadLocal(UnidbgPointer descriptor) {
+    final long getThreadLocal(UnidbgPointer descriptor) {
         Task task = emulator.get(Task.TASK_KEY);
         Task thread = task == null || task.isMainThread() ? null : task;
         UnidbgPointer variables = threadLocals.get(thread);

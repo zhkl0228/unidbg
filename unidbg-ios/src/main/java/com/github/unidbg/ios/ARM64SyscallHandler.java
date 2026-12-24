@@ -66,6 +66,8 @@ import com.github.unidbg.ios.struct.kernel.RLimit;
 import com.github.unidbg.ios.struct.kernel.RUsage64;
 import com.github.unidbg.ios.struct.kernel.SemaphoreCreateReply;
 import com.github.unidbg.ios.struct.kernel.SemaphoreCreateRequest;
+import com.github.unidbg.ios.struct.kernel.SemaphoreDestroyReply;
+import com.github.unidbg.ios.struct.kernel.SemaphoreDestroyRequest;
 import com.github.unidbg.ios.struct.kernel.Stat64;
 import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.ios.struct.kernel.TaskBasicInfoReply64V2;
@@ -2857,6 +2859,33 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 reply.pack();
                 if (log.isDebugEnabled()) {
                     log.debug("semaphore_create reply={}", reply);
+                }
+                return MACH_MSG_SUCCESS;
+            }
+            case 3419: // semaphore_destroy
+            {
+                SemaphoreDestroyRequest args = new SemaphoreDestroyRequest(request);
+                args.unpack();
+                if (log.isDebugEnabled()) {
+                    log.debug("semaphore_destroy args={}", args);
+                }
+                semaphoreMap.remove(args.semaphore.name);
+
+                // Not unpacked: the request has no NDR, so its bytes are not to be kept
+                SemaphoreDestroyReply reply = new SemaphoreDestroyReply(request);
+
+                header.setMsgBits(false);
+                header.msgh_size = header.size() + reply.size();
+                header.msgh_remote_port = header.msgh_local_port;
+                header.msgh_local_port = 0;
+                header.msgh_id += 100; // reply Id always equals reqId+100
+                header.pack();
+
+                reply.NDR.int_rep = 1; // NDR_INT_LITTLE_ENDIAN
+                reply.retCode = 0;
+                reply.pack();
+                if (log.isDebugEnabled()) {
+                    log.debug("semaphore_destroy reply={}", reply);
                 }
                 return MACH_MSG_SUCCESS;
             }

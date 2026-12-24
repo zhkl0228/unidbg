@@ -1,7 +1,6 @@
 // What the loader fixes up in a library, and what the library exports: see FixupsTest
 #include <pthread.h>
 #include <string.h>
-#include <unistd.h>
 
 #define API __attribute__((visibility("default")))
 
@@ -61,24 +60,19 @@ __asm__(
 static _Thread_local int initialized = 5;
 static _Thread_local int zeroed;
 
-static volatile long other;
-
 static void *thread(void *arg) {
   initialized += 10;
   zeroed += 2;
-  other = initialized * 100 + zeroed;
-  return NULL;
+  return (void *) (long) (initialized * 100 + zeroed);
 }
 
 // Of this thread, and above it of another
 API long thread_locals(void) {
   initialized++;
   zeroed += 3;
-  other = 0;
   pthread_t id;
+  void *other;
   pthread_create(&id, NULL, thread, NULL);
-  while (other == 0) {
-    usleep(1000);
-  }
-  return other * 10000 + initialized * 100 + zeroed;
+  pthread_join(id, &other);
+  return (long) other * 10000 + initialized * 100 + zeroed;
 }

@@ -13,7 +13,6 @@ import com.github.unidbg.arm.context.EditableArm64RegisterContext;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.hook.HookListener;
-import com.github.unidbg.ios.MachOModule;
 import com.github.unidbg.ios.struct.DispatchSourceType;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -36,7 +35,6 @@ public class SymbolResolver implements HookListener {
     private UnidbgPointer _os_unfair_lock_lock, _os_unfair_lock_unlock;
     private UnidbgPointer _objc_readClassPair;
     private UnidbgPointer _objc_unsafeClaimAutoreleasedReturnValue;
-    private UnidbgPointer __tlv_bootstrap;
     private UnidbgPointer _getentropy;
 
     private UnidbgPointer __dispatch_source_type_memorypressure;
@@ -504,23 +502,6 @@ public class SymbolResolver implements HookListener {
                     });
                 }
                 return _os_unfair_lock_unlock.peer;
-            case "__tlv_bootstrap":
-                if (__tlv_bootstrap == null) {
-                    __tlv_bootstrap = svcMemory.registerSvc(emulator.is64Bit() ? new Arm64Svc("tlv_bootstrap") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            UnidbgPointer descriptor = emulator.getContext().getPointerArg(0);
-                            MachOModule module = (MachOModule) emulator.getMemory().findModuleByAddress(descriptor.peer);
-                            return module.getThreadLocal(descriptor);
-                        }
-                    } : new ArmSvc() {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            throw new UnsupportedOperationException();
-                        }
-                    });
-                }
-                return __tlv_bootstrap.peer;
             case "_objc_readClassPair":
                 if (_objc_readClassPair == null) {
                     _objc_readClassPair = svcMemory.registerSvc(emulator.is64Bit() ? new Arm64Svc("objc_readClassPair") {

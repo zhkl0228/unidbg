@@ -8,7 +8,6 @@ import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.hook.HookListener;
-import com.github.unidbg.ios.ipa.SymbolResolver;
 import com.github.unidbg.memory.Memory;
 import org.junit.Test;
 
@@ -46,7 +45,6 @@ public class FixupsTest {
                     this.emulator = emulator;
                     Memory memory = emulator.getMemory();
                     memory.setLibraryResolver(new DarwinResolver());
-                    memory.addHookListener(new SymbolResolver(emulator));
                     check.run(library);
                 }
             }

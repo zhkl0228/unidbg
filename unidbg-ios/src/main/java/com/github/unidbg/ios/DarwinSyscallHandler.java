@@ -815,10 +815,6 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
             MemoryBlock memoryBlock = emulator.getMemory().malloc(pageSize + stackSize + pthreadSize, true);
             thread = memoryBlock.getPointer().share(pageSize + stackSize, 0);
 
-            Pthread pThread = Pthread.create(emulator, thread);
-            pThread.setMachThreadSelf(threadId);
-            pThread.pack();
-
             String msg = "bsdthread_create start_routine=" + start_routine + ", arg=" + arg + ", stack=" + stack + ", thread=" + thread + ", flags=0x" + Integer.toHexString(flags);
             if (threadDispatcherEnabled) {
                 if (log.isDebugEnabled()) {
@@ -832,8 +828,12 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
                     createBreaker(emulator).debug("bsdthread_create start_routine=" + start_routine);
                 }
 
+                // The new thread stores its port itself once it is set up: pthread_join waits for that
                 emulator.getThreadDispatcher().addThread(new BsdThread(emulator, threadId, thread_start, thread, start_routine, arg, stackSize));
             } else {
+                Pthread pThread = Pthread.create(emulator, thread);
+                pThread.setMachThreadSelf(threadId);
+                pThread.pack();
                 log.info(msg);
             }
             return thread.peer;
@@ -847,6 +847,9 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
         int pri = context.getIntArg(0);
         if (log.isDebugEnabled()) {
             log.debug("swtch_pri pri={}, LR={}", pri, context.getLRPointer());
+        }
+        if (threadDispatcherEnabled && emulator.getThreadDispatcher().getRunningTask() != null) {
+            throw new ThreadContextSwitchException().setReturnValue(0);
         }
         if (log.isDebugEnabled() || LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
             createBreaker(emulator).debug("swtch_pri pri=" + pri);
