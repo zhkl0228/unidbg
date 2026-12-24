@@ -43,4 +43,9 @@ public abstract class ObjC {
 
     public abstract NSData newData(byte[] bytes);
 
+    /**
+     * A block to pass to a method, which calls the function when it calls the block.
+     */
+    public abstract NSBlock newBlock(NSBlock.Function function);
+
 }

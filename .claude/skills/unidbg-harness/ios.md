@@ -102,6 +102,7 @@ long count = signer.callObjcLong("count");                     // integers and B
 - A Java `String` argument is a C string (`char *`), not an `NSString`: wrap it with `objc.newString`. `objc.newData(bytes)` makes an `NSData`.
 - `objc.newString` / `objc.newData` return argument wrappers. To send one of them a message, wrap its pointer: `ObjcObject.create(emulator, string.getPointer()).callObjc("uppercaseString")`.
 - There is no `NSDictionary` wrapper: build one with `objc.getClass("NSMutableDictionary").callObjc("dictionary")` and `call("setObject:forKey:", value, key)`, read it with `callObjc("objectForKey:", key)`.
+- A block argument, such as a completion handler, is a `NSBlock` that Java implements: `objc.newBlock((emu, args) -> { ObjcObject data = ObjcObject.create(emu, args.getPointerArg(1)); ...; return 0; })`. Argument 0 is the block itself, its own start at 1. The block may be called after the method returned, on another thread of the guest.
 - Results come from the integer register: methods returning `float`, `double` or a struct are not read correctly this way.
 - **Variadic functions and methods** (`stringWithFormat:`, `NSLog`, `printf`) cannot be called from the harness: on arm64 Apple platforms variadic arguments go on the stack, and the harness passes them in registers. `[NSString stringWithFormat:@"%@-%@", a, b]` called this way gives `(null)-(null)`.
 - Selectors and ivars of a class: `ClassDumper.getInstance(emulator).dumpClass("FooSigner")` prints its definition.

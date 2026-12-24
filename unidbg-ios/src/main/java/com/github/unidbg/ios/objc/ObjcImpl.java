@@ -224,4 +224,9 @@ class ObjcImpl extends ObjC {
         ObjcObject obj = cNSData.callObjc("dataWithBytes:length:", bytes, bytes.length);
         return NSData.create(obj);
     }
+
+    @Override
+    public NSBlock newBlock(NSBlock.Function function) {
+        return new NSBlock(emulator, function);
+    }
 }
