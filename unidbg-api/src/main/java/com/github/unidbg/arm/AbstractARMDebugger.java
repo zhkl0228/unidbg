@@ -148,6 +148,15 @@ public abstract class AbstractARMDebugger implements Debugger {
 
     protected abstract void showWriteHelp();
 
+    /**
+     * Writes memory that may hold code: a backend that translates code would go on running what it translated before.
+     */
+    protected final void writeCode(long address, byte[] data) {
+        Backend backend = emulator.getBackend();
+        backend.mem_write(address, data);
+        backend.removeJitCodeCache(address, address + data.length);
+    }
+
     final boolean handleWriteCommand(Backend backend, String line) {
         if (!line.startsWith("w") || "where".equals(line)) {
             return false;
@@ -157,6 +166,9 @@ public abstract class AbstractARMDebugger implements Debugger {
         if (tokens.length < 2) {
             showWriteHelp();
             return true;
+        }
+        if (line.startsWith("wx0x")) { // Its value is bytes, not a number: see handleCommon
+            return false;
         }
         long value;
         try {
@@ -183,15 +195,18 @@ public abstract class AbstractARMDebugger implements Debugger {
             long addr = Long.parseLong(hex, 16);
             Pointer pointer = UnidbgPointer.pointer(emulator, addr);
             if (pointer != null) {
+                int size;
                 if (command.startsWith("wb")) {
-                    pointer.setByte(0, (byte) value);
+                    size = 1;
                 } else if (command.startsWith("ws")) {
-                    pointer.setShort(0, (short) value);
+                    size = 2;
                 } else if (command.startsWith("wi")) {
-                    pointer.setInt(0, (int) value);
-                } else if (command.startsWith("wl")) {
-                    pointer.setLong(0, value);
+                    size = 4;
+                } else {
+                    size = 8;
                 }
+                byte[] data = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(value).array();
+                writeCode(addr, Arrays.copyOf(data, size));
                 dumpMemory(pointer, 16, pointer.toString(), null);
             } else {
                 System.out.println(addr + " is null");
@@ -821,7 +836,7 @@ public abstract class AbstractARMDebugger implements Debugger {
             Pointer pointer = UnidbgPointer.pointer(emulator, addr);
             if (pointer != null && tokens.length > 1) {
                 byte[] data = Hex.decodeHex(tokens[1].toCharArray());
-                pointer.write(0, data, 0, data.length);
+                writeCode(addr, data);
                 dumpMemory(pointer, data.length, pointer.toString(), null);
             } else {
                 System.out.println(addr + " is null");
@@ -1085,8 +1100,11 @@ public abstract class AbstractARMDebugger implements Debugger {
             }
             for (Module module : memory.getLoadedModules()) {
                 if (filter == null || module.getPath().toLowerCase().contains(filter.toLowerCase()) || (filterAddress >= module.base && filterAddress < module.base + module.size)) {
-                    sb.append(String.format("[%3s][%" + maxLengthSoName.length() + "s] ", index++, FilenameUtils.getName(module.name)));
-                    sb.append(String.format("[0x%0" + Long.toHexString(memory.getMaxSizeOfLibrary()).length() + "x-0x%x]", module.getBaseHeader(), module.base + module.size));
+                    sb.append(String.format("[%3s][", index++));
+                    ARM.appendHex(sb, FilenameUtils.getName(module.name), maxLengthSoName.length(), ' ', false);
+                    sb.append("] [");
+                    ARM.appendHex(sb, module.getBaseHeader(), Long.toHexString(memory.getMaxSizeOfLibrary()).length(), '0', false);
+                    sb.append(String.format("-0x%x]", module.base + module.size));
                     sb.append(module.getPath());
                     sb.append("\n");
                 }
@@ -1102,7 +1120,6 @@ public abstract class AbstractARMDebugger implements Debugger {
             case "vbs":  // view breakpoints
                 Memory memory = emulator.getMemory();
                 StringBuilder sb = new StringBuilder("* means temporary bp:\n");
-                String maxLengthSoName = memory.getMaxLengthLibraryName();
                 for (Map.Entry<Long, BreakPoint> entry : breakMap.entrySet()) {
                     address = entry.getKey();
                     BreakPoint bp = entry.getValue();
@@ -1117,7 +1134,9 @@ public abstract class AbstractARMDebugger implements Debugger {
                     }
 
                     if (ins == null) {
-                        sb.append(String.format("[%" + String.valueOf(maxLengthSoName).length() + "s]", "0x" + Long.toHexString(address)));
+                        sb.append('[');
+                        ARM.appendHex(sb, "0x" + Long.toHexString(address), ARM.maxLengthLibraryName(memory), ' ', false);
+                        sb.append(']');
                         if (bp.isTemporary()) {
                             sb.append('*');
                         }
@@ -1160,9 +1179,7 @@ public abstract class AbstractARMDebugger implements Debugger {
                     System.err.println("patch code failed: nextAddress=0x" + Long.toHexString(nextAddress) + ", codeSize=" + code.length);
                     return false;
                 }
-                Pointer pointer = UnidbgPointer.pointer(emulator, address);
-                assert pointer != null;
-                pointer.write(0, code, 0, code.length);
+                writeCode(address, code);
                 disassemble(emulator, originalAddress, size, isThumb);
                 return false;
             } catch (AssembleFailedKeystoneException e) {

@@ -22,6 +22,10 @@ abstract class FastBackend extends AbstractBackend {
         final BreakPointCallback callback;
         final boolean thumb;
         final boolean kept;
+        /**
+         * The breakpoint is in memory, which it is not while {@link #liftBreakPoint(long)} has it lifted.
+         */
+        boolean armed = true;
         boolean temporary;
         SoftBreakPoint(long address, byte[] backup, byte[] code, BreakPointCallback callback, boolean thumb, boolean kept) {
             this.address = address;
@@ -64,6 +68,7 @@ abstract class FastBackend extends AbstractBackend {
         SoftBreakPoint breakPoint = new SoftBreakPoint(address, backup, code, callback, thumb, keepsBreakPoints());
         softBreakpointMap.put(address, breakPoint);
         if (lifted != null && lifted.address == address) {
+            breakPoint.armed = false;
             lifted = breakPoint;
         } else {
             writeCode(address, code);
@@ -78,17 +83,46 @@ abstract class FastBackend extends AbstractBackend {
     protected abstract byte[] addSoftBreakPoint(long address, boolean thumb);
 
     /**
+     * Writes from Java go under the soft breakpoints, as on unicorn, where no breakpoint is in memory: the breakpoints
+     * stay, and the code they replaced becomes the code written.
+     */
+    @Override
+    public final void mem_write(long address, byte[] bytes) throws BackendException {
+        byte[] data = softBreakpointMap.isEmpty() ? bytes : bytes.clone();
+        for (SoftBreakPoint breakPoint : softBreakpointMap.values()) {
+            if (breakPoint.armed) {
+                copyOverlap(breakPoint.address, breakPoint.code, address, data);
+            }
+        }
+        writeMemory(address, data);
+        for (SoftBreakPoint breakPoint : softBreakpointMap.values()) {
+            copyOverlap(address, bytes, breakPoint.address, breakPoint.backup);
+        }
+    }
+
+    /**
+     * Writes the bytes to memory as they are, over any soft breakpoint there.
+     */
+    protected abstract void writeMemory(long address, byte[] bytes) throws BackendException;
+
+    /**
+     * Copies the bytes at the address from to the bytes at the address to, where the two ranges overlap.
+     */
+    private static void copyOverlap(long from, byte[] src, long to, byte[] dest) {
+        long begin = Math.max(from, to);
+        long end = Math.min(from + src.length, to + dest.length);
+        if (begin < end) {
+            System.arraycopy(src, (int) (begin - from), dest, (int) (begin - to), (int) (end - begin));
+        }
+    }
+
+    /**
      * Puts the code the soft breakpoints replaced back into bytes read from memory at the address: reads from Java see
      * the code, as on unicorn, and only the guest runs into the breakpoints.
      */
     protected final byte[] hideBreakPoints(long address, byte[] data) {
         for (SoftBreakPoint breakPoint : softBreakpointMap.values()) {
-            for (int i = 0; i < breakPoint.backup.length; i++) {
-                long offset = breakPoint.address + i - address;
-                if (offset >= 0 && offset < data.length) {
-                    data[(int) offset] = breakPoint.backup[i];
-                }
-            }
+            copyOverlap(breakPoint.address, breakPoint.backup, address, data);
         }
         return data;
     }
@@ -123,8 +157,13 @@ abstract class FastBackend extends AbstractBackend {
     protected void invalidateCode(long address, int size) {
     }
 
+    @Override
+    public void removeJitCodeCache(long begin, long end) throws BackendException {
+        invalidateCode(begin, Math.toIntExact(end - begin));
+    }
+
     private void writeCode(long address, byte[] code) {
-        mem_write(address, code);
+        writeMemory(address, code);
         invalidateCode(address, code.length);
     }
 
@@ -141,6 +180,7 @@ abstract class FastBackend extends AbstractBackend {
             return false;
         }
         writeCode(address, breakPoint.backup);
+        breakPoint.armed = false;
         lifted = breakPoint;
         return true;
     }
@@ -154,6 +194,7 @@ abstract class FastBackend extends AbstractBackend {
         lifted = null;
         if (softBreakpointMap.get(breakPoint.address) == breakPoint) {
             writeCode(breakPoint.address, breakPoint.code);
+            breakPoint.armed = true;
         }
     }
 

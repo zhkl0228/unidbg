@@ -364,7 +364,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     }
 
     @Override
-    public final void mem_write(long address, byte[] bytes) throws BackendException {
+    protected final void writeMemory(long address, byte[] bytes) throws BackendException {
         checkNotReplaying("mem_write address=0x" + Long.toHexString(address));
         try {
             kvm.mem_write(address, bytes);

@@ -690,7 +690,7 @@ public class AndroidServer extends AbstractDebugServer {
         byte[] data = reader.bytes(size);
         reader.finish();
         try {
-            emulator.getBackend().mem_write(address, data);
+            writeCode(address, data);
         } catch (BackendException e) {
             sendReply(new PacketWriter().dd(-1).str(String.format("Cannot write 0x%x bytes at 0x%x", size, address)));
             return;

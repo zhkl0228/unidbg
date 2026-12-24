@@ -145,7 +145,7 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     }
 
     @Override
-    public void mem_write(long address, byte[] bytes) throws BackendException {
+    protected void writeMemory(long address, byte[] bytes) throws BackendException {
         checkNotReplaying("mem_write address=0x" + Long.toHexString(address));
         try {
             dynarmic.mem_write(address, bytes);
