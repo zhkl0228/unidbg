@@ -348,6 +348,17 @@ AndroidEmulator emulator = new AndroidEmulatorBuilder(true) {
 
 A syscall that is implemented but answers wrongly (a clock it does not know, a `fstat` that gives zeros) is fixed by overriding its method in the same handler. When that method is `final`, or the syscall sits in the big switch, override `handleSyscall(emulator, NR)` instead: it runs before the built-in ones, and `true` means handled.
 
+The network interfaces the target sees with `ioctl` and netlink are those of the host. When it wants others (WARN `No network interface wlan0 among [eth0, lo]`), override `getNetworkIFs()` in the handler:
+
+```java
+@Override
+public List<NetworkIF> getNetworkIFs() throws IOException {    // com.github.unidbg.linux.file.NetworkIF
+    return Arrays.asList(
+            new NetworkIF(1, "lo", (Inet4Address) InetAddress.getByName("127.0.0.1")),
+            new NetworkIF(23, "wlan0", (Inet4Address) InetAddress.getByName("192.168.1.100"), (Inet4Address) InetAddress.getByName("192.168.1.255")));
+}
+```
+
 ## Threads
 
 A thread the target starts (`pthread_create`) never runs unless the thread dispatcher is on: `emulator.getSyscallHandler().setEnableThreadDispatcher(true)`, before `loadLibrary`. Turn it on when the target waits for a thread it started, or the result is computed in one. A `read`, `recv`, `accept`, `poll`, `select` or `epoll_wait` that waits then lets the other threads run; without it, one that waits for another thread never returns.

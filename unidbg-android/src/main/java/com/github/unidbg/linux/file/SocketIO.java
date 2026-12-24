@@ -5,21 +5,17 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
+import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.InterfaceAddress;
-import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.Enumeration;
 import java.util.List;
 
 public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileIO {
@@ -80,32 +76,13 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         super(IOConstants.O_RDWR);
     }
 
-    protected List<NetworkIF> getNetworkIFs(Emulator<?> emulator) throws SocketException {
-        Enumeration<NetworkInterface> enumeration = NetworkInterface.getNetworkInterfaces();
-        List<NetworkIF> list = new ArrayList<>();
-        while (enumeration.hasMoreElements()) {
-            NetworkInterface networkInterface = enumeration.nextElement();
-            Enumeration<InetAddress> addressEnumeration = networkInterface.getInetAddresses();
-            while (addressEnumeration.hasMoreElements()) {
-                InetAddress address = addressEnumeration.nextElement();
-                if (address instanceof Inet4Address) {
-                    Inet4Address broadcast = null;
-                    for (InterfaceAddress interfaceAddress : networkInterface.getInterfaceAddresses()) {
-                        if (interfaceAddress.getBroadcast() != null) {
-                            broadcast = (Inet4Address) interfaceAddress.getBroadcast();
-                            break;
-                        }
-                    }
-                    list.add(new NetworkIF(networkInterface.getIndex(), networkInterface.getName(), (Inet4Address) address, broadcast));
-                    break;
-                }
-            }
-        }
+    protected List<NetworkIF> getNetworkIFs(Emulator<?> emulator) throws IOException {
+        List<NetworkIF> list = ((AndroidSyscallHandler) emulator.getSyscallHandler()).getNetworkIFs();
         if (log.isDebugEnabled()) {
-            log.debug("Return host network ifs: {}", list);
+            log.debug("Return network ifs: {}", list);
         }
         if (emulator.getSyscallHandler().isVerbose()) {
-            System.out.println(getClass().getSimpleName() + " return host network ifs: " + list + " from " + emulator.getContext().getLRPointer());
+            System.out.println(getClass().getSimpleName() + " return network ifs: " + list + " from " + emulator.getContext().getLRPointer());
         }
         return list;
     }

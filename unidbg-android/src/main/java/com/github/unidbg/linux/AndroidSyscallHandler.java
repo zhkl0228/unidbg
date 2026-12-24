@@ -22,6 +22,7 @@ import com.github.unidbg.linux.file.EventFD;
 import com.github.unidbg.linux.file.LocalAndroidUdpSocket;
 import com.github.unidbg.linux.file.LocalSocketIO;
 import com.github.unidbg.linux.file.NetLinkSocket;
+import com.github.unidbg.linux.file.NetworkIF;
 import com.github.unidbg.linux.file.PipeBuffer;
 import com.github.unidbg.linux.file.PipedReadFileIO;
 import com.github.unidbg.linux.file.PipedSocketIO;
@@ -75,9 +76,14 @@ import unicorn.ArmConst;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -1300,6 +1306,34 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
      */
     protected AndroidFileIO createLocalSocketIO(Emulator<?> emulator, int sdk) {
         return new LocalSocketIO(emulator, sdk);
+    }
+
+    /**
+     * The network interfaces native code sees with ioctl and netlink: those of the host that have an IPv4 address.
+     * Override this to give others.
+     */
+    public List<NetworkIF> getNetworkIFs() throws IOException {
+        Enumeration<NetworkInterface> enumeration = NetworkInterface.getNetworkInterfaces();
+        List<NetworkIF> list = new ArrayList<>();
+        while (enumeration.hasMoreElements()) {
+            NetworkInterface networkInterface = enumeration.nextElement();
+            Enumeration<InetAddress> addressEnumeration = networkInterface.getInetAddresses();
+            while (addressEnumeration.hasMoreElements()) {
+                InetAddress address = addressEnumeration.nextElement();
+                if (address instanceof Inet4Address) {
+                    Inet4Address broadcast = null;
+                    for (InterfaceAddress interfaceAddress : networkInterface.getInterfaceAddresses()) {
+                        if (interfaceAddress.getBroadcast() != null) {
+                            broadcast = (Inet4Address) interfaceAddress.getBroadcast();
+                            break;
+                        }
+                    }
+                    list.add(new NetworkIF(networkInterface.getIndex(), networkInterface.getName(), (Inet4Address) address, broadcast));
+                    break;
+                }
+            }
+        }
+        return list;
     }
 
     protected int socket(Emulator<?> emulator) {

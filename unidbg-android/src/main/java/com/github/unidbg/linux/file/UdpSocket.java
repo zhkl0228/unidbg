@@ -204,7 +204,7 @@ public class UdpSocket extends SocketIO implements FileIO {
             }
 
             return 0;
-        } catch (SocketException e) {
+        } catch (IOException e) {
             throw new IllegalStateException(e);
         }
     }
@@ -231,9 +231,9 @@ public class UdpSocket extends SocketIO implements FileIO {
                     return 0;
                 }
             }
-            log.warn("No network interface {} with an IPv4 address, the call fails with ENODEV. The host has: {}", ifName, list);
+            log.warn("No network interface {} among {}, the call fails with ENODEV. Override AndroidSyscallHandler.getNetworkIFs to give others", ifName, list);
             return -UnixEmulator.ENODEV;
-        } catch (SocketException e) {
+        } catch (IOException e) {
             throw new IllegalStateException(e);
         }
     }
@@ -272,7 +272,7 @@ public class UdpSocket extends SocketIO implements FileIO {
                 }
             }
             throw new IllegalStateException("ifindex=" + ifindex);
-        } catch (SocketException e) {
+        } catch (IOException e) {
             throw new IllegalStateException(e);
         }
     }
