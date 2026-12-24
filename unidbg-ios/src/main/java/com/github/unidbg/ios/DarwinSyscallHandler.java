@@ -474,7 +474,7 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
     }
 
     private int processSignal(ThreadDispatcher threadDispatcher, int sig, Task task, SigAction action) {
-        if (action != null) {
+        if (action != null && action.hasHandler()) {
             SignalOps signalOps = task.isMainThread() ? threadDispatcher : task;
             SigSet sigMaskSet = signalOps.getSigMaskSet();
             SigSet sigPendingSet = signalOps.getSigPendingSet();
@@ -497,7 +497,7 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
         }
         if (sig > 0) {
             SigAction action = sigActionMap.get(sig);
-            if (emulator.getThreadDispatcher().sendSignal(threadPort, sig, action == null ? null : new SignalTask(sig, action))) {
+            if (emulator.getThreadDispatcher().sendSignal(threadPort, sig, action == null || !action.hasHandler() ? null : new SignalTask(sig, action))) {
                 throw new ThreadContextSwitchException().setReturnValue(0);
             }
         }
@@ -634,7 +634,10 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
         if (log.isDebugEnabled()) {
             log.debug("sigaction signum={}, action={}, oldAction={}", signum, action, oldAction);
         }
-        SigAction lastAction = sigActionMap.put(signum, action);
+        SigAction lastAction = sigActionMap.get(signum);
+        if (action != null) { // else it only asks
+            sigActionMap.put(signum, action);
+        }
         if (oldAction != null) {
             if (lastAction == null) {
                 oldact.write(0, new byte[oldAction.size()], 0, oldAction.size());

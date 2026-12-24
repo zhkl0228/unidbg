@@ -33,7 +33,7 @@ import com.github.unidbg.linux.file.TcpSocket;
 import com.github.unidbg.linux.file.UdpSocket;
 import com.github.unidbg.linux.signal.SigAction;
 import com.github.unidbg.linux.signal.SignalFunction;
-import com.github.unidbg.linux.signal.SignalTask;
+import com.github.unidbg.linux.signal.Signals;
 import com.github.unidbg.linux.struct.Stat32;
 import com.github.unidbg.linux.struct.Stat64;
 import com.github.unidbg.linux.struct.StatFS;
@@ -47,6 +47,7 @@ import com.github.unidbg.linux.thread.MarshmallowThread;
 import com.github.unidbg.linux.thread.NanoSleepWaiter;
 import com.github.unidbg.linux.thread.PollWaiter;
 import com.github.unidbg.linux.thread.ReadWaiter;
+import com.github.unidbg.linux.thread.SignalWaiter;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -58,7 +59,6 @@ import com.github.unidbg.thread.MainTask;
 import com.github.unidbg.thread.RunnableTask;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
-import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.thread.ThreadTask;
 import com.github.unidbg.thread.Waiter;
 import com.github.unidbg.unix.IO;
@@ -80,11 +80,12 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Enumeration;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -333,62 +334,76 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     @Override
     protected int sigprocmask(Emulator<?> emulator, int how, Pointer set, Pointer oldset) {
+        return sigprocmask(emulator, how, set, oldset, emulator.getPointerSize());
+    }
+
+    /**
+     * The call of 32-bit code with a 64-bit signal set.
+     */
+    protected int rt_sigprocmask(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        return sigprocmask(emulator, context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getIntArg(3));
+    }
+
+    private int sigprocmask(Emulator<?> emulator, int how, Pointer set, Pointer oldset, int sigsetsize) {
         Task task = emulator.get(Task.TASK_KEY);
-        SignalOps signalOps = task.isMainThread() ? emulator.getThreadDispatcher() : task;
-        SigSet old = signalOps.getSigMaskSet();
-        if (oldset != null && old != null) {
-            if (emulator.is32Bit()) {
-                oldset.setInt(0, (int) old.getMask());
-            } else {
-                oldset.setLong(0, old.getMask());
-            }
+        SigSet sigSet = emulator.getThreadDispatcher().getSignalOps(task).getSigMaskSet();
+        long old = sigSet == null ? 0 : sigSet.getMask();
+        if (oldset != null) {
+            setSigSet(oldset, old, sigsetsize);
         }
         if (set == null) {
             return 0;
         }
-        long mask = emulator.is32Bit() ? set.getInt(0) : set.getLong(0);
+        long mask = sigsetsize == 4 ? set.getInt(0) & 0xffffffffL : set.getLong(0);
         switch (how) {
             case SIG_BLOCK:
-                if (old == null) {
-                    SigSet sigSet = new UnixSigSet(mask);
-                    SigSet sigPendingSet = new UnixSigSet(0);
-                    signalOps.setSigMaskSet(sigSet);
-                    signalOps.setSigPendingSet(sigPendingSet);
-                } else {
-                    old.blockSigSet(mask);
-                }
-                return 0;
+                return setSigMask(emulator, task, old | mask);
             case SIG_UNBLOCK:
-                if (old != null) {
-                    old.unblockSigSet(mask);
-                }
-                return 0;
+                return setSigMask(emulator, task, old & ~mask);
             case SIG_SETMASK:
-                SigSet sigSet = new UnixSigSet(mask);
-                SigSet sigPendingSet = new UnixSigSet(0);
-                signalOps.setSigMaskSet(sigSet);
-                signalOps.setSigPendingSet(sigPendingSet);
-                return 0;
+                return setSigMask(emulator, task, mask);
         }
         return super.sigprocmask(emulator, how, set, oldset);
     }
 
+    private int setSigMask(Emulator<?> emulator, Task task, long mask) {
+        return handleSignal(getSignals(emulator).setMask(emulator.getThreadDispatcher().getTask(task.getId()), mask));
+    }
+
+    /**
+     * @param handled whether a handler is to run, which it does before the call returns
+     */
+    private static int handleSignal(boolean handled) {
+        if (handled) {
+            throw new ThreadContextSwitchException().setReturnValue(0);
+        }
+        return 0;
+    }
+
+    private static void setSigSet(Pointer set, long mask, int sigsetsize) {
+        if (sigsetsize == 4) {
+            set.setInt(0, (int) mask);
+        } else {
+            set.setLong(0, mask);
+        }
+    }
+
     protected int rt_sigpending(Emulator<AndroidFileIO> emulator) {
+        return sigpending(emulator, emulator.getContext().getIntArg(1));
+    }
+
+    /**
+     * @param sigsetsize 4 for the older call of 32-bit code, which has no argument for it
+     */
+    protected final int sigpending(Emulator<AndroidFileIO> emulator, int sigsetsize) {
         RegisterContext context = emulator.getContext();
         Pointer set = context.getPointerArg(0);
         if (log.isDebugEnabled()) {
-            log.debug("rt_sigpending set={}", set);
+            log.debug("sigpending set={}, sigsetsize={}", set, sigsetsize);
         }
         Task task = emulator.get(Task.TASK_KEY);
-        SignalOps signalOps = task.isMainThread() ? emulator.getThreadDispatcher() : task;
-        SigSet sigSet = signalOps.getSigPendingSet();
-        if (set != null && sigSet != null) {
-            if (emulator.is32Bit()) {
-                set.setInt(0, (int) sigSet.getMask());
-            } else {
-                set.setLong(0, sigSet.getMask());
-            }
-        }
+        setSigSet(set, getSignals(emulator).getPendingMask(emulator.getThreadDispatcher().getSignalOps(task)), sigsetsize);
         return 0;
     }
 
@@ -487,21 +502,31 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         Pointer info = context.getPointerArg(1);
         Pointer timeout = context.getPointerArg(2);
         int sigsetsize = context.getIntArg(3);
-        long mask = emulator.is32Bit() ? set.getInt(0) : set.getLong(0);
+        SigSet sigSet = new UnixSigSet(set.getLong(0));
         Task task = emulator.get(Task.TASK_KEY);
-        SigSet sigSet = new UnixSigSet(mask);
-        SignalOps signalOps = task.isMainThread() ? emulator.getThreadDispatcher() : task;
-        SigSet sigPendingSet = signalOps.getSigPendingSet();
-        if (sigPendingSet != null) {
-            for (Integer signum : sigSet) {
-                if (sigPendingSet.containsSigNumber(signum)) {
-                    sigPendingSet.removeSigNumber(signum);
-                    return signum;
-                }
-            }
+        if (log.isDebugEnabled()) {
+            log.debug("rt_sigtimedwait set={}, info={}, timeout={}, sigsetsize={}, sigSet={}, task={}", set, info, timeout, sigsetsize, sigSet, task);
         }
-        if (!task.isMainThread()) {
-            throw new ThreadContextSwitchException().setReturnValue(-UnixEmulator.EINTR);
+        Signals signals = getSignals(emulator);
+        SignalOps signalOps = emulator.getThreadDispatcher().getSignalOps(task);
+        BooleanSupplier ready = () -> (signals.getPendingMask(signalOps) & sigSet.getMask()) != 0;
+        IntSupplier take = () -> {
+            byte[] taken = signals.take(signalOps, sigSet.getMask());
+            if (taken == null) {
+                return -UnixEmulator.EAGAIN;
+            }
+            if (info != null) {
+                info.write(0, taken, 0, taken.length);
+            }
+            return ByteBuffer.wrap(taken).order(ByteOrder.LITTLE_ENDIAN).getInt(); // si_signo
+        };
+        long waitMillis = timeout == null ? -1 : TimeSpec.createTimeSpec(emulator, timeout).toMillis();
+        if (ready.getAsBoolean() || waitMillis == 0) {
+            return take.getAsInt();
+        }
+        if (canWait(emulator) && (waitMillis > 0 || emulator.getThreadDispatcher().getTaskCount() > 1)) { // else none can come
+            emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new SignalWaiter(sigSet, ready, take, waitMillis));
+            throw new ThreadContextSwitchException();
         }
         log.info("rt_sigtimedwait set={}, info={}, timeout={}, sigsetsize={}, sigSet={}, task={}", set, info, timeout, sigsetsize, sigSet, task);
         Logger log = LoggerFactory.getLogger(AbstractEmulator.class);
@@ -519,19 +544,26 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (log.isDebugEnabled()) {
             log.debug("rt_sigqueue tgid={}, sig={}", tgid, sig);
         }
-        Task task = emulator.get(Task.TASK_KEY);
-        // The pid is to match a process
-        if (!(tgid == 0 || tgid == -1 || Math.abs(tgid) == emulator.getPid())) {
+        byte[] data = info.getByteArray(0, Signals.SIGINFO_SIZE);
+        ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putInt(sig); // si_signo
+        return sendToProcess(emulator, tgid, sig, data);
+    }
+
+    /**
+     * Sends a signal to the process with the pid, which for the guest is the only one there is.
+     */
+    private int sendToProcess(Emulator<?> emulator, int pid, int sig, byte[] info) {
+        if (sig < 0 || sig > 64) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (pid != emulator.getPid() && pid != 0) {
             return -UnixEmulator.ESRCH;
         }
-        if (sig <= 0 || sig > 64) { // 0 only checks that the process is there
-            return sig == 0 ? 0 : -UnixEmulator.EINVAL;
+        if (sig == 0) { // only checks that the process is there
+            return 0;
         }
-        if (task != null) {
-            SigAction sigAction = sigActionMap.get(sig);
-            return processSignal(emulator.getThreadDispatcher(), sig, task, sigAction, info);
-        }
-        throw new UnsupportedOperationException();
+        Task task = emulator.get(Task.TASK_KEY);
+        return handleSignal(getSignals(emulator).sendToProcess(task, sig, info));
     }
 
     @Override
@@ -755,16 +787,21 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         emulator.getBackend().emu_stop();
     }
 
-    private static final int SIGKILL = 9;
-    private static final int SIGSTOP = 19;
     private static final int SIG_ERR = -1;
 
-    private final Map<Integer, SigAction> sigActionMap = new HashMap<>();
+    private Signals signals;
+
+    private Signals getSignals(Emulator<?> emulator) {
+        if (signals == null) {
+            signals = new Signals(emulator);
+        }
+        return signals;
+    }
 
     @Override
     public MainTask createSignalHandlerTask(Emulator<?> emulator, int sig) {
-        SigAction action = sigActionMap.get(sig);
-        if (action != null) {
+        SigAction action = getSignals(emulator).getAction(sig);
+        if (action != null && action.hasHandler()) {
             return new SignalFunction(emulator, sig, action);
         }
         return super.createSignalHandlerTask(emulator, sig);
@@ -777,14 +814,17 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (log.isDebugEnabled()) {
             log.debug("sigaction signum={}, action={}, oldAction={}", signum, action, oldAction);
         }
-        if (SIGKILL == signum || SIGSTOP == signum) {
+        if (action != null && (signum == Signals.SIGKILL || signum == Signals.SIGSTOP)) {
             if (oldAction != null) {
                 oldAction.setSaHandler(SIG_ERR);
                 oldAction.pack();
             }
             return -UnixEmulator.EINVAL;
         }
-        SigAction lastAction = sigActionMap.put(signum, action);
+        SigAction lastAction = getSignals(emulator).getAction(signum);
+        if (action != null) { // else it only asks
+            getSignals(emulator).setAction(signum, action);
+        }
         if (oldAction != null) {
             if (lastAction == null) {
                 oldact.write(0, new byte[oldAction.size()], 0, oldAction.size());
@@ -806,30 +846,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (log.isDebugEnabled()) {
             log.debug("kill pid={}, sig={}", pid, sig);
         }
-        if (sig <= 0 || sig > 64) { // 0 only checks that the process is there
-            return sig == 0 ? 0 : -UnixEmulator.EINVAL;
-        }
-        Task task = emulator.get(Task.TASK_KEY);
-        if ((pid == 0 || pid == emulator.getPid()) && task != null) {
-            SigAction action = sigActionMap.get(sig);
-            return processSignal(emulator.getThreadDispatcher(), sig, task, action, null);
-        }
-        throw new UnsupportedOperationException("kill pid=" + pid + ", sig=" + sig + ", LR=" + context.getLRPointer());
-    }
-
-    private int processSignal(ThreadDispatcher threadDispatcher, int sig, Task task, SigAction action, Pointer sig_info) {
-        if (action != null) {
-            SignalOps signalOps = task.isMainThread() ? threadDispatcher : task;
-            SigSet sigMaskSet = signalOps.getSigMaskSet();
-            SigSet sigPendingSet = signalOps.getSigPendingSet();
-            if (sigMaskSet == null || !sigMaskSet.containsSigNumber(sig)) {
-                task.addSignalTask(new SignalTask(sig, action, sig_info));
-                throw new ThreadContextSwitchException().setReturnValue(0);
-            } else if (sigPendingSet != null) {
-                sigPendingSet.addSigNumber(sig);
-            }
-        }
-        return 0;
+        return sendToProcess(emulator, pid, sig, getSignals(emulator).createInfo(sig, Signals.SI_USER));
     }
 
     protected int tgkill(Emulator<?> emulator) {
@@ -843,12 +860,8 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (sig <= 0 || sig > 64) { // 0 only checks that the process is there
             return sig == 0 ? 0 : -UnixEmulator.EINVAL;
         }
-        SigAction action = sigActionMap.get(sig);
-        if (threadDispatcherEnabled &&
-                emulator.getThreadDispatcher().sendSignal(tid, sig, action == null || action.getSaHandler() == 0L ? null : new SignalTask(sig, action))) {
-            throw new ThreadContextSwitchException().setReturnValue(0);
-        }
-        return 0;
+        Task task = threadDispatcherEnabled ? emulator.getThreadDispatcher().getTask(tid) : null;
+        return handleSignal(task != null && getSignals(emulator).send(task, sig, getSignals(emulator).createInfo(sig, Signals.SI_TKILL)));
     }
 
     protected int set_tid_address(Emulator<AndroidFileIO> emulator) {

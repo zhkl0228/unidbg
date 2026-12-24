@@ -28,12 +28,7 @@ public class SignalTask extends AbstractSignalTask {
         SigSet sigSet = signalOps.getSigMaskSet();
         try {
             long sa_mask = action.sa_mask;
-            if (sigSet == null) {
-                SigSet newSigSet = new UnixSigSet(sa_mask);
-                signalOps.setSigMaskSet(newSigSet);
-            } else {
-                sigSet.blockSigSet(sa_mask);
-            }
+            signalOps.setSigMaskSet(new UnixSigSet(sigSet == null ? sa_mask : sigSet.getMask() | sa_mask));
             if (isContextSaved()) {
                 return continueRun(emulator, emulator.getReturnAddress());
             }

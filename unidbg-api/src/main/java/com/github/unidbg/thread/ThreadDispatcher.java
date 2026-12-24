@@ -27,6 +27,17 @@ public interface ThreadDispatcher extends SignalOps {
 
     boolean sendSignal(int tid, int sig, SignalTask signalTask);
 
+    /**
+     * @param tid the id of a thread, 0 for the main thread.
+     * @return the task that runs its code: its own, or the one the Java code it called started. Null without such a thread.
+     */
+    Task getTask(int tid);
+
+    /**
+     * @return where the thread that a task runs on has its signal mask.
+     */
+    SignalOps getSignalOps(Task task);
+
     RunnableTask getRunningTask();
 
 }

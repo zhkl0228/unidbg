@@ -37,6 +37,12 @@ public class UniThreadDispatcher implements ThreadDispatcher {
 
     @Override
     public void addThread(ThreadTask task) {
+        if (dispatchedTask != null) {
+            SigSet mask = getSignalOps(dispatchedTask).getSigMaskSet();
+            if (mask != null) { // a thread starts with the mask of the one that creates it
+                task.setSigMaskSet(new UnixSigSet(mask.getMask()));
+            }
+        }
         threadTaskList.add(task);
     }
 
@@ -46,45 +52,50 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     }
 
     @Override
-    public boolean sendSignal(int tid, int sig, SignalTask signalTask) {
-        List<Task> list = new ArrayList<>();
-        list.addAll(taskList);
+    public Task getTask(int tid) {
+        List<Task> list = new ArrayList<>(taskList);
         list.addAll(threadTaskList);
-        boolean ret = false;
         for (Task task : list) {
             Task thread = getThread(task);
-            SignalOps signalOps = null;
-            if (tid == 0 && thread.isMainThread()) {
-                signalOps = this;
+            if (tid == thread.getId() || (tid == 0 && thread.isMainThread())) {
+                return task;
             }
-            if (tid == thread.getId()) {
-                signalOps = thread;
-            }
-            if (signalOps == null) {
-                continue;
-            }
-            SigSet sigSet = signalOps.getSigMaskSet();
-            SigSet sigPendingSet = signalOps.getSigPendingSet();
-            if (sigPendingSet == null) {
-                sigPendingSet = new UnixSigSet(0);
-                signalOps.setSigPendingSet(sigPendingSet);
-            }
-            if (sigSet != null && sigSet.containsSigNumber(sig)) {
-                sigPendingSet.addSigNumber(sig);
-                return false;
-            }
-            if (signalTask != null) {
-                task.addSignalTask(signalTask);
-                if (log.isTraceEnabled()) {
-                    emulator.attach().debug("Signal dispatched: sig=" + sig);
-                }
-            } else {
-                sigPendingSet.addSigNumber(sig);
-            }
-            ret = true;
-            break;
         }
-        return ret;
+        return null;
+    }
+
+    @Override
+    public SignalOps getSignalOps(Task task) {
+        Task thread = getThread(task);
+        return thread.isMainThread() ? this : thread;
+    }
+
+    @Override
+    public boolean sendSignal(int tid, int sig, SignalTask signalTask) {
+        Task task = getTask(tid);
+        if (task == null) {
+            return false;
+        }
+        SignalOps signalOps = getSignalOps(task);
+        SigSet sigSet = signalOps.getSigMaskSet();
+        SigSet sigPendingSet = signalOps.getSigPendingSet();
+        if (sigPendingSet == null) {
+            sigPendingSet = new UnixSigSet(0);
+            signalOps.setSigPendingSet(sigPendingSet);
+        }
+        if (sigSet != null && sigSet.containsSigNumber(sig)) {
+            sigPendingSet.addSigNumber(sig);
+            return false;
+        }
+        if (signalTask != null) {
+            task.addSignalTask(signalTask);
+            if (log.isTraceEnabled()) {
+                emulator.attach().debug("Signal dispatched: sig=" + sig);
+            }
+        } else {
+            sigPendingSet.addSigNumber(sig);
+        }
+        return true;
     }
 
     private RunnableTask runningTask;
@@ -177,45 +188,46 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     }
 
     /**
-     * @param main the task to return the result of, null to run until the timeout.
-     */
-    /**
      * Runs the signal handlers of a task, also while a call of it waits.
      *
      * @return whether they all returned, the code they interrupt must not go on before
      */
     private boolean runSignalHandlers(Task task) {
-        List<SignalTask> signalTasks = task.getSignalTaskList();
-        if (signalTasks.isEmpty() || !task.isContextSaved()) {
-            return true;
-        }
-        setRunning(task, task);
-        task.restoreContext(emulator);
-        for (SignalTask signalTask : signalTasks) {
-            if (signalTask.canDispatch()) {
-                log.debug("Start run signalTask={}", signalTask);
-                SignalOps ops = getThread(task).isMainThread() ? this : getThread(task);
-                try {
-                    this.runningTask = signalTask;
-                    Number ret = signalTask.callHandler(ops, emulator);
-                    log.debug("End run signalTask={}, ret={}", signalTask, ret);
-                    if (ret != null) {
-                        signalTask.setResult(emulator, ret);
-                        signalTask.destroy(emulator);
-                        task.removeSignalTask(signalTask);
-                    } else {
-                        signalTask.saveContext(emulator);
-                    }
-                } catch (PopContextException e) {
-                    this.runningTask.popContext(emulator);
-                }
-            } else {
+        while (task.isContextSaved()) {
+            List<SignalTask> signalTasks = task.getSignalTaskList();
+            if (signalTasks.isEmpty()) {
+                return true;
+            }
+            SignalTask signalTask = signalTasks.get(signalTasks.size() - 1); // it interrupted the ones before
+            if (!signalTask.canDispatch()) {
                 log.debug("Skip call handler signalTask={}", signalTask);
+                return false;
+            }
+            setRunning(task, task);
+            task.restoreContext(emulator);
+            log.debug("Start run signalTask={}", signalTask);
+            try {
+                this.runningTask = signalTask;
+                Number ret = signalTask.callHandler(getSignalOps(task), emulator);
+                log.debug("End run signalTask={}, ret={}", signalTask, ret);
+                if (ret == null) {
+                    signalTask.saveContext(emulator);
+                    return false;
+                }
+                signalTask.setResult(emulator, ret);
+                signalTask.destroy(emulator);
+                task.removeSignalTask(signalTask);
+            } catch (PopContextException e) {
+                this.runningTask.popContext(emulator);
+                return false;
             }
         }
-        return task.getSignalTaskList().isEmpty();
+        return true;
     }
 
+    /**
+     * @param main the task to return the result of, null to run until the timeout.
+     */
     private Number run(MainTask main, long timeout, TimeUnit unit) {
         Task caller = dispatchedTask;
         RunnableTask callerRunning = runningTask;

@@ -10,8 +10,8 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 
 /**
- * Waits until one of the files of a poll or a select is ready or the time is up, then makes the call. A signal ends the
- * wait without it.
+ * Waits until what the call waits for is ready, like a file of a poll or a select, or the time is up, then makes the
+ * call. A signal ends the wait without it.
  */
 public class PollWaiter extends AndroidWaiter {
 
@@ -21,7 +21,7 @@ public class PollWaiter extends AndroidWaiter {
     private final long startWaitTimeInMillis;
 
     /**
-     * @param call tells the guest which files are ready, and returns how many
+     * @param call tells the guest what is ready, and gives the result, also when the time is up
      * @param waitMillis negative to wait without a limit
      */
     public PollWaiter(BooleanSupplier ready, IntSupplier call, long waitMillis) {

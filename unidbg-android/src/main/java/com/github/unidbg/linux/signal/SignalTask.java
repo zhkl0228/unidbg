@@ -9,49 +9,51 @@ import com.github.unidbg.signal.AbstractSignalTask;
 import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
-import com.sun.jna.Pointer;
+import com.github.unidbg.thread.Task;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
 public class SignalTask extends AbstractSignalTask {
 
     private final SigAction action;
+    private final long handler;
+    private final byte[] info;
+    private final Signals signals;
 
-    public SignalTask(int signum, SigAction action) {
-        this(signum, action, null);
-    }
-
-    public SignalTask(int signum, SigAction action, Pointer sig_info) {
+    /**
+     * @param info the siginfo of the signal
+     */
+    SignalTask(int signum, SigAction action, byte[] info, Signals signals) {
         super(signum);
         this.action = action;
-        this.sig_info = sig_info;
+        this.handler = action.takeHandler();
+        this.info = info;
+        this.signals = signals;
     }
 
     public boolean isRestart() {
         return action.isRestart();
     }
 
-    private Pointer sig_info;
     private UnidbgPointer stack;
+    private long interruptedMask; // the mask of the thread before the handler
 
     @Override
     public Number callHandler(SignalOps signalOps, AbstractEmulator<?> emulator) {
-        SigSet sigSet = signalOps.getSigMaskSet();
-        try {
-            long sa_mask = action.getMask();
-            if (sigSet == null) {
-                SigSet newSigSet = new UnixSigSet(sa_mask);
-                signalOps.setSigMaskSet(newSigSet);
-            } else {
-                sigSet.blockSigSet(sa_mask);
-            }
-            if (isContextSaved()) {
-                return continueRun(emulator, emulator.getReturnAddress());
-            }
-            return runHandler(emulator);
-        } finally {
-            signalOps.setSigMaskSet(sigSet);
+        Number ret;
+        if (isContextSaved()) {
+            ret = continueRun(emulator, emulator.getReturnAddress());
+        } else {
+            SigSet sigSet = signalOps.getSigMaskSet();
+            interruptedMask = sigSet == null ? 0 : sigSet.getMask();
+            signalOps.setSigMaskSet(new UnixSigSet(interruptedMask | action.getHandlerMask(signum)));
+            ret = runHandler(emulator);
         }
+        if (ret != null) {
+            Task thread = emulator.get(Task.TASK_KEY);
+            signals.setMask(emulator.getThreadDispatcher().getTask(thread.getId()), interruptedMask);
+        }
+        return ret;
     }
 
     private MemoryBlock ucontext;
@@ -61,11 +63,11 @@ public class SignalTask extends AbstractSignalTask {
         if (stack == null) {
             stack = allocateStack(emulator);
         }
-        if (action.needSigInfo() && infoBlock == null && sig_info == null) {
-            infoBlock = emulator.getMemory().malloc(128, true);
-            infoBlock.getPointer().setInt(0, signum);
-            sig_info = infoBlock.getPointer();
+        if (action.needSigInfo() && infoBlock == null) {
+            infoBlock = emulator.getMemory().malloc(Signals.SIGINFO_SIZE, true);
+            infoBlock.getPointer().write(info);
         }
+        UnidbgPointer sig_info = infoBlock == null ? null : infoBlock.getPointer();
         if (ucontext == null) {
             ucontext = emulator.getMemory().malloc(0x1000, true);
         }
@@ -82,12 +84,12 @@ public class SignalTask extends AbstractSignalTask {
             backend.reg_write(Arm64Const.UC_ARM64_REG_X2, UnidbgPointer.nativeValue(ucontext.getPointer()));
             backend.reg_write(Arm64Const.UC_ARM64_REG_LR, emulator.getReturnAddress());
         }
-        return emulator.emulate(action.getSaHandler(), emulator.getReturnAddress());
+        return emulator.emulate(handler, emulator.getReturnAddress());
     }
 
     @Override
     public String toThreadString() {
-        return "SignalTask sa_handler=0x" + Long.toHexString(action.getSaHandler()) + ", stack=" + stack + ", signum=" + signum;
+        return "SignalTask sa_handler=0x" + Long.toHexString(handler) + ", stack=" + stack + ", signum=" + signum;
     }
 
     private MemoryBlock infoBlock;

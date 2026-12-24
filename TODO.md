@@ -18,6 +18,7 @@ take out what gets done, and add what a change leaves open.
 - `select` and `pselect6` with `exceptfds` fail with `ENOMEM`.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready, `select` ignores its timeout, and a read
   of a file with `O_NONBLOCK` waits where it would fail with `EAGAIN`.
+- Without the thread dispatcher a signal that `tgkill` sends, which is what `raise` does, is lost.
 
 ### Pipes and sockets
 
@@ -59,6 +60,7 @@ take out what gets done, and add what a change leaves open.
 - A read of a TCP socket waits in Java, with the thread dispatcher too, and no other thread of the guest runs meanwhile.
   On Android it lets them run.
 - A signal does not end the wait for a semaphore or a kevent: its handler runs, and the call goes on waiting.
+- A signal that comes while it is blocked is not delivered once it is unblocked. On Android it is.
 
 ## Backends
 

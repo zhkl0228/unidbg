@@ -198,7 +198,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, sigaction(emulator));
                     return;
                 case 73:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, rt_sigpending(emulator));
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, sigpending(emulator, 4));
                     return;
                 case 78:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, gettimeofday(emulator));
@@ -246,8 +246,10 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, mprotect(emulator));
                     return;
                 case 126:
-                case 175:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, sigprocmask(emulator));
+                    return;
+                case 175:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, rt_sigprocmask(emulator));
                     return;
                 case 132:
                     syscall = "getpgid";

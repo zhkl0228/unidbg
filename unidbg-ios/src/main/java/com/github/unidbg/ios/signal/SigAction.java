@@ -8,6 +8,9 @@ public abstract class SigAction extends UnidbgStructure {
 
     private static final int SA_SIGINFO = 0x0040; /* signal handler with SA_SIGINFO args */
 
+    private static final int SIG_DFL = 0;
+    private static final int SIG_IGN = 1;
+
     public static SigAction create(Emulator<?> emulator, Pointer ptr) {
         if (ptr == null) {
             return null;
@@ -23,6 +26,10 @@ public abstract class SigAction extends UnidbgStructure {
 
     public SigAction(Pointer p) {
         super(p);
+    }
+
+    public final boolean hasHandler() {
+        return getSaHandler() != SIG_DFL && getSaHandler() != SIG_IGN;
     }
 
     public final boolean needSigInfo() {

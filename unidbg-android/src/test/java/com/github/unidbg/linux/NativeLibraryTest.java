@@ -1,0 +1,52 @@
+package com.github.unidbg.linux;
+
+import com.github.unidbg.AndroidEmulator;
+import com.github.unidbg.Module;
+import com.github.unidbg.arm.backend.BackendFactory;
+import com.github.unidbg.arm.backend.DynarmicFactory;
+import com.github.unidbg.arm.backend.Unicorn2Factory;
+import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
+import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.memory.Memory;
+import org.junit.Rule;
+import org.junit.rules.Timeout;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.Assert.assertEquals;
+
+/**
+ * Calls the functions of a library in src/test/native/android, which give a number that is the one they give on Linux, on
+ * all backends that run everywhere, 32-bit and 64-bit.
+ */
+abstract class NativeLibraryTest {
+
+    private final String library;
+
+    NativeLibraryTest(String library) {
+        this.library = library;
+    }
+
+    @Rule
+    public final Timeout timeout = new Timeout(2, TimeUnit.MINUTES);
+
+    final void check(int expected, String function) throws IOException {
+        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
+            check(expected, function, AndroidEmulatorBuilder.for64Bit(), factory, 23, "arm64-v8a");
+            check(expected, function, AndroidEmulatorBuilder.for32Bit(), factory, 23, "armeabi-v7a");
+            check(expected, function, AndroidEmulatorBuilder.for32Bit(), factory, 19, "armeabi-v7a");
+        }
+    }
+
+    private void check(int expected, String function, AndroidEmulatorBuilder builder, BackendFactory factory, int sdk, String abi) throws IOException {
+        try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
+            Memory memory = emulator.getMemory();
+            memory.setLibraryResolver(new AndroidResolver(sdk));
+            emulator.getSyscallHandler().setEnableThreadDispatcher(true);
+            Module module = memory.load(new File("src/test/native/android/libs/" + abi + "/lib" + library + ".so"));
+            assertEquals(factory.getClass().getSimpleName() + ", sdk " + sdk + ", " + abi, expected, module.callFunction(emulator, function).intValue());
+        }
+    }
+}
