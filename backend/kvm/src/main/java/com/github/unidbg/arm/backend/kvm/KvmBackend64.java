@@ -5,7 +5,6 @@ import com.github.unidbg.Family;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.BackendException;
-import com.github.unidbg.arm.backend.Detachable;
 import com.github.unidbg.arm.backend.KvmBackend;
 import com.github.unidbg.arm.backend.ReadHook;
 import com.github.unidbg.arm.backend.WriteHook;
@@ -45,14 +44,15 @@ public class KvmBackend64 extends KvmBackend {
         if (emulator.getFamily() == Family.iOS) {
             kvm.enable_comm_page();
         }
-        watchpoints = new KvmWatchpoint[kvm.getWRPs()];
+        // The guest records the accesses while every hook only looks
+        watchpoints = new KvmWatchpoints(kvm, tables, this, (watching, replayable) -> setWatchRing(watching && replayable));
         zeroBlockSize = Kvm.getZeroBlockSize();
     }
 
     /**
-     * The read / write hooks, by the watchpoint each takes, null for a free one.
+     * The read / write hooks, on the watchpoints.
      */
-    private final KvmWatchpoint[] watchpoints;
+    private final KvmWatchpoints watchpoints;
 
     /**
      * The bytes DC ZVA zeroes, as DCZID_EL0 has it.
@@ -61,104 +61,12 @@ public class KvmBackend64 extends KvmBackend {
 
     @Override
     public void hook_add_new(ReadHook callback, long begin, long end, Object user_data) throws BackendException {
-        addWatchpoint(callback, begin, end, user_data, false);
+        watchpoints.add(callback, begin, end, user_data, false);
     }
 
     @Override
     public void hook_add_new(WriteHook callback, long begin, long end, Object user_data) throws BackendException {
-        addWatchpoint(callback, begin, end, user_data, true);
-    }
-
-    private void addWatchpoint(Detachable callback, long begin, long end, Object user, boolean write) {
-        for (int i = 0; i < watchpoints.length; i++) {
-            if (watchpoints[i] == null) {
-                final int slot = i;
-                final KvmWatchpoint watchpoint = new KvmWatchpoint(callback, begin, end, user, write);
-                watchpoints[slot] = watchpoint;
-                kvm.set_watchpoint(slot, watchpoint.registers.dbgwvr, watchpoint.registers.dbgwcr);
-                updateWatching();
-                callback.onAttach(() -> {
-                    if (watchpoints[slot] == watchpoint) {
-                        watchpoints[slot] = null;
-                        kvm.set_watchpoint(slot, 0, 0);
-                        updateWatching();
-                    }
-                });
-                return;
-            }
-        }
-        throw new UnsupportedOperationException("Max WRPs: " + watchpoints.length);
-    }
-
-    /**
-     * Whether any write hook is on, see {@link #onDataAbort(long, long, long)}.
-     */
-    private boolean watchingWrites;
-
-    /**
-     * The watchpoints on with any read / write hook, and the guest records their accesses while every hook only looks.
-     */
-    private void updateWatching() {
-        boolean watching = false;
-        boolean replayable = true;
-        watchingWrites = false;
-        for (KvmWatchpoint watchpoint : watchpoints) {
-            if (watchpoint != null) {
-                watching = true;
-                watchingWrites |= watchpoint.write;
-                replayable &= watchpoint.replayable();
-            }
-        }
-        kvm.set_watching(watching);
-        setWatchRing(watching && replayable);
-    }
-
-    /**
-     * Calls the hooks whose range the access begins in. False for an access that faults, as unicorn tells by the page
-     * of its first byte, the instruction making no more: like unicorn, a write is reported before it faults, a read
-     * only when it can be done.
-     */
-    private boolean reportAccess(boolean write, long address, int size, long value) {
-        boolean faults = tables.denies(address, write);
-        if (faults && !write) {
-            return false;
-        }
-        for (KvmWatchpoint watchpoint : watchpoints) {
-            if (watchpoint != null && watchpoint.write == write && watchpoint.covers(address)) {
-                watchpoint.onAccess(this, address, size, value);
-            }
-        }
-        return !faults;
-    }
-
-    /**
-     * Calls the hooks for size bytes at the address, as unicorn does, 8 at most at a time, with the values of a write.
-     * False at an access that faults, as {@link #reportAccess(boolean, long, int, long)}.
-     */
-    private boolean report(boolean write, long address, byte[] bytes, int size) {
-        for (int off = 0; off < size; off += 8) {
-            int chunk = Math.min(size - off, 8);
-            long value = 0;
-            for (int i = 0; i < chunk; i++) {
-                value |= (bytes[off + i] & 0xffL) << (i * 8);
-            }
-            if (!reportAccess(write, address + off, chunk, value)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Whether a read hook, or a write hook, takes an access beginning at the address.
-     */
-    private boolean watched(boolean write, long address) {
-        for (KvmWatchpoint watchpoint : watchpoints) {
-            if (watchpoint != null && watchpoint.write == write && watchpoint.covers(address)) {
-                return true;
-            }
-        }
-        return false;
+        watchpoints.add(callback, begin, end, user_data, true);
     }
 
     private int instruction(long pc) {
@@ -202,7 +110,7 @@ public class KvmBackend64 extends KvmBackend {
                 reportPlain(ldst);
                 break;
             case A64LoadStore.LOAD_EXCLUSIVE:
-                report(false, address(ldst), new byte[16], ldst.size * ldst.count);
+                watchpoints.report(false, address(ldst), new byte[16], ldst.size * ldst.count);
                 loadExclusive(ldst.insn);
                 exclusiveSteps = EXCLUSIVE_MAX_STEPS;
                 stepExclusive(true);
@@ -210,7 +118,7 @@ public class KvmBackend64 extends KvmBackend {
             case A64LoadStore.STORE_EXCLUSIVE:
                 // Where reads are watched too, a load-exclusive from the address stopped and set the monitor; else one
                 // ran unwatched, as did any CLREX, and set the monitor the watchpoint cleared, which is assumed
-                if (storeExclusive(ldst.insn, pc, !watched(false, address(ldst)))) {
+                if (storeExclusive(ldst.insn, pc, !watchpoints.watched(false, address(ldst)))) {
                     return;
                 }
                 break; // it runs, and faults
@@ -230,7 +138,7 @@ public class KvmBackend64 extends KvmBackend {
         long address = address(ldst);
         for (int i = 0; i < ldst.count; i++) {
             byte[] bytes = ldst.write ? registerBytes(ldst, ldst.regs[i]) : new byte[16];
-            if (!report(ldst.write, address + (long) i * ldst.size, bytes, ldst.size)) {
+            if (!watchpoints.report(ldst.write, address + (long) i * ldst.size, bytes, ldst.size)) {
                 break;
             }
         }
@@ -239,12 +147,12 @@ public class KvmBackend64 extends KvmBackend {
     private void reportZeroBlock(A64LoadStore ldst) {
         long target = xzr(ldst.regs[0]);
         if (tables.denies(target, true)) { // like unicorn, the store that faults is the one at the address given
-            reportAccess(true, target, 1, 0);
+            watchpoints.reportAccess(true, target, 1, 0);
             return;
         }
         long address = target & -zeroBlockSize; // in the page of the address
         for (int i = 0; i < zeroBlockSize; i++) {
-            reportAccess(true, address + i, 1, 0);
+            watchpoints.reportAccess(true, address + i, 1, 0);
         }
     }
 
@@ -255,7 +163,7 @@ public class KvmBackend64 extends KvmBackend {
      * at a watchpoint.
      */
     private void onDataAbort(long pc, long esr, long far) {
-        if (steppedOver() || !watchingWrites) {
+        if (steppedOver() || !watchpoints.watchingWrites()) {
             return;
         }
         A64LoadStore ldst = watched(pc);
@@ -272,7 +180,7 @@ public class KvmBackend64 extends KvmBackend {
             case A64LoadStore.STORE_EXCLUSIVE:
                 break;
             default:
-                if ((esr & ESR_WNR) != 0 && watched(true, far)) {
+                if ((esr & ESR_WNR) != 0 && watchpoints.watched(true, far)) {
                     throw new UnsupportedOperationException("Read / write hooks of a load or store not decoded yet: " + ldst.describe(pc));
                 }
                 break;
@@ -294,20 +202,16 @@ public class KvmBackend64 extends KvmBackend {
             final long access = address + (long) i * ldst.size;
             final int size = ldst.size;
             if (ldst.write) {
-                if (!reportAccess(true, access, size, reg == 31 ? 0 : recorded(reg) & mask)) {
+                if (!watchpoints.reportAccess(true, access, size, reg == 31 ? 0 : recorded(reg) & mask)) {
                     break;
                 }
-            } else if (tables.denies(access, false)) { // it faulted there, without the post record
+            } else if (watchpoints.faults(false, access, size)) { // it faulted there, without the post record
                 break;
             } else if (after >= 0 && reg != 31) { // what it read is in the register after it
                 final long value = recordedIn(after, reg) & mask;
-                for (final KvmWatchpoint watchpoint : watchpoints) {
-                    if (watchpoint != null && !watchpoint.write && watchpoint.covers(access)) {
-                        replayRead(() -> watchpoint.onAccess(this, access, size, value), access, size, value);
-                    }
-                }
+                watchpoints.forEach(false, access, watchpoint -> replayRead(() -> watchpoint.onAccess(this, access, size, value), access, size, value));
             } else { // the hooks read the value: a load into the zero register keeps nothing, and one without the post record faulted at an access after this one
-                reportAccess(false, access, size, 0);
+                watchpoints.reportAccess(false, access, size, 0);
             }
         }
     }
@@ -433,8 +337,8 @@ public class KvmBackend64 extends KvmBackend {
                 data.putLong(xzr((insn >>> 10) & 0x1f));
             }
             byte[] bytes = Arrays.copyOf(data.array(), size);
-            report(false, address, new byte[16], size);
-            report(true, address, bytes, size);
+            watchpoints.report(false, address, new byte[16], size);
+            watchpoints.report(true, address, bytes, size);
             kvm.mem_write(address, bytes);
         }
         int rs = (insn >>> 16) & 0x1f;

@@ -275,17 +275,25 @@ static bool denies(t_hypervisor hypervisor, uint64_t address, bool write) {
 }
 
 /*
- * Calls the hooks for size bytes at address, 8 at a time, with the values of a write, up to an access that faults, as
- * unicorn tells by the page of its first byte: it sets *faults, the instruction making no more. Like unicorn, a write
- * is reported before it faults, a read only when it can be done. False when a hook threw.
+ * Whether EL0 faults on the access: as unicorn tells, a byte of it is in a page EL0 may not read, or write, the first
+ * or one it runs into.
+ */
+static bool faults_access(t_hypervisor hypervisor, uint64_t address, int size, bool write) {
+  return denies(hypervisor, address, write) || denies(hypervisor, address + size - 1, write);
+}
+
+/*
+ * Calls the hooks for size bytes at address, 8 at a time, with the values of a write, up to an access that faults,
+ * see faults_access: it sets *faults, the instruction making no more. Like unicorn, a write is reported before it
+ * faults, a read only when it can be done. False when a hook threw.
  */
 static bool report_bytes(JNIEnv *env, t_hypervisor hypervisor, bool write, uint64_t address, const uint8_t *bytes, int size, bool *faults) {
   for(int off = 0; off < size; off += 8) {
-    *faults = denies(hypervisor, address + off, write);
+    int chunk = size - off < 8 ? size - off : 8;
+    *faults = faults_access(hypervisor, address + off, chunk, write);
     if(*faults && !write) {
       return true;
     }
-    int chunk = size - off < 8 ? size - off : 8;
     uint64_t value = 0;
     memcpy(&value, &bytes[off], chunk);
     if(!report_access(env, hypervisor, write, address + off, chunk, value)) {
@@ -582,7 +590,7 @@ static bool replay_watch(JNIEnv *env, t_hypervisor hypervisor, int record, const
   const uint64_t *regs = ldst.write ? before : after;
   for(int i = 0; i < ldst.count; i++) {
     // As report_bytes: it faulted there, without the record after it
-    bool faults = denies(hypervisor, address + i * ldst.size, ldst.write);
+    bool faults = faults_access(hypervisor, address + i * ldst.size, ldst.size, ldst.write);
     if(faults && !ldst.write) {
       break;
     }

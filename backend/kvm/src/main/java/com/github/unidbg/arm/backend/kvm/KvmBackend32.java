@@ -21,8 +21,11 @@ public class KvmBackend32 extends KvmBackend {
 
     private static final int EC_AA32_SVC = 0x11;
     private static final int EC_AA32_BKPT = 0x38;
+    private static final int EC_WATCHPOINT = 0x34; // from a lower EL
+    private static final long ESR_WNR = 1 << 6; // a data abort of a write
 
     private static final long CPSR_T = 1 << 5;
+    private static final long CPSR_C = 1L << 29;
     /**
      * ITSTATE in the cpsr: IT[1:0] in bits 26:25, IT[7:2] in bits 15:10.
      */
@@ -32,6 +35,14 @@ public class KvmBackend32 extends KvmBackend {
     private static final int T32_CLREX = 0xf3bf8f2f;
 
     /**
+     * A load-exclusive a watchpoint stopped has this many instructions after it run by a step, unless a store-exclusive
+     * or a CLREX comes first, as on the 64-bit side.
+     */
+    private static final int EXCLUSIVE_MAX_STEPS = 16;
+
+    private static final long MASK = 0xffffffffL;
+
+    /**
      * The register indices of a record, see vectors.S: r0-r14 in x0-x14.
      */
     private static final int RECORD_PC = 32;
@@ -39,8 +50,34 @@ public class KvmBackend32 extends KvmBackend {
 
     private final AlignmentFixup alignmentFixup;
 
+    /**
+     * The read / write hooks, on the watchpoints, whose exceptions of AArch32 EL0 the guest leaves for: it records none,
+     * see vectors.S.
+     */
+    private final KvmWatchpoints watchpoints;
+
+    /**
+     * The registers before the instruction a watchpoint or an abort stopped.
+     */
+    private final A32LoadStore.Registers registers = new A32LoadStore.Registers() {
+        @Override
+        public long core(int n) {
+            return kvm.reg_read64(n) & MASK;
+        }
+        @Override
+        public byte[] d(int n) {
+            return Arrays.copyOfRange(kvm.reg_read_vector(n >> 1), (n & 1) * 8, (n & 1) * 8 + 8);
+        }
+        @Override
+        public boolean carry() {
+            return (kvm.reg_read_nzcv() & CPSR_C) != 0;
+        }
+    };
+
     public KvmBackend32(Emulator<?> emulator, Kvm kvm) throws BackendException {
         super(emulator, kvm);
+        this.watchpoints = new KvmWatchpoints(kvm, tables, this, (watching, replayable) -> {
+        });
         this.alignmentFixup = new AlignmentFixup(kvm, tables, new AlignmentFixup.Faults() {
             @Override
             public void notifyUnmapped(EventMemHook.UnmappedType type, long address, int size, long value) {
@@ -143,9 +180,27 @@ public class KvmBackend32 extends KvmBackend {
         return thumb32((hw1[0] & 0xff) | (hw1[1] & 0xff) << 8) ? 4 : 2;
     }
 
+    /**
+     * The code at the address as it is, a breakpoint included.
+     */
     private int code(long address, int size) {
-        ByteBuffer buffer = ByteBuffer.wrap(kvm.mem_read(address, size)).order(ByteOrder.LITTLE_ENDIAN);
-        return size == 2 ? buffer.getShort() & 0xffff : buffer.getInt();
+        return littleEndian(kvm.mem_read(address, size));
+    }
+
+    private static int littleEndian(byte[] bytes) {
+        ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        return bytes.length == 2 ? buffer.getShort() & 0xffff : buffer.getInt();
+    }
+
+    /**
+     * The load or store at pc, without a soft breakpoint there, of A32 or Thumb as the cpsr has it.
+     */
+    private A32LoadStore decode(long pc) {
+        if ((kvm.reg_read_nzcv() & CPSR_T) == 0) {
+            return A32LoadStore.decodeArm(littleEndian(mem_read(pc, 4)));
+        }
+        int hw1 = littleEndian(mem_read(pc, 2));
+        return thumb32(hw1) ? A32LoadStore.decodeThumb32(hw1 << 16 | littleEndian(mem_read(pc + 2, 2))) : A32LoadStore.decodeThumb16(hw1);
     }
 
     /**
@@ -210,6 +265,9 @@ public class KvmBackend32 extends KvmBackend {
      */
     @Override
     protected void stepInstruction(long pc) {
+        if (exclusiveSteps > 0 && --exclusiveSteps == 0) {
+            stepExclusive(false);
+        }
         if (!tables.isMapped(pc)) { // the fetch faults
             kvm.set_spsr_ss(true);
             return;
@@ -233,16 +291,36 @@ public class KvmBackend32 extends KvmBackend {
             exclusive = armExclusive(insn);
         }
         if (passes && exclusive != null) {
-            long address = (kvm.reg_read64(exclusive.rn) + exclusive.offset) & 0xffffffffL;
+            long address = exclusiveAddress(exclusive);
             if (exclusive.load) {
                 loadExclusive(address, exclusive.size);
-            } else if (storeExclusive(exclusive, address, pc, cpsr)) {
-                return;
+            } else {
+                endExclusiveSteps();
+                if (storeExclusive(exclusive, address, pc, cpsr, false)) {
+                    return;
+                }
             }
         } else if (passes && (insn == A32_CLREX || insn == T32_CLREX)) {
             exclusiveAddress = -1;
+            endExclusiveSteps();
         }
         kvm.set_spsr_ss(true);
+    }
+
+    /**
+     * The steps left of those after a load-exclusive a watchpoint stopped, 0 for none.
+     */
+    private int exclusiveSteps;
+
+    private void endExclusiveSteps() {
+        if (exclusiveSteps > 0) {
+            exclusiveSteps = 0;
+            stepExclusive(false);
+        }
+    }
+
+    private long exclusiveAddress(Exclusive exclusive) {
+        return (kvm.reg_read64(exclusive.rn) + exclusive.offset) & MASK;
     }
 
     /**
@@ -259,15 +337,16 @@ public class KvmBackend32 extends KvmBackend {
 
     /**
      * Does the store-exclusive at pc here and skips it, the step exception of the next instruction first: it succeeds
-     * when it stores what the monitor holds, the address and size of the load-exclusive and the bytes still there. False
-     * for one that faults, which runs.
+     * when it stores what the monitor holds, the address and size of the load-exclusive and the bytes still there, or
+     * with assumeMonitor. Like unicorn, a success reports a read and then a write of all the bytes. False for one that
+     * faults, which runs.
      */
-    private boolean storeExclusive(Exclusive exclusive, long address, long pc, long cpsr) {
+    private boolean storeExclusive(Exclusive exclusive, long address, long pc, long cpsr, boolean assumeMonitor) {
         if ((address & (exclusive.size - 1)) != 0 || tables.denies(address, true)) {
             exclusiveAddress = -1;
             return false;
         }
-        boolean success = address == exclusiveAddress && exclusive.size == exclusiveSize && Arrays.equals(kvm.mem_read(address, exclusive.size), exclusiveValue);
+        boolean success = assumeMonitor || address == exclusiveAddress && exclusive.size == exclusiveSize && Arrays.equals(kvm.mem_read(address, exclusive.size), exclusiveValue);
         exclusiveAddress = -1;
         if (success) {
             ByteBuffer data = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
@@ -275,7 +354,10 @@ public class KvmBackend32 extends KvmBackend {
             if (exclusive.rt2 >= 0) {
                 data.putInt((int) kvm.reg_read64(exclusive.rt2));
             }
-            kvm.mem_write(address, Arrays.copyOf(data.array(), exclusive.size));
+            byte[] bytes = Arrays.copyOf(data.array(), exclusive.size);
+            watchpoints.report(false, address, new byte[8], exclusive.size);
+            watchpoints.report(true, address, bytes, exclusive.size);
+            kvm.mem_write(address, bytes);
         }
         kvm.reg_write64(exclusive.rd, success ? 0 : 1);
         kvm.reg_set_pc64(pc + 4);
@@ -286,16 +368,93 @@ public class KvmBackend32 extends KvmBackend {
 
     @Override
     public void hook_add_new(ReadHook callback, long begin, long end, Object user_data) throws BackendException {
-        throw new UnsupportedOperationException();
+        watchpoints.add(callback, begin, end, user_data, false);
     }
 
     @Override
     public void hook_add_new(WriteHook callback, long begin, long end, Object user_data) throws BackendException {
-        throw new UnsupportedOperationException();
+        watchpoints.add(callback, begin, end, user_data, true);
+    }
+
+    private Exclusive exclusive(A32LoadStore ldst) {
+        return ldst.thumb ? thumbExclusive(ldst.insn) : armExclusive(ldst.insn);
     }
 
     /**
-     * No watchpoint is set, see {@link #hook_add_new(ReadHook, long, long, Object)}.
+     * A watchpoint stopped the instruction at pc before its accesses: reports them as unicorn does and has the
+     * instruction step over the watchpoints, as on the 64-bit side.
+     */
+    private void onWatchpoint(long pc) {
+        A32LoadStore ldst = decode(pc);
+        switch (ldst.kind) {
+            case A32LoadStore.PLAIN:
+                reportPlain(ldst, pc);
+                break;
+            case A32LoadStore.LOAD_EXCLUSIVE: {
+                Exclusive exclusive = exclusive(ldst);
+                long address = exclusiveAddress(exclusive);
+                watchpoints.report(false, address, new byte[8], exclusive.size);
+                loadExclusive(address, exclusive.size);
+                exclusiveSteps = EXCLUSIVE_MAX_STEPS;
+                stepExclusive(true);
+                break;
+            }
+            case A32LoadStore.STORE_EXCLUSIVE: {
+                Exclusive exclusive = exclusive(ldst);
+                long address = exclusiveAddress(exclusive);
+                // As on the 64-bit side, a load-exclusive that ran unwatched set the monitor the watchpoint cleared
+                if (storeExclusive(exclusive, address, pc, kvm.reg_read_nzcv(), !watchpoints.watched(false, address))) {
+                    return;
+                }
+                break; // it runs, and faults
+            }
+            default:
+                throw new UnsupportedOperationException("Read / write hooks of a load or store not decoded yet: " + ldst.describe(pc));
+        }
+        kvm.step_over();
+    }
+
+    /**
+     * Reports the accesses of a load or store, up to one that faults.
+     */
+    private void reportPlain(A32LoadStore ldst, long pc) {
+        long address = ldst.address(registers, pc);
+        for (int i = 0; i < ldst.count; i++) {
+            long value = ldst.write ? ldst.value(registers, pc, i) : 0;
+            if (!watchpoints.reportAccess(ldst.write, (address + ldst.offsets[i]) & MASK, ldst.sizes[i], value)) {
+                break;
+            }
+        }
+    }
+
+    /**
+     * A data abort of the instruction at pc before any watchpoint stopped it: reports its writes up to the one that
+     * faults, as on the 64-bit side.
+     */
+    private void onDataAbort(long pc, long esr, long far) {
+        if (steppedOver() || !watchpoints.watchingWrites()) {
+            return;
+        }
+        A32LoadStore ldst = decode(pc);
+        switch (ldst.kind) {
+            case A32LoadStore.PLAIN:
+                if (ldst.write) {
+                    reportPlain(ldst, pc);
+                }
+                break;
+            case A32LoadStore.LOAD_EXCLUSIVE:
+            case A32LoadStore.STORE_EXCLUSIVE:
+                break;
+            default:
+                if ((esr & ESR_WNR) != 0 && watchpoints.watched(true, far)) {
+                    throw new UnsupportedOperationException("Read / write hooks of a load or store not decoded yet: " + ldst.describe(pc));
+                }
+                break;
+        }
+    }
+
+    /**
+     * No watch record is made of AArch32 EL0, see vectors.S.
      */
     @Override
     protected void replayWatch(int after) {
@@ -322,12 +481,27 @@ public class KvmBackend32 extends KvmBackend {
                 }
                 return true;
             }
+            case EC_WATCHPOINT:
+                onWatchpoint(elr);
+                return true;
             case EC_UNKNOWN: // unicorn reports an undefined instruction as EXCP_UDEF, which the handler throws for
                 interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_UDEF, 0);
                 return true;
             case EC_DATAABORT:
-                if ((esr & 0x3f) == FSC_ALIGNMENT && alignmentFixup.run()) {
-                    return true;
+                if ((esr & 0x3f) == FSC_ALIGNMENT) {
+                    // The backend runs it, where no watchpoint sees it: its accesses are reported here, unless a
+                    // watchpoint stopped it first and they were
+                    if (watchpoints.watching() && !steppedOver()) {
+                        A32LoadStore ldst = decode(elr);
+                        if (ldst.kind == A32LoadStore.PLAIN) {
+                            reportPlain(ldst, elr);
+                        }
+                    }
+                    if (alignmentFixup.run()) {
+                        return true;
+                    }
+                } else {
+                    onDataAbort(elr, esr, far);
                 }
                 throw handleAbort(ec, esr, far);
             case EC_INSNABORT:
