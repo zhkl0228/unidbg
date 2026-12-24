@@ -12,3 +12,4 @@ build signal.mk sdk19.mk
 build library.mk Application.mk
 build blocking_io.mk sdk19.mk
 build segments.mk sdk19.mk
+build init_order.mk sdk19.mk

@@ -40,6 +40,15 @@ public abstract class Dlfcn implements HookListener, Serializable {
         return symbol.getAddress();
     }
 
+    protected static UnidbgPointer writeCode(SvcMemory svcMemory, String name, byte[] code) {
+        UnidbgPointer pointer = svcMemory.allocate(code.length, name);
+        pointer.write(code);
+        if (log.isDebugEnabled()) {
+            log.debug("{}: pointer={}", name, pointer);
+        }
+        return pointer;
+    }
+
     @Override
     public void serialize(DataOutput out) {
         throw new UnsupportedOperationException();

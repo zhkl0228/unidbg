@@ -31,8 +31,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class LinuxModule extends Module {
 
@@ -125,17 +127,13 @@ public class LinuxModule extends Module {
         }
     }
 
-    void callInitFunction(Emulator<?> emulator, boolean mustCallInit) throws IOException {
-        if (!mustCallInit && !unresolvedSymbol.isEmpty()) {
-            for (ModuleSymbol moduleSymbol : unresolvedSymbol) {
-                log.info("[{}]{} symbol is missing before init relocationAddr={}", name, moduleSymbol.getSymbol().getName(), moduleSymbol.getRelocationAddr());
-            }
+    void callInitFunction(Emulator<?> emulator, boolean mustCallInit) {
+        if (!mustCallInit && isSymbolMissing()) {
             return;
         }
 
         int index = 0;
-        while (!initFunctionList.isEmpty()) {
-            InitFunction initFunction = initFunctionList.remove(0);
+        for (InitFunction initFunction : takeInitFunctions()) {
             long initAddress = initFunction.getAddress();
             if (initFunctionFilter != null && !initFunctionFilter.accept(emulator, initAddress)) {
                 continue;
@@ -148,6 +146,57 @@ public class LinuxModule extends Module {
                 initFunctionListener.onPostCallInitFunction(this, initAddress, index);
             }
             index++;
+        }
+    }
+
+    private boolean isSymbolMissing() {
+        try {
+            for (ModuleSymbol moduleSymbol : unresolvedSymbol) {
+                log.info("[{}]{} symbol is missing before init relocationAddr={}", name, moduleSymbol.getSymbol().getName(), moduleSymbol.getRelocationAddr());
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return !unresolvedSymbol.isEmpty();
+    }
+
+    /**
+     * As with the linker of Android they count as called from now on: one of them may load a library that needs this one.
+     */
+    private List<InitFunction> takeInitFunctions() {
+        List<InitFunction> list = new ArrayList<>(initFunctionList);
+        initFunctionList.clear();
+        return list;
+    }
+
+    /**
+     * @return the addresses of the init functions that dlopen has to call, in this order: first those of the libraries
+     * this one needs
+     */
+    public List<Long> takeInitAddresses(Emulator<?> emulator) {
+        List<Long> list = new ArrayList<>();
+        takeInitAddresses(emulator, list, new HashSet<>());
+        return list;
+    }
+
+    private void takeInitAddresses(Emulator<?> emulator, List<Long> list, Set<Module> visited) {
+        if (!visited.add(this)) {
+            return;
+        }
+        for (Module needed : getNeededLibraries()) {
+            ((LinuxModule) needed).takeInitAddresses(emulator, list, visited);
+        }
+        if (isSymbolMissing()) {
+            return;
+        }
+        for (InitFunction initFunction : takeInitFunctions()) {
+            long address = initFunction.getAddress();
+            if (address == 0 || (emulator.is64Bit() ? address : (int) address) == -1) { // the linker skips both
+                continue;
+            }
+            if (initFunctionFilter == null || initFunctionFilter.accept(emulator, address)) {
+                list.add(address);
+            }
         }
     }
 

@@ -24,17 +24,14 @@ class AbsoluteInitFunction extends InitFunction {
     }
 
     @Override
-    public long getAddress() {
-        return address;
+    public long getAddress() { // The address there is relocated after this was created
+        long address = getFuncAddress(ptr);
+        return address == 0 ? this.address : address;
     }
 
     @Override
     public long call(Emulator<?> emulator) {
-        long address = getFuncAddress(ptr);
-        if (address == 0) {
-            address = this.address;
-        }
-
+        long address = getAddress();
         if (emulator.is32Bit()) {
             address = (int) address;
         }

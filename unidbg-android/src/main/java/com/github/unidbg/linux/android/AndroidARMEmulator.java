@@ -48,7 +48,7 @@ public class AndroidARMEmulator extends AbstractARMEmulator<AndroidFileIO> imple
 
     @Override
     protected Dlfcn createDyld(SvcMemory svcMemory) {
-        return new ArmLD(backend, svcMemory);
+        return new ArmLD(svcMemory);
     }
 
     @Override

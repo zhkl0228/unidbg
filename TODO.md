@@ -46,6 +46,7 @@ take out what gets done, and add what a change leaves open.
 
 - A symbol added with `registerSymbol` resolves the imports of other libraries, but `findSymbolByName` does not find it
   ([#694](https://github.com/zhkl0228/unidbg/pull/694)).
+- An `InitFunctionListener` is not told about the init functions that run because native code calls `dlopen`.
 
 ## unidbg-ios
 
