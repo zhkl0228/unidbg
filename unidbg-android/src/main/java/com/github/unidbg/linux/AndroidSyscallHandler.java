@@ -99,6 +99,8 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     private static final Logger log = LoggerFactory.getLogger(AndroidSyscallHandler.class);
 
+    static final int CLONE_VFORK = 0x4000;
+
     /**
      * The names of the clone flags, from CLONE_VM, 0x100, a bit each: 0x1000 has none.
      */
@@ -810,9 +812,24 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         return 0;
     }
 
+    /**
+     * @return whether it was a child that exits, whose parent goes on
+     */
+    private boolean isExitOfChild(Emulator<?> emulator, int status) {
+        if (!childProcesses.isChild(emulator)) {
+            return false;
+        }
+        int pid = exitChild(emulator, status);
+        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, pid);
+        return true;
+    }
+
     protected void exit(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int status = context.getIntArg(0);
+        if (isExitOfChild(emulator, status)) {
+            return;
+        }
         Task task = emulator.get(Task.TASK_KEY);
         if (task instanceof ThreadTask) {
             ThreadTask threadTask = (ThreadTask) task;
@@ -1538,6 +1555,9 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     protected void exit_group(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int status = context.getIntArg(0);
+        if (isExitOfChild(emulator, status)) {
+            return;
+        }
         if (log.isDebugEnabled()) {
             log.debug("exit with code: {}", status, new Exception("exit_group status=" + status));
         } else {
@@ -2067,8 +2087,89 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (emulator.is32Bit() && LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
             createBreaker(emulator).debug("execve: " + filename.getString(0));
         }
-        emulator.getMemory().setErrno(UnixEmulator.EACCES);
-        return -1;
+        if (programRunner != null && childProcesses.isChild(emulator)) {
+            Program program = new Program(filename.getString(0), args, env, fdMap.get(IO.FD_STDOUT), fdMap.get(IO.FD_STDERR));
+            try {
+                int status = programRunner.run(emulator, program);
+                if (status != ProgramRunner.NOT_FOUND) {
+                    return exitChild(emulator, status);
+                }
+            } catch (IOException e) {
+                throw new IllegalStateException("run " + program, e);
+            }
+        }
+        log.warn("No ProgramRunner ran the program that the guest starts, see AndroidSyscallHandler.setProgramRunner: filename={}, args={}, LR={}", filename.getString(0), args, context.getLRPointer());
+        return -UnixEmulator.ENOENT;
+    }
+
+    private final ChildProcesses childProcesses = new ChildProcesses(fdMap);
+
+    private ProgramRunner programRunner;
+
+    /**
+     * @param programRunner gets the programs that the guest starts, each of which is not found without one
+     */
+    public void setProgramRunner(ProgramRunner programRunner) {
+        this.programRunner = programRunner;
+    }
+
+    @Override
+    protected final boolean isOpenElsewhere(AndroidFileIO file) {
+        return childProcesses.isOpenInParent(file);
+    }
+
+    /**
+     * Goes on as a child on the memory of the parent, until it calls execve or _exit: then vfork returns once more, for the
+     * parent. An override of fork can call it, for a child that does no more than start a program.
+     */
+    protected final int vfork(Emulator<?> emulator) {
+        int pid = incrementThreadId(emulator);
+        if (log.isDebugEnabled()) {
+            log.debug("vfork pid={}, LR={}", pid, emulator.getContext().getLRPointer());
+        }
+        childProcesses.start(emulator, pid, getSignals(emulator));
+        return 0;
+    }
+
+    /**
+     * @return what vfork returns to the parent, that goes on
+     */
+    private int exitChild(Emulator<?> emulator, int status) {
+        Signals signals = getSignals(emulator);
+        int pid = childProcesses.exit(emulator, status, signals);
+        if (log.isDebugEnabled()) {
+            log.debug("child {} exits with {}", pid, status);
+        }
+        if (signals.sendToProcess(emulator.get(Task.TASK_KEY), Signals.SIGCHLD, signals.createChildInfo(pid, status))) {
+            throw new ThreadContextSwitchException().setReturnValue(pid);
+        }
+        return pid;
+    }
+
+    /**
+     * Children have ended already when their parent goes on.
+     */
+    protected int wait4(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int pid = context.getIntArg(0);
+        Pointer wstatus = context.getPointerArg(1);
+        int options = context.getIntArg(2);
+        Pointer rusage = context.getPointerArg(3);
+        int child = childProcesses.findExited(pid);
+        if (log.isDebugEnabled()) {
+            log.debug("wait4 pid={}, wstatus={}, options=0x{}, rusage={}, child={}", pid, wstatus, Integer.toHexString(options), rusage, child);
+        }
+        if (child == 0) {
+            return -UnixEmulator.ECHILD;
+        }
+        int status = childProcesses.takeStatus(child);
+        if (wstatus != null) {
+            wstatus.setInt(0, (status & 0xff) << 8);
+        }
+        if (rusage != null) {
+            rusage.setMemory(0, 18L * emulator.getPointerSize(), (byte) 0); // two timeval and 14 numbers
+        }
+        return child;
     }
 
     protected int sigprocmask(Emulator<?> emulator) {

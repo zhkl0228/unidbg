@@ -25,7 +25,7 @@ public class Signals {
     private static final Logger log = LoggerFactory.getLogger(Signals.class);
 
     public static final int SIGKILL = 9;
-    private static final int SIGCHLD = 17;
+    public static final int SIGCHLD = 17;
     private static final int SIGCONT = 18;
     public static final int SIGSTOP = 19;
     private static final int SIGURG = 23;
@@ -34,6 +34,8 @@ public class Signals {
     /** The si_code of a kill and of a tgkill. */
     public static final int SI_USER = 0;
     public static final int SI_TKILL = -6;
+    /** The si_code of the SIGCHLD of a child that called _exit. */
+    private static final int CLD_EXITED = 1;
 
     public static final int SIGINFO_SIZE = 128;
 
@@ -55,6 +57,28 @@ public class Signals {
 
     public void setAction(int signum, SigAction action) {
         actions.put(signum, action);
+    }
+
+    /**
+     * @return a copy of what the process does on each signal, for {@link #setActions(Map)}
+     */
+    public Map<Integer, SigAction> getActions() {
+        return new HashMap<>(actions);
+    }
+
+    public void setActions(Map<Integer, SigAction> actions) {
+        this.actions.clear();
+        this.actions.putAll(actions);
+    }
+
+    /**
+     * @return the siginfo of the SIGCHLD that the parent of a child gets when it exits
+     */
+    public byte[] createChildInfo(int pid, int status) {
+        ByteBuffer buffer = ByteBuffer.wrap(createInfo(SIGCHLD, CLD_EXITED)).order(ByteOrder.LITTLE_ENDIAN);
+        buffer.position(emulator.is64Bit() ? 16 : 12);
+        buffer.putInt(pid).putInt(0).putInt(status); // si_pid, si_uid and si_status
+        return buffer.array();
     }
 
     public byte[] createInfo(int signum, int code) {

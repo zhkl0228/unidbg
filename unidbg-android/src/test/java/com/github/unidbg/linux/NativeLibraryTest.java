@@ -55,12 +55,19 @@ abstract class NativeLibraryTest {
         return null;
     }
 
+    /**
+     * Sets up an emulator before it loads the library.
+     */
+    protected void configure(AndroidEmulator emulator) {
+    }
+
     private void check(int expected, String function, AndroidEmulatorBuilder builder, BackendFactory factory, int sdk, String abi) throws IOException {
         try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
             Memory memory = emulator.getMemory();
             memory.setLibraryResolver(new AndroidResolver(sdk));
             emulator.getSyscallHandler().setEnableThreadDispatcher(true);
             emulator.getSyscallHandler().addIOResolver((e, path, oflags) -> resolve(path, oflags));
+            configure(emulator);
             Module module = memory.load(new File("src/test/native/android/libs/" + abi + "/lib" + library + ".so"));
             assertEquals(factory.getClass().getSimpleName() + ", sdk " + sdk + ", " + abi, expected, module.callFunction(emulator, function).intValue());
         }

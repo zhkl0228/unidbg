@@ -7,6 +7,7 @@ public interface UnixEmulator {
     int ESRCH = 3; /* No such process */
     int EINTR = 4; /* Interrupted system call */
     int EBADF = 9; /* Bad file descriptor */
+    int ECHILD = 10; /* No child processes */
     int EAGAIN = 11; /* Resource temporarily unavailable */
     int ENOMEM = 12; /* Cannot allocate memory */
     int EACCES = 13; /* Permission denied */

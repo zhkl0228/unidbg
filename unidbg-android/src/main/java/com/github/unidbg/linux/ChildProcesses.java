@@ -1,0 +1,133 @@
+package com.github.unidbg.linux;
+
+import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.file.linux.AndroidFileIO;
+import com.github.unidbg.linux.signal.SigAction;
+import com.github.unidbg.linux.signal.Signals;
+import com.github.unidbg.signal.SigSet;
+import com.github.unidbg.signal.SignalOps;
+import com.github.unidbg.thread.Task;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The children that the guest makes with vfork. A child runs on the memory and the stack of its parent, which waits until
+ * the child calls execve or _exit: so the thread runs the child first, and then the parent from its registers at vfork. The
+ * descriptors and the signal handlers are those of the child alone.
+ */
+final class ChildProcesses {
+
+    private static final class Child {
+        final int pid;
+        final Task task;
+        final long parentContext;
+        final Map<Integer, AndroidFileIO> parentFiles;
+        final Map<Integer, SigAction> parentActions;
+        final SigSet parentMask;
+
+        Child(int pid, Task task, long parentContext, Map<Integer, AndroidFileIO> parentFiles, Map<Integer, SigAction> parentActions, SigSet parentMask) {
+            this.pid = pid;
+            this.task = task;
+            this.parentContext = parentContext;
+            this.parentFiles = parentFiles;
+            this.parentActions = parentActions;
+            this.parentMask = parentMask;
+        }
+    }
+
+    /**
+     * The descriptors of the process that runs.
+     */
+    private final Map<Integer, AndroidFileIO> files;
+    /**
+     * The child that runs is the first, a child can have one too.
+     */
+    private final Deque<Child> running = new ArrayDeque<>();
+    /**
+     * The status of the children that nobody waited for yet, by their pid.
+     */
+    private final Map<Integer, Integer> exited = new LinkedHashMap<>();
+
+    ChildProcesses(Map<Integer, AndroidFileIO> files) {
+        this.files = files;
+    }
+
+    private static SignalOps getSignalOps(Emulator<?> emulator, Task task) {
+        return emulator.getThreadDispatcher().getSignalOps(task);
+    }
+
+    /**
+     * Goes on as the child.
+     */
+    void start(Emulator<?> emulator, int pid, Signals signals) {
+        Backend backend = emulator.getBackend();
+        Task task = emulator.get(Task.TASK_KEY);
+        long context = backend.context_alloc();
+        backend.context_save(context);
+        running.push(new Child(pid, task, context, new HashMap<>(files), signals.getActions(), getSignalOps(emulator, task).getSigMaskSet()));
+    }
+
+    /**
+     * @return whether the thread that runs is a child
+     */
+    boolean isChild(Emulator<?> emulator) {
+        return !running.isEmpty() && running.element().task == emulator.get(Task.TASK_KEY);
+    }
+
+    /**
+     * @return whether a parent has the file open
+     */
+    boolean isOpenInParent(AndroidFileIO file) {
+        return running.stream().anyMatch(child -> child.parentFiles.containsValue(file));
+    }
+
+    /**
+     * Goes on as the parent, whose vfork returns the pid of the child.
+     *
+     * @return the pid of the child
+     */
+    int exit(Emulator<?> emulator, int status, Signals signals) {
+        Child child = running.pop();
+        Set<AndroidFileIO> childFiles = new LinkedHashSet<>(files.values());
+        files.clear();
+        files.putAll(child.parentFiles);
+        for (AndroidFileIO file : childFiles) {
+            if (!files.containsValue(file) && !isOpenInParent(file)) {
+                file.close();
+            }
+        }
+        signals.setActions(child.parentActions);
+        getSignalOps(emulator, child.task).setSigMaskSet(child.parentMask);
+        Backend backend = emulator.getBackend();
+        backend.context_restore(child.parentContext);
+        backend.context_free(child.parentContext);
+        exited.put(child.pid, status);
+        return child.pid;
+    }
+
+    /**
+     * @param pid that of a child, or 0 or less for any
+     * @return the pid of a child that has ended, or 0 when there is none
+     */
+    int findExited(int pid) {
+        if (pid > 0) {
+            return exited.containsKey(pid) ? pid : 0;
+        }
+        return exited.isEmpty() ? 0 : exited.keySet().iterator().next();
+    }
+
+    /**
+     * @return the exit status of the child, which is gone then
+     */
+    int takeStatus(int pid) {
+        return exited.remove(pid);
+    }
+
+}

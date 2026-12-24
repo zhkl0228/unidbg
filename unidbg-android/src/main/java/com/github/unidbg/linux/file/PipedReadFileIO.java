@@ -1,31 +1,18 @@
 package com.github.unidbg.linux.file;
 
 import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.file.linux.AndroidFileIO;
-import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
-import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class PipedReadFileIO extends BaseAndroidFileIO implements AndroidFileIO {
+public class PipedReadFileIO extends PipedFileIO {
 
     private static final Logger log = LoggerFactory.getLogger(PipedReadFileIO.class);
 
-    private final int writefd;
-    private final PipeBuffer buffer;
-
     public PipedReadFileIO(PipeBuffer buffer, int writefd) {
-        super(IOConstants.O_RDONLY);
-        this.buffer = buffer;
-        this.writefd = writefd;
-    }
-
-    @Override
-    public int lseek(int offset, int whence) {
-        return -UnixEmulator.ESPIPE;
+        super(IOConstants.O_RDONLY, buffer, writefd);
     }
 
     @Override

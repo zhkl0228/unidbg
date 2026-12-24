@@ -26,6 +26,12 @@ take out what gets done, and add what a change leaves open.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready, `select` ignores its timeout, and a read
   of a file with `O_NONBLOCK` waits where it would fail with `EAGAIN`.
 - Without the thread dispatcher a signal that `tgkill` sends, which is what `raise` does, is lost.
+- `fork` fails with `ENOSYS`. `vfork` runs the child until `execve` or `_exit`, a `ProgramRunner` does what the program would
+  do; it runs to its end before the parent goes on, so it gets no input that the parent writes later, as with `popen` for
+  writing. `getpid` gives the child the pid of its parent.
+- `waitid` is not implemented.
+- `stat` gives no permission bits for a file, counts `st_blocks` in pages where they are of 512 bytes, and gives all files
+  the same `st_ino`.
 
 ### Pipes and sockets
 

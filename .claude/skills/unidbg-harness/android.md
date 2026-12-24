@@ -288,7 +288,7 @@ Values longer than 91 bytes are refused. `adb shell getprop` lists all of the de
 
 ## Library functions
 
-When a libc or system-library function gives an answer the target rejects (its thread id, a `popen` of a shell command, a time), replace the function:
+When a libc or system-library function gives an answer the target rejects (its thread id, a time), replace the function:
 
 ```java
 Dobby dobby = Dobby.getInstance(emulator);
@@ -304,9 +304,26 @@ dobby.replace(module.findSymbolByName("gettid"), new ReplaceCallback() { // a sy
 
 ```java
 IxHook xHook = XHookImpl.getInstance(emulator);
-xHook.register("libfoo.so", "popen", new ReplaceCallback() { ... });
+xHook.register("libfoo.so", "gettid", new ReplaceCallback() { ... });
 xHook.refresh();
 ```
+
+## Programs
+
+`popen`, `system`, and `vfork` with `execve` start a program, of which there is none in unidbg. The WARN `No ProgramRunner ran the program that the guest starts` tells which: `args=[sh, -c, getprop ro.serialno]` is the command of a `popen`. Give what it prints on the device (`adb shell`):
+
+```java
+((AndroidSyscallHandler) emulator.getSyscallHandler()).setProgramRunner((emu, program) -> {
+    switch (program.getCommand()) {                     // of popen and system; else the arguments, see getPath and getArgs
+        case "cat /proc/self/cmdline":
+            program.getOutput().write("com.example.app\0".getBytes(StandardCharsets.UTF_8));
+            return 0;                                   // the exit status
+    }
+    return ProgramRunner.NOT_FOUND;                     // popen and system give the exit status 127
+});
+```
+
+`fork` fails with `ENOSYS`. When the child it makes does no more than start a program, override `fork` in a syscall handler of your own (next section) with `return vfork(emulator);`.
 
 ## Syscalls
 

@@ -1,7 +1,5 @@
 package com.github.unidbg.linux.file;
 
-import com.github.unidbg.file.linux.AndroidFileIO;
-import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
@@ -10,23 +8,12 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 
-public class PipedWriteFileIO extends BaseAndroidFileIO implements AndroidFileIO {
+public class PipedWriteFileIO extends PipedFileIO {
 
     private static final Logger log = LoggerFactory.getLogger(PipedWriteFileIO.class);
 
-    private final int writefd;
-    private final PipeBuffer buffer;
-
     public PipedWriteFileIO(PipeBuffer buffer, int writefd) {
-        super(IOConstants.O_WRONLY);
-
-        this.buffer = buffer;
-        this.writefd = writefd;
-    }
-
-    @Override
-    public int lseek(int offset, int whence) {
-        return -UnixEmulator.ESPIPE;
+        super(IOConstants.O_WRONLY, buffer, writefd);
     }
 
     @Override

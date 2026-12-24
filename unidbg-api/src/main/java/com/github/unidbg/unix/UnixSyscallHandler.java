@@ -61,10 +61,17 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
      */
     protected final T removeFile(int fd) {
         T file = fdMap.remove(fd);
-        if (file != null && !fdMap.containsValue(file)) {
+        if (file != null && !fdMap.containsValue(file) && !isOpenElsewhere(file)) {
             file.close();
         }
         return file;
+    }
+
+    /**
+     * @return whether another process of the guest has the file open
+     */
+    protected boolean isOpenElsewhere(T file) {
+        return false;
     }
 
     protected boolean verbose;

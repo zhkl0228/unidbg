@@ -330,6 +330,12 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 181:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, pwrite64(emulator));
                     return;
+                case 190:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, vfork(emulator));
+                    return;
+                case 114:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, wait4(emulator));
+                    return;
                 case 183:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, getcwd(emulator));
                     return;
@@ -568,10 +574,13 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
     private int clone(Emulator<?> emulator) {
         Arm32RegisterContext context = emulator.getContext();
         Pointer child_stack = context.getPointerArg(1);
+        if (child_stack == null && (context.getIntArg(0) & CLONE_VFORK) != 0) {
+            return vfork(emulator);
+        }
         if (child_stack == null &&
                 context.getPointerArg(2) == null) {
             // http://androidxref.com/6.0.1_r10/xref/bionic/libc/bionic/fork.cpp#47
-            return fork(emulator); // vfork
+            return fork(emulator);
         }
 
         int fn = context.getR5Int();
