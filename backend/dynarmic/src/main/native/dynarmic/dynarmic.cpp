@@ -63,8 +63,8 @@ static jmethodID liftSkippedBreakPoint = NULL;
 static jmethodID onStep = NULL;
 static jmethodID hookCode = NULL;
 static jmethodID onSteps = NULL;
-static jmethodID handleMemoryReadFailed = NULL;
-static jmethodID handleMemoryWriteFailed = NULL;
+static jmethodID onMemoryAccess = NULL;
+static jmethodID onMemoryFailed = NULL;
 static jclass cDynarmicException = NULL;
 
 /*
@@ -90,9 +90,35 @@ static const Dynarmic::HaltReason STEP_OVER = Dynarmic::HaltReason::UserDefined2
 static const Dynarmic::HaltReason EMU_STOP = Dynarmic::HaltReason::UserDefined1;
 // The halt at code a code hook covers, or for the single step of the debugger: run_loop then steps
 static const Dynarmic::HaltReason STEP_CODE = Dynarmic::HaltReason::UserDefined3;
+// The halt for a pc a read or write hook wrote: run_steps writes it after the instruction, see reg_write_pc
+static const Dynarmic::HaltReason MEMORY_PC = Dynarmic::HaltReason::UserDefined4;
 
-// The words of a record of the step ring, and of what reg_read_batch64 reads: x0-x30, sp, pc and pstate
-static const size_t STEP_RECORD_WORDS = 34;
+// The words of what reg_read_batch64 reads: x0-x30, sp, pc and pstate
+static const size_t REGISTER_WORDS = 34;
+// The words of a record of the step ring: the registers, its kind with the size of an access in the bits above 8, and
+// the address and the value of an access
+static const size_t RING_RECORD_WORDS = REGISTER_WORDS + 3;
+// The kinds of the records: a step of code the code hooks cover, a read or a write the read or write hooks cover
+static const u64 RECORD_STEP = 0;
+static const u64 RECORD_READ = 1;
+static const u64 RECORD_WRITE = 2;
+
+// The accesses of onMemoryFailed, as Dynarmic.java has them
+static const int ACCESS_READ = 0;
+static const int ACCESS_WRITE = 1;
+static const int ACCESS_FETCH = 2;
+
+/*
+ * Whether a range covers the address, as unicorn has them: end is inclusive, and begin > end covers every address.
+ */
+static bool covered(const std::vector<std::pair<u64, u64>> &ranges, u64 address) {
+    for(const auto &range : ranges) {
+        if(range.first > range.second || (address >= range.first && address <= range.second)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 /*
  * The code the code hooks of Java cover, and the single step of the debugger: run_loop runs them by steps, an
@@ -112,11 +138,32 @@ struct step_state {
     bool force_step = false;
     // Java asked the run to stop, by emu_stop, which another thread may call: see run_loop for one in an IT block
     std::atomic<bool> stop{false};
-    // The step ring of set_step_ring, null when Java calls the hooks before each step: an A64 instance's only. Its
-    // records, ring_count of them, are the steps run since Java last saw them, as each instruction saw the registers
+    // The step ring of set_step_ring: an A64 instance's only. Its records, ring_count of them, are the steps and the
+    // accesses run since Java last saw them, as each instruction saw the registers
     u64 *ring = NULL;
     u32 ring_capacity = 0;
     u32 ring_count = 0;
+    // The steps of the code the hooks cover are recorded in the ring, with Java calling the hooks after: see
+    // set_code_ranges
+    bool record_steps = false;
+    // The read and write hooks of Java, as unicorn has their ranges: the accesses they cover go by the callbacks, with
+    // the page table of the JIT null at their pages
+    std::vector<std::pair<u64, u64>> read_ranges;
+    std::vector<std::pair<u64, u64>> write_ranges;
+    // The accesses the hooks cover are recorded in the ring, with Java calling the hooks after: see set_memory_hooks
+    bool record_memory = false;
+    // Each register write before a memory access stays, for the read and write hooks to see the registers as the
+    // instruction does: see set_memory_hooks
+    bool keep_sets = false;
+    // Each instruction that accesses memory ends its block, for a halt a read or write hook asks for to take effect
+    // after it: see set_memory_hooks
+    bool end_blocks = false;
+    // The JNIEnv of the run, for the memory callbacks
+    JNIEnv *env = NULL;
+    // Java runs a read or write hook: a pc it writes takes effect after the instruction, see reg_write_pc
+    bool in_memory_hook = false;
+    bool memory_pc_written = false;
+    u64 memory_pc = 0;
     // The step that runs has a record: see ExceptionRaised
     bool recording = false;
     // The next step runs without a record, with Java called before it: see ExceptionRaised
@@ -128,7 +175,18 @@ struct step_state {
     // Whether a step of code the hooks cover is recorded, for Java to call them after it: not while the debugger
     // single-steps
     bool records() const {
-        return ring && !single_step && !redo;
+        return record_steps && !single_step && !redo;
+    }
+
+    /*
+     * The next record of the ring, after Java called the hooks for the records when it is full: null when a hook
+     * threw.
+     */
+    u64 *next_record(JNIEnv *env, jobject callback) {
+        if(ring_count == ring_capacity && !flush(env, callback)) {
+            return NULL;
+        }
+        return ring + (size_t) ring_count++ * RING_RECORD_WORDS;
     }
 
     /*
@@ -146,12 +204,7 @@ struct step_state {
     }
 
     bool covers(u64 pc) const {
-        for(const auto &range : ranges) {
-            if(range.first > range.second || (pc >= range.first && pc <= range.second)) {
-                return true;
-            }
-        }
-        return false;
+        return covered(ranges, pc);
     }
 
     // Whether the code word at vaddr, as the translator reads it, has a byte the hooks cover
@@ -224,6 +277,15 @@ static u32 advance_it(u32 cpsr) {
   return (cpsr & ~CPSR_IT_MASK) | ((it & 0xfc) << 8) | ((it & 0x3) << 25);
 }
 
+// The memory accesses of the callbacks: see their definitions
+template <typename Callbacks> static char *page_of(Callbacks *cb, u64 vaddr);
+template <typename T, typename Callbacks> static std::optional<T> read_code(Callbacks *cb, u64 vaddr);
+template <typename Callbacks> static std::optional<u64> code_fault(Callbacks *cb, u64 pc);
+template <typename Callbacks> static void fault_access(Callbacks *cb, int type, u64 address, int size, u64 value);
+template <typename Callbacks> static bool hooked_read(Callbacks *cb, u64 vaddr, int size, u64 &value);
+template <typename Callbacks> static bool hooked_write(Callbacks *cb, u64 vaddr, int size, u64 value);
+template <typename Callbacks> static bool exclusive_write(Callbacks *cb, u64 vaddr, int size, const u64 *values);
+
 class DynarmicCallbacks32 final : public Dynarmic::A32::UserCallbacks {
 private:
     ~DynarmicCallbacks32() = default;
@@ -247,7 +309,7 @@ public:
         if(!steps.stepping && steps.covers_word(vaddr)) {
             return std::nullopt; // Ends the block before code a hook covers: the run halts there, see NoExecuteFault
         }
-        return MemoryRead32(vaddr);
+        return read_code<u32>(this, vaddr); // None for memory nothing maps: see NoExecuteFault
     }
 
 #ifndef DYNARMIC_MASTER
@@ -259,175 +321,71 @@ public:
 #endif
 
     u8 MemoryRead8(u32 vaddr) override {
-        u8 *dest = (u8 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            return dest[0];
-        } else {
-            fprintf(stderr, "MemoryRead8[%s->%s:%d]: vaddr=0x%x\n", __FILE__, __func__, __LINE__, vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryReadFailed, vaddr, 1);
-            cachedJVM->DetachCurrentThread();
-            abort();
-            return 0;
-        }
+        return (u8) read(vaddr, 1);
     }
     u16 MemoryRead16(u32 vaddr) override {
-        if(vaddr & 1) {
-            const u8 a{MemoryRead8(vaddr)};
-            const u8 b{MemoryRead8(vaddr + sizeof(u8))};
-            return (static_cast<u16>(b) << 8) | a;
-        }
-        u16 *dest = (u16 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            return dest[0];
-        } else {
-            fprintf(stderr, "MemoryRead16[%s->%s:%d]: vaddr=0x%x\n", __FILE__, __func__, __LINE__, vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryReadFailed, vaddr, 2);
-            cachedJVM->DetachCurrentThread();
-            abort();
-            return 0;
-        }
+        return (u16) read(vaddr, 2);
     }
     u32 MemoryRead32(u32 vaddr) override {
-        if(vaddr & 3) {
-            const u16 a{MemoryRead16(vaddr)};
-            const u16 b{MemoryRead16(vaddr + sizeof(u16))};
-            return (static_cast<u32>(b) << 16) | a;
-        }
-        u32 *dest = (u32 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-//            printf("MemoryRead32[%s->%s:%d]: vaddr=0x%x, value=0x%x\n", __FILE__, __func__, __LINE__, vaddr, dest[0]);
-            return dest[0];
-        } else {
-            fprintf(stderr, "MemoryRead32[%s->%s:%d]: vaddr=0x%x\n", __FILE__, __func__, __LINE__, vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryReadFailed, vaddr, 4);
-            cachedJVM->DetachCurrentThread();
-            abort();
-            return 0;
-        }
+        return (u32) read(vaddr, 4);
     }
+    // A doubleword of VLDR, VLDM, VLD1 or LDREXD, one access as in unicorn: an LDRD loads two words
     u64 MemoryRead64(u32 vaddr) override {
-        if(vaddr & 7) {
-            const u32 a{MemoryRead32(vaddr)};
-            const u32 b{MemoryRead32(vaddr + sizeof(u32))};
-            return (static_cast<u64>(b) << 32) | a;
-        }
-        u64 *dest = (u64 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            return dest[0];
-        } else {
-            fprintf(stderr, "MemoryRead64[%s->%s:%d]: vaddr=0x%x\n", __FILE__, __func__, __LINE__, vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryReadFailed, vaddr, 8);
-            cachedJVM->DetachCurrentThread();
-            abort();
-            return 0;
-        }
+        return read(vaddr, 8);
     }
 
     void MemoryWrite8(u32 vaddr, u8 value) override {
-        u8 *dest = (u8 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            dest[0] = value;
-        } else {
-            fprintf(stderr, "MemoryWrite8[%s->%s:%d]: vaddr=0x%x\n", __FILE__, __func__, __LINE__, vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryWriteFailed, vaddr, 1);
-            cachedJVM->DetachCurrentThread();
-            abort();
-        }
+        hooked_write(this, vaddr, 1, value);
     }
     void MemoryWrite16(u32 vaddr, u16 value) override {
-        if(vaddr & 1) {
-            MemoryWrite8(vaddr, static_cast<u8>(value));
-            MemoryWrite8(vaddr + sizeof(u8), static_cast<u8>(value >> 8));
-            return;
-        }
-        u16 *dest = (u16 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            dest[0] = value;
-        } else {
-            fprintf(stderr, "MemoryWrite16[%s->%s:%d]: vaddr=0x%x\n", __FILE__, __func__, __LINE__, vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryWriteFailed, vaddr, 2);
-            cachedJVM->DetachCurrentThread();
-            abort();
-        }
+        hooked_write(this, vaddr, 2, value);
     }
     void MemoryWrite32(u32 vaddr, u32 value) override {
-        if(vaddr & 3) {
-            MemoryWrite16(vaddr, static_cast<u16>(value));
-            MemoryWrite16(vaddr + sizeof(u16), static_cast<u16>(value >> 16));
-            return;
-        }
-        u32 *dest = (u32 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            dest[0] = value;
-        } else {
-            fprintf(stderr, "MemoryWrite32[%s->%s:%d]: vaddr=0x%x\n", __FILE__, __func__, __LINE__, vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryWriteFailed, vaddr, 4);
-            cachedJVM->DetachCurrentThread();
-            abort();
-        }
+        hooked_write(this, vaddr, 4, value);
     }
     void MemoryWrite64(u32 vaddr, u64 value) override {
-        if(vaddr & 7) {
-            MemoryWrite32(vaddr, static_cast<u32>(value));
-            MemoryWrite32(vaddr + sizeof(u32), static_cast<u32>(value >> 32));
-            return;
-        }
-        u64 *dest = (u64 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            dest[0] = value;
-        } else {
-            fprintf(stderr, "MemoryWrite64[%s->%s:%d]: vaddr=0x%x\n", __FILE__, __func__, __LINE__, vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryWriteFailed, vaddr, 8);
-            cachedJVM->DetachCurrentThread();
-            abort();
-        }
+        hooked_write(this, vaddr, 8, value);
     }
 
     bool MemoryWriteExclusive8(u32 vaddr, u8 value, u8 expected) override {
-        MemoryWrite8(vaddr, value);
-        return true;
+        u64 values[] = {value};
+        return exclusive_write(this, vaddr, 1, values);
     }
     bool MemoryWriteExclusive16(u32 vaddr, u16 value, u16 expected) override {
-        MemoryWrite16(vaddr, value);
-        return true;
+        u64 values[] = {value};
+        return exclusive_write(this, vaddr, 2, values);
     }
     bool MemoryWriteExclusive32(u32 vaddr, u32 value, u32 expected) override {
-        MemoryWrite32(vaddr, value);
-        return true;
+        u64 values[] = {value};
+        return exclusive_write(this, vaddr, 4, values);
     }
     bool MemoryWriteExclusive64(u32 vaddr, u64 value, u64 expected) override {
-        MemoryWrite64(vaddr, value);
-        return true;
+        u64 values[] = {value};
+        return exclusive_write(this, vaddr, 8, values);
+    }
+
+    // A read, 0 when it stopped the run: see hooked_read
+    u64 read(u64 vaddr, int size) {
+        u64 value;
+        hooked_read(this, vaddr, size, value);
+        return value;
     }
 
     /*
      * The code of the instruction at the pc: a Thumb one by halfwords, as they are in memory.
      */
     std::string instruction_at(u32 pc) {
-        if((cpu->Cpsr() & 0x20) == 0) {
-            return fmt::format("{:08x}", MemoryRead32(pc));
+        if(code_fault(this, pc)) {
+            return "not mapped";
         }
-        u16 first = MemoryRead16(pc);
+        if((cpu->Cpsr() & 0x20) == 0) {
+            return fmt::format("{:08x}", *read_code<u32>(this, pc));
+        }
+        u16 first = *read_code<u16>(this, pc);
         if(first < 0xe800) {
             return fmt::format("{:04x}", first);
         }
-        return fmt::format("{:04x} {:04x}", first, MemoryRead16(pc + 2));
+        return fmt::format("{:04x} {:04x}", first, *read_code<u16>(this, pc + 2));
     }
 
     /*
@@ -464,9 +422,13 @@ public:
     }
 
     void ExceptionRaised(u32 pc, Dynarmic::A32::Exception exception) override {
-        if(exception == Dynarmic::A32::Exception::NoExecuteFault) { // Code a hook covers, which run_loop steps
+        if(exception == Dynarmic::A32::Exception::NoExecuteFault) {
             cpu->Regs()[15] = pc;
-            steps.force_step = true;
+            if(std::optional<u64> fault = code_fault(this, pc)) { // Code nothing maps: the run stops, as in unicorn
+                fault_access(this, ACCESS_FETCH, *fault, 4, 0);
+                return;
+            }
+            steps.force_step = true; // Code a hook covers, which run_loop steps
             cpu->HaltExecution(STEP_CODE);
             return;
         }
@@ -563,177 +525,80 @@ public:
         if(!steps.stepping && steps.covers_word(vaddr)) {
             return std::nullopt; // Ends the block before code a hook covers: the run halts there, see NoExecuteFault
         }
-        u32 code = MemoryRead32(vaddr);
-//        printf("MemoryReadCode[%s->%s:%d]: vaddr=0x%llx, code=0x%08x\n", __FILE__, __func__, __LINE__, vaddr, code);
-        return code;
+        return read_code<u32>(this, vaddr); // None for memory nothing maps: see NoExecuteFault
     }
 
     u8 MemoryRead8(u64 vaddr) override {
-        u8 *dest = (u8 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            return dest[0];
-        } else {
-            fprintf(stderr, "MemoryRead8[%s->%s:%d]: vaddr=%p\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryReadFailed, vaddr, 1);
-            cachedJVM->DetachCurrentThread();
-            abort();
-            return 0;
-        }
+        return (u8) read(vaddr, 1);
     }
     u16 MemoryRead16(u64 vaddr) override {
-        if(vaddr & 1) {
-            const u8 a{MemoryRead8(vaddr)};
-            const u8 b{MemoryRead8(vaddr + sizeof(u8))};
-            return (static_cast<u16>(b) << 8) | a;
-        }
-        u16 *dest = (u16 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            return dest[0];
-        } else {
-            fprintf(stderr, "MemoryRead16[%s->%s:%d]: vaddr=%p\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryReadFailed, vaddr, 2);
-            cachedJVM->DetachCurrentThread();
-            abort();
-            return 0;
-        }
+        return (u16) read(vaddr, 2);
     }
     u32 MemoryRead32(u64 vaddr) override {
-        if(vaddr & 3) {
-            const u16 a{MemoryRead16(vaddr)};
-            const u16 b{MemoryRead16(vaddr + sizeof(u16))};
-            return (static_cast<u32>(b) << 16) | a;
-        }
-        u32 *dest = (u32 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            return dest[0];
-        } else {
-            fprintf(stderr, "MemoryRead32[%s->%s:%d]: vaddr=%p\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryReadFailed, vaddr, 4);
-            cachedJVM->DetachCurrentThread();
-            abort();
-            return 0;
-        }
+        return (u32) read(vaddr, 4);
     }
     u64 MemoryRead64(u64 vaddr) override {
-        if(vaddr & 7) {
-            const u32 a{MemoryRead32(vaddr)};
-            const u32 b{MemoryRead32(vaddr + sizeof(u32))};
-            return (static_cast<u64>(b) << 32) | a;
-        }
-        u64 *dest = (u64 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            return dest[0];
-        } else {
-            fprintf(stderr, "MemoryRead64[%s->%s:%d]: vaddr=%p\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryReadFailed, vaddr, 8);
-            cachedJVM->DetachCurrentThread();
-            abort();
-            return 0;
-        }
+        return read(vaddr, 8);
     }
+    // Two halves of 8 bytes, as unicorn reads 16
     Dynarmic::A64::Vector MemoryRead128(u64 vaddr) override {
-        return {MemoryRead64(vaddr), MemoryRead64(vaddr + 8)};
+        u64 low, high = 0;
+        if(hooked_read(this, vaddr, 8, low)) {
+            hooked_read(this, vaddr + 8, 8, high);
+        }
+        return {low, high};
     }
 
     void MemoryWrite8(u64 vaddr, u8 value) override {
-        u8 *dest = (u8 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            dest[0] = value;
-        } else {
-            fprintf(stderr, "MemoryWrite8[%s->%s:%d]: vaddr=%p\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryWriteFailed, vaddr, 1);
-            cachedJVM->DetachCurrentThread();
-            abort();
-        }
+        hooked_write(this, vaddr, 1, value);
     }
     void MemoryWrite16(u64 vaddr, u16 value) override {
-        if(vaddr & 1) {
-            MemoryWrite8(vaddr, static_cast<u8>(value));
-            MemoryWrite8(vaddr + sizeof(u8), static_cast<u8>(value >> 8));
-            return;
-        }
-        u16 *dest = (u16 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            dest[0] = value;
-        } else {
-            fprintf(stderr, "MemoryWrite16[%s->%s:%d]: vaddr=%p\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryWriteFailed, vaddr, 2);
-            cachedJVM->DetachCurrentThread();
-            abort();
-        }
+        hooked_write(this, vaddr, 2, value);
     }
     void MemoryWrite32(u64 vaddr, u32 value) override {
-        if(vaddr & 3) {
-            MemoryWrite16(vaddr, static_cast<u16>(value));
-            MemoryWrite16(vaddr + sizeof(u16), static_cast<u16>(value >> 16));
-            return;
-        }
-        u32 *dest = (u32 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            dest[0] = value;
-        } else {
-            fprintf(stderr, "MemoryWrite32[%s->%s:%d]: vaddr=%p\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryWriteFailed, vaddr, 4);
-            cachedJVM->DetachCurrentThread();
-            abort();
-        }
+        hooked_write(this, vaddr, 4, value);
     }
     void MemoryWrite64(u64 vaddr, u64 value) override {
-        if(vaddr & 7) {
-            MemoryWrite32(vaddr, static_cast<u32>(value));
-            MemoryWrite32(vaddr + sizeof(u32), static_cast<u32>(value >> 32));
-            return;
-        }
-        u64 *dest = (u64 *) get_memory(vaddr, num_page_table_entries, page_table, far_pages);
-        if(dest) {
-            dest[0] = value;
-        } else {
-            fprintf(stderr, "MemoryWrite64[%s->%s:%d]: vaddr=%p\n", __FILE__, __func__, __LINE__, (void*)vaddr);
-            JNIEnv *env;
-            cachedJVM->AttachCurrentThread((void **)&env, NULL);
-            env->CallVoidMethod(callback, handleMemoryWriteFailed, vaddr, 8);
-            cachedJVM->DetachCurrentThread();
-            abort();
-        }
+        hooked_write(this, vaddr, 8, value);
     }
+    // Two halves of 8 bytes, as unicorn writes 16; a DC ZVA, which writes its block 16 bytes at a time, a byte at a
+    // time as unicorn zeroes it
     void MemoryWrite128(u64 vaddr, Dynarmic::A64::Vector value) override {
-        MemoryWrite64(vaddr, value[0]);
-        MemoryWrite64(vaddr + 8, value[1]);
+        std::optional<u32> insn = read_code<u32>(this, cpu->GetPC());
+        if(insn && (*insn & 0xffffffe0) == 0xd50b7420) { // DC ZVA, Xt
+            for(int i = 0; i < 16 && hooked_write(this, vaddr + i, 1, 0); i++) {
+            }
+        } else if(hooked_write(this, vaddr, 8, value[0])) {
+            hooked_write(this, vaddr + 8, 8, value[1]);
+        }
     }
 
     bool MemoryWriteExclusive8(u64 vaddr, std::uint8_t value, std::uint8_t expected) override {
-        MemoryWrite8(vaddr, value);
-        return true;
+        u64 values[] = {value};
+        return exclusive_write(this, vaddr, 1, values);
     }
     bool MemoryWriteExclusive16(u64 vaddr, std::uint16_t value, std::uint16_t expected) override {
-        MemoryWrite16(vaddr, value);
-        return true;
+        u64 values[] = {value};
+        return exclusive_write(this, vaddr, 2, values);
     }
     bool MemoryWriteExclusive32(u64 vaddr, std::uint32_t value, std::uint32_t expected) override {
-        MemoryWrite32(vaddr, value);
-        return true;
+        u64 values[] = {value};
+        return exclusive_write(this, vaddr, 4, values);
     }
     bool MemoryWriteExclusive64(u64 vaddr, std::uint64_t value, std::uint64_t expected) override {
-        MemoryWrite64(vaddr, value);
-        return true;
+        u64 values[] = {value};
+        return exclusive_write(this, vaddr, 8, values);
     }
     bool MemoryWriteExclusive128(u64 vaddr, Dynarmic::A64::Vector value, Dynarmic::A64::Vector expected) override {
-        MemoryWrite128(vaddr, value);
-        return true;
+        u64 values[] = {value[0], value[1]};
+        return exclusive_write(this, vaddr, 16, values);
+    }
+
+    // A read, 0 when it stopped the run: see hooked_read
+    u64 read(u64 vaddr, int size) {
+        u64 value;
+        hooked_read(this, vaddr, size, value);
+        return value;
     }
 
     /*
@@ -743,7 +608,8 @@ public:
     void fail_at(JNIEnv *env, u64 pc, const std::string &what) {
         cpu->SetPC(pc);
         if(!env->ExceptionCheck() && steps.flush(env, callback)) {
-            std::string msg = fmt::format("{} at pc=0x{:x}: {:08x}", what, pc, MemoryRead32(pc));
+            std::optional<u32> insn = read_code<u32>(this, pc);
+            std::string msg = fmt::format("{} at pc=0x{:x}: {}", what, pc, insn ? fmt::format("{:08x}", *insn) : "not mapped");
             env->ThrowNew(cDynarmicException, msg.c_str());
         }
         cpu->HaltExecution(EMU_STOP);
@@ -770,9 +636,13 @@ public:
     }
 
     void ExceptionRaised(u64 pc, Dynarmic::A64::Exception exception) override {
-        if(exception == Dynarmic::A64::Exception::NoExecuteFault) { // Code a hook covers, which run_loop steps
+        if(exception == Dynarmic::A64::Exception::NoExecuteFault) {
             cpu->SetPC(pc);
-            steps.force_step = true;
+            if(std::optional<u64> fault = code_fault(this, pc)) { // Code nothing maps: the run stops, as in unicorn
+                fault_access(this, ACCESS_FETCH, *fault, 4, 0);
+                return;
+            }
+            steps.force_step = true; // Code a hook covers, which run_loop steps
             cpu->HaltExecution(STEP_CODE);
             return;
         }
@@ -860,6 +730,9 @@ typedef struct dynarmic {
   size_t num_page_table_entries;
   void **page_table;
   far_page_map *far_pages;
+  // The page table of the JIT: page_table, but null at the pages the read and write hooks cover, whose accesses then
+  // go by the callbacks, see sync_jit_page. The JIT takes the callbacks for the far pages.
+  void **jit_page_table;
   u64 mapped_pages;
   DynarmicCallbacks64 *cb64;
   Dynarmic::A64::Jit *jit64;
@@ -920,7 +793,7 @@ static int instruction_size(DynarmicCallbacks32 *cb, Dynarmic::A32::Jit *jit, u6
   if((jit->Cpsr() & 0x20) == 0) {
     return 4;
   }
-  return cb->MemoryRead16((u32) pc) >= 0xe800 ? 4 : 2;
+  return *read_code<u16>(cb, pc) >= 0xe800 ? 4 : 2; // Mapped: see code_fault
 }
 
 /*
@@ -965,6 +838,25 @@ static bool take_pc_written(Jit *jit, step_state &steps) {
   return true;
 }
 
+/*
+ * Writes the pc a read or write hook wrote, after the instruction whose access it saw: out of any IT block when it
+ * moved, as take_pc_written leaves it.
+ */
+template <typename Jit>
+static void take_memory_pc(Jit *jit, step_state &steps) {
+  if(!steps.memory_pc_written) {
+    return;
+  }
+  steps.memory_pc_written = false;
+  u64 next = pc_value(jit);
+  write_pc(jit, steps.memory_pc);
+  if constexpr (std::is_same_v<Jit, Dynarmic::A32::Jit>) {
+    if(pc_value(jit) != next) {
+      jit->SetCpsr(jit->Cpsr() & ~CPSR_IT_MASK);
+    }
+  }
+}
+
 static bool in_it_block(Dynarmic::A64::Jit *) {
   return false;
 }
@@ -1007,15 +899,257 @@ static void read_registers(Dynarmic::A64::Jit *jit, u64 *out) {
 }
 
 /*
- * Records the step about to run, with the registers as the instruction at the pc sees them. Only an A64 instance has a
- * ring: see set_step_ring.
+ * Records the step about to run, with the registers as the instruction at the pc sees them: false when a hook threw for
+ * the records before. Only an A64 instance has a ring: see set_step_ring.
  */
 template <typename Jit>
-static void record_step(Jit *jit, step_state &steps) {
+static bool record_step(JNIEnv *env, jobject callback, Jit *jit, step_state &steps) {
   if constexpr (std::is_same_v<Jit, Dynarmic::A64::Jit>) {
-    read_registers(jit, steps.ring + (size_t) steps.ring_count * STEP_RECORD_WORDS);
-    steps.ring_count++;
+    u64 *record = steps.next_record(env, callback);
+    if(record == NULL) {
+      return false;
+    }
+    read_registers(jit, record);
+    record[REGISTER_WORDS] = RECORD_STEP;
   }
+  return true;
+}
+
+/*
+ * The host memory of the page holding the address, by the page table of the callbacks, which has every page mapped:
+ * null when it is not mapped.
+ */
+template <typename Callbacks>
+static char *page_of(Callbacks *cb, u64 vaddr) {
+  return get_memory_page(vaddr, cb->num_page_table_entries, cb->page_table, cb->far_pages);
+}
+
+/*
+ * The bytes at vaddr, little-endian: false when a page is not mapped, with fault where unicorn finds it, the address
+ * when its page is not mapped, else the start of the next page, which the access goes into.
+ */
+template <typename Callbacks>
+static bool read_bytes(Callbacks *cb, u64 vaddr, int size, u64 &value, u64 &fault) {
+  char *page = page_of(cb, vaddr);
+  if(page == NULL) {
+    fault = vaddr;
+    return false;
+  }
+  u64 offset = vaddr & DYN_PAGE_MASK;
+  u64 head = DYN_PAGE_SIZE - offset; // The bytes left in the page
+  value = 0;
+  if((u64) size <= head) {
+    memcpy(&value, page + offset, size);
+    return true;
+  }
+  char *next = page_of(cb, vaddr + head);
+  if(next == NULL) {
+    fault = vaddr + head;
+    return false;
+  }
+  memcpy(&value, page + offset, head);
+  memcpy((char *) &value + head, next, size - head);
+  return true;
+}
+
+/*
+ * Writes the bytes at vaddr, little-endian: false when a page is not mapped, with fault as read_bytes has it. Unicorn
+ * stores the bytes of an access that goes into the next page one at a time: those before it go in.
+ */
+template <typename Callbacks>
+static bool write_bytes(Callbacks *cb, u64 vaddr, int size, u64 value, u64 &fault) {
+  char *page = page_of(cb, vaddr);
+  if(page == NULL) {
+    fault = vaddr;
+    return false;
+  }
+  u64 offset = vaddr & DYN_PAGE_MASK;
+  u64 head = DYN_PAGE_SIZE - offset; // The bytes left in the page
+  if((u64) size <= head) {
+    memcpy(page + offset, &value, size);
+    return true;
+  }
+  memcpy(page + offset, &value, head);
+  char *next = page_of(cb, vaddr + head);
+  if(next == NULL) {
+    fault = vaddr + head;
+    return false;
+  }
+  memcpy(next, (char *) &value + head, size - head);
+  return true;
+}
+
+/*
+ * The code at vaddr, which no hook sees: none when it is not mapped.
+ */
+template <typename T, typename Callbacks>
+static std::optional<T> read_code(Callbacks *cb, u64 vaddr) {
+  u64 value, fault;
+  if(!read_bytes(cb, vaddr, sizeof(T), value, fault)) {
+    return std::nullopt;
+  }
+  return (T) value;
+}
+
+/*
+ * Where the instruction at the pc is not mapped, as unicorn fetches it: none when it is. A 32-bit Thumb one, which
+ * begins with a halfword of 0b11101, 0b11110 or 0b11111, has its second halfword fetched after the first.
+ */
+template <typename Callbacks>
+static std::optional<u64> code_fault(Callbacks *cb, u64 pc) {
+  if(page_of(cb, pc) == NULL) {
+    return pc;
+  }
+  if constexpr (std::is_same_v<Callbacks, DynarmicCallbacks32>) {
+    if((cb->cpu->Cpsr() & 0x20) != 0 && *read_code<u16>(cb, pc) >= 0xe800 && page_of(cb, pc + 2) == NULL) {
+      return pc + 2;
+    }
+  }
+  return std::nullopt;
+}
+
+/*
+ * Has the EventMemHook of Java see an access to memory nothing maps, after the hooks saw the records before: not when
+ * a Java exception is pending.
+ */
+template <typename Callbacks>
+static void notify_unmapped(Callbacks *cb, int type, u64 address, int size, u64 value) {
+  JNIEnv *env = cb->steps.env;
+  if(!env->ExceptionCheck() && cb->steps.flush(env, cb->callback)) {
+    env->CallVoidMethod(cb->callback, onMemoryFailed, (jint) type, (jlong) address, (jint) size, (jlong) value);
+  }
+}
+
+/*
+ * Stops the run at the instruction of an access to memory nothing maps, as unicorn stops it, with a DynarmicException;
+ * with the Java exception pending, if any. The JIT stops the instruction at the access: see precise_memory_callbacks.
+ */
+template <typename Callbacks>
+static void abort_access(Callbacks *cb, int type, u64 address, int size) {
+  JNIEnv *env = cb->steps.env;
+  if(!env->ExceptionCheck()) {
+    const char *name = type == ACCESS_READ ? "read" : type == ACCESS_WRITE ? "write" : "fetch";
+    std::string msg = fmt::format("Invalid memory {}: address=0x{:x}, size={}, pc=0x{:x}", name, address, size, current_pc(cb->cpu));
+    env->ThrowNew(cDynarmicException, msg.c_str());
+  }
+  cb->cpu->HaltExecution(Dynarmic::HaltReason::MemoryAbort);
+}
+
+/*
+ * An access to memory nothing maps: the EventMemHook sees it, then the run stops there.
+ */
+template <typename Callbacks>
+static void fault_access(Callbacks *cb, int type, u64 address, int size, u64 value) {
+  notify_unmapped(cb, type, address, size, value);
+  abort_access(cb, type, address, size);
+}
+
+/*
+ * An access the read or write hooks of Java cover: recorded in the ring, for Java to call them after, or reported to
+ * Java now, after the records before. A Java exception, an emu_stop or a pc a hook writes halts the run after the
+ * instruction, whose block ends there: see set_memory_hooks.
+ */
+template <typename Callbacks>
+static void report_access(Callbacks *cb, bool write, u64 address, int size, u64 value) {
+  step_state &steps = cb->steps;
+  JNIEnv *env = steps.env;
+  if(env->ExceptionCheck()) { // A hook threw for an access of the instruction before: the run stops after it
+    return;
+  }
+  if constexpr (std::is_same_v<Callbacks, DynarmicCallbacks64>) {
+    if(steps.record_memory) {
+      u64 *record = steps.next_record(env, cb->callback);
+      if(record == NULL) {
+        cb->cpu->HaltExecution(EMU_STOP);
+        return;
+      }
+      read_registers(cb->cpu, record);
+      record[REGISTER_WORDS] = (write ? RECORD_WRITE : RECORD_READ) | ((u64) size << 8);
+      record[REGISTER_WORDS + 1] = address;
+      record[REGISTER_WORDS + 2] = value;
+      return;
+    }
+  }
+  if(steps.flush(env, cb->callback)) {
+    steps.in_memory_hook = true;
+    env->CallVoidMethod(cb->callback, onMemoryAccess, (jboolean) write, (jlong) address, (jint) size, (jlong) value);
+    steps.in_memory_hook = false;
+  }
+  if(env->ExceptionCheck()) {
+    cb->cpu->HaltExecution(EMU_STOP);
+  } else if(steps.memory_pc_written) {
+    cb->cpu->HaltExecution(MEMORY_PC);
+  }
+}
+
+/*
+ * A read of the JIT, of 8 bytes at most. As in unicorn, the read hooks see it when the page of its address is mapped:
+ * before it reads, or after, with the value, when they are recorded. A read of memory nothing maps stops the run
+ * there: false.
+ */
+template <typename Callbacks>
+static bool hooked_read(Callbacks *cb, u64 vaddr, int size, u64 &value) {
+  step_state &steps = cb->steps;
+  bool hooked = covered(steps.read_ranges, vaddr) && page_of(cb, vaddr) != NULL;
+  if(hooked && !steps.record_memory) {
+    report_access(cb, false, vaddr, size, 0);
+  }
+  u64 fault;
+  if(!read_bytes(cb, vaddr, size, value, fault)) {
+    value = 0;
+    fault_access(cb, ACCESS_READ, fault, size, 0);
+    return false;
+  }
+  if(hooked && steps.record_memory) {
+    report_access(cb, false, vaddr, size, value);
+  }
+  return true;
+}
+
+/*
+ * A write of the JIT, of 8 bytes at most. As in unicorn, the write hooks see it before it writes, even to memory
+ * nothing maps. A write to memory nothing maps stops the run there: false. When it goes into a page that is not mapped,
+ * each of its bytes there is reported, as unicorn stores them, a byte at a time.
+ */
+template <typename Callbacks>
+static bool hooked_write(Callbacks *cb, u64 vaddr, int size, u64 value) {
+  if(covered(cb->steps.write_ranges, vaddr)) {
+    report_access(cb, true, vaddr, size, value);
+  }
+  u64 fault;
+  if(write_bytes(cb, vaddr, size, value, fault)) {
+    return true;
+  }
+  if(fault == vaddr) {
+    fault_access(cb, ACCESS_WRITE, vaddr, size, value);
+    return false;
+  }
+  for(int i = (int) (fault - vaddr); i < size; i++) {
+    notify_unmapped(cb, ACCESS_WRITE, vaddr + i, 1, (value >> (i * 8)) & 0xff);
+  }
+  abort_access(cb, ACCESS_WRITE, fault, 1);
+  return false;
+}
+
+/*
+ * A store exclusive the monitor lets through, of size bytes, values 8 of them each: as in unicorn, a read then a write
+ * of its bytes, 8 at a time. Passes: an access to memory nothing maps stops the run.
+ */
+template <typename Callbacks>
+static bool exclusive_write(Callbacks *cb, u64 vaddr, int size, const u64 *values) {
+  int chunk = size < 8 ? size : 8;
+  for(int off = 0; off < size; off += chunk) {
+    u64 value;
+    if(!hooked_read(cb, vaddr + off, chunk, value)) {
+      return true;
+    }
+  }
+  for(int off = 0; off < size; off += chunk) {
+    if(!hooked_write(cb, vaddr + off, chunk, values[off / 8])) {
+      return true;
+    }
+  }
+  return true;
 }
 
 /*
@@ -1052,7 +1186,7 @@ static void breakpoint_stepped(JNIEnv *env, jobject callback) {
  */
 template <typename Jit, typename Callbacks>
 static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
-  const Dynarmic::HaltReason resume = Dynarmic::HaltReason::CacheInvalidation | STEP_OVER | STEP_CODE | Dynarmic::HaltReason::Step;
+  const Dynarmic::HaltReason resume = Dynarmic::HaltReason::CacheInvalidation | STEP_OVER | STEP_CODE | MEMORY_PC | Dynarmic::HaltReason::Step;
   step_state &steps = cb->steps;
   // A run before that a Java exception or a failed assertion ended can leave these set
   steps.stepping = false;
@@ -1063,13 +1197,18 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
   steps.recording = false;
   steps.redo = false;
   steps.pc_written = false;
+  steps.in_memory_hook = false;
+  steps.memory_pc_written = false;
   for(;;) {
     Dynarmic::HaltReason hr;
     u64 pc = current_pc(jit);
-    bool hooked = steps.single_step || steps.covers(pc);
+    // As in unicorn, code nothing maps faults before the hooks see it: the run reaches it and stops, see NoExecuteFault
+    bool hooked = (steps.single_step || steps.covers(pc)) && !code_fault(cb, pc);
     if(hooked && steps.records()) {
       steps.force_step = false;
-      record_step(jit, steps);
+      if(!record_step(env, cb->callback, jit, steps)) {
+        return;
+      }
       steps.recording = true;
       hr = step(jit, cb);
       steps.recording = false;
@@ -1119,6 +1258,7 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
       hr = jit->Run();
       steps.running = false;
     }
+    take_memory_pc(jit, steps);
     if(cb->step_over) { // A soft breakpoint the run or the step hit, which Java lifted
       cb->step_over = false;
       // The breakpoint's callback moved the pc, or the code hooks did: the instruction does not run, as for a step
@@ -1132,6 +1272,7 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
         if(!moved && !env->ExceptionCheck()) {
           defer_stop_in_it_block(jit, steps);
           hr = step(jit, cb);
+          take_memory_pc(jit, steps);
         }
       }
       breakpoint_stepped(env, cb->callback);
@@ -1158,6 +1299,7 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
  */
 template <typename Jit, typename Callbacks>
 static void run_loop(JNIEnv *env, Jit *jit, Callbacks *cb) {
+  cb->steps.env = env;
   run_steps(env, jit, cb);
   if(!env->ExceptionCheck()) {
     cb->steps.flush(env, cb->callback);
@@ -1181,25 +1323,37 @@ static void invalidate_ranges(Jit *jit, const std::vector<std::pair<u64, u64>> &
 }
 
 template <typename Jit>
-static void set_code_ranges(Jit *jit, step_state &steps, std::vector<std::pair<u64, u64>> &ranges) {
+static void set_code_ranges(Jit *jit, step_state &steps, std::vector<std::pair<u64, u64>> &ranges, bool record) {
   invalidate_ranges(jit, steps.ranges);
   steps.ranges.swap(ranges);
   invalidate_ranges(jit, steps.ranges);
+  steps.record_steps = record;
 }
 
 /*
- * Installs the step ring, a direct buffer of Java, or takes it away for null: see run_steps. Java installs it while only
- * hooks that just look at the registers cover code, which it calls a ring of steps at a time.
+ * Installs the step ring, a direct buffer of Java: see run_steps. Java installs it with the first hook that just looks,
+ * for the steps of set_code_ranges and the accesses of set_memory_hooks to be recorded there, the hooks called a ring of
+ * records at a time.
  */
 static void set_step_ring(JNIEnv *env, step_state &steps, jobject ring) {
-  if(ring) {
-    steps.ring = (u64 *) env->GetDirectBufferAddress(ring);
-    steps.ring_capacity = (u32) (env->GetDirectBufferCapacity(ring) / (STEP_RECORD_WORDS * sizeof(u64)));
-  } else {
-    steps.ring = NULL;
-    steps.ring_capacity = 0;
-  }
+  steps.ring = (u64 *) env->GetDirectBufferAddress(ring);
+  steps.ring_capacity = (u32) (env->GetDirectBufferCapacity(ring) / (RING_RECORD_WORDS * sizeof(u64)));
 }
+
+/*
+ * The begin, end pairs of a long[] of Java.
+ */
+static std::vector<std::pair<u64, u64>> ranges_of(JNIEnv *env, jlongArray ranges) {
+  std::vector<std::pair<u64, u64>> list;
+  jsize length = env->GetArrayLength(ranges);
+  jlong *elements = env->GetLongArrayElements(ranges, NULL);
+  for(jsize i = 0; i < length; i += 2) {
+    list.emplace_back((u64) elements[i], (u64) elements[i + 1]);
+  }
+  env->ReleaseLongArrayElements(ranges, elements, JNI_ABORT);
+  return list;
+}
+
 
 template <typename Jit>
 static void set_single_step(Jit *jit, step_state &steps, bool single_step) {
@@ -1248,16 +1402,101 @@ static void *page_at(t_dynarmic dynarmic, u64 idx) {
   return get_memory_page(idx << DYN_PAGE_BITS, dynarmic->num_page_table_entries, dynarmic->page_table, dynarmic->far_pages);
 }
 
+static step_state &steps_of(t_dynarmic dynarmic) {
+  return dynarmic->is64Bit ? dynarmic->cb64->steps : dynarmic->cb32->steps;
+}
+
+/*
+ * Whether a read or write hook covers an address of the page.
+ */
+static bool page_hooked(const step_state &steps, u64 idx) {
+  u64 begin = idx << DYN_PAGE_BITS;
+  u64 end = begin | DYN_PAGE_MASK;
+  for(const auto *ranges : {&steps.read_ranges, &steps.write_ranges}) {
+    for(const auto &range : *ranges) {
+      if(range.first > range.second || (range.first <= end && range.second >= begin)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/*
+ * Has the page table of the JIT follow page_table at a page of the table: null where a hook covers it.
+ */
+static void sync_jit_page(t_dynarmic dynarmic, u64 idx) {
+  void *addr = dynarmic->page_table[idx];
+  dynarmic->jit_page_table[idx] = addr && !page_hooked(steps_of(dynarmic), idx) ? addr : NULL;
+}
+
 /*
  * Puts the host memory of a page, or with null takes the page out.
  */
 static void set_page(t_dynarmic dynarmic, u64 idx, void *addr) {
   if(idx < dynarmic->num_page_table_entries) {
     dynarmic->page_table[idx] = addr;
+    sync_jit_page(dynarmic, idx);
   } else if(addr) {
     (*dynarmic->far_pages)[idx] = addr;
   } else {
     dynarmic->far_pages->erase(idx);
+  }
+}
+
+/*
+ * Installs the ranges of the read and write hooks: their pages go by the callbacks, the page table of the JIT null at
+ * them, and the hooks see the registers as the instruction does, which costs a store of each register written before
+ * each memory access, of any page: without hooks, a fault shows the registers a block wrote before it and writes again
+ * after as they were. With record, the accesses are recorded in the step ring, for Java to call the hooks after, which
+ * only look; otherwise Java calls them at each access, and each instruction that accesses memory ends its block, for a
+ * halt a hook asks for to take effect after it.
+ */
+static void set_memory_hooks(t_dynarmic dynarmic, std::vector<std::pair<u64, u64>> &reads, std::vector<std::pair<u64, u64>> &writes, bool record) {
+  step_state &steps = steps_of(dynarmic);
+  steps.read_ranges.swap(reads);
+  steps.write_ranges.swap(writes);
+  steps.record_memory = record;
+  // The pages of the ranges before and after
+  std::vector<std::pair<u64, u64>> changed;
+  for(const auto *ranges : {&reads, &writes, &steps.read_ranges, &steps.write_ranges}) {
+    changed.insert(changed.end(), ranges->begin(), ranges->end());
+  }
+  bool every = false;
+  for(const auto &range : changed) {
+    every |= range.first > range.second;
+  }
+  if(every) { // A range of every address: the pages mapped of the whole table
+    for(u64 idx = 0; idx < dynarmic->num_page_table_entries; idx++) {
+      if(dynarmic->page_table[idx] != NULL) {
+        sync_jit_page(dynarmic, idx);
+      }
+    }
+  } else {
+    for(const auto &range : changed) {
+      u64 last = std::min<u64>(range.second >> DYN_PAGE_BITS, dynarmic->num_page_table_entries - 1);
+      for(u64 idx = range.first >> DYN_PAGE_BITS; idx <= last; idx++) {
+        sync_jit_page(dynarmic, idx);
+      }
+    }
+  }
+  bool hooked = !(steps.read_ranges.empty() && steps.write_ranges.empty());
+  if(hooked != steps.keep_sets) {
+    steps.keep_sets = hooked;
+    if(dynarmic->is64Bit) {
+      dynarmic->jit64->SetKeepSetsBeforeMemoryAccess(hooked);
+    } else {
+      dynarmic->jit32->SetKeepSetsBeforeMemoryAccess(hooked);
+    }
+  }
+  bool end_blocks = hooked && !record;
+  if(end_blocks != steps.end_blocks) {
+    steps.end_blocks = end_blocks;
+    if(dynarmic->is64Bit) {
+      dynarmic->jit64->SetEndBlockAfterMemoryAccess(end_blocks);
+    } else {
+      dynarmic->jit32->SetEndBlockAfterMemoryAccess(end_blocks);
+    }
   }
 }
 
@@ -1324,7 +1563,8 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     dynarmic->num_page_table_entries = 1ULL << (PAGE_TABLE_ADDRESS_SPACE_BITS - DYN_PAGE_BITS);
     size_t size = dynarmic->num_page_table_entries * sizeof(void*);
     dynarmic->page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-    if(dynarmic->page_table == MAP_FAILED) {
+    dynarmic->jit_page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+    if(dynarmic->page_table == MAP_FAILED || dynarmic->jit_page_table == MAP_FAILED) {
       fprintf(stderr, "nativeInitialize mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, size, errno, strerror(errno));
       abort();
       return 0;
@@ -1337,12 +1577,17 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     config.define_unpredictable_behaviour = true;
 
     // Memory
-    config.page_table = dynarmic->page_table;
+    config.page_table = dynarmic->jit_page_table;
     config.page_table_address_space_bits = PAGE_TABLE_ADDRESS_SPACE_BITS;
     config.silently_mirror_page_table = false;
     config.absolute_offset_page_table = false;
     config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
     config.only_detect_misalignment_via_page_table_on_page_boundary = true;
+    // The callbacks see the pc of the instruction that accesses memory, and an access to memory nothing maps stops it
+    // there: see fault_access. The other registers as set_memory_hooks has them
+    config.precise_memory_callbacks = true;
+    // A LinkBlock checks for a halt only without cycle counting: see set_memory_hooks
+    config.enable_cycle_counting = false;
 
     dynarmic->cb64 = callbacks;
     dynarmic->jit64 = new Dynarmic::A64::Jit(config);
@@ -1366,7 +1611,8 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     dynarmic->num_page_table_entries = Dynarmic::A32::UserConfig::NUM_PAGE_TABLE_ENTRIES;
     size_t size = dynarmic->num_page_table_entries * sizeof(void*);
     dynarmic->page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-    if(dynarmic->page_table == MAP_FAILED) {
+    dynarmic->jit_page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+    if(dynarmic->page_table == MAP_FAILED || dynarmic->jit_page_table == MAP_FAILED) {
       fprintf(stderr, "nativeInitialize mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, size, errno, strerror(errno));
       abort();
       return 0;
@@ -1379,10 +1625,15 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     config.define_unpredictable_behaviour = true;
 
     // Memory
-    config.page_table = reinterpret_cast<std::array<std::uint8_t*, Dynarmic::A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>*>(dynarmic->page_table);
+    config.page_table = reinterpret_cast<std::array<std::uint8_t*, Dynarmic::A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>*>(dynarmic->jit_page_table);
     config.absolute_offset_page_table = false;
     config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
     config.only_detect_misalignment_via_page_table_on_page_boundary = true;
+    // The callbacks see the pc of the instruction that accesses memory, and an access to memory nothing maps stops it
+    // there: see fault_access. The other registers as set_memory_hooks has them
+    config.precise_memory_callbacks = true;
+    // A LinkBlock checks for a halt only without cycle counting: see set_memory_hooks
+    config.enable_cycle_counting = false;
 
     dynarmic->cb32 = callbacks;
     dynarmic->jit32 = new Dynarmic::A32::Jit(config);
@@ -1435,6 +1686,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nati
   }
   if(munmap(dynarmic->page_table, dynarmic->num_page_table_entries * sizeof(void*)) != 0) {
     fprintf(stderr, "munmap failed[%s->%s:%d]: page_table=%p, errno=%d\n", __FILE__, __func__, __LINE__, dynarmic->page_table, errno);
+  }
+  if(munmap(dynarmic->jit_page_table, dynarmic->num_page_table_entries * sizeof(void*)) != 0) {
+    fprintf(stderr, "munmap failed[%s->%s:%d]: jit_page_table=%p, errno=%d\n", __FILE__, __func__, __LINE__, dynarmic->jit_page_table, errno);
   }
   delete dynarmic->far_pages;
   delete dynarmic->monitor;
@@ -1556,23 +1810,38 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
 /*
  * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
  * Method:    set_code_ranges
- * Signature: (J[J)V
+ * Signature: (J[JZ)V
  */
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_set_1code_1ranges
-  (JNIEnv *env, jclass clazz, jlong handle, jlongArray ranges) {
+  (JNIEnv *env, jclass clazz, jlong handle, jlongArray ranges, jboolean record) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  std::vector<std::pair<u64, u64>> list;
-  jsize length = env->GetArrayLength(ranges);
-  jlong *elements = env->GetLongArrayElements(ranges, NULL);
-  for(jsize i = 0; i < length; i += 2) { // begin, end pairs
-    list.emplace_back((u64) elements[i], (u64) elements[i + 1]);
+  if(record && steps_of(dynarmic).ring == NULL) {
+    env->ThrowNew(cDynarmicException, "set_code_ranges: no step ring to record the steps");
+    return;
   }
-  env->ReleaseLongArrayElements(ranges, elements, JNI_ABORT);
+  std::vector<std::pair<u64, u64>> list = ranges_of(env, ranges);
   if(dynarmic->is64Bit) {
-    set_code_ranges(dynarmic->jit64, dynarmic->cb64->steps, list);
+    set_code_ranges(dynarmic->jit64, dynarmic->cb64->steps, list, record == JNI_TRUE);
   } else {
-    set_code_ranges(dynarmic->jit32, dynarmic->cb32->steps, list);
+    set_code_ranges(dynarmic->jit32, dynarmic->cb32->steps, list, record == JNI_TRUE);
   }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    set_memory_hooks
+ * Signature: (J[J[JZ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_set_1memory_1hooks
+  (JNIEnv *env, jclass clazz, jlong handle, jlongArray reads, jlongArray writes, jboolean record) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(record && steps_of(dynarmic).ring == NULL) {
+    env->ThrowNew(cDynarmicException, "set_memory_hooks: no step ring to record the accesses");
+    return;
+  }
+  std::vector<std::pair<u64, u64>> read_list = ranges_of(env, reads);
+  std::vector<std::pair<u64, u64>> write_list = ranges_of(env, writes);
+  set_memory_hooks(dynarmic, read_list, write_list, record == JNI_TRUE);
 }
 
 /*
@@ -1617,9 +1886,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_
     env->ThrowNew(cDynarmicException, "reg_read_batch64: not 64-bit mode");
     return;
   }
-  u64 registers[STEP_RECORD_WORDS];
+  u64 registers[REGISTER_WORDS];
   read_registers(dynarmic->jit64, registers);
-  env->SetLongArrayRegion(values, 0, STEP_RECORD_WORDS, (const jlong *) registers);
+  env->SetLongArrayRegion(values, 0, REGISTER_WORDS, (const jlong *) registers);
 }
 
 /*
@@ -1988,6 +2257,12 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_1write_1pc
   (JNIEnv *env, jclass clazz, jlong handle, jlong value) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
+  step_state &hooked = dynarmic->is64Bit ? dynarmic->cb64->steps : dynarmic->cb32->steps;
+  if(hooked.in_memory_hook) { // The block runs on to the end of the instruction, then the pc goes: see take_memory_pc
+    hooked.memory_pc_written = true;
+    hooked.memory_pc = (u64) value;
+    return;
+  }
   if(dynarmic->is64Bit) {
     step_state &steps = dynarmic->cb64->steps;
     if(!steps.pc_written) {
@@ -2339,8 +2614,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   onStep = env->GetMethodID(cDynarmicCallback, "onStep", "(JI)Z");
   hookCode = env->GetMethodID(cDynarmicCallback, "hookCode", "(JI)V");
   onSteps = env->GetMethodID(cDynarmicCallback, "onSteps", "(I)V");
-  handleMemoryReadFailed = env->GetMethodID(cDynarmicCallback, "handleMemoryReadFailed", "(JI)V");
-  handleMemoryWriteFailed = env->GetMethodID(cDynarmicCallback, "handleMemoryWriteFailed", "(JI)V");
+  onMemoryAccess = env->GetMethodID(cDynarmicCallback, "onMemoryAccess", "(ZJIJ)V");
+  onMemoryFailed = env->GetMethodID(cDynarmicCallback, "onMemoryFailed", "(IJIJ)V");
   cachedJVM = vm;
 
   jclass localDynarmicException = env->FindClass("com/github/unidbg/arm/backend/dynarmic/DynarmicException");

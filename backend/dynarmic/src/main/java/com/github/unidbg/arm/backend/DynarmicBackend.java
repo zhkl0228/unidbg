@@ -68,16 +68,9 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     }
 
     @Override
-    public void handleMemoryReadFailed(long vaddr, int size) {
+    public void onMemoryFailed(int type, long address, int size, long value) {
         if (eventMemHookNotifier != null) {
-            eventMemHookNotifier.handleMemoryReadFailed(this, vaddr, size);
-        }
-    }
-
-    @Override
-    public void handleMemoryWriteFailed(long vaddr, int size) {
-        if (eventMemHookNotifier != null) {
-            eventMemHookNotifier.handleMemoryWriteFailed(this, vaddr, size);
+            eventMemHookNotifier.notify(this, type, address, size, value);
         }
     }
 
@@ -122,6 +115,13 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
 
     @Override
     public byte[] mem_read(long address, long size) throws BackendException {
+        if (readSize > 0 && address == readAddress && size == readSize) { // The bytes of the read replayed
+            byte[] bytes = new byte[readSize];
+            for (int i = 0; i < readSize; i++) {
+                bytes[i] = (byte) (readValue >>> (i * 8));
+            }
+            return hideBreakPoints(address, bytes);
+        }
         try {
             return hideBreakPoints(address, dynarmic.mem_read(address, (int) size));
         } catch (DynarmicException e) {
@@ -133,6 +133,9 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     public long mem_read_value(long address, int size) throws BackendException {
         if (size != 1 && size != 2 && size != 4 && size != 8) {
             throw new IllegalArgumentException("Invalid scalar size: " + size);
+        }
+        if (readSize > 0 && address == readAddress && size == readSize) { // The value of the read replayed
+            return hideBreakPoints(address, size, readValue);
         }
         try {
             return hideBreakPoints(address, size, dynarmic.mem_read_value(address, size));
@@ -315,19 +318,24 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
             ranges[i++] = debugBegin;
             ranges[i] = debugEnd;
         }
-        dynarmic.set_code_ranges(ranges);
-        if (recordsSteps()) {
-            if (replayable && stepRing == null) {
-                stepRing = ByteBuffer.allocateDirect(STEP_RING_RECORDS * Dynarmic.STEP_RECORD_SIZE).order(ByteOrder.nativeOrder());
-            }
-            dynarmic.set_step_ring(replayable ? stepRing : null);
+        if (replayable) {
+            installStepRing();
         }
+        dynarmic.set_code_ranges(ranges, replayable);
     }
 
     /**
-     * Whether the native code can record the steps of the code {@link ReplayableCodeHook}s cover: ARM64 only.
+     * Whether the native code can record the steps of the code {@link ReplayableCodeHook}s cover, and the accesses of
+     * the memory {@link ReplayableReadHook}s and {@link ReplayableWriteHook}s cover: ARM64 only.
      */
     protected abstract boolean recordsSteps();
+
+    private void installStepRing() {
+        if (stepRing == null) {
+            stepRing = ByteBuffer.allocateDirect(STEP_RING_RECORDS * Dynarmic.STEP_RECORD_SIZE).order(ByteOrder.nativeOrder());
+            dynarmic.set_step_ring(stepRing);
+        }
+    }
 
     /**
      * The records of the step ring: enough that the call into Java for them costs next to nothing a step.
@@ -335,7 +343,7 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     private static final int STEP_RING_RECORDS = 1024;
 
     /**
-     * The step ring, made with the first {@link ReplayableCodeHook}: see {@link Dynarmic#set_step_ring}.
+     * The step ring, made with the first hook that just looks: see {@link Dynarmic#set_step_ring(ByteBuffer)}.
      */
     private ByteBuffer stepRing;
 
@@ -345,27 +353,75 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     private int replayRecord = -1;
 
     /**
-     * Calls the code hooks for the steps recorded, each as the instruction saw the registers: see
-     * {@link #recorded(int)}. A hook added meanwhile is called for the steps after, when it is a
-     * {@link ReplayableCodeHook}; otherwise for the steps after these.
+     * The read being replayed, whose bytes {@link #mem_read(long, long)} gives as they were read: its address, size
+     * and value; readSize is 0 when none is.
+     */
+    private long readAddress;
+    private int readSize;
+    private long readValue;
+
+    /**
+     * Calls the hooks for the steps and the accesses recorded, each as the instruction saw the registers: see
+     * {@link #recorded(int)}. A hook added meanwhile is called for the records after, when it just looks; otherwise for
+     * the records after these.
      */
     @Override
     public void onSteps(int count) {
         try {
             for (int i = 0, record = 0; i < count; i++, record += Dynarmic.STEP_RECORD_SIZE) {
-                long pc = stepRing.getLong(record + Dynarmic.STEP_RECORD_PC);
-                if (pc == until - 4) { // As onStep has it
-                    continue;
-                }
                 replayRecord = record;
-                for (HookedCode hooked : codeHooks) {
-                    if (hooked.replayable && !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
-                        hooked.callback.hook(this, pc, 4, hooked.user);
-                    }
+                long kind = stepRing.getLong(record + Dynarmic.STEP_RECORD_KIND);
+                int size = (int) (kind >>> 8);
+                switch ((int) (kind & 0xff)) {
+                    case Dynarmic.RECORD_STEP:
+                        replayStep(stepRing.getLong(record + Dynarmic.STEP_RECORD_PC));
+                        break;
+                    case Dynarmic.RECORD_READ:
+                        replayRead(stepRing.getLong(record + Dynarmic.STEP_RECORD_ADDRESS), size, stepRing.getLong(record + Dynarmic.STEP_RECORD_VALUE));
+                        break;
+                    case Dynarmic.RECORD_WRITE:
+                        replayWrite(stepRing.getLong(record + Dynarmic.STEP_RECORD_ADDRESS), size, stepRing.getLong(record + Dynarmic.STEP_RECORD_VALUE));
+                        break;
+                    default:
+                        throw new IllegalStateException("Unknown step ring record: kind=0x" + Long.toHexString(kind) + ", " + replayedPc());
                 }
             }
         } finally {
             replayRecord = -1;
+        }
+    }
+
+    private void replayStep(long pc) {
+        if (pc == until - 4) { // As onStep has it
+            return;
+        }
+        for (HookedCode hooked : codeHooks) {
+            if (hooked.replayable && !hooked.removed && covers(hooked.begin, hooked.end, pc)) {
+                hooked.callback.hook(this, pc, 4, hooked.user);
+            }
+        }
+    }
+
+    private void replayRead(long address, int size, long value) {
+        readAddress = address;
+        readSize = size;
+        readValue = value;
+        try {
+            for (HookedMemory hooked : memoryHooks) {
+                if (hooked.readHook != null && hooked.replayable && !hooked.removed && covers(hooked.begin, hooked.end, address)) {
+                    hooked.readHook.hook(this, address, size, hooked.user);
+                }
+            }
+        } finally {
+            readSize = 0;
+        }
+    }
+
+    private void replayWrite(long address, int size, long value) {
+        for (HookedMemory hooked : memoryHooks) {
+            if (hooked.writeHook != null && hooked.replayable && !hooked.removed && covers(hooked.begin, hooked.end, address)) {
+                hooked.writeHook.hook(this, address, size, value, hooked.user);
+            }
         }
     }
 
@@ -385,8 +441,8 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     }
 
     /**
-     * A {@link ReplayableCodeHook} writes no register nor memory and does not stop the emulation: the step it sees has
-     * run, and others after it.
+     * A hook that just looks writes no register nor memory and does not stop the emulation: the step or the access it
+     * sees has run, and others after it.
      */
     protected final void checkNotReplaying(String what) {
         if (replaying()) {
@@ -437,14 +493,118 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
         }
     }
 
+    /**
+     * A read or a write hook and the memory it covers.
+     */
+    private final class HookedMemory implements UnHook {
+        final ReadHook readHook;
+        final WriteHook writeHook;
+        final long begin;
+        final long end;
+        final Object user;
+        final boolean replayable;
+        boolean removed;
+
+        HookedMemory(ReadHook readHook, WriteHook writeHook, long begin, long end, Object user) {
+            this.readHook = readHook;
+            this.writeHook = writeHook;
+            this.begin = begin;
+            this.end = end;
+            this.user = user;
+            this.replayable = readHook != null ? readHook instanceof ReplayableReadHook : writeHook instanceof ReplayableWriteHook;
+        }
+
+        @Override
+        public void unhook() {
+            if (!removed) {
+                removed = true;
+                HookedMemory[] hooks = new HookedMemory[memoryHooks.length - 1];
+                int i = 0;
+                for (HookedMemory hooked : memoryHooks) {
+                    if (hooked != this) {
+                        hooks[i++] = hooked;
+                    }
+                }
+                memoryHooks = hooks;
+                updateMemoryHooks();
+            }
+        }
+    }
+
+    /**
+     * The read and write hooks in the order they were added: each change makes a new array, as {@link #codeHooks}.
+     */
+    private HookedMemory[] memoryHooks = new HookedMemory[0];
+
     @Override
     public void hook_add_new(ReadHook callback, long begin, long end, Object user_data) {
-        throw new UnsupportedOperationException();
+        addMemoryHook(new HookedMemory(callback, null, begin, end, user_data));
+        callback.onAttach(memoryHooks[memoryHooks.length - 1]);
     }
 
     @Override
     public void hook_add_new(WriteHook callback, long begin, long end, Object user_data) {
-        throw new UnsupportedOperationException();
+        addMemoryHook(new HookedMemory(null, callback, begin, end, user_data));
+        callback.onAttach(memoryHooks[memoryHooks.length - 1]);
+    }
+
+    private void addMemoryHook(HookedMemory hooked) {
+        HookedMemory[] hooks = Arrays.copyOf(memoryHooks, memoryHooks.length + 1);
+        hooks[memoryHooks.length] = hooked;
+        memoryHooks = hooks;
+        updateMemoryHooks();
+    }
+
+    /**
+     * Tells the native code the memory the read and write hooks cover. While every one just looks, a
+     * {@link ReplayableReadHook} or {@link ReplayableWriteHook}, the accesses are recorded, for the hooks to be called
+     * after, a ring of records at a time: see {@link #onSteps(int)}.
+     */
+    private void updateMemoryHooks() {
+        int reads = 0;
+        boolean replayable = recordsSteps();
+        for (HookedMemory hooked : memoryHooks) {
+            if (hooked.readHook != null) {
+                reads++;
+            }
+            replayable &= hooked.replayable;
+        }
+        long[] readRanges = new long[reads * 2];
+        long[] writeRanges = new long[(memoryHooks.length - reads) * 2];
+        int r = 0, w = 0;
+        for (HookedMemory hooked : memoryHooks) {
+            if (hooked.readHook != null) {
+                readRanges[r++] = hooked.begin;
+                readRanges[r++] = hooked.end;
+            } else {
+                writeRanges[w++] = hooked.begin;
+                writeRanges[w++] = hooked.end;
+            }
+        }
+        replayable &= memoryHooks.length > 0;
+        if (replayable) {
+            installStepRing();
+        }
+        dynarmic.set_memory_hooks(readRanges, writeRanges, replayable);
+    }
+
+    /**
+     * Calls the read or write hooks for an access, as unicorn does: in the order they were added.
+     */
+    @Override
+    public void onMemoryAccess(boolean write, long address, int size, long value) {
+        for (HookedMemory hooked : memoryHooks) {
+            if (hooked.removed || !covers(hooked.begin, hooked.end, address)) {
+                continue;
+            }
+            if (write) {
+                if (hooked.writeHook != null) {
+                    hooked.writeHook.hook(this, address, size, value, hooked.user);
+                }
+            } else if (hooked.readHook != null) {
+                hooked.readHook.hook(this, address, size, hooked.user);
+            }
+        }
     }
 
     @Override

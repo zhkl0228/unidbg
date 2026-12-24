@@ -66,10 +66,18 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
 /*
  * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
  * Method:    set_code_ranges
- * Signature: (J[J)V
+ * Signature: (J[JZ)V
  */
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_set_1code_1ranges
-  (JNIEnv *, jclass, jlong, jlongArray);
+  (JNIEnv *, jclass, jlong, jlongArray, jboolean);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    set_memory_hooks
+ * Signature: (J[J[JZ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_set_1memory_1hooks
+  (JNIEnv *, jclass, jlong, jlongArray, jlongArray, jboolean);
 
 /*
  * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic

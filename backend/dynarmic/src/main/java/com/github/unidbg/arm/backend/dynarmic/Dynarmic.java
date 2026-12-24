@@ -11,12 +11,36 @@ public class Dynarmic implements Closeable {
     private static final Logger log = LoggerFactory.getLogger(Dynarmic.class);
 
     /**
-     * A record of the step ring, in the native byte order, and what {@link #reg_read_batch64(long[])} reads: x0-x30,
-     * sp, pc and pstate, a long each.
+     * What {@link #reg_read_batch64(long[])} reads: x0-x30, sp, pc and pstate, a long each.
      */
-    public static final int STEP_RECORD_WORDS = 34;
+    public static final int REGISTER_WORDS = 34;
+
+    /**
+     * A record of the step ring, in the native byte order: the registers, laid out as {@link #REGISTER_WORDS} has
+     * them, as the instruction saw them; its kind, a RECORD_ constant, with the size of an access in the bits above 8;
+     * and the address and the value of an access, the value as read or as written.
+     */
+    public static final int STEP_RECORD_WORDS = REGISTER_WORDS + 3;
     public static final int STEP_RECORD_SIZE = STEP_RECORD_WORDS * 8;
     public static final int STEP_RECORD_PC = 32 * 8;
+    public static final int STEP_RECORD_KIND = REGISTER_WORDS * 8;
+    public static final int STEP_RECORD_ADDRESS = STEP_RECORD_KIND + 8;
+    public static final int STEP_RECORD_VALUE = STEP_RECORD_ADDRESS + 8;
+
+    /**
+     * The kinds of the records: a step of code the code hooks cover, a read the read hooks cover, a write the write
+     * hooks cover.
+     */
+    public static final int RECORD_STEP = 0;
+    public static final int RECORD_READ = 1;
+    public static final int RECORD_WRITE = 2;
+
+    /**
+     * The accesses of {@link DynarmicCallback#onMemoryFailed(int, long, int, long)}.
+     */
+    public static final int ACCESS_READ = 0;
+    public static final int ACCESS_WRITE = 1;
+    public static final int ACCESS_FETCH = 2;
 
     private static native int setDynarmicCallback(long handle, DynarmicCallback callback);
 
@@ -29,7 +53,8 @@ public class Dynarmic implements Closeable {
 
     private static native int mem_write(long handle, long address, byte[] bytes);
     private static native void invalidate_cache_range(long handle, long address, int size);
-    private static native void set_code_ranges(long handle, long[] ranges);
+    private static native void set_code_ranges(long handle, long[] ranges, boolean record);
+    private static native void set_memory_hooks(long handle, long[] reads, long[] writes, boolean record);
     private static native void set_single_step(long handle, boolean singleStep);
     private static native void set_step_ring(long handle, ByteBuffer ring);
     private static native void reg_read_batch64(long handle, long[] values);
@@ -346,10 +371,24 @@ public class Dynarmic implements Closeable {
 
     /**
      * The code the code hooks cover, as begin and end pairs: it runs by steps, with {@link DynarmicCallback#onStep}
-     * called before each. As unicorn has them, end is inclusive and begin > end covers every address.
+     * called before each; with record, the steps are recorded in the ring {@link #set_step_ring(ByteBuffer)} installed
+     * instead, and {@link DynarmicCallback#onSteps(int)} called for them a ring at a time. The debugger's single step
+     * is not recorded. As unicorn has them, end is inclusive and begin > end covers every address.
      */
-    public void set_code_ranges(long[] ranges) {
-        set_code_ranges(nativeHandle, ranges);
+    public void set_code_ranges(long[] ranges, boolean record) {
+        set_code_ranges(nativeHandle, ranges, record);
+    }
+
+    /**
+     * The memory the read and the write hooks cover, as begin and end pairs, as unicorn has them: an access is theirs
+     * by its address. {@link DynarmicCallback#onMemoryAccess} is called at each access, a read before it reads and a
+     * write before it writes, and the run halts after the instruction when a hook stops it or writes the pc; with
+     * record, the accesses are recorded in the ring {@link #set_step_ring(ByteBuffer)} installed instead, a read with
+     * the value it read, and {@link DynarmicCallback#onSteps(int)} called for them a ring at a time. ARM64 only, with
+     * record.
+     */
+    public void set_memory_hooks(long[] reads, long[] writes, boolean record) {
+        set_memory_hooks(nativeHandle, reads, writes, record);
     }
 
     /**
@@ -361,10 +400,8 @@ public class Dynarmic implements Closeable {
     }
 
     /**
-     * Has the steps of the code the code hooks cover recorded in the ring, a direct buffer, and
-     * {@link DynarmicCallback#onSteps(int)} called for them a ring at a time, in place of
-     * {@link DynarmicCallback#onStep} before each; null for that again. The debugger's single step is not recorded.
-     * ARM64 only.
+     * Installs the ring, a direct buffer of {@link #STEP_RECORD_SIZE} records, that {@link #set_code_ranges(long[],
+     * boolean)} and {@link #set_memory_hooks(long[], long[], boolean)} record in. ARM64 only.
      */
     public void set_step_ring(ByteBuffer ring) {
         set_step_ring(nativeHandle, ring);

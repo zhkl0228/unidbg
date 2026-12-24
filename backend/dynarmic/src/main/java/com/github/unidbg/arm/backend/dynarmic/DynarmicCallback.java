@@ -40,13 +40,23 @@ public interface DynarmicCallback {
     void hookCode(long pc, int size);
 
     /**
-     * The first count records of the step ring {@link Dynarmic#set_step_ring} installed: the steps run since the last
-     * call, of code the code hooks cover. Called when the ring is full, before any other callback the run goes on after,
-     * and when the run ends.
+     * The first count records of the step ring {@link Dynarmic#set_step_ring(java.nio.ByteBuffer)} installed: the steps
+     * of code the code hooks cover and the accesses of memory the read and write hooks cover, run since the last call.
+     * Called when the ring is full, before any other callback the run goes on after, and when the run ends.
      */
     void onSteps(int count);
 
-    void handleMemoryReadFailed(long vaddr, int size);
-    void handleMemoryWriteFailed(long vaddr, int size);
+    /**
+     * An access of memory the read or write hooks cover, as unicorn calls them: a read before it reads, a write before
+     * it writes, value the value it writes. The registers are as the instruction sees them; a pc written takes effect
+     * after it.
+     */
+    void onMemoryAccess(boolean write, long address, int size, long value);
+
+    /**
+     * An access to memory nothing maps, which stops the run there with a {@link DynarmicException}: type is an ACCESS_
+     * constant of {@link Dynarmic}, value the value a write writes, 0 for a read or a fetch.
+     */
+    void onMemoryFailed(int type, long address, int size, long value);
 
 }

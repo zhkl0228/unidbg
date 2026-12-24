@@ -83,7 +83,7 @@ public class DynarmicBackend64 extends DynarmicBackend {
     /**
      * X0-X30, SP, PC and NZCV, as {@link #reg_read_batch(int[], long[])} last read them.
      */
-    private final long[] registers = new long[Dynarmic.STEP_RECORD_WORDS];
+    private final long[] registers = new long[Dynarmic.REGISTER_WORDS];
 
     /**
      * Reads those of X0-X30, SP, PC and NZCV with one native call, the others like {@link #reg_read(int)}.

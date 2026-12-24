@@ -16,15 +16,30 @@ public class EventMemHookNotifier {
         this.user_data = user_data;
     }
 
-    public void handleMemoryReadFailed(Backend backend, long vaddr, int size) {
-        if ((type & UnicornConst.UC_HOOK_MEM_READ_UNMAPPED) != 0) {
-            callback.hook(backend, vaddr, size, 0, user_data, EventMemHook.UnmappedType.Read);
+    /**
+     * An access to memory nothing maps: access is an ACCESS_ constant of {@link Dynarmic}.
+     */
+    public void notify(Backend backend, int access, long address, int size, long value) {
+        int hookType;
+        EventMemHook.UnmappedType unmappedType;
+        switch (access) {
+            case Dynarmic.ACCESS_READ:
+                hookType = UnicornConst.UC_HOOK_MEM_READ_UNMAPPED;
+                unmappedType = EventMemHook.UnmappedType.Read;
+                break;
+            case Dynarmic.ACCESS_WRITE:
+                hookType = UnicornConst.UC_HOOK_MEM_WRITE_UNMAPPED;
+                unmappedType = EventMemHook.UnmappedType.Write;
+                break;
+            case Dynarmic.ACCESS_FETCH:
+                hookType = UnicornConst.UC_HOOK_MEM_FETCH_UNMAPPED;
+                unmappedType = EventMemHook.UnmappedType.Fetch;
+                break;
+            default:
+                throw new IllegalArgumentException("Unknown access: " + access);
         }
-    }
-
-    public void handleMemoryWriteFailed(Backend backend, long vaddr, int size) {
-        if ((type & UnicornConst.UC_HOOK_MEM_WRITE_UNMAPPED) != 0) {
-            callback.hook(backend, vaddr, size, 0, user_data, EventMemHook.UnmappedType.Write);
+        if ((type & hookType) != 0) {
+            callback.hook(backend, address, size, value, user_data, unmappedType);
         }
     }
 }
