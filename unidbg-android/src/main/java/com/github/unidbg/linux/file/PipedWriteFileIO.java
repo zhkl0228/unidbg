@@ -25,6 +25,11 @@ public class PipedWriteFileIO extends BaseAndroidFileIO implements AndroidFileIO
     }
 
     @Override
+    public int lseek(int offset, int whence) {
+        return -UnixEmulator.ESPIPE;
+    }
+
+    @Override
     public int write(byte[] data) {
         try {
             if (log.isDebugEnabled()) {

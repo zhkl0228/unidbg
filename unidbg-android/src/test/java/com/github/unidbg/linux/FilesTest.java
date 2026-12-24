@@ -103,6 +103,26 @@ public class FilesTest extends NativeLibraryTest {
     }
 
     @Test
+    public void readAt() throws IOException {
+        check(111111, "read_at");
+    }
+
+    @Test
+    public void seekNowhere() throws IOException {
+        check(111111, "seek_nowhere");
+    }
+
+    @Test
+    public void renameFile() throws IOException {
+        check(111111, "rename_file");
+    }
+
+    @Test
+    public void changeUmask() throws IOException {
+        check(11, "change_umask");
+    }
+
+    @Test
     public void mapFileOffset() throws IOException {
         check64(11, "map_file_offset");
     }

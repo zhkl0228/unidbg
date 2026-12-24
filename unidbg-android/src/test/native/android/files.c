@@ -14,6 +14,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 
 #ifndef TMP
 #define TMP "/data/local/tmp/"
@@ -219,6 +220,49 @@ int read_directory() {
   return result * 10 + (closedir(dir) == 0);
 }
 
+// Reads and writes that leave the position of the file alone, and into several buffers.
+int read_at() {
+  int fd = create(TMP "read_at");
+  char c = 0, a[2], b[3];
+  struct iovec iov[] = {{a, sizeof(a)}, {b, sizeof(b)}};
+  int result = pread(fd, &c, 1, PAGE) == 1 && c == 'b';
+  result = result * 10 + (pwrite(fd, "x", 1, PAGE + 1) == 1 && pread64(fd, &c, 1, PAGE + 1) == 1 && c == 'x');
+  result = result * 10 + (lseek(fd, 0, SEEK_CUR) == 3 * PAGE && pread(fd, &c, 1, 3 * PAGE) == 0);
+  lseek(fd, PAGE - 1, SEEK_SET);
+  result = result * 10 + (readv(fd, iov, 2) == 5 && !memcmp(a, "ab", 2) && !memcmp(b, "xbb", 3));
+  lseek(fd, -3, SEEK_END);
+  result = result * 10 + (readv(fd, iov, 2) == 3 && !memcmp(a, "cc", 2) && b[0] == 'c');
+  return result * 10 + (fsync(fd) == 0 && fdatasync(fd) == 0);
+}
+
+// What has no position, and devices, whose position means nothing.
+int seek_nowhere() {
+  int fds[2], result = 1;
+  char c;
+  pipe(fds);
+  result = result * 10 + (lseek(fds[0], 0, SEEK_CUR) == -1 && errno == ESPIPE);
+  result = result * 10 + (lseek(fds[1], 0, SEEK_CUR) == -1 && errno == ESPIPE);
+  result = result * 10 + (pwrite(fds[1], "x", 1, 0) == -1 && errno == ESPIPE);
+  socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+  result = result * 10 + (lseek(fds[0], 0, SEEK_SET) == -1 && errno == ESPIPE);
+  return result * 10 + (lseek(open("/dev/zero", O_RDONLY), 5, SEEK_SET) == 0 && lseek(open("/dev/null", O_RDWR), 0, SEEK_END) == 0);
+}
+
+int rename_file() {
+  int result = mkdir(TMP "rename_file", 0700) == 0;
+  close(create(TMP "rename_file/a"));
+  result = result * 10 + (rename(TMP "rename_file/a", TMP "rename_file/b") == 0);
+  result = result * 10 + (access(TMP "rename_file/a", F_OK) == -1 && errno == ENOENT);
+  result = result * 10 + (access(TMP "rename_file/b", F_OK) == 0);
+  result = result * 10 + (unlink(TMP "rename_file/b") == 0 && access(TMP "rename_file/b", F_OK) == -1);
+  return result * 10 + (rmdir(TMP "rename_file") == 0 && access(TMP "rename_file", F_OK) == -1);
+}
+
+int change_umask() {
+  umask(022);
+  return (umask(077) == 022) * 10 + (umask(022) == 077);
+}
+
 #ifdef __LP64__
 int map_file_offset() {
   int fd = create(TMP "map_file_offset");
@@ -256,6 +300,10 @@ int main() {
   RUN(only_file);
   RUN(empty_path);
   RUN(read_directory);
+  RUN(read_at);
+  RUN(seek_nowhere);
+  RUN(rename_file);
+  RUN(change_umask);
   RUN(map_file_offset);
   return 0;
 }

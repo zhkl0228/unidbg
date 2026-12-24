@@ -207,8 +207,9 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 80:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fstat(emulator));
                     return;
-                case 83:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fdatasync(emulator));
+                case 82:
+                case 83: // fdatasync
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fsync(emulator));
                     return;
                 case 96:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, set_tid_address(emulator));
@@ -234,6 +235,53 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                     return;
                 case 66:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, writev(emulator));
+                    return;
+                case 65:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, readv(emulator));
+                    return;
+                case 67:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, pread64(emulator));
+                    return;
+                case 68:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, pwrite64(emulator));
+                    return;
+                case 81: // sync
+                    return;
+                case 52:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fchmod(emulator));
+                    return;
+                case 88:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, utimensat(emulator));
+                    return;
+                case 92:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, personality(emulator));
+                    return;
+                case 144:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setgid(emulator));
+                    return;
+                case 147:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setresuid(emulator));
+                    return;
+                case 149:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setresgid(emulator));
+                    return;
+                case 154:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setpgid(emulator));
+                    return;
+                case 156:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getsid(emulator));
+                    return;
+                case 158:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getgroups(emulator));
+                    return;
+                case 166:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, umask(emulator));
+                    return;
+                case 179:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sysinfo(emulator));
+                    return;
+                case 168:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getcpu(emulator));
                     return;
                 case 101:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, nanosleep(emulator));
@@ -276,6 +324,8 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                     return;
                 case 174: // getuid
                 case 175: // geteuid
+                case 176: // getgid
+                case 177: // getegid
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, 0);
                     return;
                 case 200:
@@ -439,15 +489,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         int flags = context.getIntArg(2);
         if (log.isDebugEnabled()) {
             log.debug("msync addr={}, len={}, flags=0x{}", addr, len, Integer.toHexString(flags));
-        }
-        return 0;
-    }
-
-    private long fdatasync(Emulator<AndroidFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        if (log.isDebugEnabled()) {
-            log.debug("fdatasync fd={}", fd);
         }
         return 0;
     }
@@ -705,6 +746,16 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         Pointer buffer = context.getPointerArg(1);
         int count = context.getIntArg(2);
         return write(emulator, fd, buffer, count);
+    }
+
+    private int pread64(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        return pread(emulator, context.getIntArg(0), context.getPointerArg(1), context.getIntArg(2), context.getLongArg(3));
+    }
+
+    private int pwrite64(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        return pwrite(emulator, context.getIntArg(0), context.getPointerArg(1), context.getIntArg(2), context.getLongArg(3));
     }
 
     private int read(Backend backend, Emulator<?> emulator) {

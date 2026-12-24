@@ -41,6 +41,11 @@ public class DriverFileIO extends BaseAndroidFileIO implements NewFileIO, Androi
     }
 
     @Override
+    public int lseek(int offset, int whence) {
+        return 0; // the position means nothing to a device
+    }
+
+    @Override
     public void close() {
     }
 

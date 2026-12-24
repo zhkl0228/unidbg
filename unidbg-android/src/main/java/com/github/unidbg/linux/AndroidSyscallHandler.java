@@ -39,6 +39,8 @@ import com.github.unidbg.linux.struct.Stat64;
 import com.github.unidbg.linux.struct.StatFS;
 import com.github.unidbg.linux.struct.StatFS32;
 import com.github.unidbg.linux.struct.StatFS64;
+import com.github.unidbg.linux.struct.SysInfo32;
+import com.github.unidbg.linux.struct.SysInfo64;
 import com.github.unidbg.linux.thread.FutexIndefinitelyWaiter;
 import com.github.unidbg.linux.thread.FutexNanoSleepWaiter;
 import com.github.unidbg.linux.thread.FutexWaiter;
@@ -51,6 +53,7 @@ import com.github.unidbg.linux.thread.SignalWaiter;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
+import com.github.unidbg.pointer.UnidbgStructure;
 import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
@@ -694,6 +697,14 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (dirfd != IO.AT_FDCWD) {
             throw new BackendException();
         }
+        return mkdir(emulator, pathname_p, mode);
+    }
+
+    /**
+     * The calls without a directory before the path are those of 32-bit code only.
+     */
+    final int mkdir(Emulator<?> emulator, Pointer path, int mode) {
+        String pathname = path.getString(0);
         if (emulator.getFileSystem().mkdir(pathname, mode)) {
             if (log.isDebugEnabled()) {
                 log.debug("mkdir pathname={}, mode={}", pathname, mode);
@@ -747,16 +758,21 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     protected int renameat(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int olddirfd = context.getIntArg(0);
-        String oldpath = context.getPointerArg(1).getString(0);
         int newdirfd = context.getIntArg(2);
-        String newpath = context.getPointerArg(3).getString(0);
+        log.debug("renameat olddirfd={}, newdirfd={}", olddirfd, newdirfd);
+        return rename(emulator, context.getPointerArg(1), context.getPointerArg(3));
+    }
+
+    final int rename(Emulator<?> emulator, Pointer oldpath_p, Pointer newpath_p) {
+        String oldpath = oldpath_p.getString(0);
+        String newpath = newpath_p.getString(0);
         int ret = emulator.getFileSystem().rename(oldpath, newpath);
         if (ret != 0) {
-            log.info("renameat olddirfd={}, oldpath={}, newdirfd={}, newpath={}", olddirfd, oldpath, newdirfd, newpath);
+            log.info("rename oldpath={}, newpath={}, ret={}", oldpath, newpath, ret);
         } else {
-            log.debug("renameat olddirfd={}, oldpath={}, newdirfd={}, newpath={}", olddirfd, oldpath, newdirfd, newpath);
+            log.debug("rename oldpath={}, newpath={}", oldpath, newpath);
         }
-        return 0;
+        return ret;
     }
 
     protected int unlinkat(Emulator<?> emulator) {
@@ -764,10 +780,17 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         int dirfd = context.getIntArg(0);
         Pointer pathname = context.getPointerArg(1);
         int flags = context.getIntArg(2);
-        emulator.getFileSystem().unlink(pathname.getString(0));
-        if (log.isDebugEnabled()) {
-            log.info("unlinkat dirfd={}, pathname={}, flags={}", dirfd, pathname.getString(0), flags);
-        }
+        log.debug("unlinkat dirfd={}, flags={}", dirfd, flags);
+        return unlink(emulator, pathname);
+    }
+
+    /**
+     * unlink and rmdir
+     */
+    final int unlink(Emulator<?> emulator, Pointer path) {
+        String pathname = path.getString(0);
+        emulator.getFileSystem().unlink(pathname);
+        log.debug("unlink pathname={}", pathname);
         return 0;
     }
 
@@ -1618,6 +1641,152 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             count += file.write(data);
         }
         return count;
+    }
+
+    protected int readv(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int fd = context.getIntArg(0);
+        Pointer iov = context.getPointerArg(1);
+        int iovcnt = context.getIntArg(2);
+        int pointerSize = emulator.getPointerSize(); // of iov_base, and of iov_len, whose low word is read
+        int count = 0;
+        for (int i = 0; i < iovcnt; i++) {
+            Pointer iov_base = iov.getPointer(i * 2L * pointerSize);
+            int iov_len = iov.getInt(i * 2L * pointerSize + pointerSize);
+            if (count > 0 && !fdMap.get(fd).canRead()) {
+                break; // only the first read waits
+            }
+            int read = read(emulator, fd, iov_base, iov_len);
+            if (read < 0) {
+                return count > 0 ? count : read;
+            }
+            count += read;
+            if (read < iov_len) {
+                break;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Writes without moving the position of the file.
+     */
+    protected final int pwrite(Emulator<?> emulator, int fd, Pointer buffer, int count, long offset) {
+        if (log.isDebugEnabled()) {
+            log.debug("pwrite fd={}, buffer={}, count={}, offset={}, from={}", fd, buffer, count, offset, emulator.getContext().getLRPointer());
+        }
+
+        FileIO file = fdMap.get(fd);
+        if (file == null) {
+            emulator.getMemory().setErrno(UnixEmulator.EBADF);
+            return -1;
+        }
+        if (offset != (int) offset) {
+            throw new UnsupportedOperationException("pwrite file=" + file + ", offset=0x" + Long.toHexString(offset));
+        }
+        int position = file.lseek(0, FileIO.SEEK_CUR);
+        if (position < 0) {
+            return position; // a pipe or a socket
+        }
+        file.lseek((int) offset, FileIO.SEEK_SET);
+        int written = write(emulator, fd, buffer, count);
+        file.lseek(position, FileIO.SEEK_SET);
+        return written;
+    }
+
+    protected int fsync(Emulator<?> emulator) {
+        log.debug("fsync fd={}", emulator.getContext().getIntArg(0));
+        return 0;
+    }
+
+    protected int fchmod(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        log.debug("fchmod fd={}, mode=0x{}", context.getIntArg(0), Integer.toHexString(context.getIntArg(1)));
+        return 0;
+    }
+
+    protected int utimensat(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        Pointer pathname = context.getPointerArg(1); // futimens has none
+        log.debug("utimensat dirfd={}, pathname={}, times={}, flags=0x{}", context.getIntArg(0), pathname == null ? null : pathname.getString(0), context.getPointerArg(2), Integer.toHexString(context.getIntArg(3)));
+        return 0;
+    }
+
+    private int mask = 0x12;
+
+    protected int umask(Emulator<?> emulator) {
+        int old = this.mask;
+        this.mask = emulator.getContext().getIntArg(0) & 0x1ff;
+        log.debug("umask mask=0x{}, old=0x{}", Integer.toHexString(mask), Integer.toHexString(old));
+        return old;
+    }
+
+    private int persona;
+
+    protected int personality(Emulator<?> emulator) {
+        int persona = emulator.getContext().getIntArg(0);
+        log.debug("personality persona=0x{}", Integer.toHexString(persona));
+        int old = this.persona;
+        if (persona != -1) {
+            this.persona = persona;
+        }
+        return old;
+    }
+
+    protected int setpgid(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        log.debug("setpgid pid={}, pgid={}", context.getIntArg(0), context.getIntArg(1));
+        return 0;
+    }
+
+    protected int getsid(Emulator<?> emulator) {
+        log.debug("getsid pid={}", emulator.getContext().getIntArg(0));
+        return emulator.getPid();
+    }
+
+    protected int getgroups(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        log.debug("getgroups size={}, list={}", context.getIntArg(0), context.getPointerArg(1));
+        return 0;
+    }
+
+    protected int setgid(Emulator<?> emulator) {
+        log.debug("setgid gid={}", emulator.getContext().getIntArg(0));
+        return 0;
+    }
+
+    protected int setresuid(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        log.debug("setresuid ruid={}, euid={}, suid={}", context.getIntArg(0), context.getIntArg(1), context.getIntArg(2));
+        return 0;
+    }
+
+    protected int setresgid(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        log.debug("setresgid rgid={}, egid={}, sgid={}", context.getIntArg(0), context.getIntArg(1), context.getIntArg(2));
+        return 0;
+    }
+
+    protected int sysinfo(Emulator<?> emulator) {
+        Pointer info = emulator.getContext().getPointerArg(0);
+        log.debug("sysinfo info={}", info);
+        UnidbgStructure sysInfo = emulator.is32Bit() ? new SysInfo32(info) : new SysInfo64(info);
+        sysInfo.pack();
+        return 0;
+    }
+
+    protected int getcpu(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        Pointer cpu = context.getPointerArg(0);
+        Pointer node = context.getPointerArg(1);
+        log.debug("getcpu cpu={}, node={}", cpu, node);
+        if (cpu != null) {
+            cpu.setInt(0, 0);
+        }
+        if (node != null) {
+            node.setInt(0, 0);
+        }
+        return 0;
     }
 
     protected final int faccessat(Emulator<AndroidFileIO> emulator, String pathname) {

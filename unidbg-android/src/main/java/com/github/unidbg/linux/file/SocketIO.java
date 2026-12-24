@@ -7,6 +7,7 @@ import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -87,6 +88,11 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
             System.out.println(getClass().getSimpleName() + " return network ifs: " + list + " from " + emulator.getContext().getLRPointer());
         }
         return list;
+    }
+
+    @Override
+    public int lseek(int offset, int whence) {
+        return -UnixEmulator.ESPIPE;
     }
 
     @Override

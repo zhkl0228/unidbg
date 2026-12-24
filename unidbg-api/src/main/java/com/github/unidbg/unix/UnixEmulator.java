@@ -17,6 +17,7 @@ public interface UnixEmulator {
     int EISDIR = 21; /* Is a directory */
     int EINVAL = 22; /* Invalid argument */
     int ENOTTY = 25; /* Inappropriate ioctl for device */
+    int ESPIPE = 29; /* Illegal seek */
     int EPIPE = 32; /* Broken pipe */
     int ENOSYS = 38; /* Function not implemented */
     int EOVERFLOW = 75; /* Value too large for defined data type */

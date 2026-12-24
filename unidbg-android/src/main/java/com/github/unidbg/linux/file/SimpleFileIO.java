@@ -112,6 +112,20 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
     }
 
     @Override
+    public int pread(Backend backend, Pointer buffer, int count, long offset) {
+        try {
+            RandomAccessFile randomAccessFile = checkOpenFile();
+            long position = randomAccessFile.getFilePointer();
+            randomAccessFile.seek(offset);
+            int read = Utils.readFile(randomAccessFile, buffer, count);
+            randomAccessFile.seek(position);
+            return read;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
         int st_mode;
         if (IO.STDOUT.equals(file.getName())) {

@@ -17,6 +17,9 @@ take out what gets done, and add what a change leaves open.
   that is not a pipe, a socket pair, a TCP socket or an `eventfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` with `exceptfds` fail with `ENOMEM`.
 - Files over 2 GB: `lseek` of 64-bit code and `mmap` only have offsets of 32 bits.
+- `fchmod`, `fchmodat`, `fchownat`, `utimensat` and `fallocate` succeed and change nothing. `unlink` succeeds without the
+  file too, and `rmdir` removes a directory with what is in it.
+- `mkdirat` and `readlinkat` throw with the descriptor of a directory, `renameat` and `unlinkat` ignore it.
 - What is written to a file mapped with `MAP_SHARED` does not reach the file.
 - Descriptors that `dup` made share `FD_CLOEXEC`, where each has its own.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready, `select` ignores its timeout, and a read
