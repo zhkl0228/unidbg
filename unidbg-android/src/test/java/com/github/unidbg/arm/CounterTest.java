@@ -52,10 +52,12 @@ public class CounterTest {
                 for (String counter : counters) {
                     long before = System.nanoTime();
                     long start = run(emulator, code, counter);
-                    TimeUnit.MILLISECONDS.sleep(20);
+                    long after = System.nanoTime();
+                    TimeUnit.MILLISECONDS.sleep(20); // which may be less on Windows
+                    double least = (System.nanoTime() - after) / 1e9;
                     long ticks = run(emulator, code, counter) - start;
-                    double seconds = (System.nanoTime() - before) / 1e9;
-                    assertTrue(counter + ": " + ticks, ticks >= ticksPerSecond / 50 && ticks <= seconds * ticksPerSecond + 1);
+                    double most = (System.nanoTime() - before) / 1e9;
+                    assertTrue(counter + ": " + ticks + ", " + least + " to " + most, ticks >= least * ticksPerSecond - 1 && ticks <= most * ticksPerSecond + 1);
                 }
             }
         }

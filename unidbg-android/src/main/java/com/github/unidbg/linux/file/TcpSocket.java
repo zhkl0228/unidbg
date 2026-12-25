@@ -424,7 +424,7 @@ public class TcpSocket extends InetSocketIO implements LimitedFileIO {
             }
         } catch (IOException e) {
             onDisconnected();
-            int errno = getErrno(e);
+            int errno = inputEnded ? UnixEmulator.EPIPE : getErrno(e); // a reset after the end is no ECONNRESET
             if (buffer.position() == 0) {
                 return -errno;
             }
