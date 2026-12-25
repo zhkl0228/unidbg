@@ -7,7 +7,7 @@ import com.github.unidbg.file.FileSystem;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.ios.classdump.ClassDumper;
-import com.github.unidbg.ios.classdump.IClassDumper;
+import com.github.unidbg.ios.struct.objc.ObjcObject;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -93,36 +93,21 @@ public class DarwinARMEmulator extends AbstractARMEmulator<DarwinFileIO> {
 
     @Override
     protected void dumpClass(String className) {
-        IClassDumper classDumper = ClassDumper.getInstance(this);
-        String classData = classDumper.dumpClass(className);
-        System.out.println("dumpClass\n" + classData);
+        System.out.println("dumpClass\n" + dumpObjcClass(className));
     }
 
     @Override
     public String getObjcClassName(long address) {
-        com.github.unidbg.pointer.UnidbgPointer pointer = com.github.unidbg.pointer.UnidbgPointer.pointer(this, address);
-        if (pointer == null) {
-            return null;
-        }
-        try {
-            com.github.unidbg.ios.struct.objc.ObjcObject obj =
-                    com.github.unidbg.ios.struct.objc.ObjcObject.create(this, pointer);
-            com.github.unidbg.ios.struct.objc.ObjcClass cls = obj.getObjClass();
-            return cls == null ? null : cls.getName();
-        } catch (Exception e) {
-            return null;
-        }
+        return ObjcObject.getClassName(this, address);
     }
 
     @Override
     public String dumpObjcClass(String className) {
-        IClassDumper classDumper = ClassDumper.getInstance(this);
-        return classDumper.dumpClass(className);
+        return ClassDumper.getInstance(this).dumpClass(className);
     }
 
     @Override
     protected void searchClass(String keywords) {
-        IClassDumper classDumper = ClassDumper.getInstance(this);
-        classDumper.searchClass(keywords);
+        ClassDumper.getInstance(this).searchClass(keywords);
     }
 }

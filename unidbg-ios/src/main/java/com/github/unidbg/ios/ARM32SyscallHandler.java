@@ -479,7 +479,8 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, _workq_open());
                     return;
                 case 368:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, _workq_kernreturn());
+                    _workq_kernreturn();
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, 0);
                     return;
                 case 369:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, kevent64(emulator));
@@ -853,10 +854,9 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private int _workq_kernreturn() {
+    private void _workq_kernreturn() {
         // TODO: implement
         log.info("_workq_kernreturn");
-        return 0;
     }
 
     private int kevent64(Emulator<?> emulator) {
@@ -1813,12 +1813,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     TaskGetSpecialPortReply reply = new TaskGetSpecialPortReply(request);
                     reply.unpack();
 
-                    header.msgh_bits = (header.msgh_bits & 0xff) | MACH_MSGH_BITS_COMPLEX;
-                    header.msgh_size = header.size() + reply.size();
-                    header.msgh_remote_port = header.msgh_local_port;
-                    header.msgh_local_port = 0;
-                    header.msgh_id += 100; // reply Id always equals reqId+100
-                    header.pack();
+                    header.toReply(true, reply.size());
 
                     reply.body.msgh_descriptor_count = 1;
                     reply.port.name = BOOTSTRAP_PORT; // I just chose 11 randomly here
@@ -1846,12 +1841,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     HostInfoReply reply = new HostInfoReply(request);
                     reply.unpack();
 
-                    header.msgh_bits &= 0xff;
-                    header.msgh_size = header.size() + reply.size();
-                    header.msgh_remote_port = header.msgh_local_port;
-                    header.msgh_local_port = 0;
-                    header.msgh_id += 100; // reply Id always equals reqId+100
-                    header.pack();
+                    header.toReply(false, reply.size());
 
                     reply.NDR = args.NDR;
                     reply.retCode = 0; // success
@@ -1881,12 +1871,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
 
                 ThreadStateReply32 reply = new ThreadStateReply32(request);
                 reply.unpack();
-                header.setMsgBits(false);
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 if (args.flavor != ThreadStateRequest.ARM_THREAD_STATE) {
                     reply.retCode = 4;
@@ -1928,12 +1913,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 ThreadBasicInfoReply reply = new ThreadBasicInfoReply(request);
                 reply.unpack();
 
-                header.setMsgBits(false);
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 final int THREAD_BASIC_INFO_COUNT = 10;
                 final int POLICY_TIMESHARE = 1;
@@ -1961,12 +1941,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 ClockGetTimeReply reply = new ClockGetTimeReply(request);
                 reply.unpack();
 
-                header.setMsgBits(false);
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 long currentTimeMillis = System.currentTimeMillis();
                 long nanoTime = System.nanoTime();
@@ -1994,12 +1969,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 HostGetClockServiceReply reply = new HostGetClockServiceReply(request);
                 reply.unpack();
 
-                header.msgh_bits = (header.msgh_bits & 0xff) | MACH_MSGH_BITS_COMPLEX;
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(true, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
                 reply.clock_server.name = CLOCK_SERVER_PORT; // I just chose 13 randomly here
@@ -2024,12 +1994,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 SemaphoreCreateReply reply = new SemaphoreCreateReply(request);
                 reply.unpack();
 
-                header.setMsgBits(true);
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(true, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
                 reply.semaphore.name = ThreadLocalRandom.current().nextInt() & 0x7fffffff;
@@ -2054,12 +2019,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 VmRegionRecurse32Reply reply = new VmRegionRecurse32Reply(request);
                 reply.unpack();
 
-                header.msgh_bits &= 0xff;
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 MemoryMap memoryMap = null;
                 for (MemoryMap mm : emulator.getMemory().getMemoryMap()) {
@@ -2104,12 +2064,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 TaskSetExceptionPortsReply reply = new TaskSetExceptionPortsReply(request);
                 reply.unpack();
 
-                header.setMsgBits(false);
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 reply.NDR = args.NDR;
                 reply.retCode = 0;
@@ -2132,12 +2087,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 TaskGetExceptionPortsReply reply = new TaskGetExceptionPortsReply(request);
                 reply.unpack();
 
-                header.msgh_bits = (header.msgh_bits & 0xff) | MACH_MSGH_BITS_COMPLEX;
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(true, reply.size());
 
                 args.NDR.mig_vers = 0x20;
                 reply.NDR = args.NDR;
@@ -2156,12 +2106,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 MachPortsLookupReply32 reply = new MachPortsLookupReply32(request);
                 reply.unpack();
 
-                header.msgh_bits = (header.msgh_bits & 0xff) | MACH_MSGH_BITS_COMPLEX;
-                header.msgh_size = 52;
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(true, reply.size());
 
                 reply.retCode = 1;
                 reply.outPort = (int) UnidbgPointer.nativeValue(request);
@@ -2189,12 +2134,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 VmCopyReply reply = new VmCopyReply(request);
                 reply.unpack();
 
-                header.msgh_bits &= 0xff;
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 reply.retCode = 0;
                 reply.NDR = args.NDR;
@@ -2228,12 +2168,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 VmRemapReply reply = new VmRemapReply(request);
                 reply.unpack();
 
-                header.msgh_bits &= 0xff;
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
                 reply.retCode = 0;
@@ -2262,12 +2197,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 NotifyServerRegisterPlainReply reply = new NotifyServerRegisterPlainReply(request);
                 reply.unpack();
 
-                header.msgh_bits &= 0xff;
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
                 reply.ret = 0;
@@ -2291,12 +2221,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 NotifyServerGetStateReply reply = new NotifyServerGetStateReply(request);
                 reply.unpack();
 
-                header.msgh_bits &= 0xff;
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
                 reply.ret = 0;
@@ -2321,12 +2246,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 NotifyServerCancelReply reply = new NotifyServerCancelReply(request);
                 reply.unpack();
 
-                header.msgh_bits &= 0xff;
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
                 reply.ret = 0;
@@ -2350,12 +2270,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 NotifyServerRegisterCheckReply reply = new NotifyServerRegisterCheckReply(request);
                 reply.unpack();
 
-                header.msgh_bits &= 0xff;
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
                 reply.ret = 0;
@@ -2390,12 +2305,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 NotifyServerRegisterMachPortReply reply = new NotifyServerRegisterMachPortReply(request);
                 reply.unpack();
 
-                header.msgh_bits &= 0xff;
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
                 reply.ret = 0;
@@ -2413,12 +2323,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 MachPortReply reply = new MachPortReply(request);
                 reply.unpack();
 
-                header.setMsgBits(true);
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(true, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
                 reply.port.name = STATIC_PORT;
@@ -2443,12 +2348,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 MachPortReply reply = new MachPortReply(request);
                 reply.unpack();
 
-                header.setMsgBits(true);
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(true, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
                 reply.port.name = STATIC_PORT;
@@ -2473,12 +2373,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 MachPortSetAttributesReply reply = new MachPortSetAttributesReply(request);
                 reply.unpack();
 
-                header.setMsgBits(false);
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 reply.retCode = 0;
                 reply.pack();
@@ -2502,12 +2397,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 VmRegionReply reply = new VmRegionReply(request);
                 reply.unpack();
 
-                header.setMsgBits(true);
-                header.msgh_size = header.size() + reply.size() - 4;
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(true, reply.size() - 4);
 
                 MemoryMap memoryRegion = null;
                 for (MemoryMap memoryMap : emulator.getMemory().getMemoryMap()) {
@@ -2563,12 +2453,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     TaskDyldInfoReply reply = new TaskDyldInfoReply(request);
                     reply.unpack();
 
-                    header.setMsgBits(false);
-                    header.msgh_size = header.size() + reply.size();
-                    header.msgh_remote_port = header.msgh_local_port;
-                    header.msgh_local_port = 0;
-                    header.msgh_id += 100; // reply Id always equals reqId+100
-                    header.pack();
+                    header.toReply(false, reply.size());
 
                     reply.retCode = 0;
                     reply.task_info_outCnt = UnidbgStructure.calculateSize(TaskDyldInfo.class) / 4;
@@ -2592,12 +2477,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 HostRequestNotificationReply reply = new HostRequestNotificationReply(request);
                 reply.unpack();
 
-                header.setMsgBits(false);
-                header.msgh_size = header.size() + reply.size();
-                header.msgh_remote_port = header.msgh_local_port;
-                header.msgh_local_port = 0;
-                header.msgh_id += 100; // reply Id always equals reqId+100
-                header.pack();
+                header.toReply(false, reply.size());
 
                 reply.retCode = 0;
                 reply.pack();

@@ -123,12 +123,12 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
     }
 
     protected final int rmdir(Emulator<?> emulator) {
-        String path = emulator.<RegisterContext>getContext().getPointerArg(0).getString(0);
+        String path = emulator.getContext().getPointerArg(0).getString(0);
         return toResult(emulator, "rmdir path=" + path, emulator.getFileSystem().rmdir(path));
     }
 
     protected final int unlink(Emulator<?> emulator) {
-        String path = FilenameUtils.normalize(emulator.<RegisterContext>getContext().getPointerArg(0).getString(0), true);
+        String path = FilenameUtils.normalize(emulator.getContext().getPointerArg(0).getString(0), true);
         return toResult(emulator, "unlink path=" + path, emulator.getFileSystem().unlink(path));
     }
 
@@ -440,12 +440,7 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
             HostStatisticsReply reply = new HostStatisticsReply(request, size);
             reply.unpack();
 
-            header.setMsgBits(false);
-            header.msgh_size = header.size() + reply.size();
-            header.msgh_remote_port = header.msgh_local_port;
-            header.msgh_local_port = 0;
-            header.msgh_id += 100; // reply Id always equals reqId+100
-            header.pack();
+            header.toReply(false, reply.size());
 
             reply.writeVMStatistics();
             reply.retCode = 0;
@@ -483,12 +478,7 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
             log.info("No such service: {}", serviceName);
             MigReply reply = new MigReply(request);
             reply.unpack(); // the NDR stays
-            header.setMsgBits(false);
-            header.msgh_size = header.size() + reply.size();
-            header.msgh_remote_port = header.msgh_local_port;
-            header.msgh_local_port = 0;
-            header.msgh_id += 100; // reply Id always equals reqId+100
-            header.pack();
+            header.toReply(false, reply.size());
             reply.retCode = BOOTSTRAP_UNKNOWN_SERVICE;
             reply.pack();
             return MACH_MSG_SUCCESS;
@@ -497,12 +487,7 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
         VprocMigLookupReply reply = new VprocMigLookupReply(request);
         reply.unpack();
 
-        header.msgh_bits = (header.msgh_bits & 0xff) | MACH_MSGH_BITS_COMPLEX;
-        header.msgh_size = header.size() + reply.size();
-        header.msgh_remote_port = header.msgh_local_port;
-        header.msgh_local_port = 0;
-        header.msgh_id += 100; // reply Id always equals reqId+100
-        header.pack();
+        header.toReply(true, reply.size());
 
         reply.body.msgh_descriptor_count = 1;
         reply.sp.name = STATIC_PORT;

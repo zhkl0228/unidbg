@@ -27,6 +27,21 @@ public class MachMsgHeader extends UnidbgStructure implements DarwinSyscall {
         }
     }
 
+    /**
+     * Makes the header of a request that of its reply, whose id is 100 more.
+     *
+     * @param complex   whether the reply has descriptors
+     * @param replySize the size of the reply without the header
+     */
+    public void toReply(boolean complex, int replySize) {
+        setMsgBits(complex);
+        msgh_size = size() + replySize;
+        msgh_remote_port = msgh_local_port;
+        msgh_local_port = 0;
+        msgh_id += 100;
+        pack();
+    }
+
     @Override
     protected List<String> getFieldOrder() {
         return Arrays.asList("msgh_bits", "msgh_size", "msgh_remote_port", "msgh_local_port", "msgh_voucher_port", "msgh_id");

@@ -25,6 +25,22 @@ public abstract class ObjcObject extends UnidbgStructure {
         }
     }
 
+    /**
+     * The name of the class of the object at an address that may be anything, null when there is no object.
+     */
+    public static String getClassName(Emulator<?> emulator, long address) {
+        UnidbgPointer pointer = UnidbgPointer.pointer(emulator, address);
+        if (pointer == null) {
+            return null;
+        }
+        try {
+            ObjcClass objcClass = create(emulator, pointer).getObjClass();
+            return objcClass == null ? null : objcClass.getName();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     final Emulator<?> emulator;
 
     protected ObjcObject(Emulator<?> emulator, Pointer p) {
