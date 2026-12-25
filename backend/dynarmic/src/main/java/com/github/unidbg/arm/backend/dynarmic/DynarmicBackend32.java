@@ -97,6 +97,8 @@ public class DynarmicBackend32 extends DynarmicBackend {
                     return dynarmic.reg_read_cpsr() & 0xffffffffL;
                 case ArmConst.UC_ARM_REG_FPSCR:
                     return dynarmic.reg_read_fp(Dynarmic.FP_FPSCR);
+                case ArmConst.UC_ARM_REG_C13_C0_3:
+                    return dynarmic.reg_read_c13_c0_3() & 0xffffffffL;
                 default:
                     throw new DynarmicException("regId=" + regId);
             }

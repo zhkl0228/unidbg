@@ -681,6 +681,18 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1tpid
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    reg_read_tpidr_el0
+ * Signature: (J)J
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1tpidr_1el0
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  uint64_t value = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(((t_kvm) handle)->cpu, HV_SYS_REG_TPIDR_EL0, &value));
+  return value;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
  * Method:    reg_set_nzcv
  * Signature: (JJ)I
  */
@@ -889,6 +901,18 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1tpid
   t_kvm_cpu cpu = kvm->cpu;
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_TPIDRRO_EL0, value));
   return 0;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    reg_read_tpidrro_el0
+ * Signature: (J)J
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1tpidrro_1el0
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  uint64_t value = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(((t_kvm) handle)->cpu, HV_SYS_REG_TPIDRRO_EL0, &value));
+  return value;
 }
 
 /*

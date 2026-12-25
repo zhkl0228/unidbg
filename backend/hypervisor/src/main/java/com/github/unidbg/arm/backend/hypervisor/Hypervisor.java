@@ -27,7 +27,9 @@ public class Hypervisor implements Closeable {
     private static native int reg_write(long handle, int index, long value);
     private static native int reg_set_sp64(long handle, long value);
     private static native int reg_set_tpidr_el0(long handle, long value);
+    private static native long reg_read_tpidr_el0(long handle);
     private static native int reg_set_tpidrro_el0(long handle, long value);
+    private static native long reg_read_tpidrro_el0(long handle);
     private static native int reg_set_nzcv(long handle, long value);
     private static native int reg_set_cpacr_el1(long handle, long value);
     private static native byte[] reg_read_vector(long handle, int index);
@@ -444,6 +446,22 @@ public class Hypervisor implements Closeable {
             log.trace("reg_read_nzcv=0x{}", Long.toHexString(nzcv));
         }
         return nzcv;
+    }
+
+    public long reg_read_tpidr_el0() {
+        long value = reg_read_tpidr_el0(nativeHandle);
+        if (log.isTraceEnabled()) {
+            log.trace("reg_read_tpidr_el0=0x{}", Long.toHexString(value));
+        }
+        return value;
+    }
+
+    public long reg_read_tpidrro_el0() {
+        long value = reg_read_tpidrro_el0(nativeHandle);
+        if (log.isTraceEnabled()) {
+            log.trace("reg_read_tpidrro_el0=0x{}", Long.toHexString(value));
+        }
+        return value;
     }
 
     public long reg_read_cpacr_el1() {

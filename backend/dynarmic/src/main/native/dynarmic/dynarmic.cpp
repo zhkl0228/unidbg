@@ -2408,6 +2408,38 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_
 
 /*
  * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    reg_read_tpidr_el0
+ * Signature: (J)J
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_1read_1tpidr_1el0
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(dynarmic->is64Bit) {
+    return dynarmic->cb64->tpidr_el0;
+  } else {
+    env->ThrowNew(cDynarmicException, "reg_read_tpidr_el0: not 64-bit mode");
+    return -1;
+  }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    reg_read_tpidrro_el0
+ * Signature: (J)J
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_1read_1tpidrro_1el0
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(dynarmic->is64Bit) {
+    return dynarmic->cb64->tpidrro_el0;
+  } else {
+    env->ThrowNew(cDynarmicException, "reg_read_tpidrro_el0: not 64-bit mode");
+    return -1;
+  }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
  * Method:    reg_set_vector
  * Signature: (JI[B)I
  */
@@ -2675,6 +2707,22 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_
       env->ThrowNew(cDynarmicException, "reg_write_c13_c0_3: cb32 is null");
       return -1;
     }
+  }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    reg_read_c13_c0_3
+ * Signature: (J)I
+ */
+JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_1read_1c13_1c0_13
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(dynarmic->is64Bit) {
+    env->ThrowNew(cDynarmicException, "reg_read_c13_c0_3: not 32-bit mode");
+    return -1;
+  } else {
+    return dynarmic->cb32->cp15.get()->uro;
   }
 }
 

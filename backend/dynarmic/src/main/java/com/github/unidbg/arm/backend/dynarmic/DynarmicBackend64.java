@@ -155,6 +155,10 @@ public class DynarmicBackend64 extends DynarmicBackend {
                     return dynarmic.reg_read_pc64();
                 case Arm64Const.UC_ARM64_REG_NZCV:
                     return dynarmic.reg_read_nzcv();
+                case Arm64Const.UC_ARM64_REG_TPIDR_EL0:
+                    return dynarmic.reg_read_tpidr_el0();
+                case Arm64Const.UC_ARM64_REG_TPIDRRO_EL0:
+                    return dynarmic.reg_read_tpidrro_el0();
                 case Arm64Const.UC_ARM64_REG_FPSR:
                     return dynarmic.reg_read_fp(Dynarmic.FP_FPSR);
                 case Arm64Const.UC_ARM64_REG_FPCR:

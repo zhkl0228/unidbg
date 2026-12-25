@@ -527,6 +527,10 @@ public class KvmBackend64 extends KvmBackend {
                     return kvm.reg_read64(30);
                 case Arm64Const.UC_ARM64_REG_NZCV:
                     return kvm.reg_read_nzcv() & NZCV_MASK;
+                case Arm64Const.UC_ARM64_REG_TPIDR_EL0:
+                    return kvm.reg_read_tpidr_el0();
+                case Arm64Const.UC_ARM64_REG_TPIDRRO_EL0:
+                    return kvm.reg_read_tpidrro_el0();
                 default:
                     throw new KvmException("regId=" + regId);
             }

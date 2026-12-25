@@ -1134,6 +1134,10 @@ public class HypervisorBackend64 extends HypervisorBackend {
                         return hypervisor.reg_read_pc64();
                     case Arm64Const.UC_ARM64_REG_NZCV:
                         return hypervisor.reg_read_nzcv() & NZCV_MASK;
+                    case Arm64Const.UC_ARM64_REG_TPIDR_EL0:
+                        return hypervisor.reg_read_tpidr_el0();
+                    case Arm64Const.UC_ARM64_REG_TPIDRRO_EL0:
+                        return hypervisor.reg_read_tpidrro_el0();
                     case Arm64Const.UC_ARM64_REG_CPACR_EL1:
                         return hypervisor.reg_read_cpacr_el1();
                     default:

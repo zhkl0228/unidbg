@@ -68,7 +68,9 @@ public class Dynarmic implements Closeable {
     private static native long reg_read_nzcv(long handle);
     private static native int reg_set_nzcv(long handle, long value);
     private static native int reg_set_tpidr_el0(long handle, long value);
+    private static native long reg_read_tpidr_el0(long handle);
     private static native int reg_set_tpidrro_el0(long handle, long value);
+    private static native long reg_read_tpidrro_el0(long handle);
     private static native int reg_set_vector(long handle, int index, byte[] vector);
     private static native byte[] reg_read_vector(long handle, int index);
 
@@ -78,6 +80,7 @@ public class Dynarmic implements Closeable {
     private static native int reg_write_cpsr(long handle, int value);
     private static native void reg_write_pc(long handle, long value);
     private static native int reg_write_c13_c0_3(long handle, int value);
+    private static native int reg_read_c13_c0_3(long handle);
 
     /**
      * The floating-point status and control registers of {@link #reg_read_fp(int)}: FPSR and FPCR on A64, FPSCR on A32.
@@ -232,6 +235,22 @@ public class Dynarmic implements Closeable {
         return nzcv;
     }
 
+    public long reg_read_tpidr_el0() {
+        long value = reg_read_tpidr_el0(nativeHandle);
+        if (log.isDebugEnabled()) {
+            log.debug("reg_read_tpidr_el0=0x{}", Long.toHexString(value));
+        }
+        return value;
+    }
+
+    public long reg_read_tpidrro_el0() {
+        long value = reg_read_tpidrro_el0(nativeHandle);
+        if (log.isDebugEnabled()) {
+            log.debug("reg_read_tpidrro_el0=0x{}", Long.toHexString(value));
+        }
+        return value;
+    }
+
     public void reg_set_nzcv(long value) {
         if (log.isDebugEnabled()) {
             log.debug("reg_set_nzcv value=0x{}", Long.toHexString(value));
@@ -299,6 +318,14 @@ public class Dynarmic implements Closeable {
         if (ret != 0) {
             throw new DynarmicException("ret=" + ret);
         }
+    }
+
+    public int reg_read_c13_c0_3() {
+        int value = reg_read_c13_c0_3(nativeHandle);
+        if (log.isDebugEnabled()) {
+            log.debug("reg_read_c13_c0_3=0x{}", Integer.toHexString(value));
+        }
+        return value;
     }
 
     public void reg_write64(int index, long value) {

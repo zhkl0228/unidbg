@@ -543,6 +543,8 @@ public class KvmBackend32 extends KvmBackend {
                     return kvm.reg_read_nzcv() & 0xffffffffL;
                 case ArmConst.UC_ARM_REG_C1_C0_2:
                     return kvm.reg_read_cpacr_el1();
+                case ArmConst.UC_ARM_REG_C13_C0_3:
+                    return kvm.reg_read_tpidrro_el0() & 0xffffffffL;
                 default:
                     throw new KvmException("regId=" + regId);
             }
