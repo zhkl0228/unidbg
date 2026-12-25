@@ -18,6 +18,14 @@ public class KvmBackend64 extends KvmBackend {
 
     private static final int EC_AA64_BKPT = 0x3c;
     private static final int EC_WATCHPOINT = 0x34; // from a lower EL
+
+    /**
+     * An MRS or MSR that EL1 traps: the ID registers, undefined for EL0, which a CPU with FEAT_IDST reports here and any
+     * other as EC_UNKNOWN.
+     */
+    private static final int EC_SYSTEM_REGISTER = 0x18;
+    private static final int SYSTEM_REGISTER_MASK = 0x31fc01; // Op0, Op1, CRn, direction
+    private static final int ID_REGISTER_READ = 0x300001; // Op0 3, Op1 0, CRn 0, a read
     private static final long ESR_WNR = 1 << 6; // a data abort of a write
 
     /**
@@ -402,7 +410,11 @@ public class KvmBackend64 extends KvmBackend {
             case EC_WATCHPOINT:
                 onWatchpoint(elr);
                 return true;
-            case EC_UNKNOWN: // unicorn reports an undefined instruction as EXCP_UDEF, which the handler throws for
+            case EC_SYSTEM_REGISTER:
+                if ((esr & SYSTEM_REGISTER_MASK) != ID_REGISTER_READ) {
+                    throw new UnsupportedOperationException("System register trap esr=0x" + Long.toHexString(esr) + ", pc=0x" + Long.toHexString(elr));
+                }
+            case EC_UNKNOWN: // unicorn reports an undefined instruction as EXCP_UDEF, which the handler emulates or throws for
                 interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_UDEF, 0);
                 return true;
             case EC_DATAABORT:

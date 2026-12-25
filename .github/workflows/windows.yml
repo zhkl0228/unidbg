@@ -41,7 +41,8 @@ jobs:
             # com.github.unidbg.file
             OpenFileTest
             # com.github.unidbg.arm
-            CallingThreadTest CounterTest FailureTest GuestBreakTest MemoryHookPcTest PatchedCodeTest SingleStepTest
+            CallingThreadTest CounterTest FailureTest GuestBreakTest IdRegisterTest MemoryHookPcTest PatchedCodeTest
+            SingleStepTest
             # com.github.unidbg.linux
             BlockingIoTest DlfcnTest DnsTest FileSystemTest FilesTest MadviseTest MmapAddressTest NetworkInterfaceTest
             OverlappingSegmentsTest ProgramsTest RegisterSymbolTest RelocationsTest SharedMappingTest SignalsTest UdpTest

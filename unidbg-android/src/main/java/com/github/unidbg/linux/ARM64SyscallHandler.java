@@ -41,6 +41,57 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         this.svcMemory = svcMemory;
     }
 
+    /**
+     * An MRS of an ID register is undefined for user code, and the kernel answers it, since 4.11: of CRm 0 it knows these
+     * three registers only, and of 2 to 7 all.
+     *
+     * @return <code>false</code> for another instruction
+     */
+    private boolean emulateIdRegister(Backend backend, UnidbgPointer pc) {
+        int insn = pc.getInt(0);
+        int crm = (insn >> 8) & 0xf;
+        int op2 = (insn >> 5) & 7;
+        if ((insn & 0xfffff000) != 0xd5380000 || !(crm == 0 ? op2 == 0 || op2 == 5 || op2 == 6 : crm >= 2 && crm <= 7)) {
+            return false;
+        }
+        long value = readIdRegister(crm, op2);
+        int rt = insn & 0x1f;
+        if (log.isDebugEnabled()) {
+            log.debug("MRS of S3_0_C0_C{}_{} at {}: 0x{}", crm, op2, pc, Long.toHexString(value));
+        }
+        if (rt < 29) {
+            backend.reg_write(Arm64Const.UC_ARM64_REG_X0 + rt, value);
+        } else if (rt < 31) {
+            backend.reg_write(Arm64Const.UC_ARM64_REG_X29 + rt - 29, value);
+        }
+        backend.reg_write(Arm64Const.UC_ARM64_REG_PC, pc.peer + 4);
+        return true;
+    }
+
+    /**
+     * What the kernel tells user code of the ID register S3_0_C0_C&lt;crm&gt;_&lt;op2&gt;, here of a Cortex-A53. It gives
+     * the fields that matter to user code only, the others as if the CPU had nothing. Override it for another device, or
+     * for a host whose CPU has no cryptography extension on the KVM backend.
+     */
+    protected long readIdRegister(int crm, int op2) {
+        switch (crm << 4 | op2) {
+            case 0x00: // MIDR_EL1: r0p4
+                return 0x410fd034;
+            case 0x05: // MPIDR_EL1
+                return 0x80000000L;
+            case 0x40: // ID_AA64PFR0_EL1: FP, Advanced SIMD, 64-bit code
+                return 0x11;
+            case 0x50: // ID_AA64DFR0_EL1
+                return 6;
+            case 0x60: // ID_AA64ISAR0_EL1: AES, PMULL, SHA1, SHA256, CRC32
+                return 0x11120;
+            case 0x70: // ID_AA64MMFR0_EL1
+                return 0xff000000L;
+            default:
+                return 0;
+        }
+    }
+
     @SuppressWarnings("unchecked")
     @Override
     public void hook(Backend backend, int intno, int swi, Object user) {
@@ -49,6 +100,9 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
 
         if (intno == ARMEmulator.EXCP_BKPT) { // brk
             createBreaker(emulator).brk(pc, pc == null ? swi : (pc.getInt(0) >> 5) & 0xffff);
+            return;
+        }
+        if (intno == ARMEmulator.EXCP_UDEF && emulateIdRegister(backend, pc)) {
             return;
         }
         checkSyscall(emulator, backend, intno, pc);

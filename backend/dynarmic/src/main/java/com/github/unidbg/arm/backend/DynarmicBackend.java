@@ -56,6 +56,11 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
     }
 
     @Override
+    public void undefinedInstruction() {
+        interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_UDEF, 0);
+    }
+
+    @Override
     public void breakPointStepped() {
         rearmBreakPoint();
     }

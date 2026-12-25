@@ -11,6 +11,12 @@ public interface DynarmicCallback {
     boolean handleExceptionRaised(long pc, int exception);
 
     /**
+     * 64-bit code reads an ID register, which is undefined for it: the pc is at the instruction, and the run goes on at
+     * the pc that this leaves.
+     */
+    void undefinedInstruction();
+
+    /**
      * The instruction under the soft breakpoint {@link #handleExceptionRaised(long, int)} reported ran, or the run
      * stopped before it: puts the breakpoint back.
      */

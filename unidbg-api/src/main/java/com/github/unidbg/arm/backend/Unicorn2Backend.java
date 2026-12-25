@@ -58,8 +58,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
     private static final int UC_ARM_REG_CP_REG = 139;
 
     /**
-     * User code reads the counters of the generic timer, as Linux lets it: PL0PCTEN and PL0VCTEN of CNTKCTL. 64-bit code
-     * does not need it, unicorn runs that at EL1.
+     * What 32-bit user code reads of the generic timer, as Linux lets it: PL0PCTEN and PL0VCTEN of CNTKCTL.
      */
     private void enableCounters() {
         ByteBuffer cntkctl = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN); // uc_arm_cp_reg
@@ -71,18 +70,58 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         cntkctl.putInt(0); // opc1
         cntkctl.putInt(0); // opc2
         cntkctl.putInt(0); // padding
-        cntkctl.putLong(3);
+        cntkctl.putLong(CNTKCTL_COUNTERS);
         unicorn.reg_write(UC_ARM_REG_CP_REG, cntkctl.array());
     }
 
+    private static final int CNTKCTL_COUNTERS = 3; // EL0PCTEN and EL0VCTEN: EL0 reads the counters
+
+    /**
+     * Where the reset leaves it, with what Linux lets EL0 do: UCI and UCT, which are the maintenance of the caches and
+     * CTR_EL0, and DZE, the DC ZVA. The reset has nTWI already, without which unicorn could not stop at EL0: it runs a
+     * WFI for that.
+     */
+    private static final long SCTLR = 0xc50838 | 1 << 26 | 1 << 15 | 1 << 14;
+
+    private static final long CPACR_FPEN = 3 << 20; // no trap of the FP and SIMD registers
+
+    /**
+     * Writes the system register op0 3, op1 0. Unlike a write of the pstate, or of CPACR_EL1 by an id of its own, this
+     * has unicorn work out anew what it translates code for: the exception level, and whether FP traps.
+     */
+    private void writeSystemRegister(int crn, int crm, int op2, long value) {
+        ByteBuffer register = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN); // uc_arm64_cp_reg
+        register.putInt(crn);
+        register.putInt(crm);
+        register.putInt(3); // op0
+        register.putInt(0); // op1
+        register.putInt(op2);
+        register.putInt(0); // padding
+        register.putLong(value);
+        unicorn.reg_write(Arm64Const.UC_ARM64_REG_CP_REG, register.array());
+    }
+
+    /**
+     * 64-bit code runs at EL0, not at the EL1 unicorn starts at: what the kernel keeps from user code is undefined.
+     */
     @Override
     public void switchUserMode() {
-        switchUserMode(is64Bit);
+        if (is64Bit) {
+            unicorn.reg_write(Arm64Const.UC_ARM64_REG_PSTATE, 0); // EL0t, the flags clear
+            writeSystemRegister(1, 0, 0, SCTLR); // SCTLR_EL1
+            writeSystemRegister(14, 1, 0, CNTKCTL_COUNTERS); // CNTKCTL_EL1
+        } else {
+            switchUserMode(false);
+        }
     }
 
     @Override
     public void enableVFP() {
-        enableVFP(is64Bit);
+        if (is64Bit) {
+            writeSystemRegister(1, 0, 2, CPACR_FPEN); // CPACR_EL1
+        } else {
+            enableVFP(false);
+        }
     }
 
     @Override

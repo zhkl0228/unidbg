@@ -376,6 +376,8 @@ A syscall that is implemented but answers wrongly (a clock it does not know, a `
 
 TCP and UDP sockets of the target are real ones of the host: what it sends leaves the machine, and an answer has to come from the peer. To keep a connection from being made, answer the syscall in `handleSyscall` (`connect` is 203 on arm64 and 283 on arm32), for example with `-UnixEmulator.ECONNREFUSED` in `x0`.
 
+64-bit code that reads an ID register of the CPU (`mrs x0, midr_el1`, `mrs x0, id_aa64isar0_el1`) gets what Linux gives user code, here on a Cortex-A53. When the result depends on the model of the device, override `readIdRegister(crm, op2)` in the handler: `MIDR_EL1` is `(0, 0)`, `ID_AA64PFR0_EL1` `(4, 0)`, `ID_AA64ISAR0_EL1` `(6, 0)`. Return `super.readIdRegister(crm, op2)` for the others.
+
 The network interfaces the target sees with `ioctl` and netlink are those of the host, without a MAC address: `SIOCGIFHWADDR` fails with `EACCES`, as for an app since Android 6. When it wants others (WARN `No network interface wlan0 among [eth0, lo]`), or gets a MAC address on the device (the last argument of a longer `NetworkIF` constructor), override `getNetworkIFs()` in the handler:
 
 ```java

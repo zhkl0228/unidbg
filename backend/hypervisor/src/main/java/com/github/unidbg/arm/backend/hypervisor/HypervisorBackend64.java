@@ -352,10 +352,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
             }
             case EC_AA64_BKPT: {
                 int bkpt = (int) (esr & 0xffff);
-                notifyInterruptHook(ARMEmulator.EXCP_BKPT, bkpt);
-                if (pcWritten) { // The debugger went on behind it: a step, the exception of which comes before the next one
-                    hypervisor.reg_set_spsr_el1(cpsr & ~Hypervisor.PSTATE$SS);
-                }
+                onInstruction(ARMEmulator.EXCP_BKPT, bkpt, cpsr); // the debugger may go on behind it
                 return true;
             }
             case EC_SOFTWARESTEP:
@@ -365,8 +362,8 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 lastHitPointAddress = elr;
                 handleBreakpoint(esr, elr);
                 return true;
-            case EC_UNKNOWN: // unicorn reports an undefined instruction as EXCP_UDEF, which the handler throws for
-                notifyInterruptHook(ARMEmulator.EXCP_UDEF, 0);
+            case EC_UNKNOWN: // unicorn reports an undefined instruction as EXCP_UDEF, which the handler emulates or throws for
+                onInstruction(ARMEmulator.EXCP_UDEF, 0, cpsr);
                 return true;
             case EC_INSNABORT:
                 if (steppingHandler instanceof CodeHookEscaper && ((CodeHookEscaper) steppingHandler).onInsnAbort(elr)) {
@@ -376,10 +373,21 @@ public class HypervisorBackend64 extends HypervisorBackend {
             case EC_DATAABORT:
                 throw handleAbort(ec, esr, far, elr);
             case EC_SYSTEMREGISTERTRAP:
-                return handleSystemRegisterTrap(esr, elr);
+                return handleSystemRegisterTrap(esr, elr, cpsr);
             default:
                 throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +
                         ", far=0x" + Long.toHexString(far) + ", elr=0x" + Long.toHexString(elr) + ", cpsr=0x" + Long.toHexString(cpsr));
+        }
+    }
+
+    /**
+     * An instruction the interrupt hook answers for. When it goes on behind it, that is a step, the exception of which
+     * comes before the next one.
+     */
+    private void onInstruction(int intno, int swi, long cpsr) {
+        notifyInterruptHook(intno, swi);
+        if (pcWritten) {
+            hypervisor.reg_set_spsr_el1(cpsr & ~Hypervisor.PSTATE$SS);
         }
     }
 
@@ -548,10 +556,11 @@ public class HypervisorBackend64 extends HypervisorBackend {
     }
 
     /**
-     * An MRS or MSR the guest's EL1 trapped: none is emulated. EL0 reads the counters itself, as CNTKCTL_EL1 lets it,
-     * and the native code answers CNTPCT_EL0, which the hypervisor traps.
+     * An MRS or MSR the guest's EL1 trapped. EL0 reads the counters itself, as CNTKCTL_EL1 lets it, and the native code
+     * answers CNTPCT_EL0, which the hypervisor traps. An ID register is undefined for EL0, which a CPU with FEAT_IDST, as
+     * Apple's are, reports here and any other as EC_UNKNOWN.
      */
-    private boolean handleSystemRegisterTrap(long esr, long elr) {
+    private boolean handleSystemRegisterTrap(long esr, long elr, long cpsr) {
         /*
          *  Direction: Indicates the direction of the trapped instruction.
          *  0b0	Write access, including MSR instructions.
@@ -564,6 +573,10 @@ public class HypervisorBackend64 extends HypervisorBackend {
         int Op1 = ((int) (esr >>> 14) & 0x7);
         int Op2 = ((int) (esr >>> 17) & 0x7);
         int Op0 = ((int) (esr >>> 20) & 0x3);
+        if (isRead && Op0 == 3 && Op1 == 0 && CRn == 0) {
+            onInstruction(ARMEmulator.EXCP_UDEF, 0, cpsr);
+            return true;
+        }
         throw new UnsupportedOperationException("EC_SYSTEMREGISTERTRAP elr=0x" + Long.toHexString(elr) + ", isRead=" + isRead + ", CRm=" + CRm + ", CRn=" + CRn + ", Op1=" + Op1 + ", Op2=" + Op2 + ", Op0=" + Op0 + ", Rt=" + Rt + ", esr=0x" + Long.toHexString(esr));
     }
 

@@ -112,9 +112,6 @@ take out what gets done, and add what a change leaves open.
 
 ## Backends
 
-- `MRS` of an ID register, such as `MIDR_EL1` or `ID_AA64ISAR0_EL1`, which Linux answers for user code, is an undefined
-  instruction, except on unicorn2.
-
 ### dynarmic
 
 - An exclusive load or store that is not aligned raises no fault.

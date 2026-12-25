@@ -58,6 +58,7 @@ namespace mcl::detail {
 static JavaVM* cachedJVM = NULL;
 static jmethodID callSVC = NULL;
 static jmethodID handleExceptionRaised = NULL;
+static jmethodID undefinedInstruction = NULL;
 static jmethodID breakPointStepped = NULL;
 static jmethodID liftSkippedBreakPoint = NULL;
 static jmethodID onStep = NULL;
@@ -735,10 +736,26 @@ public:
         cpu->HaltExecution(EMU_STOP);
     }
 
+    /*
+     * An MRS of S3_0_C0_Cm_op2, an ID register, is undefined at EL0, which the kernel may answer: Java gets it as such,
+     * with the pc at the instruction, and the run goes on at the pc it leaves. Several in a row come as one, of which
+     * this does the first.
+     */
     void InterpreterFallback(u64 pc, std::size_t num_instructions) override {
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);
-        fail_at(env, pc, "Dynarmic cannot decode the instruction");
+        std::optional<u32> insn = read_code<u32>(this, pc);
+        if(insn && (*insn & 0xfffff000) == 0xd5380000) {
+            cpu->SetPC(pc);
+            if(steps.flush(env, callback)) { // The hooks see the instruction, recorded, before its callback
+                env->CallVoidMethod(callback, undefinedInstruction);
+            }
+            if(env->ExceptionCheck()) {
+                cpu->HaltExecution();
+            }
+        } else {
+            fail_at(env, pc, "Dynarmic cannot decode the instruction");
+        }
         cachedJVM->DetachCurrentThread();
     }
 
@@ -2915,6 +2932,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   }
   callSVC = env->GetMethodID(cDynarmicCallback, "callSVC", "(JI)V");
   handleExceptionRaised = env->GetMethodID(cDynarmicCallback, "handleExceptionRaised", "(JI)Z");
+  undefinedInstruction = env->GetMethodID(cDynarmicCallback, "undefinedInstruction", "()V");
   breakPointStepped = env->GetMethodID(cDynarmicCallback, "breakPointStepped", "()V");
   liftSkippedBreakPoint = env->GetMethodID(cDynarmicCallback, "liftSkippedBreakPoint", "(J)Z");
   onStep = env->GetMethodID(cDynarmicCallback, "onStep", "(JI)Z");
