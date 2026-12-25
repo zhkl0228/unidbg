@@ -306,8 +306,15 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
         if (!file.isSocket()) {
             return -UnixEmulator.ENOTSOCK;
         }
-        IntSupplier call = () -> file.recvfrom(emulator.getBackend(), buf, len, flags & ~getDontWaitFlag(), src_addr, addrlen);
-        return waitsToRead(file, len) ? waitToRead(emulator, file, flags, call) : call.getAsInt();
+        return receive(emulator, file, buf, len, flags, src_addr, addrlen);
+    }
+
+    /**
+     * Receives from a socket, once there is something.
+     */
+    protected int receive(Emulator<?> emulator, T socket, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
+        IntSupplier call = () -> socket.recvfrom(emulator.getBackend(), buf, len, flags & ~getDontWaitFlag(), src_addr, addrlen);
+        return waitsToRead(socket, len) ? waitToRead(emulator, socket, flags, call) : call.getAsInt();
     }
 
     /**
@@ -341,10 +348,20 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
      * Makes one read, and fills the buffers of an iovec with it, one after the other.
      */
     protected static int scatter(Emulator<?> emulator, Pointer iov, int iovcnt, ToIntFunction<Pointer> read) {
+        Memory buffer = new Memory(Math.max(getCapacity(emulator, iov, iovcnt), 1));
+        int count = read.applyAsInt(buffer);
+        scatter(emulator, iov, iovcnt, buffer, count);
+        return count;
+    }
+
+    /**
+     * Fills the buffers of an iovec with what was read, one after the other.
+     *
+     * @param count can be more than they hold
+     */
+    protected static void scatter(Emulator<?> emulator, Pointer iov, int iovcnt, Pointer buffer, int count) {
         long pointerSize = emulator.getPointerSize();
         int capacity = getCapacity(emulator, iov, iovcnt);
-        Memory buffer = new Memory(Math.max(capacity, 1));
-        int count = read.applyAsInt(buffer);
         int offset = 0;
         for (int i = 0; i < iovcnt && offset < Math.min(count, capacity); i++) {
             int length = Math.min(iov.getInt((i * 2L + 1) * pointerSize), Math.min(count, capacity) - offset);
@@ -353,7 +370,6 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
                 offset += length;
             }
         }
-        return count;
     }
 
     /**

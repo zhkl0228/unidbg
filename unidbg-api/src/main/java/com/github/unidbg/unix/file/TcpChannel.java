@@ -506,8 +506,37 @@ public class TcpChannel {
      * Whether a read has something to give at once: data, the end of the stream or an error.
      */
     public final boolean canRead() {
+        return canRead(1);
+    }
+
+    /**
+     * Whether so many bytes are there to read, or no more will come. When that is more than this takes from the host before
+     * the guest reads, as much as that is enough.
+     */
+    public final boolean canRead(int count) {
         update();
-        return input.available() > 0 || error != 0 || readShutdown || state == State.CLOSED || state == State.LISTENING;
+        return input.available() >= Math.min(count, MAX_AVAILABLE) || error != 0 || readShutdown || state == State.CLOSED || state == State.LISTENING;
+    }
+
+    /**
+     * Waits in Java until {@link #canRead(int)}.
+     *
+     * @param timeoutMillis 0 for no limit
+     * @return false when the time was up before
+     */
+    public final boolean waitForInput(int count, long timeoutMillis) {
+        try {
+            long startNanos = System.nanoTime();
+            while (!canRead(count)) {
+                int operation = state == State.CONNECTING ? SelectionKey.OP_CONNECT : SelectionKey.OP_READ;
+                if (waitTimesOut(operation, startNanos, timeoutMillis)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**
@@ -518,16 +547,8 @@ public class TcpChannel {
         if (state == State.LISTENING) {
             return -UnixEmulator.ENOTCONN;
         }
-        try {
-            long startNanos = System.nanoTime();
-            while (!canRead()) {
-                int operation = state == State.CONNECTING ? SelectionKey.OP_CONNECT : SelectionKey.OP_READ;
-                if (dontWait || waitTimesOut(operation, startNanos, timeoutMillis)) {
-                    return -UnixEmulator.EAGAIN;
-                }
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+        if (!canRead() && (dontWait || !waitForInput(1, timeoutMillis))) {
+            return -UnixEmulator.EAGAIN;
         }
         if (input.available() == 0) {
             if (inputEnded && isEndBeforeError()) {

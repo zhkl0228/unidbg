@@ -6,6 +6,7 @@ import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.ios.DarwinSyscallHandler;
+import com.github.unidbg.ios.kevent.KQueue;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.DataQueue;
 import com.github.unidbg.utils.Inspector;
@@ -15,10 +16,13 @@ import org.slf4j.LoggerFactory;
 
 import java.net.SocketOption;
 import java.net.StandardSocketOptions;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.List;
 import java.util.function.ToIntFunction;
 
@@ -33,7 +37,12 @@ public final class LocalSocket extends SocketIO {
     private static final int STREAM_LOW_WATER = 2048;
     private static final int MAX_MESSAGE_SIZE = 2048;
     private static final int MESSAGES_SIZE = 4096;
-    private static final int MAX_MESSAGES = 32;
+
+    /**
+     * How many buffers of the kernel each socket gets: data, a name and a control message take one each.
+     */
+    private static final int STREAM_BUFFERS = 128;
+    private static final int MESSAGES_BUFFERS = 64;
 
     private static final int LOCAL_PEERCRED = 1;
     private static final int LOCAL_PEERPID = 2;
@@ -48,6 +57,7 @@ public final class LocalSocket extends SocketIO {
     private static final int PATH_OFFSET = 2; // in a sockaddr_un, behind the size and the family
     private static final int MAX_ADDRESS_SIZE = 255;
     private static final byte[] NO_NAME = new byte[16]; // a sockaddr_un without a path
+    private static final byte[] NO_SENDER = new byte[0];
 
     static {
         NO_NAME[0] = (byte) NO_NAME.length;
@@ -67,7 +77,8 @@ public final class LocalSocket extends SocketIO {
     private final Emulator<DarwinFileIO> emulator;
     private final boolean messages;
     private final DataQueue incoming = new DataQueue();
-    private final Deque<byte[]> senders = new ArrayDeque<>(); // the name for each message
+    private final Deque<Record> records = new ArrayDeque<>(); // each message, or what was sent with files on a connection
+    private byte[] receivedControl;
     private byte[] name = NO_NAME;
     private DarwinInode file; // which others find it by
     private LocalSocket peer; // null without a connection, and once the other one is closed
@@ -89,6 +100,97 @@ public final class LocalSocket extends SocketIO {
         this.emulator = emulator;
         this.messages = messages;
         this.sendSize = messages ? MAX_MESSAGE_SIZE : STREAM_SIZE;
+    }
+
+    /**
+     * What the kernel has in front of data. On a connection a receive ends where the next one starts, and data that is sent
+     * behind it alone belongs to it.
+     */
+    private static final class Record {
+        private final long start; // the position in all of the data
+        private final byte[] sender; // empty on a connection
+        private final List<DarwinFileIO> files; // null without a control message
+
+        private Record(long start, byte[] sender, List<DarwinFileIO> files) {
+            this.start = start;
+            this.sender = sender;
+            this.files = files;
+        }
+
+        private int size() {
+            return sender.length + (files == null ? 0 : getControlSize(files));
+        }
+
+        private int getBuffers() {
+            return 1 + (sender.length == 0 ? 0 : 1) + (files == null ? 0 : 1);
+        }
+    }
+
+    private static int getControlSize(List<DarwinFileIO> files) {
+        return CMSGHDR_SIZE + files.size() * 4;
+    }
+
+    private long getPosition() {
+        return incoming.getTotalWritten() - incoming.available();
+    }
+
+    private boolean isAtRecord() {
+        return !records.isEmpty() && records.element().start == getPosition();
+    }
+
+    private boolean hasNextRecord() {
+        return records.size() > (isAtRecord() ? 1 : 0);
+    }
+
+    /**
+     * @return how much data there is before the next record starts
+     */
+    private int getRecordSize() {
+        Iterator<Record> iterator = records.iterator();
+        if (isAtRecord()) {
+            iterator.next();
+        }
+        return iterator.hasNext() ? (int) (iterator.next().start - getPosition()) : incoming.available();
+    }
+
+    private void addRecord(byte[] data, int length, byte[] sender, List<DarwinFileIO> files) {
+        records.add(new Record(incoming.getTotalWritten(), sender, files));
+        incoming.add(data, 0, length);
+        if (files != null) {
+            getSyscallHandler().keepFiles(files);
+        }
+    }
+
+    /**
+     * Takes the control message in front of the data, when there is one. The guest gets descriptors for its files also when
+     * it does not ask for them, but a peek does not tell which.
+     */
+    private void receiveControl(boolean peek) {
+        List<DarwinFileIO> files = records.element().files;
+        if (files == null) {
+            return;
+        }
+        ByteBuffer control = allocate(getControlSize(files));
+        control.putInt(control.capacity()).putInt(SOL_SOCKET).putInt(SCM_RIGHTS);
+        for (DarwinFileIO file : files) {
+            control.putInt(peek ? 0 : getSyscallHandler().receiveFile(file));
+        }
+        receivedControl = control.array();
+    }
+
+    @Override
+    public byte[] getReceivedControl() {
+        return receivedControl;
+    }
+
+    private void dropRecords() {
+        List<Record> dropped = new ArrayList<>(records);
+        records.clear();
+        for (Record record : dropped) {
+            if (record.files != null) {
+                getSyscallHandler().dropFiles(record.files);
+            }
+        }
     }
 
     private void setPeer(LocalSocket peer) {
@@ -121,6 +223,7 @@ public final class LocalSocket extends SocketIO {
         connectedSockets.clear();
         inputEnded = true;
         outputEnded = true;
+        dropRecords();
     }
 
     private void disconnect() {
@@ -163,7 +266,7 @@ public final class LocalSocket extends SocketIO {
     @Override
     protected void endInput() {
         incoming.clear();
-        senders.clear();
+        dropRecords();
         inputEnded = true;
     }
 
@@ -353,34 +456,88 @@ public final class LocalSocket extends SocketIO {
         if (messages) {
             return peer == null || peer.canTakeMessage(0); // without a peer there is an error, or an address
         }
-        return peer != null && !peer.inputEnded && getStreamSpace() >= Math.min(STREAM_LOW_WATER, sendSize);
+        return peer != null && !peer.inputEnded && getStreamSpace() >= getLowWater();
+    }
+
+    private int getLowWater() {
+        return Math.min(STREAM_LOW_WATER, sendSize);
     }
 
     private int getStreamSpace() {
-        return sendSize - peer.incoming.available();
+        return peer.getBuffers() < STREAM_BUFFERS ? sendSize - peer.getQueueSize() : 0;
     }
 
     /**
-     * How much is taken: a message has the name of the sender in front of it.
+     * How much is taken, also by what is in front of the data.
      */
     private int getQueueSize() {
         int size = incoming.available();
-        for (byte[] sender : senders) {
-            size += sender.length;
+        for (Record record : records) {
+            size += record.size();
         }
         return size;
     }
 
+    private int getBuffers() {
+        int buffers = 0;
+        for (Record record : records) {
+            buffers += record.getBuffers();
+        }
+        return buffers;
+    }
+
     /**
-     * @param size with the name of the sender, 0 to ask for any message
+     * @param size with what is in front of the data, 0 to ask for any message
      */
     private boolean canTakeMessage(int size) {
         int queueSize = getQueueSize();
-        return incoming.count() < MAX_MESSAGES && queueSize < MESSAGES_SIZE && queueSize + size <= MESSAGES_SIZE;
+        return getBuffers() < MESSAGES_BUFFERS && queueSize < MESSAGES_SIZE && queueSize + size <= MESSAGES_SIZE;
+    }
+
+    @Override
+    protected boolean refusesUrgentData() {
+        return true;
+    }
+
+    /**
+     * @param control a struct cmsghdr with the descriptors behind it, or null
+     * @param files gets what the descriptors stand for
+     * @return 0, or a negative errno
+     */
+    private int getFiles(byte[] control, List<DarwinFileIO> files) {
+        if (control == null) {
+            return 0;
+        }
+        ByteBuffer buffer = ByteBuffer.wrap(control).order(ByteOrder.LITTLE_ENDIAN);
+        if (buffer.getInt() != control.length || buffer.getInt() != SOL_SOCKET || buffer.getInt() != SCM_RIGHTS) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (buffer.remaining() % 4 != 0) {
+            throw new UnsupportedOperationException(Inspector.inspectString(control, "The kernel panics when somebody receives this"));
+        }
+        while (buffer.hasRemaining()) {
+            DarwinFileIO file = getSyscallHandler().getFileIO(buffer.getInt());
+            if (file == null) {
+                return -UnixEmulator.EBADF;
+            }
+            if (file instanceof KQueue) {
+                return -UnixEmulator.EINVAL;
+            }
+            files.add(file);
+        }
+        return 0;
     }
 
     @Override
     protected int send(byte[] data, boolean dontWait, Pointer dest_addr, int addrlen) {
+        return sendWithControl(data, null, dontWait, dest_addr, addrlen);
+    }
+
+    /**
+     * @param control can be null
+     */
+    @Override
+    protected int sendWithControl(byte[] data, byte[] control, boolean dontWait, Pointer dest_addr, int addrlen) {
         if (log.isDebugEnabled()) {
             log.debug(Inspector.inspectString(data, "write " + this));
         }
@@ -388,7 +545,7 @@ public final class LocalSocket extends SocketIO {
             return -UnixEmulator.EPIPE;
         }
         if (messages) {
-            return sendMessage(data, dest_addr, addrlen);
+            return sendMessage(data, control, dest_addr, addrlen);
         }
         if (peer == null) {
             return -UnixEmulator.ENOTCONN;
@@ -396,31 +553,36 @@ public final class LocalSocket extends SocketIO {
         if (peer.inputEnded) {
             return data.length; // nobody gets it
         }
-        int length = dontWait ? Math.min(data.length, getStreamSpace()) : data.length;
-        if (length < data.length && length < Math.min(STREAM_LOW_WATER, sendSize)) {
+        int controlSize = control == null ? 0 : control.length;
+        int space = dontWait ? getStreamSpace() : Integer.MAX_VALUE;
+        if (space - controlSize < data.length && (space < getLowWater() || space < controlSize)) {
             return -UnixEmulator.EAGAIN;
         }
+        List<DarwinFileIO> files = control == null ? null : new ArrayList<>();
+        int ret = getFiles(control, files);
+        if (ret != 0) {
+            return ret;
+        }
+        int length = Math.min(data.length, space - controlSize);
         peer.totalReceived++;
+        if (files != null && peer.service == null) {
+            peer.addRecord(data, length, NO_SENDER, files);
+            return length;
+        }
         peer.incoming.add(data, 0, length);
         if (peer.service != null) {
+            if (files != null) {
+                peer.service.onFiles(files);
+            }
             peer.service.onInput(peer.incoming);
         }
         return length;
     }
 
-    @Override
-    public void passFile(DarwinFileIO file) {
-        if (peer == null || peer.service == null) {
-            super.passFile(file);
-        } else {
-            peer.service.setResultSocket((LocalSocket) file);
-        }
-    }
-
     /**
      * It never waits for space.
      */
-    private int sendMessage(byte[] data, Pointer dest_addr, int addrlen) {
+    private int sendMessage(byte[] data, byte[] control, Pointer dest_addr, int addrlen) {
         if (error != 0) {
             return -takeError();
         }
@@ -430,38 +592,50 @@ public final class LocalSocket extends SocketIO {
         if (data.length > sendSize) {
             return -UnixEmulator.EMSGSIZE;
         }
-        if (dest_addr == null) {
-            return peer.addMessage(data, name);
+        if (peer != null && dest_addr != null) {
+            return -UnixEmulator.EISCONN;
         }
-        return peer != null ? -UnixEmulator.EISCONN : find(dest_addr, addrlen, socket -> socket.addMessage(data, name));
+        List<DarwinFileIO> files = control == null ? null : new ArrayList<>();
+        int ret = getFiles(control, files);
+        if (ret != 0) {
+            return ret;
+        }
+        return dest_addr == null ? peer.addMessage(data, name, files) : find(dest_addr, addrlen, socket -> socket.addMessage(data, name, files));
     }
 
-    private int addMessage(byte[] data, byte[] sender) {
+    private int addMessage(byte[] data, byte[] sender, List<DarwinFileIO> files) {
         if (inputEnded) {
             return -UnixEmulator.EINVAL;
         }
-        if (!canTakeMessage(data.length + sender.length)) {
+        if (!canTakeMessage(data.length + sender.length + (files == null ? 0 : getControlSize(files)))) {
             return -UnixEmulator.ENOBUFS;
         }
         totalReceived++;
-        incoming.add(data, 0, data.length);
-        senders.add(sender);
+        addRecord(data, data.length, sender, files);
         return data.length;
     }
 
     @Override
     protected int receive(Pointer buf, int len, boolean peek, Pointer src_addr, Pointer addrlen) {
+        receivedControl = null;
         if (messages) {
             return receiveMessage(buf, len, peek, src_addr, addrlen);
         }
         if (!connected) {
             return -UnixEmulator.ENOTCONN;
         }
-        if (len == 0) {
+        if (len == 0 && !isAtRecord()) {
             return 0;
         }
         checkInput();
-        byte[] data = incoming.read(len, peek);
+        int size = Math.min(len, getRecordSize());
+        if (isAtRecord()) {
+            receiveControl(peek);
+            if (!peek) {
+                records.remove();
+            }
+        }
+        byte[] data = incoming.read(size, peek);
         writeData(buf, data);
         writeNoAddress(addrlen); // a connection does not tell where the data is from
         return data.length;
@@ -482,11 +656,12 @@ public final class LocalSocket extends SocketIO {
         int size = incoming.getFirstSize();
         writeData(buf, incoming.read(Math.min(len, size), true));
         if (src_addr != null) {
-            writeAddress(senders.element(), src_addr, addrlen);
+            writeAddress(records.element().sender, src_addr, addrlen);
         }
+        receiveControl(peek);
         if (!peek) {
             incoming.removeFirst();
-            senders.remove();
+            records.remove();
         }
         return size;
     }
@@ -509,17 +684,30 @@ public final class LocalSocket extends SocketIO {
         return hasInput() || inputEnded || !messages && !connected; // which gives an error
     }
 
+    /**
+     * What is in front of the data counts as well.
+     */
+    @Override
+    protected boolean canRead(int count) {
+        return getQueueSize() >= count || hasNextRecord() || inputEnded || !connected;
+    }
+
+    @Override
+    protected boolean isReceiveOver() {
+        return !records.isEmpty() || super.isReceiveOver();
+    }
+
     @Override
     protected boolean hasInput() {
         if (isListening()) {
             return !connections.isEmpty();
         }
-        return messages ? incoming.count() > 0 || error != 0 : incoming.available() > 0; // a write of nothing is no input
+        return messages ? incoming.count() > 0 || error != 0 : getQueueSize() > 0; // a write of nothing is no input
     }
 
     @Override
     protected int available() {
-        return messages ? getQueueSize() : incoming.available();
+        return getQueueSize();
     }
 
     @Override

@@ -113,6 +113,11 @@ public class UdpSocket extends InetSocketIO {
     }
 
     @Override
+    protected boolean refusesUrgentData() {
+        return true;
+    }
+
+    @Override
     public boolean canRead() {
         return inputEnded || channel.canRead();
     }

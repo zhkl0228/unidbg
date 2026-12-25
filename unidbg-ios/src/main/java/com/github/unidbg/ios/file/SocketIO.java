@@ -41,8 +41,9 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
     public static final int IPPROTO_ICMP = 1;
     public static final int IPPROTO_TCP = 6;
 
-    public static final int SOL_SOCKET = 0xffff;
-    public static final int SCM_RIGHTS = 1;
+    static final int SOL_SOCKET = 0xffff;
+    static final int SCM_RIGHTS = 1;
+    public static final int CMSGHDR_SIZE = 12;
 
     private static final int SO_REUSEADDR = 0x4;
     private static final int SO_KEEPALIVE = 0x8;
@@ -70,8 +71,11 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
     private static final int TCP_KEEPCNT = 0x102;
     private static final int TCP_NOTSENT_LOWAT = 0x201;
 
-    private static final int MSG_PEEK = 0x2;
+    private static final int MSG_OOB = 0x1;
+    static final int MSG_PEEK = 0x2;
     public static final int MSG_TRUNC = 0x10; // a read takes it, and does nothing about it
+    public static final int MSG_CTRUNC = 0x20;
+    public static final int MSG_WAITALL = 0x40;
     public static final int MSG_DONTWAIT = 0x80;
     public static final int MSG_NOSIGNAL = 0x80000;
 
@@ -175,17 +179,32 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
 
     @Override
     public int sendto(byte[] data, int flags, Pointer dest_addr, int addrlen) {
-        if ((flags & ~(MSG_DONTWAIT | MSG_NOSIGNAL)) != 0) {
-            throw new AbstractMethodError(Inspector.inspectString(data, "sendto " + this + ", flags=0x" + Integer.toHexString(flags) + ", dest_addr=" + dest_addr + ", addrlen=" + addrlen));
-        }
-        return send(data, (flags & MSG_DONTWAIT) != 0, dest_addr, addrlen);
+        return sendMessage(data, null, flags, dest_addr, addrlen);
     }
 
     /**
-     * Has the other end get a file of this one with what is sent next.
+     * @param control a struct cmsghdr with what is behind it, null to send the data alone
      */
-    public void passFile(DarwinFileIO file) {
-        throw new UnsupportedOperationException("Pass " + file + " with " + this);
+    public final int sendMessage(byte[] data, byte[] control, int flags, Pointer dest_addr, int addrlen) {
+        if ((flags & MSG_OOB) != 0 && refusesUrgentData()) {
+            return -UnixEmulator.EOPNOTSUPP;
+        }
+        if ((flags & ~(MSG_DONTWAIT | MSG_NOSIGNAL)) != 0) {
+            throw new AbstractMethodError(Inspector.inspectString(data, "sendto " + this + ", flags=0x" + Integer.toHexString(flags) + ", dest_addr=" + dest_addr + ", addrlen=" + addrlen));
+        }
+        boolean dontWait = (flags & MSG_DONTWAIT) != 0;
+        return control == null ? send(data, dontWait, dest_addr, addrlen) : sendWithControl(data, control, dontWait, dest_addr, addrlen);
+    }
+
+    protected int sendWithControl(byte[] data, byte[] control, boolean dontWait, Pointer dest_addr, int addrlen) {
+        throw new UnsupportedOperationException(Inspector.inspectString(control, "Control data for " + this));
+    }
+
+    /**
+     * @return whether it is known to fail with MSG_OOB: only TCP has such data
+     */
+    protected boolean refusesUrgentData() {
+        return false;
     }
 
     @Override
@@ -193,19 +212,59 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
         return Math.min(receive(buffer, count, false, null, null), count);
     }
 
-    @Override
-    public int recvfrom(Backend backend, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
-        return Math.min(receiveMessage(buf, len, flags, src_addr, addrlen), len);
+    /**
+     * @param flags those of the guest for a receive
+     * @return 0, or the negative errno that it fails with
+     */
+    public final int checkReceive(int flags) {
+        if ((flags & MSG_OOB) != 0 && refusesUrgentData()) {
+            return -UnixEmulator.EOPNOTSUPP;
+        }
+        if ((flags & ~(MSG_PEEK | MSG_TRUNC | MSG_WAITALL | MSG_DONTWAIT | MSG_NOSIGNAL)) != 0) {
+            throw new AbstractMethodError("receive " + this + ", flags=0x" + Integer.toHexString(flags));
+        }
+        return 0;
     }
 
     /**
-     * @return like {@link #recvfrom}, but the size of all of a message that is longer
+     * @param flags those that {@link #checkReceive} has seen
+     * @return how much was read, or the size of the message, also when that is more
      */
     public final int receiveMessage(Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
-        if ((flags & ~(MSG_PEEK | MSG_TRUNC | MSG_NOSIGNAL)) != 0) {
-            throw new AbstractMethodError("receive " + this + ", len=" + len + ", flags=0x" + Integer.toHexString(flags) + ", src_addr=" + src_addr + ", addrlen=" + addrlen);
-        }
         return receive(buf, len, (flags & MSG_PEEK) != 0, src_addr, addrlen);
+    }
+
+    /**
+     * @return the control message that came with what was received last, or null
+     */
+    public byte[] getReceivedControl() {
+        return null;
+    }
+
+    final int getReceiveBufferSize() {
+        return options.get(SO_RCVBUF);
+    }
+
+    /**
+     * For a connection, whether a receive that is to give as many bytes has something to give at once: all of them, or less
+     * when no more of them can come.
+     */
+    protected boolean canRead(int count) {
+        throw new AbstractMethodError(getClass().getName());
+    }
+
+    /**
+     * @return whether a receive that has taken all there was, and wants more, gets no more
+     */
+    protected boolean isReceiveOver() {
+        return available() == 0 && (isInputEnded() || getPendingError() != 0);
+    }
+
+    /**
+     * Waits in Java until {@link #canRead(int)}, or the time for it is up.
+     */
+    protected void waitForInput(int count) {
+        checkInput(canRead(count));
     }
 
     @Override

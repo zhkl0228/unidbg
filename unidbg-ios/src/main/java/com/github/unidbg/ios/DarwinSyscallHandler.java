@@ -14,6 +14,7 @@ import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.ios.file.DirectoryFileIO;
 import com.github.unidbg.ios.file.LocalSocket;
 import com.github.unidbg.ios.file.PipedFileIO;
+import com.github.unidbg.ios.file.ReceiveWaiter;
 import com.github.unidbg.ios.file.SimpleFileIO;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.kevent.KQueue;
@@ -56,16 +57,19 @@ import unicorn.ArmConst;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
+import java.util.function.IntUnaryOperator;
 import java.util.function.ToIntFunction;
 
 public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<DarwinFileIO> implements SyscallHandler<DarwinFileIO>, DarwinSyscall  {
@@ -175,6 +179,81 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     @Override
     protected final boolean waitsToRead(DarwinFileIO file, int count) {
         return count > 0 || file.isSocket() && ((SocketIO) file).hasMessages();
+    }
+
+    /**
+     * The files that the guest has sent over a socket, and that nobody has received yet: each as often as it was sent.
+     */
+    private final List<DarwinFileIO> sentFiles = new ArrayList<>();
+
+    @Override
+    protected final boolean isOpenElsewhere(DarwinFileIO file) {
+        return sentFiles.contains(file);
+    }
+
+    /**
+     * Has files stay open that the guest sends over a socket, until each of them is received or dropped.
+     */
+    public final void keepFiles(List<DarwinFileIO> files) {
+        sentFiles.addAll(files);
+    }
+
+    /**
+     * @return the new descriptor of a file that was sent
+     */
+    public final int receiveFile(DarwinFileIO file) {
+        sentFiles.remove(file);
+        return addFileIO(file);
+    }
+
+    /**
+     * Closes files that were sent, and that nobody receives any more, unless they are open elsewhere.
+     */
+    public final void dropFiles(List<DarwinFileIO> files) {
+        for (DarwinFileIO file : files) {
+            sentFiles.remove(file);
+            closeUnused(file);
+        }
+    }
+
+    @Override
+    protected final int receive(Emulator<?> emulator, DarwinFileIO file, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
+        SocketIO socket = (SocketIO) file;
+        return receive(emulator, socket, len, flags,
+                offset -> socket.receiveMessage(offset == 0 ? buf : buf.share(offset), len - offset, flags, src_addr, addrlen),
+                size -> Math.min(size, len));
+    }
+
+    /**
+     * @param call receives behind as many bytes as it gets, and gives the size
+     * @param onEnd gets the size of all that was received, or a negative errno, and gives what the call of the guest returns
+     */
+    protected final int receive(Emulator<?> emulator, SocketIO socket, int len, int flags, IntUnaryOperator call, IntUnaryOperator onEnd) {
+        int ret = socket.checkReceive(flags);
+        if (ret != 0) {
+            return ret;
+        }
+        IntSupplier receive = () -> onEnd.applyAsInt(call.applyAsInt(0));
+        if (!waitsToRead(socket, len)) {
+            return receive.getAsInt();
+        }
+        if ((flags & SocketIO.MSG_WAITALL) == 0 || socket.hasMessages()) {
+            return waitToRead(emulator, socket, flags, receive);
+        }
+        ReceiveWaiter waiter = new ReceiveWaiter(socket, len, flags, call, onEnd);
+        if (waiter.canDispatch()) {
+            return waiter.getResult();
+        }
+        if (!waiter.isStarted() && isNonBlock(emulator, socket, flags)) {
+            return failWithoutWaiting(emulator);
+        }
+        if (canWait(emulator)) {
+            return waitFor(emulator, waiter);
+        }
+        do {
+            waiter.waitInJava();
+        } while (!waiter.canDispatch());
+        return waiter.getResult();
     }
 
     @Override

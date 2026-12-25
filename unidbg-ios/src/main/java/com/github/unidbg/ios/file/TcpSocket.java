@@ -140,9 +140,27 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
         return count;
     }
 
+    /**
+     * TCP has no control messages.
+     */
+    @Override
+    protected int sendWithControl(byte[] data, byte[] control, boolean dontWait, Pointer dest_addr, int addrlen) {
+        return -UnixEmulator.EINVAL;
+    }
+
     @Override
     public boolean canRead() {
         return channel.canRead();
+    }
+
+    @Override
+    protected boolean canRead(int count) {
+        return channel.canRead(count);
+    }
+
+    @Override
+    protected void waitForInput(int count) {
+        channel.waitForInput(count, getReceiveTimeout());
     }
 
     @Override

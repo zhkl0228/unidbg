@@ -109,10 +109,13 @@ take out what gets done, and add what a change leaves open.
   the library, for a name that the host does not have.
 - `getaddrinfo_async_start` fails, as it needs a mach port.
 - A read that waits gives the end when another thread closes its descriptor, where a device fails with `EBADF`.
-- `sendmsg` throws with control data, such as the descriptors of `SCM_RIGHTS`, unless it is for `mDNSResponder`, and
-  `recvmsg` never gives any.
-- The flags of `send` and `recv` that throw are among others `MSG_WAITALL` and `MSG_OOB`, and `getsockopt` throws for an
-  option that is not known. `setsockopt` logs it and succeeds, where a device fails with `ENOPROTOOPT`.
+- The descriptors of `SCM_RIGHTS` are the only control data. `sendmsg` throws with any for UDP, and `recvmsg` never gives
+  what an option asks for, such as `SO_TIMESTAMP` or `IP_RECVDSTADDR`.
+- A socket that is sent over itself, or two that are sent over each other, stay open when the guest closes them. The kernel
+  looks for those.
+- `MSG_OOB` throws for TCP, as Java does not tell urgent data from the rest. So do the flags of `send` and `recv` that are
+  not known, and `getsockopt` for an option that is not. `setsockopt` logs that and succeeds, where a device fails with
+  `ENOPROTOOPT`.
 - When the other side has ended a TCP connection and then resets it, only the next write tells: a poll and a kqueue still
   report the end alone, as on Android.
 - `EVFILT_READ` gives the size of the next datagram for a UDP socket, where a device gives that of all, and 1 for a TCP

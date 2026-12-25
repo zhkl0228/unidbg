@@ -1,5 +1,6 @@
 package com.github.unidbg.ios.file;
 
+import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.unix.file.DataQueue;
 import com.github.unidbg.unix.file.UdpChannel;
 import com.github.unidbg.utils.Inspector;
@@ -66,8 +67,11 @@ final class NameService {
     /**
      * Takes the socket that the guest sends along with a request, for whether it was understood.
      */
-    void setResultSocket(LocalSocket resultSocket) {
-        this.resultSocket = resultSocket;
+    void onFiles(List<DarwinFileIO> files) {
+        if (files.size() != 1) {
+            throw new UnsupportedOperationException("mDNSResponder gets files=" + files);
+        }
+        resultSocket = (LocalSocket) files.get(0);
     }
 
     /**

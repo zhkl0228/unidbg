@@ -48,7 +48,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     protected final Map<Integer, T> fdMap = new TreeMap<>();
 
     @Override
-    public FileIO getFileIO(int fd) {
+    public T getFileIO(int fd) {
         return fdMap.get(fd);
     }
 
@@ -63,14 +63,23 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
      */
     protected final T removeFile(int fd) {
         T file = fdMap.remove(fd);
-        if (file != null && !fdMap.containsValue(file) && !isOpenElsewhere(file)) {
-            file.close();
+        if (file != null) {
+            closeUnused(file);
         }
         return file;
     }
 
     /**
-     * @return whether another process of the guest has the file open
+     * Closes a file unless it still is open somewhere.
+     */
+    protected final void closeUnused(T file) {
+        if (!fdMap.containsValue(file) && !isOpenElsewhere(file)) {
+            file.close();
+        }
+    }
+
+    /**
+     * @return whether the file is open without a descriptor of this process, such as in another process of the guest
      */
     protected boolean isOpenElsewhere(T file) {
         return false;

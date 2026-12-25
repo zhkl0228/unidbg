@@ -70,7 +70,11 @@ abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO, 
      * For a read that did not wait, as it only does with the thread dispatcher.
      */
     protected final void checkInput() {
-        if (!canRead()) {
+        checkInput(canRead());
+    }
+
+    protected static void checkInput(boolean canRead) {
+        if (!canRead) {
             throw new IllegalStateException("Nothing to read yet, and only another thread of the guest can write: call setEnableThreadDispatcher(true)");
         }
     }

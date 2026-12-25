@@ -112,8 +112,8 @@ import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.struct.TimeSpec;
 import com.github.unidbg.unix.struct.TimeVal64;
 import com.github.unidbg.utils.Inspector;
+import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
-import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -133,7 +133,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.function.IntSupplier;
 
 import static com.github.unidbg.ios.MachO.MAP_MY_FIXED;
 import static com.github.unidbg.ios.file.SocketIO.*;
@@ -3555,7 +3554,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
      */
     private static final int MSG_NAME = 0, MSG_NAMELEN = 8, MSG_IOV = 0x10, MSG_IOVLEN = 0x18, MSG_CONTROL = 0x20, MSG_CONTROLLEN = 0x28, MSG_FLAGS = 0x2c;
 
-    private static final int CMSGHDR_SIZE = 12;
+    private static final int MAX_CONTROL_SIZE = 1030; // the kernel makes a pointer of each descriptor, and has 2048 bytes for them
 
     private int sendmsg(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
@@ -3580,23 +3579,25 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             Inspector.inspect(data, "sendmsg file=" + file + ", msg=" + msg);
         }
+        Pointer name = msg.getPointer(MSG_NAME);
+        int namelen = msg.getInt(MSG_NAMELEN);
         Pointer control = msg.getPointer(MSG_CONTROL);
-        if (control != null) {
-            int controllen = msg.getInt(MSG_CONTROLLEN);
-            if (controllen < CMSGHDR_SIZE) {
-                return -UnixEmulator.EINVAL;
-            }
-            // one struct cmsghdr with one descriptor
-            if (controllen != CMSGHDR_SIZE + 4 || control.getInt(0) != controllen || control.getInt(4) != SocketIO.SOL_SOCKET || control.getInt(8) != SocketIO.SCM_RIGHTS) {
-                throw new UnsupportedOperationException("sendmsg file=" + file + ", control=" + Hex.encodeHexString(control.getByteArray(0, controllen)));
-            }
-            DarwinFileIO passed = fdMap.get(control.getInt(CMSGHDR_SIZE));
-            if (passed == null) {
-                return -UnixEmulator.EBADF;
-            }
-            ((SocketIO) file).passFile(passed);
+        if (control == null) {
+            return sendto(emulator, file, data, flags, name, namelen);
         }
-        return sendto(emulator, file, data, flags, msg.getPointer(MSG_NAME), msg.getInt(MSG_NAMELEN));
+        int controllen = msg.getInt(MSG_CONTROLLEN);
+        if (controllen < SocketIO.CMSGHDR_SIZE || controllen > MAX_CONTROL_SIZE) {
+            return -UnixEmulator.EINVAL;
+        }
+        SocketIO socket = (SocketIO) file;
+        byte[][] message = {control.getByteArray(0, controllen)};
+        return waitToWrite(emulator, createWriteWaiter(emulator, socket, data, flags, (rest, dontWait) -> {
+            int written = socket.sendMessage(rest, message[0], dontWait ? flags | SocketIO.MSG_DONTWAIT : flags, name, namelen);
+            if (written >= 0) {
+                message[0] = null; // it goes with the first part of the data
+            }
+            return written;
+        }));
     }
 
     private int recvmsg(Emulator<?> emulator) {
@@ -3622,16 +3623,39 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         SocketIO socket = (SocketIO) file;
         int capacity = getCapacity(emulator, iov, iovlen);
         Pointer name = msg.getPointer(MSG_NAME);
-        IntSupplier call = () -> {
-            int size = scatter(emulator, iov, iovlen, buffer ->
-                    socket.receiveMessage(buffer, capacity, flags & ~SocketIO.MSG_DONTWAIT, name, name == null ? null : msg.share(MSG_NAMELEN)));
+        Pointer namelen = name == null ? null : msg.share(MSG_NAMELEN);
+        Memory buffer = new Memory(Math.max(capacity, 1));
+        byte[][] control = new byte[1][];
+        return receive(emulator, socket, capacity, flags, offset -> {
+            int size = socket.receiveMessage(buffer.share(offset), capacity - offset, flags, name, namelen);
+            if (control[0] == null) {
+                control[0] = socket.getReceivedControl();
+            }
+            return size;
+        }, size -> {
             if (size >= 0) {
-                msg.setInt(MSG_CONTROLLEN, 0);
-                msg.setInt(MSG_FLAGS, size > capacity ? flags | SocketIO.MSG_TRUNC : flags);
+                scatter(emulator, iov, iovlen, buffer, size);
+                msg.setInt(MSG_FLAGS, flags | (size > capacity ? SocketIO.MSG_TRUNC : 0) | writeControl(msg, control[0]));
             }
             return Math.min(size, capacity);
-        };
-        return waitsToRead(file, capacity) ? waitToRead(emulator, file, flags, call) : call.getAsInt();
+        });
+    }
+
+    /**
+     * Gives the guest as much of a control message as it has space for.
+     *
+     * @param msg     the struct msghdr
+     * @param control null for none
+     * @return the flag that tells of less than all of it, or 0
+     */
+    private static int writeControl(Pointer msg, byte[] control) {
+        Pointer buffer = msg.getPointer(MSG_CONTROL);
+        int size = control == null || buffer == null ? 0 : Math.min(msg.getInt(MSG_CONTROLLEN), control.length);
+        if (size > 0) {
+            buffer.write(0, control, 0, size);
+        }
+        msg.setInt(MSG_CONTROLLEN, size);
+        return size > 0 && size < control.length ? SocketIO.MSG_CTRUNC : 0;
     }
 
     private int setsockopt(Emulator<?> emulator) {
