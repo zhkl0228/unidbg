@@ -8,16 +8,18 @@ import com.sun.jna.Pointer;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
+import java.util.concurrent.TimeUnit;
+
 public class FutexNanoSleepWaiter extends FutexWaiter {
 
     private final long waitMillis;
-    private final long startWaitTimeInMillis;
+    private final long startNanos;
 
     public FutexNanoSleepWaiter(Pointer uaddr, int val, TimeSpec timeSpec) {
         super(uaddr, val);
 
         this.waitMillis = timeSpec.toMillis();
-        this.startWaitTimeInMillis = System.currentTimeMillis();
+        this.startNanos = System.nanoTime();
 
         if (this.waitMillis <= 0) {
             throw new IllegalStateException();
@@ -30,7 +32,7 @@ public class FutexNanoSleepWaiter extends FutexWaiter {
         if (ret) {
             return true;
         }
-        if (System.currentTimeMillis() - startWaitTimeInMillis >= waitMillis) {
+        if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos) >= waitMillis) {
             return true;
         }
         Thread.yield();

@@ -9,13 +9,14 @@ import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 public class SemWaiter extends AbstractWaiter implements Waiter {
 
     private final int sem;
     private final Map<Integer, Boolean> semaphoreMap;
     private final long waitMillis;
-    private final long startWaitTimeInMillis;
+    private final long startNanos;
     private final int nsec;
 
     public SemWaiter(int sem, Map<Integer, Boolean> semaphoreMap) {
@@ -27,7 +28,7 @@ public class SemWaiter extends AbstractWaiter implements Waiter {
         this.semaphoreMap = semaphoreMap;
         this.waitMillis = tv_sec * 1000L + tv_nsec / 1000_000L;
         nsec = tv_nsec;
-        this.startWaitTimeInMillis = System.currentTimeMillis();
+        this.startNanos = System.nanoTime();
     }
 
     private boolean timeout;
@@ -40,7 +41,7 @@ public class SemWaiter extends AbstractWaiter implements Waiter {
             return true;
         }
         if (nsec > 0 || waitMillis > 0) {
-            if (System.currentTimeMillis() - startWaitTimeInMillis >= waitMillis) {
+            if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos) >= waitMillis) {
                 timeout = true;
                 return true;
             }

@@ -8,6 +8,7 @@ import com.github.unidbg.unix.UnixEmulator;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
+import java.util.concurrent.TimeUnit;
 import java.util.function.IntSupplier;
 
 /**
@@ -19,7 +20,7 @@ public class ReadWaiter extends AndroidWaiter {
     private final NewFileIO file;
     private final IntSupplier call;
     private final long timeoutMillis;
-    private final long startMillis = System.currentTimeMillis();
+    private final long startNanos = System.nanoTime();
 
     /**
      * @param timeoutMillis 0 to wait without a limit
@@ -47,7 +48,7 @@ public class ReadWaiter extends AndroidWaiter {
         if (interrupted || file.canRead()) {
             return true;
         }
-        if (timeoutMillis > 0 && System.currentTimeMillis() - startMillis >= timeoutMillis) {
+        if (timeoutMillis > 0 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos) >= timeoutMillis) {
             timedOut = true;
             return true;
         }

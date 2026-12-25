@@ -17,6 +17,7 @@ public class DnsTest extends NativeLibraryTest {
     @Test
     public void gethostbyaddr() throws Exception {
         check(0, "by_address");
+        check64(0, "by_address6"); // which Android 4.4 has no name for
     }
 
     @Test

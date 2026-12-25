@@ -8,19 +8,21 @@ import com.sun.jna.Pointer;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
+import java.util.concurrent.TimeUnit;
+
 public class NanoSleepWaiter extends AndroidWaiter {
 
     private final Emulator<?> emulator;
     private final Pointer rem;
     private final long waitMillis;
-    private final long startWaitTimeInMillis;
+    private final long startNanos;
 
     public NanoSleepWaiter(Emulator<?> emulator, Pointer rem, TimeSpec timeSpec) {
         this.emulator = emulator;
         this.rem = rem;
 
         this.waitMillis = timeSpec.toMillis();
-        this.startWaitTimeInMillis = System.currentTimeMillis();
+        this.startNanos = System.nanoTime();
 
         if (this.waitMillis <= 0) {
             throw new IllegalStateException();
@@ -37,7 +39,7 @@ public class NanoSleepWaiter extends AndroidWaiter {
 
         if (rem != null) {
             TimeSpec timeSpec = TimeSpec.createTimeSpec(emulator, rem);
-            long elapsed = System.currentTimeMillis() - startWaitTimeInMillis;
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
             timeSpec.setMillis(waitMillis - elapsed);
         }
     }
@@ -56,7 +58,7 @@ public class NanoSleepWaiter extends AndroidWaiter {
         if (onSignal) {
             return true;
         }
-        if (System.currentTimeMillis() - startWaitTimeInMillis >= waitMillis) {
+        if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos) >= waitMillis) {
             return true;
         }
         Thread.yield();

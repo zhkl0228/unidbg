@@ -6,6 +6,7 @@ import com.github.unidbg.unix.UnixEmulator;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 
@@ -18,7 +19,7 @@ public class PollWaiter extends AndroidWaiter {
     private final BooleanSupplier ready;
     private final IntSupplier call;
     private final long waitMillis;
-    private final long startWaitTimeInMillis;
+    private final long startNanos;
 
     /**
      * @param call tells the guest what is ready, and gives the result, also when the time is up
@@ -28,7 +29,7 @@ public class PollWaiter extends AndroidWaiter {
         this.ready = ready;
         this.call = call;
         this.waitMillis = waitMillis;
-        this.startWaitTimeInMillis = System.currentTimeMillis();
+        this.startNanos = System.nanoTime();
     }
 
     private boolean interrupted;
@@ -47,7 +48,7 @@ public class PollWaiter extends AndroidWaiter {
         if (interrupted || ready.getAsBoolean()) {
             return true;
         }
-        if (waitMillis >= 0 && System.currentTimeMillis() - startWaitTimeInMillis >= waitMillis) {
+        if (waitMillis >= 0 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos) >= waitMillis) {
             return true;
         }
         Thread.yield();

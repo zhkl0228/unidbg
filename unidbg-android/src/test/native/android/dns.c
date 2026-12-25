@@ -28,6 +28,15 @@ int by_address() {
     return 0;
 }
 
+int by_address6() {
+    struct in6_addr address = IN6ADDR_LOOPBACK_INIT;
+    struct hostent *host = gethostbyaddr(&address, sizeof(address), AF_INET6);
+    CHECK(host != NULL && strcmp(host->h_name, "ip6-localhost") == 0);
+    CHECK(host->h_addrtype == AF_INET6 && host->h_length == 16);
+    CHECK(memcmp(host->h_addr_list[0], &address, sizeof(address)) == 0 && host->h_addr_list[1] == NULL);
+    return 0;
+}
+
 static int check_address(struct addrinfo *info, int port) {
     struct sockaddr_in *address = (struct sockaddr_in *) info->ai_addr;
     return info->ai_family == AF_INET && info->ai_addrlen == sizeof(struct sockaddr_in) && address->sin_family == AF_INET &&

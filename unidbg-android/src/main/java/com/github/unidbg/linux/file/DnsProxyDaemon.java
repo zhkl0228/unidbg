@@ -107,11 +107,25 @@ class DnsProxyDaemon implements LocalSocketIO.SocketHandler {
      */
     private byte[] gethostbyaddr(String[] tokens) throws IOException {
         InetAddress address = InetAddress.getByName(tokens[1]);
-        String name = address.getCanonicalHostName();
+        String name = getHostName(address);
         if (name.equals(address.getHostAddress())) { // it has no name
             return hostNotFound();
         }
         return hostent(name, Integer.parseInt(tokens[3]), Collections.singletonList(address));
+    }
+
+    /**
+     * The loopback addresses are in /system/etc/hosts of Android. The host may give them another name, as Windows does.
+     */
+    private String getHostName(InetAddress address) {
+        String ip = address.getHostAddress();
+        if (ip.equals("127.0.0.1")) {
+            return "localhost";
+        }
+        if (ip.equals("0:0:0:0:0:0:0:1") && sdk >= 23) { // Android 4.4 does not have it
+            return "ip6-localhost";
+        }
+        return address.getCanonicalHostName();
     }
 
     private static byte[] hostent(String name, int family, List<InetAddress> addresses) throws IOException {

@@ -141,6 +141,7 @@ public abstract class InetSocketIO extends SocketIO {
     static {
         ERRORS.put("Permission denied", UnixEmulator.EACCES);
         ERRORS.put("Message too long", UnixEmulator.EMSGSIZE);
+        ERRORS.put("The message is larger than the maximum supported by the underlying transport", UnixEmulator.EMSGSIZE); // Windows
         ERRORS.put("Address already in use", UnixEmulator.EADDRINUSE);
         ERRORS.put("Cannot assign requested address", UnixEmulator.EADDRNOTAVAIL);
         ERRORS.put("Can't assign requested address", UnixEmulator.EADDRNOTAVAIL); // macOS

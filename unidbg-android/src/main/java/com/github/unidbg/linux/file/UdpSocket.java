@@ -37,7 +37,6 @@ public class UdpSocket extends InetSocketIO implements FileIO {
         }
     }
 
-    private final Emulator<?> emulator;
     private final DatagramChannel channel;
 
     public UdpSocket(Emulator<?> emulator) {
@@ -49,7 +48,6 @@ public class UdpSocket extends InetSocketIO implements FileIO {
      */
     public UdpSocket(Emulator<?> emulator, short family) {
         super(family);
-        this.emulator = emulator;
         try {
             this.channel = DatagramChannel.open(family == AF_INET ? StandardProtocolFamily.INET : StandardProtocolFamily.INET6);
         } catch (IOException e) {
@@ -188,10 +186,10 @@ public class UdpSocket extends InetSocketIO implements FileIO {
      */
     private boolean waitForDatagram() {
         boolean dontWait = (oflags & IOConstants.O_NONBLOCK) != 0;
-        long start = System.currentTimeMillis();
+        long startNanos = System.nanoTime();
         boolean warned = false;
         while (!canRead()) {
-            long waited = System.currentTimeMillis() - start;
+            long waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
             if (dontWait || getReceiveTimeout() > 0 && waited >= getReceiveTimeout()) {
                 return false;
             }

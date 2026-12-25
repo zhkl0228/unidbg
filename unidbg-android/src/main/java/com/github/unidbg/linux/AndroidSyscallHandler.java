@@ -1325,8 +1325,8 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (timeout < 0 && !ready.getAsBoolean()) {
             log.warn("{} waits without a limit, and no other thread of the guest runs meanwhile: call setEnableThreadDispatcher(true)", call);
         }
-        long start = System.currentTimeMillis();
-        while (!ready.getAsBoolean() && (timeout < 0 || System.currentTimeMillis() - start < timeout)) {
+        long startNanos = System.nanoTime();
+        while (!ready.getAsBoolean() && (timeout < 0 || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos) < timeout)) {
             try {
                 TimeUnit.MILLISECONDS.sleep(1);
             } catch (InterruptedException e) {
