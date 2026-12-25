@@ -63,6 +63,7 @@ public class SingleStepTest {
         }
     }
 
+    /** dynarmic and KVM are left out: a breakpoint is a brk there, which the debugger of the emulator knows */
     private void check(int[] hooked, String... expected) throws IOException {
         check(new Unicorn2Factory(false), hooked, expected);
         if (Boolean.getBoolean("test.hypervisor")) { // see TestBackends

@@ -11,9 +11,10 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * The backends to test: those that run everywhere, and for 64-bit code those the machine has to have. -Dtest.hypervisor=true
- * tests the hypervisor on an Apple Silicon Mac whose java is signed for it, see backend/hypervisor/README.md, and
- * -Dtest.kvm=true tests KVM on ARM64 Linux.
+ * The backends to test: those that run everywhere, and those the machine has to have. -Dtest.hypervisor=true tests the
+ * hypervisor on an Apple Silicon Mac whose java is signed for it, see backend/hypervisor/README.md, and -Dtest.kvm=true
+ * tests KVM on ARM64 Linux, both with 64-bit code. -Dtest.kvm32=true tests KVM with 32-bit code, which takes a CPU that has
+ * AArch32 at EL1, like the Cortex-A72 of a Raspberry Pi 4.
  */
 public final class TestBackends {
 
@@ -25,7 +26,7 @@ public final class TestBackends {
         if (is64Bit && Boolean.getBoolean("test.hypervisor")) {
             factories.add(new HypervisorFactory(false));
         }
-        if (is64Bit && Boolean.getBoolean("test.kvm")) {
+        if (Boolean.getBoolean(is64Bit ? "test.kvm" : "test.kvm32")) {
             factories.add(new KvmFactory(false));
         }
         return factories;

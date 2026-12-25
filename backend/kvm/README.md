@@ -42,6 +42,14 @@ For the Raspberry Pi 4B:
 3. Resize/Expand the RootFS for the whole SD Card.
 4. Install the tools: `yum install -y make gcc cmake java-1.8.0-openjdk-devel maven git`
 
+## Test
+
+The tests of the project run on this backend too, 64-bit code with `-Dtest.kvm=true`, and 32-bit code with `-Dtest.kvm32=true` on a CPU that runs it:
+
+```bash
+mvn -pl unidbg-android -am -Dmaven.test.skip=false -DfailIfNoTests=false -Dtest=FilesTest -Dtest.kvm=true -Dtest.kvm32=true test
+```
+
 ## Build
 
 All builds are performed via a single `build.sh` script located in `src/main/native/`:

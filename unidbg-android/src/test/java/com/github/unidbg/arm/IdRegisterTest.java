@@ -65,6 +65,11 @@ public class IdRegisterTest {
         return 0xd5380000 | crm << 8 | op2 << 5 | rt;
     }
 
+    /** ID_AA64ISAR0_EL1: AES, PMULL, SHA1, SHA256 and CRC32, the last one alone on KVM with a CPU that has no others */
+    private static long getInstructionSets(AndroidEmulator emulator) {
+        return emulator.getBackend().hasCryptoInstructions() ? 0x11120 : 0x10000;
+    }
+
     private static long run(AndroidEmulator emulator, UnidbgPointer code, int... instructions) {
         code.write(0, instructions, 0, instructions.length);
         code.setInt(instructions.length * 4L, RET);
@@ -82,7 +87,7 @@ public class IdRegisterTest {
                     long value = run(emulator, code, mrs(crm, op2, 0));
                     if (crm == 0 ? op2 == 0 || op2 == 5 || op2 == 6 : crm >= 2 && crm <= 7) {
                         assertNull(register, emulator.getFailure());
-                        long expected = op2 == 5 && crm == 0 ? 0x80000000L : op2 != 0 ? 0 : crm == 0 ? 0x410fd034 : crm == 4 ? 0x11 : crm == 5 ? 6 : crm == 6 ? 0x11120 : crm == 7 ? 0xff000000L : 0;
+                        long expected = op2 == 5 && crm == 0 ? 0x80000000L : op2 != 0 ? 0 : crm == 0 ? 0x410fd034 : crm == 4 ? 0x11 : crm == 5 ? 6 : crm == 6 ? getInstructionSets(emulator) : crm == 7 ? 0xff000000L : 0;
                         assertEquals(register, expected, value);
                     } else {
                         assertNotNull(register, emulator.getFailure());
@@ -102,7 +107,7 @@ public class IdRegisterTest {
             long value = run(emulator, code, 0xaa1e03e9, 0xaa1d03ea, mrs(4, 0, 28), mrs(5, 0, 29), mrs(6, 0, 30), mrs(0, 0, 31),
                     0x8b1d0781, 0x8b1e0821, 0x8b1f0021, 0xaa0903fe, 0xaa0a03fd, 0xaa0103e0);
             assertNull(emulator.getFailure());
-            assertEquals(0x11 + 6 * 2 + 0x11120 * 4, value);
+            assertEquals(0x11 + 6 * 2 + getInstructionSets(emulator) * 4, value);
             assertEquals(0x11, backend.reg_read(Arm64Const.UC_ARM64_REG_X28).longValue());
         });
     }
@@ -124,7 +129,7 @@ public class IdRegisterTest {
                 }
             }, code.peer, code.peer + 0x100, null);
             // mov x0, #1; mrs x1, midr_el1; mrs x0, id_aa64isar0_el1; add x0, x0, #1; ret
-            assertEquals(0x11121, run(emulator, code, 0xd2800020, mrs(0, 0, 1), mrs(6, 0, 0), 0x91000400));
+            assertEquals(getInstructionSets(emulator) + 1, run(emulator, code, 0xd2800020, mrs(0, 0, 1), mrs(6, 0, 0), 0x91000400));
             assertEquals(Arrays.asList(0L, 1L, 2L, 3L, 4L), seen);
         });
     }
@@ -134,9 +139,9 @@ public class IdRegisterTest {
     public void userMode() throws IOException {
         check((emulator, code) -> {
             // mrs x1, ctr_el0; mrs x1, dczid_el0; mrs x1, cntvct_el0; mrs x1, tpidr_el0; mrs x1, fpcr; dc zva, x0;
-            // dc cvau, x0; dc civac, x0; ic ivau, x0; dsb ish; isb; fmov d0, x0; aese v0.16b, v0.16b; yield
+            // dc cvau, x0; dc civac, x0; ic ivau, x0; dsb ish; isb; fmov d0, x0; yield, or aese v0.16b, v0.16b where the CPU has it
             run(emulator, code, 0xd53b0021, 0xd53b00e1, 0xd53be041, 0xd53bd041, 0xd53b4401, 0xd50b7420,
-                    0xd50b7b20, 0xd50b7e20, 0xd50b7520, 0xd5033b9f, 0xd5033fdf, 0x9e670000, 0x4e284800, 0xd503203f);
+                    0xd50b7b20, 0xd50b7e20, 0xd50b7520, 0xd5033b9f, 0xd5033fdf, 0x9e670000, emulator.getBackend().hasCryptoInstructions() ? 0x4e284800 : 0xd503203f);
             assertNull(emulator.getBackend().getClass().getSimpleName(), emulator.getFailure());
             for (int instruction : new int[]{0xd5384240, 0xd5381000, 0xd5181000, 0xd538d080}) { // currentel, sctlr_el1 read and written, tpidr_el1
                 run(emulator, code, instruction);
