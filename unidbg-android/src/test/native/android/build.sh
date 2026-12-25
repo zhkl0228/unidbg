@@ -16,6 +16,7 @@ build timers.mk sdk19.mk
 build files.mk sdk19.mk
 build plt_only.mk sdk19.mk
 build relocations.mk sdk19.mk
+build relative_relocations.mk sdk19.mk
 build segments.mk sdk19.mk
 build symbols.mk sdk19.mk
 build init_order.mk sdk19.mk
@@ -24,7 +25,9 @@ build dns.mk sdk19.mk
 build udp.mk sdk19.mk
 build programs.mk sdk19.mk
 build filesystem.mk sdk19.mk
+build system_properties.mk sdk19.mk
 build event_files.mk sdk19.mk
 build stream_io.mk sdk19.mk
 build cpu_features.mk sdk19.mk
 build thread_locals.mk sdk29.mk
+build android16.mk sdk33.mk

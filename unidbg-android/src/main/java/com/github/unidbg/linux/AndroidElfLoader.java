@@ -32,6 +32,7 @@ import net.fornwall.jelf.ArmExIdx;
 import net.fornwall.jelf.ElfDynamicStructure;
 import net.fornwall.jelf.ElfException;
 import net.fornwall.jelf.ElfFile;
+import net.fornwall.jelf.ElfRelativeRelocations;
 import net.fornwall.jelf.ElfRelocation;
 import net.fornwall.jelf.ElfSection;
 import net.fornwall.jelf.ElfSegment;
@@ -95,12 +96,16 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     public void setLibraryResolver(LibraryResolver libraryResolver) {
         super.setLibraryResolver(libraryResolver);
 
-        /*
-         * 注意打开顺序很重要
-         */
+        // In this order they get the descriptors 0, 1 and 2
         syscallHandler.open(emulator, IO.STDIN, IOConstants.O_RDONLY);
         syscallHandler.open(emulator, IO.STDOUT, IOConstants.O_WRONLY);
         syscallHandler.open(emulator, IO.STDERR, IOConstants.O_WRONLY);
+
+        if (((AndroidSyscallHandler) syscallHandler).getSdk() == BionicLinker.SDK) {
+            linker = new BionicLinker(emulator);
+            linker.register(this);
+            new NetdClient(emulator).register(this);
+        }
     }
 
     @Override
@@ -154,7 +159,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         assert tls != null;
         tls.setPointer(emulator.getPointerSize(), thread);
         tls.setPointer(emulator.getPointerSize() * 3L, argv);
-        setThreadPointer(tls);
+        setThreadPointer(tls, getErrnoSlot(tls));
 
         long sp = getStackPoint();
         sp &= (~(emulator.is64Bit() ? 15 : 7));
@@ -199,10 +204,36 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         return auxv;
     }
 
-    private void setThreadPointer(UnidbgPointer threadPointer) {
+    /**
+     * @return where the stack of a program starts, which the kernel puts the arguments and the environment above
+     */
+    public long getStackStart() {
+        return environ.peer - 2L * emulator.getPointerSize();
+    }
+
+    private void setThreadPointer(UnidbgPointer threadPointer, Pointer errno) {
         this.threadPointer = threadPointer;
-        this.errno = threadPointer.share(emulator.getPointerSize() * 2L);
+        this.errno = errno;
         backend.reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_C13_C0_3 : Arm64Const.UC_ARM64_REG_TPIDR_EL0, threadPointer.peer);
+    }
+
+    private Pointer getErrnoSlot(UnidbgPointer threadPointer) {
+        return threadPointer.share(emulator.getPointerSize() * 2L);
+    }
+
+    /**
+     * That of Android 16, null for the versions before.
+     */
+    private BionicLinker linker;
+
+    private void startMainThread() {
+        if (linker == null) {
+            UnidbgPointer pointer = threadLocals.start(threadPointer);
+            setThreadPointer(pointer, getErrnoSlot(pointer));
+        } else {
+            UnidbgPointer pointer = threadLocals.start(linker, UnidbgPointer.pointer(emulator, getStackStart()));
+            setThreadPointer(pointer, BionicLinker.getErrno(pointer));
+        }
     }
 
     public ThreadLocals getThreadLocals() {
@@ -249,7 +280,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             }
         }
         if (threadLocals.isStarting()) { // only then it is the main thread that runs
-            setThreadPointer(threadLocals.start(threadPointer));
+            startMainThread();
         }
     }
 
@@ -445,6 +476,10 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         Map<String, Module> neededLibraries = loadNeededLibraries(dynamicStructure, libraryFile, soName);
         resolveSymbolsOfNeededLibraries();
 
+        ElfRelativeRelocations relativeRelocations = dynamicStructure.getRelativeRelocations();
+        if (relativeRelocations != null) {
+            relocate(load_base, relativeRelocations);
+        }
         Relocations relocations = new Relocations(load_base, soName, neededLibraries.values(), threadLocalSegment);
         for (MemoizedObject<ElfRelocation> relocation : dynamicStructure.getRelocations()) {
             relocations.add(relocation.getValue());
@@ -657,6 +692,17 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 }
             }
             linuxModule.resolvedSymbols.clear();
+        }
+    }
+
+    private void relocate(long load_base, ElfRelativeRelocations relocations) {
+        for (long offset : relocations.offsets) {
+            UnidbgPointer pointer = pointer(load_base + offset);
+            if (emulator.is64Bit()) {
+                pointer.setLong(0, load_base + pointer.getLong(0));
+            } else {
+                pointer.setInt(0, (int) load_base + pointer.getInt(0));
+            }
         }
     }
 
@@ -949,10 +995,10 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     public static final int MAP_ANONYMOUS = 0x20;
 
     @Override
-    public long mmap2(long start, int length, int prot, int flags, int fd, long offset) {
-        int aligned = (int) ARM.alignSize(length, emulator.getPageSize());
+    public long mmap2(long start, long length, int prot, int flags, int fd, long offset) {
+        long aligned = ARM.alignSize(length, emulator.getPageSize());
         if (log.isDebugEnabled()) {
-            log.debug("mmap2: start=0x{}, length=0x{}, prot=0x{}, fd={}, offset=0x{}", Long.toHexString(start), Integer.toHexString(length), Integer.toHexString(prot), fd, Long.toHexString(offset));
+            log.debug("mmap2: start=0x{}, length=0x{}, prot=0x{}, fd={}, offset=0x{}", Long.toHexString(start), Long.toHexString(length), Integer.toHexString(prot), fd, Long.toHexString(offset));
         }
 
         boolean isAnonymous = ((flags & MAP_ANONYMOUS) != 0) || (start == 0 && fd <= 0 && offset == 0);
@@ -977,27 +1023,32 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             addr = start; // the wanted address is free
         } else {
             addr = allocateMapAddress(0, aligned);
+            if (!hasAddresses(addr, aligned)) {
+                return -UnixEmulator.ENOMEM;
+            }
         }
 
-        if (file == null) {
-            backend.mem_map(addr, aligned, prot);
-        } else {
+        boolean reserved = isAnonymous && (flags & MAP_SHARED) == 0 && prot == UnicornConst.UC_PROT_NONE;
+        if (file != null) {
             SharedMappings sharedMappings = ((AndroidSyscallHandler) syscallHandler).sharedMappings;
             sharedMappings.writeToFile(emulator, file);
             try {
-                file.mmap2(emulator, addr, aligned, prot, offset, length);
+                file.mmap2(emulator, addr, Math.toIntExact(aligned), prot, offset, (int) length);
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             }
             if ((flags & MAP_SHARED) != 0) {
                 boolean writable = (file.fcntl(emulator, AbstractFileIO.F_GETFL, 0) & IOConstants.O_ACCMODE) == IOConstants.O_RDWR;
-                sharedMappings.add(emulator, file, writable, offset, addr, aligned);
+                sharedMappings.add(emulator, file, writable, offset, addr, (int) aligned);
             }
+        } else if (!reserved) {
+            backend.mem_map(addr, aligned, prot);
         }
         if (mMapListener != null) {
             mMapListener.onMap(addr, aligned, prot);
         }
-        if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot, file == null && (flags & MAP_SHARED) == 0)) != null) {
+        MemoryMap map = reserved ? MemoryMap.reserve(addr, aligned) : new MemoryMap(addr, aligned, prot, file == null && (flags & MAP_SHARED) == 0);
+        if (memoryMap.put(addr, map) != null) {
             log.warn("mmap2 replace exists memory map addr=0x{}", Long.toHexString(addr));
         }
         if (log.isDebugEnabled()) {

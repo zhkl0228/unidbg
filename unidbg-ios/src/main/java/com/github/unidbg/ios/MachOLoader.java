@@ -2358,7 +2358,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     }
 
     @Override
-    public long mmap2(long start, int length, int prot, int flags, int fd, long offset) {
+    public long mmap2(long start, long size, int prot, int flags, int fd, long offset) {
+        int length = Math.toIntExact(size);
         int aligned = (int) ARM.alignSize(length, emulator.getPageSize());
 
         boolean isAnonymous = ((flags & com.github.unidbg.ios.MachO.MAP_ANONYMOUS) != 0) || (start == 0 && fd <= 0 && offset == 0);

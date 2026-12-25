@@ -8,6 +8,7 @@ import com.github.unidbg.file.FileSystem;
 import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.hook.InlineHook;
+import com.github.unidbg.linux.BionicLinker;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
 import com.github.unidbg.linux.file.DirectoryFileIO;
 import com.github.unidbg.linux.file.LogCatFileIO;
@@ -51,6 +52,7 @@ public class AndroidResolver implements LibraryResolver, IOResolver<AndroidFileI
                 ThreadJoin19.patch(emulator, inlineHook, visitor);
                 break;
             case 23:
+            case 36:
                 ThreadJoin23.patch(emulator, inlineHook, visitor);
                 break;
             default:
@@ -103,7 +105,7 @@ public class AndroidResolver implements LibraryResolver, IOResolver<AndroidFileI
                     canonicalRoot = canonicalRoot + File.separator;
                 }
                 if (!log.getCanonicalPath().startsWith(canonicalRoot)) {
-                    return FileResult.<AndroidFileIO>failed(UnixEmulator.EACCES);
+                    return FileResult.failed(UnixEmulator.EACCES);
                 }
                 File logDir = log.getParentFile();
                 if (!logDir.exists() && !logDir.mkdirs()) {
@@ -112,7 +114,7 @@ public class AndroidResolver implements LibraryResolver, IOResolver<AndroidFileI
                 if (!log.exists() && !log.createNewFile()) {
                     throw new IOException("create new file failed: " + log);
                 }
-                return FileResult.<AndroidFileIO>success(new LogCatFileIO(emulator, oflags, log, path));
+                return FileResult.success(new LogCatFileIO(emulator, oflags, log, path));
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             }
@@ -189,6 +191,9 @@ public class AndroidResolver implements LibraryResolver, IOResolver<AndroidFileI
     @Override
     public void onSetToLoader(Emulator<?> emulator) {
         AndroidEmulator androidEmulator = (AndroidEmulator) emulator;
+        if (sdk == BionicLinker.SDK && emulator.is32Bit()) {
+            throw new UnsupportedOperationException("The libraries of sdk " + sdk + " are for 64-bit code only: use those of sdk 23");
+        }
         SyscallHandler<AndroidFileIO> syscallHandler = androidEmulator.getSyscallHandler();
         syscallHandler.addIOResolver(this);
     }

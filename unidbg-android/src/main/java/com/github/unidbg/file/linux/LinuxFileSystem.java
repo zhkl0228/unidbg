@@ -5,6 +5,7 @@ import com.github.unidbg.file.BaseFileSystem;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.FileSystem;
 import com.github.unidbg.linux.AndroidElfLoader;
+import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.linux.android.LogCatHandler;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
 import com.github.unidbg.linux.file.DirectoryFileIO;
@@ -13,12 +14,15 @@ import com.github.unidbg.linux.file.NullFileIO;
 import com.github.unidbg.linux.file.SimpleFileIO;
 import com.github.unidbg.linux.file.Stdin;
 import com.github.unidbg.linux.file.Stdout;
+import com.github.unidbg.linux.file.ThreadNameFileIO;
+import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.unix.IO;
 import org.apache.commons.io.FileUtils;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -137,25 +141,78 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO> implements Fi
 
     /**
      * lstat of a symbolic link.
+     * @param target what {@link #readLink(String)} has for the path
      */
-    public final void statLink(String path, StatStructure stat) {
-        getInodeOfName(new File(rootDir, path)).stat(stat, IO.S_IFLNK, 1, readLink(path).length());
+    public final void statLink(String path, String target, StatStructure stat) {
+        getInodeOfName(new File(rootDir, path)).stat(stat, IO.S_IFLNK, 1, target.getBytes(StandardCharsets.UTF_8).length);
     }
 
     @Override
     public FileResult<AndroidFileIO> open(String pathname, int oflags) {
         if ("/dev/tty".equals(pathname)) {
-            return FileResult.<AndroidFileIO>success(new NullFileIO(pathname));
+            return FileResult.success(new NullFileIO(pathname));
         }
         if ("/proc/self/maps".equals(pathname) || ("/proc/" + emulator.getPid() + "/maps").equals(pathname) ||
                 ("/proc/self/task/" + emulator.getPid() + "/maps").equals(pathname)) {
-            return FileResult.<AndroidFileIO>success(new MapsFileIO(emulator, oflags, pathname, emulator.getMemory().getLoadedModules()));
+            return FileResult.success(new MapsFileIO(emulator, oflags, pathname, emulator.getMemory().getLoadedModules()));
         }
         if ("/proc/self/auxv".equals(pathname) || ("/proc/" + emulator.getPid() + "/auxv").equals(pathname)) {
-            return FileResult.<AndroidFileIO>success(new ByteArrayFileIO(oflags, pathname, ((AndroidElfLoader) emulator.getMemory()).getAuxv()));
+            return FileResult.success(new ByteArrayFileIO(oflags, pathname, ((AndroidElfLoader) emulator.getMemory()).getAuxv()));
         }
+        String process = "/proc/" + emulator.getPid() + "/";
+        String name = pathname.startsWith(process) ? "/proc/self/" + pathname.substring(process.length()) : pathname;
+        AndroidFileIO file = new File(rootDir, pathname).exists() ? null : openProcess(name, oflags, pathname);
+        return file == null ? super.open(pathname, oflags) : FileResult.success(file);
+    }
 
-        return super.open(pathname, oflags);
+    /**
+     * @param name     the path with self in place of the id of the process
+     * @param pathname the path that the guest has
+     * @return null when it is none of the files of the process that are known here
+     */
+    private AndroidFileIO openProcess(String name, int oflags, String pathname) {
+        final String tasks = "/proc/self/task/";
+        final String comm = "/comm";
+        if ("/proc/self/stat".equals(name)) {
+            return new ByteArrayFileIO(oflags, pathname, getProcessStat().getBytes(StandardCharsets.UTF_8));
+        }
+        if ("/proc/self/comm".equals(name)) {
+            return new ThreadNameFileIO(oflags, pathname, emulator, emulator.getPid());
+        }
+        if (name.startsWith(tasks) && name.endsWith(comm)) {
+            int tid = Integer.parseInt(name.substring(tasks.length(), name.length() - comm.length()));
+            if (tid == emulator.getPid() || emulator.getThreadDispatcher().getTask(tid) != null) {
+                return new ThreadNameFileIO(oflags, pathname, emulator, tid);
+            }
+        }
+        return null;
+    }
+
+    /** What the clock of the times in it has: the USER_HZ of Linux is 100 */
+    private static final long NANOS_PER_TICK = 10000000L;
+
+    /**
+     * What is not known of the process is 0.
+     */
+    private String getProcessStat() {
+        String name = ((AndroidSyscallHandler) emulator.getSyscallHandler()).getThreadName(emulator, emulator.getPid());
+        ThreadDispatcher dispatcher = emulator.getThreadDispatcher();
+        long[] fields = new long[53]; // counted from 1, of which the first three are no numbers here
+        fields[4] = emulator.getPid(); // ppid, as getppid has it
+        fields[5] = emulator.getPid(); // pgrp
+        fields[8] = -1; // tpgid
+        fields[14] = dispatcher.getRunNanos() / NANOS_PER_TICK; // utime
+        fields[18] = 20; // priority
+        fields[20] = Math.max(dispatcher.getTaskCount(), 1); // num_threads
+        fields[25] = -1; // rsslim
+        fields[28] = ((AndroidElfLoader) emulator.getMemory()).getStackStart(); // startstack
+        fields[38] = 17; // exit_signal
+        StringBuilder builder = new StringBuilder();
+        builder.append(emulator.getPid()).append(" (").append(name).append(") R");
+        for (int i = 4; i < fields.length; i++) {
+            builder.append(' ').append(i == 8 ? Long.toString(fields[i]) : Long.toUnsignedString(fields[i]));
+        }
+        return builder.append('\n').toString();
     }
 
     public LogCatHandler getLogCatHandler() {

@@ -26,6 +26,7 @@ import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.ArmConst;
+import unicorn.UnicornConst;
 
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
@@ -568,6 +569,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 329:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, renameat(emulator));
                     return;
+                case 382:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, renameat2(emulator, backend.reg_read(ArmConst.UC_ARM_REG_R4).intValue()));
+                    return;
                 case 334:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, faccessat(emulator));
                     return;
@@ -926,7 +930,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
     private int munmap(Backend backend, Emulator<?> emulator) {
         long timeInMillis = System.currentTimeMillis();
         long start = backend.reg_read(ArmConst.UC_ARM_REG_R0).intValue() & 0xffffffffL;
-        int length = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue();
+        long length = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue() & 0xffffffffL;
         if (start % emulator.getPageSize() != 0) {
             emulator.getMemory().setErrno(UnixEmulator.EINVAL);
             return -1;
@@ -961,20 +965,20 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
 
     private int mprotect(Emulator<?> emulator) {
         Arm32RegisterContext context = emulator.getContext();
-        return mprotect(emulator, context.getR0Long(), context.getR1Int(), context.getR2Int());
+        return mprotect(emulator, context.getR0Long(), context.getR1Long(), context.getR2Int());
     }
 
     private static final int MMAP2_SHIFT = 12;
 
     private int mmap2(Backend backend, Emulator<?> emulator) {
         long start = backend.reg_read(ArmConst.UC_ARM_REG_R0).intValue() & 0xffffffffL;
-        int length = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue();
+        long length = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue() & 0xffffffffL;
         int prot = backend.reg_read(ArmConst.UC_ARM_REG_R2).intValue();
         int flags = backend.reg_read(ArmConst.UC_ARM_REG_R3).intValue();
         int fd = backend.reg_read(ArmConst.UC_ARM_REG_R4).intValue();
         long offset = (backend.reg_read(ArmConst.UC_ARM_REG_R5).intValue() & 0xffffffffL) << MMAP2_SHIFT;
 
-        boolean warning = length >= 0x10000000;
+        boolean warning = length >= 0x10000000 && prot != UnicornConst.UC_PROT_NONE; // which only reserves the addresses
         if (log.isDebugEnabled() || warning) {
             String msg = "mmap2 start=0x" + Long.toHexString(start) + ", length=" + length + ", prot=0x" + Integer.toHexString(prot) + ", flags=0x" + Integer.toHexString(flags) + ", fd=" + fd + ", offset=" + offset + ", from=" + UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_LR);
             if (warning) {

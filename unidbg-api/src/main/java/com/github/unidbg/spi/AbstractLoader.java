@@ -21,6 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
+import unicorn.UnicornConst;
 
 import java.io.DataOutput;
 import java.io.File;
@@ -118,11 +119,17 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     public final UnidbgPointer mmap(int length, int prot) {
         int aligned = (int) ARM.alignSize(length, emulator.getPageSize());
         long addr = mmap2(0, aligned, prot, 0, -1, 0);
+        if (addr < 0) {
+            throw new IllegalStateException("mmap failed: length=0x" + Integer.toHexString(length) + ", errno=" + -addr);
+        }
         UnidbgPointer pointer = UnidbgPointer.pointer(emulator, addr);
         assert pointer != null;
         return pointer.setSize(aligned);
     }
 
+    /**
+     * @return the address, which {@link #hasAddresses} has to look at
+     */
     protected final long allocateMapAddress(long mask, long length) {
         Map.Entry<Long, MemoryMap> lastEntry = null;
         for (Map.Entry<Long, MemoryMap> entry : memoryMap.entrySet()) {
@@ -150,13 +157,39 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             }
         }
 
-        long addr = alignMapAddress(mmapBaseAddress, mask);
+        long addr = findMapAddress(mmapBaseAddress, mask, length);
+        if (mmapBaseAddress < STACK_BASE && addr + length > STACK_BASE - stackSize) {
+            return findMapAddress(HIGH_MMAP_BASE, mask, length); // as many gigabytes at once as there are not below the stack
+        }
+        setMMapBaseAddress(addr + length);
+        return addr;
+    }
+
+    /**
+     * Where the addresses of 32-bit code end.
+     */
+    private static final long HIGH_MMAP_BASE = 0x100000000L;
+
+    /**
+     * Where those of the hypervisor and KVM backends end.
+     */
+    private static final long HIGH_MMAP_END = 1L << 36;
+
+    /**
+     * @return whether the guest has these addresses, which are beyond the end only when the base was set there
+     */
+    protected final boolean hasAddresses(long address, long length) {
+        long end = emulator.is64Bit() ? HIGH_MMAP_END : HIGH_MMAP_BASE;
+        return mmapBaseAddress >= end || length <= end - address;
+    }
+
+    private long findMapAddress(long base, long mask, long length) {
+        long addr = alignMapAddress(base, mask);
         for (MemoryMap map : memoryMap.values()) {
             if (addr < map.base + map.size && addr + length > map.base) {
                 addr = alignMapAddress(map.base + map.size, mask);
             }
         }
-        setMMapBaseAddress(addr + length);
         return addr;
     }
 
@@ -174,7 +207,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     }
 
     @Override
-    public final int munmap(long start, int length) {
+    public final int munmap(long start, long length) {
         long end = start + ARM.alignSize(length, emulator.getPageSize());
         int prot = 0;
         boolean unmapped = false;
@@ -187,7 +220,9 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
                 continue;
             }
             beforeUnmap(from, to);
-            backend.mem_unmap(from, to - from);
+            if (!map.reserved) {
+                backend.mem_unmap(from, to - from);
+            }
             if (mMapListener != null) {
                 mMapListener.onUnmap(from, to - from);
             }
@@ -208,7 +243,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             }
         }
         if (!unmapped) {
-            log.warn("munmap of nothing that is mapped: start=0x{}, length=0x{}", Long.toHexString(start), Integer.toHexString(length));
+            log.warn("munmap of nothing that is mapped: start=0x{}, length=0x{}", Long.toHexString(start), Long.toHexString(length));
         }
         if (memoryMap.isEmpty()) {
             setMMapBaseAddress(MMAP_BASE);
@@ -217,17 +252,16 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     }
 
     @Override
-    public final int mprotect(long address, int length, int prot) {
+    public final int mprotect(long address, long length, int prot) {
         if (address % emulator.getPageSize() != 0) {
             setErrno(UnixEmulator.EINVAL);
             return -1;
         }
 
-        int aligned = (int) ARM.alignSize(length, emulator.getPageSize());
+        long aligned = ARM.alignSize(length, emulator.getPageSize());
         if (mMapListener != null) {
             prot = mMapListener.onProtect(address, aligned, prot);
         }
-        backend.mem_protect(address, aligned, prot);
 
         long protEnd = address + aligned;
         List<MemoryMap> affected = new ArrayList<>();
@@ -236,10 +270,11 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
                 affected.add(m);
             }
         }
+        protectMemory(address, protEnd, prot, affected);
         for (MemoryMap map : affected) {
             long mapEnd = map.base + map.size;
             if (address <= map.base && protEnd >= mapEnd) {
-                map.prot = prot;
+                memoryMap.put(map.base, map.part(map.base, map.size, prot));
             } else if (address <= map.base) {
                 memoryMap.remove(map.base);
                 memoryMap.put(map.base, map.part(map.base, protEnd - map.base, prot));
@@ -258,6 +293,28 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             }
         }
         return 0;
+    }
+
+    /**
+     * @param affected the mappings that the range is on
+     */
+    private void protectMemory(long address, long end, int prot, List<MemoryMap> affected) {
+        for (MemoryMap map : affected) {
+            if (!map.reserved) {
+                continue;
+            }
+            long from = Math.max(address, map.base);
+            if (address < from) {
+                backend.mem_protect(address, from - address, prot);
+            }
+            address = Math.min(end, map.base + map.size);
+            if (prot != UnicornConst.UC_PROT_NONE) {
+                backend.mem_map(from, address - from, prot);
+            }
+        }
+        if (address < end) {
+            backend.mem_protect(address, end - address, prot);
+        }
     }
 
     @Override
@@ -460,6 +517,9 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             MemoryMap map = entry.getValue();
             out.writeLong(entry.getKey());
             map.serialize(out);
+            if (map.reserved) {
+                continue;
+            }
             UnidbgPointer pointer = UnidbgPointer.pointer(emulator, map.base);
             assert pointer != null;
             byte[] data = pointer.getByteArray(0, (int) map.size);

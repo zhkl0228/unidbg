@@ -129,12 +129,32 @@ public class FileSystemTest extends NativeLibraryTest {
     public void readLink() throws IOException {
         assumeFalse("It takes a privilege to make a link there", Platform.isWindows());
         link = true;
-        check(1111111, "read_link");
+        check(11111111, "read_link");
     }
 
     @Test
     public void processLinks() throws IOException {
         check(1111111, "process_links");
+    }
+
+    @Test
+    public void threadNames() throws IOException {
+        check(111111, "thread_names");
+    }
+
+    @Test
+    public void processStat() throws IOException {
+        check(1111, "process_stat");
+    }
+
+    @Test
+    public void cpuAffinity() throws IOException {
+        check(1111, "cpu_affinity");
+    }
+
+    @Test
+    public void renameNoReplace() throws IOException {
+        check(111, "rename_no_replace");
     }
 
     @Test

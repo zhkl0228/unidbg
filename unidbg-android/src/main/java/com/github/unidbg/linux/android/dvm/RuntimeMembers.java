@@ -56,6 +56,9 @@ abstract class RuntimeMembers {
         if (sdk == 23) {
             return new ArtMembers(emulator);
         }
+        if (sdk == 36) {
+            return new ArtMembers36(emulator);
+        }
         return new UnknownMembers(emulator, sdk);
     }
 

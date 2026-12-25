@@ -25,6 +25,7 @@ import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
+import unicorn.UnicornConst;
 
 /**
  * <a href="http://androidxref.com/6.0.0_r5/xref/external/kernel-headers/original/uapi/asm-generic/unistd.h">unistd</a>
@@ -242,6 +243,9 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                     return;
                 case 38:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, renameat(emulator));
+                    return;
+                case 276:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, renameat2(emulator, emulator.getContext().getIntArg(4)));
                     return;
                 case 47:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fallocate(emulator));
@@ -686,7 +690,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
     private int munmap(Backend backend, Emulator<?> emulator) {
         long timeInMillis = System.currentTimeMillis();
         long start = backend.reg_read(Arm64Const.UC_ARM64_REG_X0).longValue();
-        int length = backend.reg_read(Arm64Const.UC_ARM64_REG_X1).intValue();
+        long length = backend.reg_read(Arm64Const.UC_ARM64_REG_X1).longValue();
         emulator.getMemory().munmap(start, length);
         if (log.isDebugEnabled()) {
             log.debug("munmap start=0x{}, length={}, offset={}", Long.toHexString(start), length, System.currentTimeMillis() - timeInMillis);
@@ -737,12 +741,12 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
 
     private int mprotect(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        return mprotect(emulator, context.getLongArg(0), context.getIntArg(1), context.getIntArg(2));
+        return mprotect(emulator, context.getLongArg(0), context.getLongArg(1), context.getIntArg(2));
     }
 
     private long mmap(Backend backend, Emulator<?> emulator) {
         long start = backend.reg_read(Arm64Const.UC_ARM64_REG_X0).longValue();
-        int length = backend.reg_read(Arm64Const.UC_ARM64_REG_X1).intValue();
+        long length = backend.reg_read(Arm64Const.UC_ARM64_REG_X1).longValue();
         int prot = backend.reg_read(Arm64Const.UC_ARM64_REG_X2).intValue();
         int flags = backend.reg_read(Arm64Const.UC_ARM64_REG_X3).intValue();
         int fd = backend.reg_read(Arm64Const.UC_ARM64_REG_X4).intValue();
@@ -754,7 +758,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
             throw new IllegalArgumentException("offset=0x" + Long.toHexString(offset));
         }
 
-        boolean warning = length > 0x10000000;
+        boolean warning = length > 0x10000000 && prot != UnicornConst.UC_PROT_NONE; // which only reserves the addresses
         if (log.isDebugEnabled() || warning) {
             String msg = "mmap start=0x" + Long.toHexString(start) + ", length=" + length + ", prot=0x" + Integer.toHexString(prot) + ", flags=0x" + Integer.toHexString(flags) + ", fd=" + fd + ", offset=" + offset;
             if (warning) {
@@ -768,7 +772,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         }
         long mapped = emulator.getMemory().mmap2(start, length, prot, flags, fd, offset);
         if (log.isDebugEnabled()) {
-            log.debug("mmap start=0x{}, mapped=0x{}, length=0x{}, prot=0x{}, flags=0x{}, fd={}, offset={}, task={}", Long.toHexString(start), Long.toHexString(mapped), Integer.toHexString(length), Integer.toHexString(prot), Integer.toHexString(flags), fd, offset, emulator.getThreadDispatcher().getRunningTask());
+            log.debug("mmap start=0x{}, mapped=0x{}, length=0x{}, prot=0x{}, flags=0x{}, fd={}, offset={}, task={}", Long.toHexString(start), Long.toHexString(mapped), Long.toHexString(length), Integer.toHexString(prot), Integer.toHexString(flags), fd, offset, emulator.getThreadDispatcher().getRunningTask());
         }
         return mapped;
     }

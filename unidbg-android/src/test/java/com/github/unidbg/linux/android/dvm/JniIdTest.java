@@ -294,6 +294,36 @@ public class JniIdTest {
     }
 
     @Test
+    public void android16() {
+        create(true, 36);
+        checkMembers();
+
+        UnidbgPointer f1 = id(GET_STATIC_METHOD_ID, "f1", "()V");
+        UnidbgPointer f2 = id(GET_STATIC_METHOD_ID, "f2", "()V");
+        checkMapped(f1);
+        assertEquals("sizeof(ArtMethod)", 0x20, f2.peer - f1.peer);
+        assertEquals("access_flags_", 0x8, read(f1.peer + 4));
+        assertEquals("dex_method_index_", 0x88888888, read(f1.peer + 8));
+        assertEquals("the class is the same", read(f1.peer), read(f2.peer));
+        checkMissing("mirror::Class of " + CLASS_NAME, read(f1.peer) & 0xffffffffL);
+        checkMissing("code item of " + CLASS_NAME + "->f1()V", f1.getPointer(0x10).peer);
+        checkMissing("compiled code of " + CLASS_NAME + "->f1()V", f1.getPointer(0x18).peer);
+        assertEquals("constructor", 0x10000, read(id(GET_METHOD_ID, "<init>", "()V").peer + 4));
+
+        registerNative("before", "()V", 0x1234);
+        UnidbgPointer before = id(GET_METHOD_ID, "before", "()V");
+        assertEquals("access_flags_", 0x100, read(before.peer + 4));
+        assertEquals("data_", 0x1234, read(before.peer + 0x10));
+        registerNative("f2", "()V", 0x5678);
+        assertEquals("access_flags_", 0x108, read(f2.peer + 4));
+        assertEquals("data_", 0x5678, read(f2.peer + 0x10));
+
+        UnidbgPointer field = id(GET_FIELD_ID, "f1", "J");
+        assertEquals("sizeof(ArtField)", 0x10, id(GET_STATIC_FIELD_ID, "f2", "J").peer - field.peer);
+        assertEquals("declaring_class_", read(f1.peer), read(field.peer));
+    }
+
+    @Test
     public void dalvik() {
         create(false, 19);
         checkMembers();
@@ -440,7 +470,7 @@ public class JniIdTest {
         assertSame("still global", obj, vm.getObject(obj.hashCode()));
 
         int value = obj.callJniMethodInt(emulator, "value()I");
-        if (sdk == 23) {
+        if (sdk >= 23) {
             assertEquals("a pointer to the stack", 0, value & 3);
             assertTrue((value & 0xffffffffL) < sp && (value & 0xffffffffL) > sp - 0x100);
             assertNull("only in the call", vm.getObject(value));
@@ -461,6 +491,11 @@ public class JniIdTest {
     @Test
     public void artArguments64() {
         checkArguments(true, 23);
+    }
+
+    @Test
+    public void android16Arguments() {
+        checkArguments(true, 36);
     }
 
     @Test

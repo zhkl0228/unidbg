@@ -45,6 +45,7 @@ public class JniFunctionsTest {
         for (boolean proxy : new boolean[]{false, true}) {
             for (BackendFactory factory : TestBackends.of(true)) {
                 run(check, AndroidEmulatorBuilder.for64Bit(), factory, 23, "arm64-v8a", proxy);
+                run(check, AndroidEmulatorBuilder.for64Bit(), factory, 36, "arm64-v8a", proxy);
             }
             for (BackendFactory factory : TestBackends.of(false)) {
                 run(check, AndroidEmulatorBuilder.for32Bit(), factory, 23, "armeabi-v7a", proxy);

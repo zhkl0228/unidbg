@@ -52,7 +52,8 @@ public final class Program {
      * @return the command given to popen or system, else the arguments with a space between them
      */
     public String getCommand() {
-        return args.size() == 3 && "-c".equals(args.get(1)) ? args.get(2) : String.join(" ", args);
+        int command = args.size() == 4 && "--".equals(args.get(2)) ? 3 : 2; // the libc.so of Android 16 has it before the command
+        return args.size() == command + 1 && "-c".equals(args.get(1)) ? args.get(command) : String.join(" ", args);
     }
 
     /**

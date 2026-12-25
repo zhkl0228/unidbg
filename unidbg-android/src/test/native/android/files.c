@@ -93,6 +93,36 @@ int unmap_protected() {
   return result * 10 + (q == p + PAGE && q[0] == 0 && q[PAGE] == 0);
 }
 
+// A malloc reserves more addresses than there is memory, and maps some of them later.
+int reserve_addresses() {
+  size_t size = sizeof(void *) == 8 ? (size_t) 0x200000000ULL : 0x40000000;
+  char *p = mmap(NULL, size, PROT_NONE, ANONYMOUS | MAP_NORESERVE, -1, 0);
+  int result = p != MAP_FAILED;
+  char *middle = p + size / 2, *end = p + size;
+  result = result * 10 + (mprotect(middle, 2 * PAGE, PROT_READ | PROT_WRITE) == 0 && middle[0] == 0 && middle[2 * PAGE - 1] == 0);
+  middle[0] = 1;
+  middle[PAGE] = 2;
+  char *q = mmap(middle + PAGE, 2 * PAGE, PROT_READ | PROT_WRITE, ANONYMOUS | MAP_FIXED, -1, 0);
+  result = result * 10 + (q == middle + PAGE && middle[0] == 1 && q[0] == 0 && q[PAGE] == 0);
+  q[0] = 3;
+  mprotect(middle, 3 * PAGE, PROT_NONE);
+  result = result * 10 + (mprotect(middle, 3 * PAGE, PROT_READ) == 0 && middle[0] == 1 && q[0] == 3); // it keeps what it had
+  q = mmap(end - PAGE, PAGE, PROT_READ | PROT_WRITE, ANONYMOUS | MAP_FIXED, -1, 0);
+  result = result * 10 + (q == end - PAGE && q[0] == 0);
+  char *other = map(2);
+  result = result * 10 + ((other + 2 * PAGE <= p || other >= end) && munmap(p, size) == 0);
+  p = mmap(NULL, size, PROT_NONE, ANONYMOUS | MAP_NORESERVE, -1, 0);
+  return result * 10 + (p != MAP_FAILED && munmap(p, size) == 0 && other[PAGE] == '1');
+}
+
+// More than there are addresses.
+int map_too_much() {
+  size_t size = sizeof(void *) == 8 ? (size_t) (1ULL << 60) : 0xf0000000;
+  int result = mmap(NULL, size, PROT_READ | PROT_WRITE, ANONYMOUS | MAP_NORESERVE, -1, 0) == MAP_FAILED && errno == ENOMEM;
+  result = result * 10 + (mmap(NULL, size, PROT_NONE, ANONYMOUS | MAP_NORESERVE, -1, 0) == MAP_FAILED && errno == ENOMEM);
+  return result * 10 + (map(2)[PAGE] == '1');
+}
+
 // Descriptors of dup share the position, the file stays open until the last one is closed.
 int dup_file() {
   int fd = create(TMP "dup_file"), fd2 = dup(fd);
@@ -404,6 +434,8 @@ int main() {
   RUN(map_file_hint);
   RUN(unmap_parts);
   RUN(unmap_protected);
+  RUN(reserve_addresses);
+  RUN(map_too_much);
   RUN(dup_file);
   RUN(dup_pipe);
   RUN(truncate_file);

@@ -63,7 +63,7 @@ public class FooHarness extends AbstractJni {
 - **APK or not.** `createDalvikVM(apkFile)` lets the built-in JNI answer package name, version and signature queries from the real APK, and serves its assets. Without the APK use `createDalvikVM()`; then those queries become patches of their own.
 - **`loadLibrary(file, true)`** runs the library's init functions (`.init_array`) even when some of its imports did not resolve; with `false` such a library skips them, with an INFO line `symbol is missing before init`. `callJNI_OnLoad` is separate, so it can be skipped or delayed.
 - **The app's other libraries.** With the APK given, `vm.loadLibrary("bar", true)` loads `libbar.so` from it, or from a split of it: any APK in the same directory with the same package and version, whatever its name. Load a library the target depends on before the target.
-- **The SDK level.** `AndroidResolver(23)` is the one with both 32-bit and 64-bit system libraries.
+- **The SDK level.** `AndroidResolver(23)`, Android 6.0, is the one with both 32-bit and 64-bit system libraries, and the one most targets are tried with. Take `AndroidResolver(36)`, Android 16 and 64-bit only, when the target needs a function that Android 6.0 does not have (`UnsupportedOperationException: libfoo.so calls <name>, which no loaded library has`), or when it checks for a newer system. On a device its `malloc` gives pointers with `0xb4` in the top byte, here it does not, as for an app with `android:allowNativeHeapPointerTagging="false"`.
 - **Dependencies.** A missing dependency is only an INFO line and the library still loads: `libfoo.so load dependency libandroid.so failed`. It matters once the target calls into it: the call fails with `UnsupportedOperationException: libfoo.so calls AAssetManager_open, which no loaded library has`. Then register the virtual module (see "Virtual modules") or load the app's own library first with `vm.loadLibrary`.
 
 ## Find and call the entry
@@ -194,7 +194,7 @@ With a factory, `vm.setJni` is not asked for the classes it creates, so pass you
 
 ### Structures of the Java runtime
 
-A `jmethodID` or `jfieldID` is the address of a structure native code can read, as on the device: an `ArtMethod` or `ArtField` with `AndroidResolver(23)`, a Dalvik `Method` or `Field` with `AndroidResolver(19)`. The Javadoc of `ArtMembers` and `DalvikMembers` lists their fields and which of them are real: the native function of a registered method is, and of the access flags static, native and constructor.
+A `jmethodID` or `jfieldID` is the address of a structure native code can read, as on the device: an `ArtMethod` or `ArtField` with `AndroidResolver(23)` and `AndroidResolver(36)`, a Dalvik `Method` or `Field` with `AndroidResolver(19)`. The Javadoc of `ArtMembers`, `ArtMembers36` and `DalvikMembers` lists their fields and which of them are real: the native function of a registered method is, and of the access flags static, native and constructor.
 
 What unidbg does not have is easy to tell from a real value:
 
@@ -207,7 +207,7 @@ WARN [com.github.unidbg.arm.AbstractARMEmulator] ... Read memory failed: address
 
 A target that gets here works on the runtime itself: it hooks Java methods, or checks whether somebody did. Find out what it does with the value before supplying one: a value read from a phone fits only when the phone runs the same Android version, as the structures change from one to the next.
 
-The object arguments of a native method are, with `AndroidResolver(23)`, addresses on the stack, valid until the method returns, as on Android 6.0. To pass an object to a function called by address, use `vm.addLocalObject(obj)`:
+The object arguments of a native method are, with `AndroidResolver(23)` and `AndroidResolver(36)`, addresses on the stack, valid until the method returns, as on a device. To pass an object to a function called by address, use `vm.addLocalObject(obj)`:
 
 ```java
 module.callFunction(emulator, 0x1f9ca8, vm.getJNIEnv(), vm.addLocalObject(obj), vm.addLocalObject(new StringObject(vm, "input")));
@@ -270,7 +270,7 @@ Common files and how to answer them:
 
 ## System properties
 
-`__system_property_get` reads the properties of the bundled Android 6.0 image. Answer the target's properties with the device's:
+`__system_property_get` reads the properties of the bundled Android image, which with `AndroidResolver(36)` is that of the emulator in the Android SDK (`ro.product.model` is `Android SDK built for arm64`). Answer the target's properties with the device's:
 
 ```java
 SystemPropertyHook propertyHook = new SystemPropertyHook(emulator);
@@ -285,7 +285,7 @@ propertyHook.setPropertyProvider(key -> {
 memory.addHookListener(propertyHook);           // before loadLibrary
 ```
 
-Values longer than 91 bytes are refused. `adb shell getprop` lists all of the device's.
+The other ways to read a property (`__system_property_find` with `__system_property_read` or `__system_property_read_callback`) give these values too. Values longer than 91 bytes are refused, except with `AndroidResolver(36)`, where `__system_property_read_callback` gives them, as on a device. `adb shell getprop` lists all of the device's.
 
 ## Library functions
 

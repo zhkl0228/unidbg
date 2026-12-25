@@ -29,8 +29,8 @@ public interface Memory extends IO, Loader, StackMemory {
     long getStackBase();
     int getStackSize();
 
-    long mmap2(long start, int length, int prot, int flags, int fd, long offset);
-    int mprotect(long address, int length, int prot);
+    long mmap2(long start, long length, int prot, int flags, int fd, long offset);
+    int mprotect(long address, long length, int prot);
     int brk(long address);
 
     /**
@@ -40,7 +40,7 @@ public interface Memory extends IO, Loader, StackMemory {
      */
     MemoryBlock malloc(int length, boolean runtime);
     UnidbgPointer mmap(int length, int prot);
-    int munmap(long start, int length);
+    int munmap(long start, long length);
 
     /**
      * set errno

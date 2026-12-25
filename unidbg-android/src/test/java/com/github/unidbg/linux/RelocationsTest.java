@@ -50,7 +50,11 @@ public class RelocationsTest {
     }
 
     private Module load() {
-        return emulator.loadLibrary(new File("src/test/native/android/libs/" + (emulator.is64Bit() ? "arm64-v8a" : "armeabi-v7a") + "/librelocations.so"));
+        return load("relocations");
+    }
+
+    private Module load(String name) {
+        return emulator.loadLibrary(new File("src/test/native/android/libs/" + (emulator.is64Bit() ? "arm64-v8a" : "armeabi-v7a") + "/lib" + name + ".so"));
     }
 
     private int call(Module module, String function, Object... args) {
@@ -132,6 +136,15 @@ public class RelocationsTest {
             }).peer);
             assertEquals(5, call(load(), "call_encoded_own", 4));
             assertEquals(1, count.get());
+        });
+    }
+
+    @Test
+    public void packedRelativeRelocations() throws IOException {
+        check(() -> {
+            for (String name : new String[]{"relr", "android_relr"}) {
+                assertEquals(name, 11, call(load(name), "relative_pointers"));
+            }
         });
     }
 

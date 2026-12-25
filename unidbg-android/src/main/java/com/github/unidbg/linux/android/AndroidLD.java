@@ -6,6 +6,8 @@ import com.github.unidbg.Svc;
 import com.github.unidbg.Symbol;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.linux.AndroidElfLoader;
+import com.github.unidbg.linux.AndroidSyscallHandler;
+import com.github.unidbg.linux.BionicLinker;
 import com.github.unidbg.linux.LinuxModule;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryBlock;
@@ -85,10 +87,19 @@ abstract class AndroidLD extends Dlfcn {
             case "__aeabi_read_tp": // of libc.so too, 32-bit code finds the thread pointer with it
                 return createSvc(emulator -> emulator.getBackend().reg_read(ArmConst.UC_ARM_REG_C13_C0_3).longValue());
             case "android_get_application_target_sdk_version":
-                return createSvc(emulator -> 0);
+                return createSvc(AndroidLD::getTargetSdk);
             default:
                 return null;
         }
+    }
+
+    /**
+     * An app that targets the version it runs on gets everything that the libraries do for such. Those of the older ones do not
+     * look at it.
+     */
+    private static long getTargetSdk(Emulator<?> emulator) {
+        int sdk = ((AndroidSyscallHandler) emulator.getSyscallHandler()).getSdk();
+        return sdk == BionicLinker.SDK ? sdk : 0;
     }
 
     private static UnidbgPointer push(Emulator<?> emulator, UnidbgPointer sp, Pointer value) {

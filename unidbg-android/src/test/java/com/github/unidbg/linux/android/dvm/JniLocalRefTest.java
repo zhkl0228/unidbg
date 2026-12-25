@@ -67,7 +67,7 @@ public class JniLocalRefTest extends JniGuestCode {
         assertEquals("the result of the frame", VM.JNILocalRefType, poppedType.get());
         assertArrayEquals("not released", bytes, read[0]);
         assertEquals("a native method was not found", VM.JNILocalRefType, afterFailedCall.get());
-        assertEquals("an argument", sdk == 23 ? VM.JNILocalRefType : VM.JNIInvalidRefType, argumentDeleted.get());
+        assertEquals("an argument", sdk >= 23 ? VM.JNILocalRefType : VM.JNIInvalidRefType, argumentDeleted.get());
         for (int ref : new int[]{outer.get(), popped.get(), array.get(), added}) {
             assertNull("the method returned", vm.getObject(ref));
         }
@@ -163,6 +163,11 @@ public class JniLocalRefTest extends JniGuestCode {
     }
 
     @Test
+    public void framesAndroid16() {
+        checkFrames(true, 36);
+    }
+
+    @Test
     public void framesDalvik() {
         checkFrames(false, 19);
     }
@@ -185,6 +190,11 @@ public class JniLocalRefTest extends JniGuestCode {
     @Test
     public void threads64() {
         checkThreads(true, 23);
+    }
+
+    @Test
+    public void threadsAndroid16() {
+        checkThreads(true, 36);
     }
 
     @Test

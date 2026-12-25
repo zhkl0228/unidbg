@@ -100,6 +100,9 @@ public class ElfDynamicStructure {
 	public static final int DT_RUNPATH = 29;
 	private static final int DT_PREINIT_ARRAY = 32;
 	private static final int DT_PREINIT_ARRAYSZ = 33;
+	private static final int DT_RELRSZ = 35;
+	private static final int DT_RELR = 36;
+	private static final int DT_RELRENT = 37;
 	private static final int DT_VERSYM = 0x6ffffff0;
 	private static final int DT_GNU_HASH = 0x6ffffef5;
 	private static final int DT_RELACOUNT = 0x6ffffff9;
@@ -115,6 +118,10 @@ public class ElfDynamicStructure {
 	private static final int DT_ANDROID_RELSZ = 0x60000010;
 	private static final int DT_ANDROID_RELA = 0x60000011;
 	private static final int DT_ANDROID_RELASZ = 0x60000012;
+	/** The numbers DT_RELR and the others had until Android 11 */
+	private static final int DT_ANDROID_RELR = 0x6fffe000;
+	private static final int DT_ANDROID_RELRSZ = 0x6fffe001;
+	private static final int DT_ANDROID_RELRENT = 0x6fffe003;
 	private static final int SHT_ARM_EXIDX = 0x70000001; /* Exception index table. */
 
 	/** Some values of {@link #DT_FLAGS_1}. */
@@ -151,10 +158,12 @@ public class ElfDynamicStructure {
     private long androidRelOffset, androidRelAOffset;
     private int androidRelSize, androidRelASize;
 
+    private long relrOffset;
+    private int relrSize;
+
     private MemoizedObject<ElfRelocation>[] rel, pltRel;
     private MemoizedObject<AndroidRelocation> androidRelocation;
-
-	private long armExIdx;
+    private MemoizedObject<ElfRelativeRelocations> relativeRelocations;
 
 	ElfDynamicStructure(final ElfFile elfFile, final ElfParser parser, long offset, int size) throws IOException {
 		parser.seek(offset);
@@ -247,10 +256,19 @@ public class ElfDynamicStructure {
 			case DT_ANDROID_REL:
 				androidRelOffset = d_val_or_ptr;
 				break;
-			case SHT_ARM_EXIDX:
-				armExIdx = d_val_or_ptr;
-				log.debug("armExIdx=0x{}", Long.toHexString(armExIdx));
+			case DT_RELR:
+			case DT_ANDROID_RELR:
+				relrOffset = d_val_or_ptr;
 				break;
+			case DT_RELRSZ:
+			case DT_ANDROID_RELRSZ:
+				relrSize = (int) d_val_or_ptr;
+				break;
+			case SHT_ARM_EXIDX:
+				log.debug("armExIdx=0x{}", Long.toHexString(d_val_or_ptr));
+				break;
+			case DT_RELRENT:
+			case DT_ANDROID_RELRENT:
 			case DT_VERSYM:
 			case DT_RELACOUNT:
 			case DT_RELCOUNT:
@@ -264,7 +282,7 @@ public class ElfDynamicStructure {
 			default:
 				boolean androidTag = (d_tag & 0x60000000) != 0;
 				if (androidTag) {
-					log.warn("Unsupported android tag: 0x" + Long.toHexString(d_tag));
+					log.warn("Unsupported android tag: 0x{}", Long.toHexString(d_tag));
 				}
 				break;
 			}
@@ -279,24 +297,7 @@ public class ElfDynamicStructure {
 			};
 		}
 
-		final MemoizedObject<HashTable> hashTable;
-		if (hashOffset > 0) {
-			hashTable = new MemoizedObject<HashTable>() {
-				@Override
-				protected HashTable computeValue() throws ElfException, IOException {
-					return new ElfHashTable(parser, elfFile.virtualMemoryAddrToFileOffset(hashOffset), -1);
-				}
-			};
-		} else if(gnuHashOffset > 0) {
-			hashTable = new MemoizedObject<HashTable>() {
-				@Override
-				protected HashTable computeValue() throws ElfException, IOException {
-					return new ElfGnuHashTable(parser, elfFile.virtualMemoryAddrToFileOffset(gnuHashOffset));
-				}
-			};
-		} else {
-			hashTable = null;
-		}
+		final MemoizedObject<HashTable> hashTable = hashTable(elfFile, parser);
 
 		if (symbolOffset > 0) {
 			symbolStructure = new MemoizedObject<ElfSymbolStructure>() {
@@ -373,6 +374,15 @@ public class ElfDynamicStructure {
 			};
 		}
 
+		if (relrOffset > 0) {
+			relativeRelocations = new MemoizedObject<ElfRelativeRelocations>() {
+				@Override
+				protected ElfRelativeRelocations computeValue() throws ElfException, IOException {
+					return new ElfRelativeRelocations(parser, elfFile.virtualMemoryAddrToFileOffset(relrOffset), relrSize);
+				}
+			};
+		}
+
 		if (initArraySize > 0) {
 			initArray = new MemoizedObject<ElfInitArray>() {
 				@Override
@@ -398,6 +408,29 @@ public class ElfDynamicStructure {
 
 		this.soName = soName;
 		this.init = init;
+	}
+
+	/**
+	 * @return the table of DT_HASH, or that of DT_GNU_HASH without one, null for neither
+	 */
+	private MemoizedObject<HashTable> hashTable(final ElfFile elfFile, final ElfParser parser) {
+		if (hashOffset > 0) {
+			return new MemoizedObject<HashTable>() {
+				@Override
+				protected HashTable computeValue() throws ElfException, IOException {
+					return new ElfHashTable(parser, elfFile.virtualMemoryAddrToFileOffset(hashOffset), -1);
+				}
+			};
+		}
+		if (gnuHashOffset > 0) {
+			return new MemoizedObject<HashTable>() {
+				@Override
+				protected HashTable computeValue() throws ElfException, IOException {
+					return new ElfGnuHashTable(parser, elfFile.virtualMemoryAddrToFileOffset(gnuHashOffset));
+				}
+			};
+		}
+		return null;
 	}
 
 	public String getSOName(String fileName) throws IOException {
@@ -447,6 +480,13 @@ public class ElfDynamicStructure {
 
 	public ElfSymbolStructure getSymbolStructure() throws IOException {
 		return symbolStructure == null ? null : symbolStructure.getValue();
+	}
+
+	/**
+	 * @return the relocations of DT_RELR, which come before those of {@link #getRelocations()}, null for none
+	 */
+	public ElfRelativeRelocations getRelativeRelocations() throws IOException {
+		return relativeRelocations == null ? null : relativeRelocations.getValue();
 	}
 
 	public Collection<MemoizedObject<ElfRelocation>> getRelocations() throws IOException {

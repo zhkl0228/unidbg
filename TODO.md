@@ -17,7 +17,6 @@ take out what gets done, and add what a change leaves open.
 - Timers throw with `CLOCK_TAI`, `clock_gettime` with the clock of a file, and `clock_nanosleep` with one that counts the
   time the guest runs.
 - Without the thread dispatcher the signal mask of `ppoll`, `pselect6` and `epoll_pwait` has no effect.
-- `/proc/self/task/<tid>/comm` does not exist, so `pthread_setname_np` fails for a thread that is not the one that calls.
 - `epoll_ctl` throws with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file that is not a pipe, a socket or one
   of `eventfd`, `timerfd` and `signalfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` with `exceptfds` fail with `ENOMEM`.
@@ -27,6 +26,8 @@ take out what gets done, and add what a change leaves open.
 - `mkdir`, `rename` and `open` with `O_CREAT` make the parents of the path too, where a device fails with `ENOENT`: the
   root directory does not have all the directories that a device has.
 - `fallocate` only makes a file longer. The other modes, such as `FALLOC_FL_PUNCH_HOLE`, fail with `EOPNOTSUPP`.
+- `/proc/self/maps` has segments of a library that start where their content does, not at the page, all with the offset 0
+  and the inode 0.
 - The link in `/proc/self/fd` leads to the name a file had when it was opened, also after it was renamed or deleted.
 - On Windows a directory cannot be renamed while the guest has a file in it open, `rename` throws then.
 - Two mappings of one file with `MAP_SHARED` see what is stored to the other only after a call that reads, writes or maps
@@ -78,15 +79,10 @@ take out what gets done, and add what a change leaves open.
   throws: it does not run a call inside a call.
 - The auxiliary vector has `AT_HWCAP`, `AT_HWCAP2`, `AT_PAGESZ` and `AT_RANDOM` only.
 - A program that is linked statically does not load, as it has no dynamic section.
-- System libraries newer than those of Android 6.0. The `libc.so` of Android 13 maps, and all of its relocations are
-  known, so that a function like `strlen` runs, but it does not start. It needs what the linker does for it: the
-  functions of `ld-android.so`, `__loader_shared_globals`, and the thread structures of the main thread with the TLS
-  slots of bionic. After that come `scudo`, the allocator, which reserves gigabytes of addresses, the properties, which
-  are a directory since Android 7, and `ThreadJoin` for the version. Until then a call of a function that Android 6.0
-  does not have fails with its name, and a virtual module can provide it.
-  Asked for in [#405](https://github.com/zhkl0228/unidbg/issues/405) (API 26),
-  [#733](https://github.com/zhkl0228/unidbg/issues/733) (Android 13) and
-  [#735](https://github.com/zhkl0228/unidbg/issues/735) (API 36).
+- With the libraries of Android 16 (`AndroidResolver(36)`), which are for 64-bit code only: their properties are those of
+  the emulator of the Android SDK, and there are no system libraries of the versions between 6.0 and 16.
+- `android_dlopen_ext` is not implemented: with the libraries of Android 6.0 it returns `NULL`, with those of Android 16
+  it fails with its name.
 
 ## unidbg-ios
 

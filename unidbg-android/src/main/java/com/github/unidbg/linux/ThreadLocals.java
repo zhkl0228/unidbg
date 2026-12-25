@@ -44,15 +44,15 @@ public class ThreadLocals {
         static final Segment NONE = new Segment(0, null, 0, 0, 0);
 
         private final int id;
-        private final UnidbgPointer image;
-        private final int imageSize;
-        private final int size;
-        private final long alignment;
+        final UnidbgPointer image;
+        final int imageSize;
+        final int size;
+        final long alignment;
 
         /**
          * Where the variables are behind the thread pointer, 0 when each thread has a block for them.
          */
-        private long threadOffset;
+        long threadOffset;
 
         private Segment(int id, UnidbgPointer image, int imageSize, int size, long alignment) {
             this.id = id;
@@ -62,8 +62,12 @@ public class ThreadLocals {
             this.alignment = alignment;
         }
 
-        private void initialize(UnidbgPointer block) {
+        void initialize(UnidbgPointer block) {
             block.write(0, image.getByteArray(0, imageSize), 0, imageSize);
+        }
+
+        boolean isProgram() {
+            return id == PROGRAM_ID;
         }
 
     }
@@ -146,6 +150,14 @@ public class ThreadLocals {
     UnidbgPointer start(UnidbgPointer threadPointer) {
         starting = false;
         return startThread(threadPointer);
+    }
+
+    /**
+     * The same for Android 16.
+     */
+    UnidbgPointer start(BionicLinker linker, UnidbgPointer arguments) {
+        starting = false;
+        return linker.startMainThread(arguments, threadSegments, threadSize);
     }
 
     private void addThreadSegment(Segment segment, long offset) {

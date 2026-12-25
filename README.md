@@ -13,6 +13,7 @@ Use it at your own risk !
 - Support JavaVM, JNIEnv.
 - Emulation of syscalls instruction.
 - Support ARM32 and ARM64.
+- The system libraries of Android 4.4 (32-bit), 6.0 (32-bit and 64-bit) and 16 (64-bit).
 - Inline hook, thanks to [Dobby](https://github.com/jmpews/Dobby).
 - Android import hook, thanks to [xHook](https://github.com/iqiyi/xHook).
 - iOS [fishhook](https://github.com/facebook/fishhook) and substrate and [whale](https://github.com/asLody/whale) hook.

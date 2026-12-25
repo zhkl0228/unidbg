@@ -46,9 +46,10 @@ jobs:
             # com.github.unidbg.arm.backend
             Stage1PageTablesTest
             # com.github.unidbg.linux
-            BlockingIoTest CpuFeaturesTest DlfcnTest DnsTest EventFilesTest FileSystemTest FilesTest MadviseTest
-            MmapAddressTest NetworkInterfaceTest OverlappingSegmentsTest ProgramsTest RegisterSymbolTest
-            RelocationsTest SharedMappingTest SignalsTest StreamIoTest ThreadLocalsTest TimersTest UdpTest
+            Android16Test BlockingIoTest CpuFeaturesTest DlfcnTest DnsTest EventFilesTest FileSystemTest FilesTest
+            MadviseTest MmapAddressTest NetworkInterfaceTest OverlappingSegmentsTest ProgramsTest RegisterSymbolTest
+            RelocationsTest SharedMappingTest SignalsTest StreamIoTest SystemPropertyTest ThreadLocalsTest TimersTest
+            UdpTest
             # com.github.unidbg.linux.android.dvm
             ApkManifestTest DirectByteBufferTest JniFunctionsTest JniIdTest JniLocalRefTest JniNestedCallTest
             JniStringTest ReleasedCopiesTest SplitApkTest

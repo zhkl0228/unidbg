@@ -4,12 +4,18 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
+#include <sched.h>
+#include <semaphore.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/epoll.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -344,14 +350,16 @@ int large_file() {
 
 // The link is there already and leads to the file "target" next to it, as symlink is not implemented.
 int read_link() {
+  struct stat target, st;
+  unlink(TMP "target");
+  int result = lstat(TMP "link", &st) == 0 && st.st_mode == (S_IFLNK | 0777) && st.st_size == 6 && failed(stat(TMP "link", &st), ENOENT);
   close(create(TMP "target", "target", 0640));
   char buffer[32];
   memset(buffer, 'x', sizeof(buffer));
-  int result = readlink(TMP "link", buffer, sizeof(buffer)) == 6 && memcmp(buffer, "targetx", 7) == 0;
+  result = result * 10 + (readlink(TMP "link", buffer, sizeof(buffer)) == 6 && memcmp(buffer, "targetx", 7) == 0);
   memset(buffer, 'x', sizeof(buffer));
   result = result * 10 + (readlink(TMP "link", buffer, 3) == 3 && memcmp(buffer, "tarx", 4) == 0);
   result = result * 10 + (failed(readlink(TMP "target", buffer, sizeof(buffer)), EINVAL) && failed(readlink(TMP "missing", buffer, sizeof(buffer)), ENOENT));
-  struct stat target, st;
   stat(TMP "target", &target);
   result = result * 10 + (lstat(TMP "link", &st) == 0 && st.st_mode == (S_IFLNK | 0777) && st.st_size == 6 && st.st_ino != target.st_ino);
   result = result * 10 + (stat(TMP "link", &st) == 0 && st.st_mode == (S_IFREG | 0640) && st.st_ino == target.st_ino);
@@ -390,6 +398,94 @@ int process_links() {
   return result * 10 + failed(readlink("/proc/self/fd/1000", buffer, sizeof(buffer)), ENOENT);
 }
 
+static int has_text(const char *path, const char *text) {
+  char buffer[100];
+  int fd = open(path, O_RDONLY);
+  int count = read(fd, buffer, sizeof(buffer));
+  close(fd);
+  return count == (int) strlen(text) && memcmp(buffer, text, count) == 0;
+}
+
+static sem_t started, renamed;
+static pid_t thread_id;
+
+static void *named_thread(void *arg) {
+  thread_id = syscall(SYS_gettid);
+  sem_post(&started);
+  sem_wait(&renamed);
+  char name[16];
+  return prctl(PR_GET_NAME, name) == 0 && strcmp(name, "worker") == 0 ? arg : NULL;
+}
+
+int thread_names() {
+  char name[16], path[64];
+  int result = prctl(PR_SET_NAME, "a name that is too long") == 0 && prctl(PR_GET_NAME, name) == 0 && strcmp(name, "a name that is ") == 0;
+  result = result * 10 + has_text("/proc/self/comm", "a name that is \n");
+  sem_init(&started, 0, 0);
+  sem_init(&renamed, 0, 0);
+  pthread_t thread;
+  pthread_create(&thread, NULL, named_thread, &thread);
+  sem_wait(&started);
+  snprintf(path, sizeof(path), "/proc/self/task/%d/comm", thread_id);
+  result = result * 10 + has_text(path, "a name that is \n"); // that of the thread which started it
+  result = result * 10 + (pthread_setname_np(thread, "worker") == 0 && has_text(path, "worker\n"));
+  sem_post(&renamed);
+  void *seen = NULL;
+  pthread_join(thread, &seen);
+  result = result * 10 + (seen == &thread && has_text("/proc/self/comm", "a name that is \n"));
+  return result * 10 + failed(open("/proc/self/task/1000000/comm", O_RDONLY), ENOENT);
+}
+
+int process_stat() {
+  prctl(PR_SET_NAME, "a (name) R");
+  char buffer[1000];
+  int fd = open("/proc/self/stat", O_RDONLY);
+  int count = read(fd, buffer, sizeof(buffer) - 1);
+  close(fd);
+  buffer[count] = 0;
+  char *end = strrchr(buffer, ')');
+  int result = atoi(buffer) == getpid() && strstr(buffer, " (a (name) R) ") + 13 == end + 1;
+  char state;
+  int parent, threads, fields = 3;
+  unsigned long stack;
+  result = result * 10 + (sscanf(end + 1, " %c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %d %*d %*u %*u %*d %*u %*u %*u %lu",
+      &state, &parent, &threads, &stack) == 4 && state == 'R' && parent == getppid() && threads >= 1);
+  result = result * 10 + (stack > (uintptr_t) &state && stack - (uintptr_t) &state < 8 << 20); // where it starts
+  for (char *c = end + 3; *c != 0; c++) {
+    fields += *c == ' ';
+  }
+  return result * 10 + (fields == 52 && buffer[count - 1] == '\n');
+}
+
+int cpu_affinity() {
+  cpu_set_t all, one, set;
+  int result = sched_getaffinity(0, sizeof(all), &all) == 0 && CPU_COUNT(&all) >= 1;
+  CPU_ZERO(&one);
+  for (int cpu = 0; CPU_COUNT(&one) == 0; cpu++) {
+    if (CPU_ISSET(cpu, &all)) {
+      CPU_SET(cpu, &one);
+    }
+  }
+  result = result * 10 + (sched_setaffinity(0, sizeof(one), &one) == 0 && sched_getaffinity(0, sizeof(set), &set) == 0 && CPU_EQUAL(&set, &one));
+  CPU_ZERO(&set);
+  result = result * 10 + failed(sched_setaffinity(0, sizeof(set), &set), EINVAL);
+  return result * 10 + (sched_setaffinity(0, sizeof(all), &all) == 0 && sched_getaffinity(0, sizeof(set), &set) == 0 && CPU_EQUAL(&set, &all));
+}
+
+#ifndef SYS_renameat2
+#define SYS_renameat2 __NR_renameat2
+#endif
+#define NOREPLACE 1
+
+int rename_no_replace() {
+  close(create(TMP "no_replace", "1", 0600));
+  close(create(TMP "replaced", "2", 0600));
+  int result = failed(syscall(SYS_renameat2, AT_FDCWD, TMP "no_replace", AT_FDCWD, TMP "replaced", NOREPLACE), EEXIST) && has_text(TMP "replaced", "2");
+  result = result * 10 + (syscall(SYS_renameat2, AT_FDCWD, TMP "no_replace", AT_FDCWD, TMP "replaced", 0) == 0 && has_text(TMP "replaced", "1"));
+  unlink(TMP "no_replace");
+  return result * 10 + (syscall(SYS_renameat2, AT_FDCWD, TMP "replaced", AT_FDCWD, TMP "no_replace", NOREPLACE) == 0 && has_text(TMP "no_replace", "1"));
+}
+
 int device_file() {
   struct stat st;
   int result = stat("/dev/null", &st) == 0 && st.st_mode == (S_IFCHR | 0666);
@@ -420,6 +516,10 @@ int main() {
   symlink("target", TMP "link");
   RUN(read_link);
   RUN(process_links);
+  RUN(thread_names);
+  RUN(process_stat);
+  RUN(cpu_affinity);
+  RUN(rename_no_replace);
   RUN(device_file);
   return 0;
 }

@@ -45,6 +45,16 @@ abstract class NativeLibraryTest {
         for (BackendFactory factory : TestBackends.of(true)) {
             check(expected, function, AndroidEmulatorBuilder.for64Bit(), factory, 23, "arm64-v8a");
         }
+        checkAndroid16(expected, function);
+    }
+
+    /**
+     * The libraries of Android 16 are for 64-bit code only.
+     */
+    final void checkAndroid16(int expected, String function) throws IOException {
+        for (BackendFactory factory : TestBackends.of(true)) {
+            check(expected, function, AndroidEmulatorBuilder.for64Bit(), factory, 36, "arm64-v8a");
+        }
     }
 
     /**

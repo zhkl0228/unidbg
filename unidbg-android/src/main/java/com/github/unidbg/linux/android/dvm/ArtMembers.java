@@ -37,7 +37,7 @@ import java.util.List;
  * };
  * </pre>
  */
-final class ArtMembers extends RuntimeMembers {
+class ArtMembers extends RuntimeMembers {
 
     private static final int METHOD_RESOLVED_METHODS = 0x4;
     private static final int METHOD_RESOLVED_TYPES = 0x8;
@@ -56,7 +56,7 @@ final class ArtMembers extends RuntimeMembers {
     private final int entryPointFromQuickCompiledCode;
     private final int methodSize;
 
-    private final Arena methods = new Arena();
+    final Arena methods = new Arena();
     private final Arena fields = new Arena();
 
     ArtMembers(AndroidEmulator emulator) {
@@ -108,20 +108,32 @@ final class ArtMembers extends RuntimeMembers {
 
     @Override
     UnidbgPointer pushHandleScope(List<DvmObject<?>> objects) {
-        setArguments(objects);
-        int pointerSize = emulator.getPointerSize();
-        ByteBuffer scope = ByteBuffer.allocate((int) ARM.alignSize(pointerSize + 4 + objects.size() * 4L, 16)).order(ByteOrder.LITTLE_ENDIAN);
-        scope.putInt(pointerSize, objects.size());
-        scope.position(pointerSize + 4);
-        for (DvmObject<?> object : objects) {
-            scope.putInt(object instanceof DvmClass ? declaringClass(((DvmClass) object).getClassName()) : (int) getArgumentAddress(object));
-        }
-        UnidbgPointer pointer = emulator.getMemory().allocateStack(scope.capacity());
-        pointer.write(scope.array());
-        return UnidbgPointer.pointer(emulator, pointer.peer + pointerSize + 4);
+        int numberOffset = emulator.getPointerSize();
+        ByteBuffer scope = allocateReferences(numberOffset + 4, objects);
+        scope.putInt(numberOffset, objects.size());
+        return push(scope).share(numberOffset + 4, 0);
     }
 
-    private int declaringClass(String className) {
+    /**
+     * @return zeros, then the references to the objects
+     */
+    final ByteBuffer allocateReferences(int offset, List<DvmObject<?>> objects) {
+        setArguments(objects);
+        ByteBuffer buffer = ByteBuffer.allocate((int) ARM.alignSize(offset + objects.size() * 4L, 16)).order(ByteOrder.LITTLE_ENDIAN);
+        buffer.position(offset);
+        for (DvmObject<?> object : objects) {
+            buffer.putInt(object instanceof DvmClass ? declaringClass(((DvmClass) object).getClassName()) : (int) getArgumentAddress(object));
+        }
+        return buffer;
+    }
+
+    final UnidbgPointer push(ByteBuffer buffer) {
+        UnidbgPointer pointer = emulator.getMemory().allocateStack(buffer.capacity());
+        pointer.write(buffer.array());
+        return pointer;
+    }
+
+    final int declaringClass(String className) {
         return (int) missing("mirror::Class of " + className);
     }
 

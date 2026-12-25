@@ -20,8 +20,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * What netd answers at /dev/socket/dnsproxyd, where the libc resolves the names: the DnsProxyListener.cpp of Android 4.4 and
- * 6.0. An answer is a code as text and what the function of the libc returns, whose numbers are big endian.
+ * What netd answers at /dev/socket/dnsproxyd, where the libc resolves the names: the DnsProxyListener.cpp of Android 4.4,
+ * 6.0 and 16. An answer is a code as text and what the function of the libc returns, whose numbers are big endian.
  */
 class DnsProxyDaemon implements LocalSocketIO.SocketHandler {
 
@@ -264,7 +264,7 @@ class DnsProxyDaemon implements LocalSocketIO.SocketHandler {
                 out.writeInt(Integer.reverseBytes(field));
             }
             out.write(new byte[12]); // ai_canonname, ai_addr and ai_next
-        } else if (sdk == 23) {
+        } else if (sdk == 23 || sdk == 36) {
             out.writeInt(1); // one follows
             for (int field : fields) {
                 out.writeInt(field);

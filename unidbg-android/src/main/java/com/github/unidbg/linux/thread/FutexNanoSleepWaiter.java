@@ -3,7 +3,6 @@ package com.github.unidbg.linux.thread;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.signal.SignalTask;
-import com.github.unidbg.unix.struct.TimeSpec;
 import com.sun.jna.Pointer;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
@@ -12,10 +11,10 @@ public class FutexNanoSleepWaiter extends FutexWaiter {
 
     private final long endNanos; // of System.nanoTime
 
-    public FutexNanoSleepWaiter(Pointer uaddr, int val, TimeSpec timeSpec) {
+    public FutexNanoSleepWaiter(Pointer uaddr, int val, long nanos) {
         super(uaddr, val);
 
-        this.endNanos = System.nanoTime() + timeSpec.toNanos();
+        this.endNanos = System.nanoTime() + nanos;
     }
 
     @Override

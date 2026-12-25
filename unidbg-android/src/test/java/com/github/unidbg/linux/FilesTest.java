@@ -43,6 +43,16 @@ public class FilesTest extends NativeLibraryTest {
     }
 
     @Test
+    public void reserveAddresses() throws IOException {
+        check(1111111, "reserve_addresses");
+    }
+
+    @Test
+    public void mapTooMuch() throws IOException {
+        check(111, "map_too_much");
+    }
+
+    @Test
     public void dupFile() throws IOException {
         check(11111, "dup_file");
     }

@@ -6,6 +6,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.concurrent.atomic.AtomicLong;
@@ -124,12 +125,19 @@ public final class Inode {
         changeTime = now();
     }
 
+    /**
+     * @return for a symbolic link its own, as what it leads to has another inode, or does not exist
+     */
+    private FileTime getHostModifyTime() throws IOException {
+        return Files.getLastModifiedTime(file.toPath(), LinkOption.NOFOLLOW_LINKS);
+    }
+
     private FileTime getModifyTime() {
         if (file == null) {
             return modifyTime;
         }
         try {
-            FileTime time = Files.getLastModifiedTime(file.toPath());
+            FileTime time = getHostModifyTime();
             return time.equals(hostModifyTime) ? modifyTime : time;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -147,7 +155,7 @@ public final class Inode {
             if (file != null) {
                 try {
                     Files.setLastModifiedTime(file.toPath(), modifyTime);
-                    hostModifyTime = Files.getLastModifiedTime(file.toPath());
+                    hostModifyTime = getHostModifyTime();
                 } catch (IOException e) {
                     throw new UncheckedIOException(e);
                 }
