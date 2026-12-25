@@ -579,6 +579,10 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
+        return connect(emulator, file, addr, addrlen);
+    }
+
+    protected int connect(Emulator<?> emulator, FileIO file, Pointer addr, int addrlen) {
         return file.connect(addr, addrlen);
     }
 
@@ -592,6 +596,10 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
+        return sendto(emulator, file, data, flags, dest_addr, addrlen);
+    }
+
+    protected int sendto(Emulator<?> emulator, FileIO file, byte[] data, int flags, Pointer dest_addr, int addrlen) {
         return file.sendto(data, flags, dest_addr, addrlen);
     }
 
@@ -606,20 +614,31 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
-        int write = file.write(data);
+        return write(emulator, file, data);
+    }
+
+    protected int write(Emulator<?> emulator, FileIO file, byte[] data) {
+        int written = file.write(data);
+        onWritten(emulator, file, data, written);
+        return written;
+    }
+
+    /**
+     * Prints the result of a write when this is verbose, and tells the listener.
+     */
+    protected final void onWritten(Emulator<?> emulator, FileIO file, byte[] data, int written) {
         if (verbose && !file.isStdIO()) {
-            System.out.printf("Write %d bytes to '%s'%n", write, file);
+            System.out.printf("Write %d bytes to '%s'%n", written, file);
         }
         if (fileListener != null) {
             byte[] bytes;
-            if (write <= 0) {
+            if (written <= 0) {
                 bytes = new byte[0];
             } else {
-                bytes = Arrays.copyOf(data, write);
+                bytes = Arrays.copyOf(data, written);
             }
             fileListener.onWrite(emulator, String.valueOf(file), bytes);
         }
-        return write;
     }
 
     protected int getrandom(Pointer buf, int bufSize, int flags) {

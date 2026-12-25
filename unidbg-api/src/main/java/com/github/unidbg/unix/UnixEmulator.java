@@ -13,6 +13,7 @@ public interface UnixEmulator {
     int ENOMEM = 12; /* Cannot allocate memory */
     int EACCES = 13; /* Permission denied */
     int EFAULT = 14; /* Bad address */
+    int EBUSY = 16; /* Device or resource busy */
     int EEXIST = 17; /* File exists */
     int EXDEV = 18; /* Cross-device link */
     int ENODEV = 19; /* No such device */
@@ -34,10 +35,14 @@ public interface UnixEmulator {
     int EADDRINUSE = 98; /* Address already in use */
     int EADDRNOTAVAIL = 99; /* Cannot assign requested address */
     int ENETUNREACH = 101; /* Network is unreachable */
+    int ECONNABORTED = 103; /* Software caused connection abort */
     int ECONNRESET = 104; /* Connection reset by peer */
+    int EISCONN = 106; /* Transport endpoint is already connected */
     int ENOTCONN = 107; /* Transport endpoint is not connected */
     int ETIMEDOUT = 110; /* Connection timed out */
     int ECONNREFUSED = 111; /* Connection refused */
     int EHOSTUNREACH = 113; /* No route to host */
+    int EALREADY = 114; /* Operation already in progress */
+    int EINPROGRESS = 115; /* Operation now in progress */
 
 }

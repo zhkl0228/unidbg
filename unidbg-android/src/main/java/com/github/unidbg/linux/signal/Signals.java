@@ -26,6 +26,7 @@ public class Signals {
     private static final Logger log = LoggerFactory.getLogger(Signals.class);
 
     public static final int SIGKILL = 9;
+    public static final int SIGPIPE = 13;
     public static final int SIGCHLD = 17;
     private static final int SIGCONT = 18;
     public static final int SIGSTOP = 19;
@@ -168,6 +169,7 @@ public class Signals {
             return true;
         }
         if ((action == null || !action.isIgnored()) &&
+                signum != SIGPIPE && // which the VM blocks in the threads of an app
                 signum != SIGCHLD && signum != SIGCONT && signum != SIGURG && signum != SIGWINCH) {
             log.warn("Signal {} has no handler, on a device it ends or stops the process. It goes on, LR={}", signum, emulator.getContext().getLRPointer());
         }

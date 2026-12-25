@@ -150,6 +150,11 @@ public abstract class InetSocketIO extends SocketIO {
         ERRORS.put("Connection refused", UnixEmulator.ECONNREFUSED);
         ERRORS.put("Connection timed out", UnixEmulator.ETIMEDOUT);
         ERRORS.put("Operation timed out", UnixEmulator.ETIMEDOUT); // macOS
+        ERRORS.put("Connection reset", UnixEmulator.ECONNRESET);
+        ERRORS.put("An existing connection was forcibly closed", UnixEmulator.ECONNRESET); // Windows
+        ERRORS.put("An established connection was aborted", UnixEmulator.ECONNRESET); // Windows
+        ERRORS.put("Broken pipe", UnixEmulator.EPIPE);
+        ERRORS.put("Protocol wrong type for socket", UnixEmulator.EPIPE); // macOS, while the other end closes
     }
 
     @Override

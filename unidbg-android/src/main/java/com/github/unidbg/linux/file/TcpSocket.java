@@ -3,360 +3,731 @@ package com.github.unidbg.linux.file;
 import com.alibaba.fastjson.util.IOUtils;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.linux.AndroidFileIO;
+import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
-import org.apache.commons.codec.binary.Hex;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.BufferedInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
-import java.net.SocketAddress;
-import java.net.SocketException;
-import java.net.SocketTimeoutException;
-import java.util.Arrays;
+import java.net.SocketOption;
+import java.net.StandardSocketOptions;
+import java.nio.ByteBuffer;
+import java.nio.channels.SelectableChannel;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
-public class TcpSocket extends InetSocketIO implements FileIO {
+/**
+ * A TCP socket. The channel of the host never waits: this keeps the state that the kernel has for the guest, and takes in
+ * what has come, as Java only tells by trying whether there is something.
+ */
+public class TcpSocket extends InetSocketIO implements LimitedFileIO {
 
     private static final Logger log = LoggerFactory.getLogger(TcpSocket.class);
 
-    private final Socket socket;
-    private ServerSocket serverSocket;
+    private static final int BUFFER_SIZE = 0x10000;
+    private static final int MAX_AVAILABLE = 0x40000;
+
+    private enum State {
+        /** Without a connection: there never was one, connecting failed, or it was reset or closed on both sides. */
+        CLOSED,
+        CONNECTING,
+        CONNECTED,
+        LISTENING
+    }
+
+    private enum Connect {
+        NOT_CALLED,
+        /** The guest was not told yet how it ended. */
+        CALLED,
+        DONE
+    }
 
     private final Emulator<?> emulator;
-
     private final short family;
+
+    private State state;
+    private Connect connect;
+
+    /**
+     * The channel of a connection, closed while the socket listens.
+     */
+    private SocketChannel channel;
+    private ServerSocketChannel server; // null when it does not
+    private InetSocketAddress boundAddress;
+
+    /**
+     * What the guest set, for another channel: one that failed to connect is of no use any more.
+     */
+    private final Map<SocketOption<?>, Object> options = new LinkedHashMap<>();
 
     public TcpSocket(Emulator<?> emulator) {
         this(emulator, AF_INET);
     }
 
     public TcpSocket(Emulator<?> emulator, short family) {
-        this(emulator, family, new Socket());
-    }
-
-    private TcpSocket(Emulator<?> emulator, short family, Socket socket) {
         super(family);
         this.emulator = emulator;
         this.family = family;
-        this.socket = socket;
+        this.state = State.CLOSED;
+        this.connect = Connect.NOT_CALLED;
+        try {
+            this.channel = open();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        printOpened();
+    }
+
+    /**
+     * @param listener which accepted the connection, that has the same options then
+     */
+    private TcpSocket(TcpSocket listener, SocketChannel channel) throws IOException {
+        super(listener.family);
+        this.emulator = listener.emulator;
+        this.family = listener.family;
+        this.state = State.CONNECTED;
+        this.connect = Connect.DONE;
+        this.options.putAll(listener.options);
+        this.channel = channel;
+        configure(channel);
+        printOpened();
+    }
+
+    private void printOpened() {
         if (emulator.getSyscallHandler().isVerbose()) {
             System.out.printf("Tcp opened '%s' from %s%n", this, emulator.getContext().getLRPointer());
         }
     }
 
-    protected OutputStream outputStream;
-    protected InputStream inputStream;
+    private SocketChannel open() throws IOException {
+        SocketChannel channel = SocketChannel.open();
+        configure(channel);
+        if (boundAddress != null) {
+            channel.bind(boundAddress);
+        }
+        return channel;
+    }
+
+    private void configure(SocketChannel channel) throws IOException {
+        channel.configureBlocking(false);
+        for (Map.Entry<SocketOption<?>, Object> entry : options.entrySet()) {
+            setOption(channel, entry.getKey(), entry.getValue());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> void setOption(SocketChannel channel, SocketOption<T> option, Object value) throws IOException {
+        channel.setOption(option, (T) value);
+    }
+
+    private void reopen() throws IOException {
+        closeChannel();
+        channel = open();
+    }
+
+    private void closeChannel() {
+        IOUtils.close(selector); // first: it keeps a channel open that is registered
+        selector = null;
+        IOUtils.close(channel);
+        IOUtils.close(server);
+        IOUtils.close(accepted);
+        server = null;
+        accepted = null;
+    }
 
     @Override
     public void close() {
-        IOUtils.close(outputStream);
-        IOUtils.close(inputStream);
-        IOUtils.close(socket);
-        IOUtils.close(serverSocket);
-        IOUtils.close(accepted);
-    }
-
-    @Override
-    public int write(byte[] data) {
+        if (state == State.CONNECTED) {
+            update();
+        }
         try {
-            if (log.isDebugEnabled()) {
-                Inspector.inspect(data, "write hex=" + Hex.encodeHexString(data));
+            if (input.available() > 0) {
+                channel.setOption(StandardSocketOptions.SO_LINGER, 0); // the peer gets a reset when not all was read
             }
-            outputStream.write(data);
-            return data.length;
         } catch (IOException e) {
-            log.debug("write failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.EPIPE);
-            return -1;
+            log.debug("close", e);
+        }
+        closeChannel();
+        if (state != State.CLOSED) { // a thread that still waits goes on
+            error = UnixEmulator.ECONNRESET;
+            onDisconnected();
         }
     }
 
-    @Override
-    public int recvfrom(Backend backend, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
-        if (addrlen != null) {
-            addrlen.setInt(0, 0); // a connection does not tell where the data is from
-            return recvfrom(backend, buf, len, flags, null, null);
-        }
-
-        boolean peek = (flags & MSG_PEEK) != 0;
-        if (peek &&
-                (flags & ~MSG_PEEK) == 0 &&
-                inputStream.markSupported() &&
-                src_addr == null && addrlen == null) {
-            try {
-                inputStream.mark(len);
-                return readInternal(buf, len, false);
-            } finally {
-                try {
-                    inputStream.reset();
-                } catch (IOException e) {
-                    log.warn("recvfrom", e);
-                }
-            }
-        }
-
-        return super.recvfrom(backend, buf, len, flags, src_addr, addrlen);
-    }
-
-    private byte[] receiveBuf;
-
-    @Override
-    public int read(Backend backend, Pointer buffer, int count) {
-        int read = readInternal(buffer, count, true);
-        if (read > 0) {
-            totalRead += read;
-        }
-        return read;
-    }
-
-    protected int readInternal(Pointer buffer, int count, boolean logRead) {
-        try {
-            if (receiveBuf == null) {
-                receiveBuf = new byte[socket.getReceiveBufferSize()];
-            }
-            socket.setSoTimeout((int) getReceiveTimeout());
-            int read = inputStream.read(receiveBuf, 0, Math.min(count, receiveBuf.length));
-            if (read <= 0) {
-                return 0; // the end of the stream is 0 for the guest
-            }
-
-            byte[] data = Arrays.copyOf(receiveBuf, read);
-            buffer.write(0, data, 0, data.length);
-            if (logRead && log.isDebugEnabled()) {
-                Inspector.inspect(data, "readInternal socket=" + socket);
-            }
-            return data.length;
-        } catch (SocketTimeoutException e) {
-            return -UnixEmulator.EAGAIN;
-        } catch (IOException e) {
-            log.debug("readInternal", e);
-            emulator.getMemory().setErrno(UnixEmulator.ECONNRESET);
-            return -1;
-        }
-    }
-
-    @Override
-    public int listen(int backlog) {
-        try {
-            SocketAddress address = socket.getLocalSocketAddress(); // a closed one gives the wildcard address
-            serverSocket = new ServerSocket();
-            com.alibaba.fastjson.util.IOUtils.close(socket);
-            serverSocket.bind(address, backlog);
-            return 0;
-        } catch (IOException e) {
-            log.debug("listen failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.EOPNOTSUPP);
-            return -1;
-        }
-    }
-
-    private Socket accepted;
+    private Selector selector;
 
     /**
-     * Whether a read or an accept has something to give at once: data, the end of the stream or a connection.
+     * @param timeoutMillis 0 not to wait, negative to wait without a limit
+     * @return whether the channel is ready for the operation of {@link SelectionKey}
+     */
+    private boolean select(int operation, long timeoutMillis) throws IOException {
+        if (selector == null) {
+            selector = Selector.open();
+        }
+        SelectableChannel channel = server == null ? this.channel : server;
+        SelectionKey key = channel.keyFor(selector);
+        if (key == null) {
+            channel.register(selector, operation);
+        } else {
+            key.interestOps(operation);
+        }
+        int count = timeoutMillis == 0 ? selector.selectNow() : selector.select(Math.max(timeoutMillis, 0));
+        selector.selectedKeys().clear();
+        return count > 0;
+    }
+
+    /**
+     * Waits in Java, for a call that has not waited with the thread dispatcher.
+     *
+     * @param timeoutMillis 0 to wait without a limit
+     * @return false when the time is up
+     */
+    private boolean waitFor(int operation, long startNanos, long timeoutMillis) throws IOException {
+        long left = timeoutMillis - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        if (timeoutMillis > 0 && left <= 0) {
+            return false;
+        }
+        select(operation, timeoutMillis > 0 ? left : -1);
+        return true;
+    }
+
+    private boolean isNonBlock() {
+        return (oflags & IOConstants.O_NONBLOCK) != 0;
+    }
+
+    private final DataQueue input = new DataQueue();
+    private boolean inputEnded; // the peer has sent its last
+    private boolean readShutdown;
+    private boolean writeShutdown;
+    private int error; // an errno, which the next call that asks gives once
+    private ByteBuffer receiveBuffer;
+
+    /**
+     * Looks at what has happened to the connection since the last call.
+     */
+    private void update() {
+        if (state == State.CONNECTING) {
+            try {
+                if (channel.finishConnect()) {
+                    onConnected();
+                }
+            } catch (IOException e) {
+                onConnectFailed(e);
+            }
+        }
+        if (state == State.CONNECTED && !inputEnded) {
+            takeInput();
+        }
+    }
+
+    private void onConnected() {
+        state = State.CONNECTED;
+        totalSpace++;
+    }
+
+    private void onConnectFailed(IOException e) {
+        error = getErrno(e);
+        onDisconnected();
+        try {
+            reopen();
+        } catch (IOException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    private void onDisconnected() {
+        state = State.CLOSED;
+        readShutdown = true;
+        writeShutdown = true;
+        full = false;
+    }
+
+    private void takeInput() {
+        if (receiveBuffer == null) {
+            receiveBuffer = ByteBuffer.allocate(BUFFER_SIZE);
+        }
+        try {
+            int size;
+            do {
+                if (input.available() >= MAX_AVAILABLE) {
+                    return;
+                }
+                receiveBuffer.clear();
+                size = channel.read(receiveBuffer);
+                if (size > 0) {
+                    input.add(receiveBuffer.array(), 0, size);
+                }
+            } while (size > 0);
+            if (size == -1) {
+                inputEnded = true;
+                readShutdown = true;
+                checkBothEnded();
+            }
+        } catch (IOException e) {
+            error = getErrno(e);
+            onDisconnected();
+        }
+    }
+
+    private void checkBothEnded() {
+        if (inputEnded && writeShutdown) {
+            onDisconnected();
+        }
+    }
+
+    @Override
+    protected int takeError() {
+        update();
+        int error = this.error;
+        this.error = 0;
+        return error;
+    }
+
+    /**
+     * Never waits: gives EINPROGRESS for a connection that is started, and EALREADY for one that still is. When it no longer
+     * is connecting the next call tells how it ended.
      */
     @Override
-    public boolean canRead() {
+    protected int connect(InetSocketAddress address) throws IOException {
+        update();
+        if (connect == Connect.DONE || state == State.LISTENING) {
+            return -UnixEmulator.EISCONN;
+        }
+        if (connect == Connect.NOT_CALLED) {
+            startConnect(address);
+            connect = Connect.CALLED;
+            return -UnixEmulator.EINPROGRESS;
+        }
+        if (state == State.CONNECTING) {
+            return -UnixEmulator.EALREADY;
+        }
+        if (state == State.CONNECTED) {
+            connect = Connect.DONE;
+            return 0;
+        }
+        connect = Connect.NOT_CALLED;
+        readShutdown = false;
+        writeShutdown = false;
+        return error == 0 ? -UnixEmulator.ECONNABORTED : -takeError();
+    }
+
+    private void startConnect(InetSocketAddress address) throws IOException {
         try {
-            if (serverSocket != null) {
-                return hasConnection();
+            state = State.CONNECTING;
+            if (channel.connect(address)) {
+                onConnected();
             }
-            return inputStream == null || hasInput();
+        } catch (ConnectException e) { // some hosts tell at once
+            onConnectFailed(e);
         } catch (IOException e) {
-            log.debug("canRead", e);
-            return true; // the call itself reports it
+            state = State.CLOSED;
+            reopen();
+            throw e;
         }
     }
 
-    @Override
-    public int getPollEvents() {
-        if (serverSocket != null) {
-            return canRead() ? POLLIN : 0;
-        }
-        if (inputStream == null) { // not connected
-            return POLLOUT | POLLHUP;
-        }
-        int events = super.getPollEvents();
-        return inputEnded ? events | POLLRDHUP : events;
+    public boolean isConnecting() {
+        update();
+        return state == State.CONNECTING;
     }
 
-    private long totalAccepted; // the connections of a listening socket
-    private long totalRead;
-    private boolean inputEnded;
-
-    @Override
-    public long getTotalInput() {
+    /**
+     * Waits in Java until the connection is there or has failed, at most for the time of SO_SNDTIMEO.
+     *
+     * @return false when the time is up
+     */
+    public boolean waitForConnection() {
         try {
-            if (serverSocket != null) {
-                return totalAccepted;
+            long startNanos = System.nanoTime();
+            while (isConnecting()) {
+                if (!waitFor(SelectionKey.OP_CONNECT, startNanos, getSendTimeout())) {
+                    return false;
+                }
             }
-            return inputStream == null ? totalRead : totalRead + inputStream.available() + (inputEnded ? 1 : 0);
+            return true;
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
     }
 
-    private static final int PROBE_MILLIS = 1; // Java only tells by trying, and 0 is no limit
+    private boolean full; // the last write found no space for all of it
+    private long totalSpace;
 
-    private boolean hasConnection() throws IOException {
-        if (accepted != null) {
-            return true;
-        }
-        serverSocket.setSoTimeout(PROBE_MILLIS);
+    private boolean hasSpace() {
         try {
-            accepted = serverSocket.accept();
-            totalAccepted++;
-            return true;
-        } catch (SocketTimeoutException e) {
-            return false;
-        } finally {
-            serverSocket.setSoTimeout(0);
+            if (full && select(SelectionKey.OP_WRITE, 0)) {
+                full = false;
+                totalSpace++;
+            }
+            return !full;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
         }
     }
 
-    protected boolean hasInput() throws IOException {
-        if (inputStream.available() > 0) {
-            return true;
+    @Override
+    public long getTotalSpace() {
+        return totalSpace;
+    }
+
+    @Override
+    public boolean canWrite() {
+        update();
+        return state != State.CONNECTING && (error != 0 || state != State.CONNECTED || writeShutdown || hasSpace());
+    }
+
+    @Override
+    public int write(byte[] data) {
+        return write(data, false);
+    }
+
+    @Override
+    public int write(byte[] data, boolean dontWait) {
+        if (log.isDebugEnabled()) {
+            Inspector.inspect(data, "write " + this);
         }
-        socket.setSoTimeout(PROBE_MILLIS);
+        update();
+        if (state == State.CONNECTING && (dontWait || !waitForConnection())) {
+            return -UnixEmulator.EAGAIN;
+        }
+        if (error != 0) {
+            return -takeError();
+        }
+        if (state != State.CONNECTED || writeShutdown) {
+            return -UnixEmulator.EPIPE;
+        }
+        ByteBuffer buffer = ByteBuffer.wrap(data);
         try {
-            inputStream.mark(1);
-            if (inputStream.read() == -1) {
-                inputEnded = true;
-            } else {
-                inputStream.reset();
+            long startNanos = System.nanoTime();
+            while (true) {
+                int written;
+                do {
+                    written = channel.write(buffer);
+                } while (written > 0 && buffer.hasRemaining());
+                if (!buffer.hasRemaining()) {
+                    return data.length;
+                }
+                full = true;
+                if (dontWait || !waitFor(SelectionKey.OP_WRITE, startNanos, getSendTimeout())) {
+                    return buffer.position() == 0 ? -UnixEmulator.EAGAIN : buffer.position();
+                }
             }
-            return true;
-        } catch (SocketTimeoutException e) {
-            return false;
-        } finally {
-            socket.setSoTimeout(0);
+        } catch (IOException e) {
+            onDisconnected();
+            int errno = getErrno(e);
+            if (buffer.position() == 0) {
+                return -errno;
+            }
+            error = errno;
+            return buffer.position();
+        }
+    }
+
+    @Override
+    public boolean raisesSignal(int count) {
+        return count == 0;
+    }
+
+    @Override
+    public int sendto(byte[] data, int flags, Pointer dest_addr, int addrlen) {
+        if ((flags & ~(MSG_NOSIGNAL | MSG_DONTWAIT | MSG_EOR)) != 0) {
+            return super.sendto(data, flags, dest_addr, addrlen);
+        }
+        return write(data, (flags & MSG_DONTWAIT) != 0); // the address means nothing for a connection
+    }
+
+    /**
+     * Whether a read has something to give at once: data, the end of the stream or an error.
+     */
+    @Override
+    public boolean canRead() {
+        update();
+        return input.available() > 0 || error != 0 || readShutdown || state == State.CLOSED || state == State.LISTENING;
+    }
+
+    @Override
+    public int read(Backend backend, Pointer buffer, int count) {
+        return receive(buffer, count, 0);
+    }
+
+    @Override
+    public int recvfrom(Backend backend, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
+        if ((flags & ~(MSG_PEEK | MSG_NOSIGNAL)) != 0) {
+            return super.recvfrom(backend, buf, len, flags, src_addr, addrlen);
+        }
+        if (addrlen != null) {
+            addrlen.setInt(0, 0); // a connection does not tell where the data is from
+        }
+        return receive(buf, len, flags);
+    }
+
+    private int receive(Pointer buffer, int count, int flags) {
+        if (state == State.LISTENING) {
+            return -UnixEmulator.ENOTCONN;
+        }
+        try {
+            long startNanos = System.nanoTime();
+            while (!canRead()) {
+                int operation = state == State.CONNECTING ? SelectionKey.OP_CONNECT : SelectionKey.OP_READ;
+                if (isNonBlock() || !waitFor(operation, startNanos, getReceiveTimeout())) {
+                    return -UnixEmulator.EAGAIN;
+                }
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        if (input.available() == 0) {
+            if (inputEnded) {
+                return 0;
+            }
+            return error != 0 ? -takeError() : readShutdown ? 0 : -UnixEmulator.ENOTCONN;
+        }
+        byte[] data = input.read(count, (flags & MSG_PEEK) != 0);
+        buffer.write(0, data, 0, data.length);
+        if (log.isDebugEnabled()) {
+            Inspector.inspect(data, "read " + this);
+        }
+        return data.length;
+    }
+
+    @Override
+    protected int available() {
+        update();
+        return state == State.LISTENING ? -UnixEmulator.EINVAL : input.available();
+    }
+
+    @Override
+    public int getPollEvents() {
+        if (state == State.LISTENING) {
+            return hasConnection() ? POLLIN : 0;
+        }
+        update();
+        if (state == State.CONNECTING) {
+            return 0;
+        }
+        int events = writeShutdown || hasSpace() ? POLLOUT : 0;
+        if (input.available() > 0) {
+            events |= POLLIN;
+        }
+        if (readShutdown) {
+            events |= POLLIN | POLLRDHUP;
+        }
+        if (state == State.CLOSED || readShutdown && writeShutdown) {
+            events |= POLLHUP;
+        }
+        return error == 0 ? events : events | POLLERR;
+    }
+
+    @Override
+    public long getTotalInput() {
+        if (state == State.LISTENING) {
+            return totalAccepted;
+        }
+        return input.getTotalWritten() + (readShutdown ? 1 : 0);
+    }
+
+    private SocketChannel accepted; // the next connection for the guest
+    private long totalAccepted;
+
+    private boolean hasConnection() {
+        try {
+            if (accepted == null) {
+                accepted = server.accept();
+                if (accepted != null) {
+                    totalAccepted++;
+                }
+            }
+            return accepted != null;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Whether an accept has something to give at once: a connection or an error.
+     */
+    public boolean canAccept() {
+        return state != State.LISTENING || hasConnection();
+    }
+
+    @Override
+    public int listen(int backlog) {
+        if (state == State.LISTENING) {
+            return 0;
+        }
+        if (state != State.CLOSED || connect != Connect.NOT_CALLED) {
+            return -UnixEmulator.EINVAL;
+        }
+        try {
+            closeChannel();
+            server = ServerSocketChannel.open();
+            server.configureBlocking(false);
+            for (Map.Entry<SocketOption<?>, Object> entry : options.entrySet()) {
+                setServerOption(entry.getKey(), entry.getValue());
+            }
+            server.bind(boundAddress, backlog == 0 ? 1 : backlog); // Java takes 0 for the default
+            boundAddress = (InetSocketAddress) server.getLocalAddress();
+            state = State.LISTENING;
+            return 0;
+        } catch (IOException e) {
+            int errno = getErrno(e);
+            try {
+                reopen();
+            } catch (IOException ex) {
+                throw new IllegalStateException(ex);
+            }
+            return -errno;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> void setServerOption(SocketOption<T> option, Object value) throws IOException {
+        if (server.supportedOptions().contains(option)) { // the others are for the connections
+            server.setOption(option, (T) value);
         }
     }
 
     @Override
     public AndroidFileIO accept(Pointer addr, Pointer addrlen) {
+        if (state != State.LISTENING) { // also when another thread ended that while this one waited
+            emulator.getMemory().setErrno(UnixEmulator.EINVAL);
+            return null;
+        }
         try {
-            serverSocket.setSoTimeout((int) getReceiveTimeout());
-            Socket socket = accepted == null ? serverSocket.accept() : accepted;
+            long startNanos = System.nanoTime();
+            while (!canAccept()) {
+                if (isNonBlock() || !waitFor(SelectionKey.OP_ACCEPT, startNanos, getReceiveTimeout())) {
+                    emulator.getMemory().setErrno(UnixEmulator.EAGAIN);
+                    return null;
+                }
+            }
+            TcpSocket io = new TcpSocket(this, accepted);
             accepted = null;
-            TcpSocket io = new TcpSocket(emulator, family, socket);
-            io.inputStream = new BufferedInputStream(socket.getInputStream());
-            io.outputStream = socket.getOutputStream();
             if (addr != null) {
                 io.getpeername(addr, addrlen);
             }
             return io;
         } catch (IOException e) {
-            log.debug("accept failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.EAGAIN);
-            return null;
+            throw new IllegalStateException(e);
         }
     }
 
     @Override
     protected int bind(InetSocketAddress address) throws IOException {
-        if (socket.isBound()) {
+        if (server != null || channel.getLocalAddress() != null) {
             return -UnixEmulator.EINVAL;
         }
-        socket.bind(address);
+        channel.bind(address);
+        boundAddress = (InetSocketAddress) channel.getLocalAddress();
         return 0;
     }
 
     @Override
-    protected int connect(InetSocketAddress address) throws IOException {
-        socket.connect(address);
-        outputStream = socket.getOutputStream();
-        inputStream = new BufferedInputStream(socket.getInputStream());
-        return 0;
+    protected InetSocketAddress getRemoteSocketAddress() throws IOException {
+        update();
+        return state == State.CONNECTED ? (InetSocketAddress) channel.getRemoteAddress() : null;
     }
 
     @Override
-    protected InetSocketAddress getRemoteSocketAddress() {
-        return (InetSocketAddress) socket.getRemoteSocketAddress();
-    }
-
-    @Override
-    protected InetSocketAddress getLocalSocketAddress() {
-        return (InetSocketAddress) (serverSocket == null ? socket.getLocalSocketAddress() : serverSocket.getLocalSocketAddress());
-    }
-
-    @Override
-    protected void setKeepAlive(int keepAlive) throws SocketException {
-        socket.setKeepAlive(keepAlive != 0);
-    }
-
-    @Override
-    protected void setSendBufferSize(int size) throws SocketException {
-        socket.setSendBufferSize(size);
-
-    }
-
-    @Override
-    protected void setReceiveBufferSize(int size) throws SocketException {
-        socket.setReceiveBufferSize(size);
-    }
-
-    @Override
-    protected void setReuseAddress(int reuseAddress) throws SocketException {
-        socket.setReuseAddress(reuseAddress != 0);
-    }
-
-    @Override
-    protected void setTcpNoDelay(int tcpNoDelay) throws SocketException {
-        socket.setTcpNoDelay(tcpNoDelay != 0);
-    }
-
-    @Override
-    protected int getTcpNoDelay() throws SocketException {
-        return socket.getTcpNoDelay() ? 1 : 0;
+    protected InetSocketAddress getLocalSocketAddress() throws IOException {
+        InetSocketAddress address = (InetSocketAddress) (server == null ? channel.getLocalAddress() : server.getLocalAddress());
+        return address == null ? new InetSocketAddress(0) : address; // not bound
     }
 
     @Override
     public int shutdown(int how) {
-        try {
-            switch (how) {
-                case SHUT_RD:
-                    shutdownInput();
-                    return 0;
-                case SHUT_WR:
-                    shutdownOutput();
-                    return 0;
-                case SHUT_RDWR:
-                    com.alibaba.fastjson.util.IOUtils.close(outputStream);
-                    IOUtils.close(inputStream);
-                    outputStream = null;
-                    inputStream = null;
-                    return 0;
-            }
-        } catch (IOException e) {
-            log.debug("shutdown failed: how={}", how, e);
-            emulator.getMemory().setErrno(UnixEmulator.ENOTCONN);
-            return -1;
+        if (how < SHUT_RD || how > SHUT_RDWR) {
+            return -UnixEmulator.EINVAL;
         }
-
-        return super.shutdown(how);
+        update();
+        try {
+            if (state == State.LISTENING) {
+                if (how != SHUT_WR) {
+                    state = State.CLOSED;
+                    boundAddress = null; // connections may still use the port
+                    reopen();
+                }
+                return 0;
+            }
+            if (state == State.CONNECTING) {
+                state = State.CLOSED;
+                connect = Connect.NOT_CALLED;
+                error = UnixEmulator.ECONNRESET;
+                reopen();
+                return 0;
+            }
+            readShutdown |= how != SHUT_WR;
+            if (state == State.CLOSED) {
+                writeShutdown |= how != SHUT_RD;
+                return -UnixEmulator.ENOTCONN;
+            }
+            if (how != SHUT_RD && !writeShutdown) {
+                writeShutdown = true;
+                channel.shutdownOutput();
+                checkBothEnded();
+            }
+            return 0;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
-    protected void shutdownInput() throws IOException {
-        socket.shutdownInput();
+    private <T> void setOption(SocketOption<T> option, T value) throws IOException {
+        options.put(option, value);
+        if (server == null) {
+            channel.setOption(option, value);
+        } else {
+            setServerOption(option, value);
+        }
     }
 
-    protected void shutdownOutput() throws IOException {
-        socket.shutdownOutput();
+    @Override
+    protected void setKeepAlive(int keepAlive) throws IOException {
+        setOption(StandardSocketOptions.SO_KEEPALIVE, keepAlive != 0);
+    }
+
+    @Override
+    protected void setSendBufferSize(int size) throws IOException {
+        setOption(StandardSocketOptions.SO_SNDBUF, size);
+    }
+
+    @Override
+    protected void setReceiveBufferSize(int size) throws IOException {
+        setOption(StandardSocketOptions.SO_RCVBUF, size);
+    }
+
+    @Override
+    protected void setReuseAddress(int reuseAddress) throws IOException {
+        setOption(StandardSocketOptions.SO_REUSEADDR, reuseAddress != 0);
+    }
+
+    @Override
+    protected void setLinger(int seconds) throws IOException {
+        setOption(StandardSocketOptions.SO_LINGER, seconds);
+    }
+
+    @Override
+    protected void setTcpNoDelay(int tcpNoDelay) throws IOException {
+        setOption(StandardSocketOptions.TCP_NODELAY, tcpNoDelay != 0);
+    }
+
+    @Override
+    protected int getTcpNoDelay() {
+        return Boolean.TRUE.equals(options.get(StandardSocketOptions.TCP_NODELAY)) ? 1 : 0;
     }
 
     @Override
     public String toString() {
-        return socket.toString();
+        return String.valueOf(server == null ? channel : server);
     }
 }

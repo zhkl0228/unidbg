@@ -29,8 +29,7 @@ take out what gets done, and add what a change leaves open.
   the file, or `msync`.
 - Descriptors that `dup` made share `FD_CLOEXEC`, where each has its own.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready and `select` ignores its timeout, unless a
-  UDP socket, a `timerfd` or a `signalfd` is among the files, and a read of another file with `O_NONBLOCK` waits where
-  it would fail with `EAGAIN`.
+  TCP or UDP socket, a `timerfd` or a `signalfd` is among the files.
 - Without the thread dispatcher a signal that `tgkill` sends, which is what `raise` does, is lost.
 - `fork` fails with `ENOSYS`, or with a `ProgramRunner` works like `vfork`: the child runs on the memory of its parent, which
   goes on when the child calls `execve` or `_exit`. `getpid` gives the child the pid of its parent.
@@ -46,15 +45,14 @@ take out what gets done, and add what a change leaves open.
 - `recvfrom` and `recvmsg` of an empty pipe wait for input, where they would fail with `ENOTSOCK`.
 - Raw sockets, those for `IPPROTO_ICMP` and `shutdown` of a UDP socket throw.
 - `SIOCGIFNETMASK`, `SIOCGIFMTU` and the requests about wireless networks, such as `SIOCGIWAP`, are not implemented.
-- `connect` of a TCP socket with `O_NONBLOCK` waits for the connection and returns 0, where it would fail with
-  `EINPROGRESS`.
-- `poll` and `epoll_wait` report the end of a TCP connection (`EPOLLRDHUP`) once all before it has been read, and one that
-  was reset as readable only, without `EPOLLERR` and `EPOLLHUP`.
-- `SO_SNDTIMEO` is accepted and ignored.
-- A pipe or a socket pair takes any amount, so a write never waits and never fails with `EAGAIN`.
-- A write to a closed pipe or socket fails with `EPIPE`, without the `SIGPIPE` before it.
-- Java only tells by trying whether a TCP socket has input or a connection: each check of a waiting one takes 1 ms, in
-  which no other thread of the guest runs.
+- The flags of `send` and `recv` that throw are among others `MSG_WAITALL` and `MSG_MORE`, and `getsockopt` throws for all
+  but `SO_ERROR` and `TCP_NODELAY`.
+- When the other side has ended a TCP connection and then resets it, only the next write tells: `poll` and `epoll_wait`
+  do not report `EPOLLERR` and `EPOLLHUP` before.
+- A TCP socket that listens loses its port with `shutdown`, so another `listen` takes a free one.
+- A write to a socket pair that is full fails with `EPIPE` and a `SIGPIPE` when the other end is closed meanwhile, where
+  Linux gives `ECONNRESET`, or `EPIPE` without the signal.
+- The threads of an app have `SIGPIPE` blocked, as well as `SIGQUIT` and `SIGUSR1`: here a thread starts with an empty mask.
 
 ### JNI
 

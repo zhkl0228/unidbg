@@ -56,6 +56,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     private static final int SO_SNDBUF = 7;
     private static final int SO_RCVBUF = 8;
     private static final int SO_KEEPALIVE = 9;
+    private static final int SO_LINGER = 13;
     private static final int SO_RCVTIMEO = 20;
     private static final int SO_SNDTIMEO = 21;
     protected static final int SO_PEERSEC = 31;
@@ -70,7 +71,8 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     static final int MSG_PEEK = 0x02; /* Peek at incoming messages. */
     public static final int MSG_TRUNC = 0x20; /* The data was longer than the buffer. */
     public static final int MSG_DONTWAIT = 0x40; /* Nonblocking IO. */
-    protected static final int MSG_NOSIGNAL = 0x4000; /* Do not generate SIGPIPE. */
+    static final int MSG_EOR = 0x80; /* End of record. */
+    public static final int MSG_NOSIGNAL = 0x4000; /* Do not generate SIGPIPE. */
 
     public static short IFF_UP = 0x1; /* interface is up		*/
     public static short IFF_BROADCAST = 0x2;		/* broadcast address valid	*/
@@ -106,7 +108,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
                 case SOL_SOCKET:
                     if (optname == SO_ERROR) {
                         optlen.setInt(0, 4);
-                        optval.setInt(0, 0);
+                        optval.setInt(0, takeError());
                         return 0;
                     }
                     break;
@@ -122,6 +124,20 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
             throw new IllegalStateException(e);
         }
         throw new AbstractMethodError(getClass().getName() + ": getsockopt level=" + level + ", optname=" + optname + ", optval=" + optval + ", optlen=" + optlen);
+    }
+
+    /**
+     * @return the errno of what went wrong since the last call, which gives it once, else 0
+     */
+    protected int takeError() {
+        return 0;
+    }
+
+    /**
+     * @return whether each write is a message of its own, of which a read that is too short loses the rest
+     */
+    public boolean hasMessages() {
+        return false;
     }
 
     protected abstract int getTcpNoDelay() throws SocketException;
@@ -162,10 +178,17 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
                             }
                             setKeepAlive(optval.getInt(0));
                             return 0;
+                        case SO_LINGER:
+                            if (optlen != 8) {
+                                throw new IllegalStateException("optlen=" + optlen);
+                            }
+                            setLinger(optval.getInt(0) == 0 ? -1 : optval.getInt(4));
+                            return 0;
                         case SO_RCVTIMEO:
                             receiveTimeout = getMillis(optval, optlen);
                             return 0;
                         case SO_SNDTIMEO:
+                            sendTimeout = getMillis(optval, optlen);
                             return 0;
                     }
                     break;
@@ -203,6 +226,15 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         return receiveTimeout;
     }
 
+    private long sendTimeout;
+
+    /**
+     * @return how many milliseconds a send may wait, SO_SNDTIMEO, 0 for no limit.
+     */
+    public long getSendTimeout() {
+        return sendTimeout;
+    }
+
     /**
      * @param optlen the size of the struct timeval, which has two numbers of the size of a pointer
      */
@@ -217,6 +249,14 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
      * Only means something for datagrams.
      */
     protected void setBroadcast(int broadcast) throws IOException {
+    }
+
+    /**
+     * Only means something for a connection.
+     *
+     * @param seconds how long close waits for what is not sent yet, 0 to reset the connection, -1 for the default
+     */
+    protected void setLinger(int seconds) throws IOException {
     }
 
     protected abstract void setTcpNoDelay(int tcpNoDelay) throws IOException;

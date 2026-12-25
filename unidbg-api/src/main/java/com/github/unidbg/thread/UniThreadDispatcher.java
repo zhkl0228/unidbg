@@ -142,7 +142,30 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         }
     }
 
+    /**
+     * How often a task was set running.
+     */
+    private long runs;
+
+    private static final long SPIN_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
+
+    /**
+     * Does not keep the processor busy while all tasks wait, once that takes longer than a moment.
+     */
+    private static void idle(long idleNanos) {
+        if (idleNanos < SPIN_NANOS) {
+            Thread.yield();
+            return;
+        }
+        try {
+            TimeUnit.MILLISECONDS.sleep(1);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException("Interrupted while all tasks wait", e);
+        }
+    }
+
     private void setRunning(Task task, RunnableTask running) {
+        this.runs++;
         this.dispatchedTask = task;
         this.runningTask = running;
         emulator.set(Task.TASK_KEY, task == null ? null : getThread(task));
@@ -233,6 +256,8 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         RunnableTask callerRunning = runningTask;
         try {
             long start = System.currentTimeMillis();
+            long lastRuns = runs;
+            long lastRunNanos = System.nanoTime();
             while (true) {
                 if (taskList.isEmpty()) {
                     throw new IllegalStateException();
@@ -290,6 +315,13 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 }
                 if (taskList.isEmpty()) {
                     return null;
+                }
+
+                if (runs == lastRuns) {
+                    idle(System.nanoTime() - lastRunNanos);
+                } else {
+                    lastRuns = runs;
+                    lastRunNanos = System.nanoTime();
                 }
 
                 if (log.isDebugEnabled()) {

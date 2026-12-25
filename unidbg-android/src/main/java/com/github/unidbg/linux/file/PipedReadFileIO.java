@@ -2,6 +2,7 @@ package com.github.unidbg.linux.file;
 
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.linux.IOConstants;
+import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -17,18 +18,17 @@ public class PipedReadFileIO extends PipedFileIO {
 
     @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        int size = Math.min(count, this.buffer.available());
-        if (size == 0) {
-            return 0;
-        }
-
-        byte[] data = new byte[size];
-        int read = this.buffer.read(data, 0, size);
-        buffer.write(0, data, 0, read);
+        byte[] data = this.buffer.read(count, false);
+        buffer.write(0, data, 0, data.length);
         if (log.isDebugEnabled()) {
             log.debug(Inspector.inspectString(data, "read fd=" + writefd));
         }
-        return read;
+        return data.length;
+    }
+
+    @Override
+    public int write(byte[] data) {
+        return -UnixEmulator.EBADF;
     }
 
     @Override
@@ -48,7 +48,7 @@ public class PipedReadFileIO extends PipedFileIO {
 
     @Override
     public void close() {
-        buffer.close();
+        buffer.closeReader();
     }
 
     @Override

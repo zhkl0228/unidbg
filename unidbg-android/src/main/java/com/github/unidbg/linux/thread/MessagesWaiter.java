@@ -109,7 +109,7 @@ public class MessagesWaiter extends AndroidWaiter {
         super.onSignal(task);
 
         receive();
-        if (!done && (count > 0 || !isRestart(task))) {
+        if (!done && (count > 0 || file.getReceiveTimeout() > 0 || !isRestart(task))) {
             end(-UnixEmulator.EINTR);
         }
     }

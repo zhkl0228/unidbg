@@ -31,6 +31,34 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
         return super.fcntl(emulator, cmd, arg);
     }
 
+    private static final int FIONREAD = 0x541b;
+    private static final int FIONBIO = 0x5421;
+
+    @Override
+    public int ioctl(Emulator<?> emulator, long request, long argp) {
+        if (request == FIONBIO) {
+            boolean nonBlock = UnidbgPointer.pointer(emulator, argp).getInt(0) != 0;
+            setFlags(nonBlock ? oflags | IOConstants.O_NONBLOCK : oflags & ~IOConstants.O_NONBLOCK);
+            return 0;
+        }
+        if (request == FIONREAD) {
+            int available = available();
+            if (available < 0) {
+                return available;
+            }
+            UnidbgPointer.pointer(emulator, argp).setInt(0, available);
+            return 0;
+        }
+        return super.ioctl(emulator, request, argp);
+    }
+
+    /**
+     * @return how many bytes there are to read, for FIONREAD, or a negative errno
+     */
+    protected int available() {
+        throw new UnsupportedOperationException("FIONREAD of " + getClass().getName());
+    }
+
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
         throw new UnsupportedOperationException(getClass().getName());

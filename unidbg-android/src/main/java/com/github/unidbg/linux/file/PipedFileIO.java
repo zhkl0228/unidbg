@@ -21,6 +21,26 @@ abstract class PipedFileIO extends BaseAndroidFileIO implements AndroidFileIO {
         this.writefd = writefd;
     }
 
+    private static final int F_SETPIPE_SZ = 1031;
+    private static final int F_GETPIPE_SZ = 1032;
+
+    @Override
+    public int fcntl(Emulator<?> emulator, int cmd, long arg) {
+        switch (cmd) {
+            case F_SETPIPE_SZ:
+                return buffer.setSize((int) arg);
+            case F_GETPIPE_SZ:
+                return buffer.getSize();
+            default:
+                return super.fcntl(emulator, cmd, arg);
+        }
+    }
+
+    @Override
+    protected int available() {
+        return buffer.available();
+    }
+
     @Override
     public final long lseek(long offset, int whence) {
         return -UnixEmulator.ESPIPE;

@@ -1,115 +1,114 @@
 package com.github.unidbg.linux.file;
 
 import com.github.unidbg.file.linux.Inode;
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.ByteBuffer;
-import java.util.ArrayDeque;
-import java.util.Arrays;
-import java.util.Deque;
+import com.github.unidbg.unix.UnixEmulator;
 
 /**
- * The bytes on their way through a pipe, or through a socket pair in one direction. It takes any amount: all threads of
- * the guest share one Java thread, so while a write waited for space nobody could read.
+ * The bytes on their way through a pipe, in pages as Linux has them: how much fits depends on how the writes filled them.
  */
-public class PipeBuffer extends InputStream {
+public class PipeBuffer extends DataQueue {
+
+    private static final int PAGE_SIZE = 0x1000;
+    private static final int MAX_PAGES = 0x100; // /proc/sys/fs/pipe-max-size
 
     final long inode = Inode.nextAnonymous();
 
-    private final Deque<ByteBuffer> chunks = new ArrayDeque<>();
-    private int available;
-    private long written;
+    private int maxPages = 16;
     private boolean writerClosed;
     private boolean readerClosed;
 
-    private final OutputStream writer = new OutputStream() {
-        @Override
-        public void write(int b) throws IOException {
-            write(new byte[]{(byte) b}, 0, 1);
+    /**
+     * @param limited false to take all of the data
+     * @return the number of bytes written, or a negative errno, EAGAIN without any space
+     */
+    int write(byte[] data, boolean limited) {
+        if (data.length == 0) {
+            return 0;
         }
-
-        @Override
-        public void write(byte[] b, int off, int len) throws IOException {
-            if (readerClosed || writerClosed) {
-                throw new IOException("Pipe closed");
-            }
-            if (len > 0) {
-                chunks.add(ByteBuffer.wrap(Arrays.copyOfRange(b, off, off + len)));
-                available += len;
-                written += len;
-            }
+        if (readerClosed) {
+            return -UnixEmulator.EPIPE;
         }
-
-        @Override
-        public void close() {
-            writerClosed = true;
+        int written = 0;
+        int rest = data.length % PAGE_SIZE; // which goes to the last page when it has the space for all of it
+        Chunk last = chunks.peekLast();
+        if (last != null && rest <= last.getSpace()) {
+            last.append(data, 0, rest);
+            written = rest;
         }
-    };
-
-    public OutputStream getWriter() {
-        return writer;
+        while (written < data.length && (!limited || hasSpace())) {
+            Chunk page = new Chunk(PAGE_SIZE);
+            int length = Math.min(data.length - written, PAGE_SIZE);
+            page.append(data, written, length);
+            chunks.add(page);
+            written += length;
+        }
+        onWritten(written);
+        return written == 0 ? -UnixEmulator.EAGAIN : written;
     }
 
     /**
-     * @return whether a read has something to give at once, which may be the end: the writer is closed, or the reader of
-     * a socket pair has shut down its input.
+     * @return whether another page fits
      */
-    public boolean canRead() {
-        return available > 0 || writerClosed || readerClosed;
+    boolean hasSpace() {
+        return chunks.size() < maxPages;
     }
 
-    public boolean isWriterClosed() {
+    @Override
+    void onRemoved(Chunk page) {
+        if (chunks.size() == maxPages - 1) {
+            onSpace(); // it was full
+        }
+    }
+
+    int getSize() {
+        return maxPages * PAGE_SIZE;
+    }
+
+    /**
+     * @return the size that it has then, or a negative errno
+     */
+    int setSize(int size) {
+        int pages = 1;
+        while (pages < MAX_PAGES && pages * PAGE_SIZE < size) {
+            pages *= 2;
+        }
+        if (size < 0 || size > pages * PAGE_SIZE) {
+            return -UnixEmulator.EPERM;
+        }
+        if (pages < chunks.size()) {
+            return -UnixEmulator.EBUSY;
+        }
+        maxPages = pages;
+        return getSize();
+    }
+
+    /**
+     * @return whether a read has something to give at once, which may be the end
+     */
+    boolean canRead() {
+        return available() > 0 || writerClosed;
+    }
+
+    boolean isWriterClosed() {
         return writerClosed;
     }
 
-    public boolean isReaderClosed() {
+    boolean isReaderClosed() {
         return readerClosed;
     }
 
     /**
      * @return how much was written so far, and one more for the end.
      */
-    public long getTotalInput() {
-        return writerClosed ? written + 1 : written;
+    long getTotalInput() {
+        return writerClosed ? getTotalWritten() + 1 : getTotalWritten();
     }
 
-    @Override
-    public int available() {
-        return available;
+    void closeWriter() {
+        writerClosed = true;
     }
 
-    @Override
-    public int read() {
-        byte[] b = new byte[1];
-        return read(b, 0, 1) == -1 ? -1 : b[0] & 0xff;
-    }
-
-    @Override
-    public int read(byte[] b, int off, int len) {
-        if (!canRead()) {
-            throw new IllegalStateException("Nothing to read yet, and only another thread of the guest can write: call setEnableThreadDispatcher(true)");
-        }
-        if (available == 0) {
-            return -1;
-        }
-        int count = 0;
-        while (count < len && available > 0) {
-            ByteBuffer chunk = chunks.element();
-            int size = Math.min(len - count, chunk.remaining());
-            chunk.get(b, off + count, size);
-            if (!chunk.hasRemaining()) {
-                chunks.remove();
-            }
-            count += size;
-            available -= size;
-        }
-        return count;
-    }
-
-    @Override
-    public void close() {
+    void closeReader() {
         readerClosed = true;
     }
 

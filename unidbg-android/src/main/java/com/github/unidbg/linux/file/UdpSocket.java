@@ -171,6 +171,28 @@ public class UdpSocket extends InetSocketIO implements FileIO {
         return refused ? events & ~POLLIN | POLLERR : events;
     }
 
+    @Override
+    protected int takeError() {
+        canRead();
+        boolean refused = this.refused;
+        this.refused = false;
+        return refused ? UnixEmulator.ECONNREFUSED : 0;
+    }
+
+    @Override
+    public boolean hasMessages() {
+        return true;
+    }
+
+    /**
+     * The size of the next datagram.
+     */
+    @Override
+    protected int available() {
+        canRead();
+        return received == null ? 0 : received.data.length;
+    }
+
     /**
      * The number of datagrams, as one may be empty.
      */

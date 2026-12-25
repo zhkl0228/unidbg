@@ -24,4 +24,5 @@ build udp.mk sdk19.mk
 build programs.mk sdk19.mk
 build filesystem.mk sdk19.mk
 build event_files.mk sdk19.mk
+build stream_io.mk sdk19.mk
 build thread_locals.mk sdk29.mk

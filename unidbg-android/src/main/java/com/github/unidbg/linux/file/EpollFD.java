@@ -32,6 +32,7 @@ public class EpollFD extends BaseAndroidFileIO {
         private long data;
         private int reportedEvents; // for EPOLLET
         private long reportedInput;
+        private long reportedSpace;
 
         Item(AndroidFileIO file) {
             this.file = file;
@@ -46,10 +47,15 @@ public class EpollFD extends BaseAndroidFileIO {
             this.data = event.getLong(8);
             this.reportedEvents = 0;
             this.reportedInput = isEdgeTriggered() ? file.getTotalInput() : 0;
+            this.reportedSpace = getTotalSpace();
         }
 
         private boolean isEdgeTriggered() {
             return (events & EPOLLET) != 0;
+        }
+
+        private long getTotalSpace() {
+            return file instanceof LimitedFileIO ? ((LimitedFileIO) file).getTotalSpace() : 0;
         }
 
         /**
@@ -58,7 +64,8 @@ public class EpollFD extends BaseAndroidFileIO {
         int getReadyEvents() {
             int ready = file.getPollEvents() & events;
             if (isEdgeTriggered() && (ready & ~reportedEvents) == 0 &&
-                    ((events & POLLIN) == 0 || file.getTotalInput() == reportedInput)) {
+                    ((events & POLLIN) == 0 || file.getTotalInput() == reportedInput) &&
+                    ((events & POLLOUT) == 0 || getTotalSpace() == reportedSpace)) {
                 return 0;
             }
             return ready;
@@ -70,6 +77,7 @@ public class EpollFD extends BaseAndroidFileIO {
             if (isEdgeTriggered()) {
                 reportedEvents = ready;
                 reportedInput = file.getTotalInput();
+                reportedSpace = getTotalSpace();
             }
             if ((events & EPOLLONESHOT) != 0) {
                 events = 0; // until EPOLL_CTL_MOD

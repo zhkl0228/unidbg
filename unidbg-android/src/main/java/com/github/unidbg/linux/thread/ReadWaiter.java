@@ -12,23 +12,26 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 
 /**
- * Waits until there is something to read, then makes the call that had to wait for it. A signal ends the wait without
- * it, unless its action has SA_RESTART.
+ * Waits until there is something to read, or a connection is there, then makes the call that had to wait for it. A signal
+ * ends the wait without it, unless its action has SA_RESTART and the wait has no limit.
  */
 public class ReadWaiter extends AndroidWaiter {
 
     private final BooleanSupplier canRead;
     private final IntSupplier call;
     private final long timeoutMillis;
+    private final int timeoutErrno;
     private final long startNanos = System.nanoTime();
 
     /**
      * @param timeoutMillis 0 to wait without a limit
+     * @param timeoutErrno what the call fails with when the time is up
      */
-    public ReadWaiter(BooleanSupplier canRead, IntSupplier call, long timeoutMillis) {
+    public ReadWaiter(BooleanSupplier canRead, IntSupplier call, long timeoutMillis, int timeoutErrno) {
         this.canRead = canRead;
         this.call = call;
         this.timeoutMillis = timeoutMillis;
+        this.timeoutErrno = timeoutErrno;
     }
 
     private boolean interrupted;
@@ -38,7 +41,7 @@ public class ReadWaiter extends AndroidWaiter {
     public void onSignal(SignalTask task) {
         super.onSignal(task);
 
-        if (!isRestart(task) && !canRead.getAsBoolean()) {
+        if ((timeoutMillis > 0 || !isRestart(task)) && !canRead.getAsBoolean()) {
             interrupted = true;
         }
     }
@@ -60,7 +63,7 @@ public class ReadWaiter extends AndroidWaiter {
     public void onContinueRun(Emulator<?> emulator) {
         super.onContinueRun(emulator);
 
-        int ret = interrupted ? -UnixEmulator.EINTR : timedOut ? -UnixEmulator.EAGAIN : call.getAsInt();
+        int ret = interrupted ? -UnixEmulator.EINTR : timedOut ? -timeoutErrno : call.getAsInt();
         emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, ret);
         AndroidSyscallHandler.returnErrno(emulator);
     }
