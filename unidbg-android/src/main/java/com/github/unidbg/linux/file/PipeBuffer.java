@@ -1,6 +1,6 @@
 package com.github.unidbg.linux.file;
 
-import com.github.unidbg.file.linux.Inode;
+import com.github.unidbg.file.BaseInode;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.DataQueue;
 
@@ -12,7 +12,7 @@ public class PipeBuffer extends DataQueue {
     private static final int PAGE_SIZE = 0x1000;
     private static final int MAX_PAGES = 0x100; // /proc/sys/fs/pipe-max-size
 
-    final long inode = Inode.nextAnonymous();
+    final long inode = BaseInode.nextAnonymous();
 
     private int maxPages = 16;
     private boolean writerClosed;

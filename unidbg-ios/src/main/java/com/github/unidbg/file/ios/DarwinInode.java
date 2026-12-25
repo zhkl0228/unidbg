@@ -1,0 +1,198 @@
+package com.github.unidbg.file.ios;
+
+import com.alibaba.fastjson.JSON;
+import com.github.unidbg.file.BaseInode;
+import com.github.unidbg.file.UnidbgFileFilter;
+import com.github.unidbg.unix.IO;
+import org.apache.commons.io.FileUtils;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.TreeSet;
+
+/**
+ * As HFS+ has it, which is what statfs tells of. The mode, the owner, the flags and the extended attributes that the guest
+ * gives a file on the host outlast the emulator: they are in a file next to it, or in the directory.
+ */
+public final class DarwinInode extends BaseInode {
+
+    /**
+     * What the size of a directory counts for each entry.
+     */
+    public static final int DIRECTORY_ENTRY_SIZE = 34;
+
+    private int flags;
+    private Map<String, byte[]> xattr = new HashMap<>();
+    private FileTime birthTime; // null as long as nobody asked for it
+
+    DarwinInode(long number, File file) {
+        super(number, file);
+    }
+
+    /**
+     * @return where the attributes of a file on the host are, which may be gone already
+     */
+    static File getAttrFile(File file) {
+        if (isDirectory(file)) {
+            return new File(file, UnidbgFileFilter.UNIDBG_PREFIX + ".json");
+        }
+        return new File(file.getParentFile(), UnidbgFileFilter.UNIDBG_PREFIX + "_" + file.getName() + ".json");
+    }
+
+    private static boolean isDirectory(File file) {
+        return Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    @Override
+    protected void load() {
+        birthTime = getBirthTime();
+        File file = getFile();
+        File attrFile = file == null ? null : getAttrFile(file);
+        if (attrFile == null || !attrFile.exists()) {
+            return;
+        }
+        try {
+            DarwinFileAttr attr = JSON.parseObject(FileUtils.readFileToString(attrFile, StandardCharsets.UTF_8), DarwinFileAttr.class);
+            restore(attr.mode == 0 ? null : (Integer) (attr.mode & 07777), attr.uid, attr.gid);
+            flags = attr.flags;
+            xattr = attr.xattr == null ? new HashMap<>() : attr.xattr;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    @Override
+    protected void save() {
+        File file = getFile();
+        if (file == null) {
+            return;
+        }
+        Integer mode = getMode();
+        DarwinFileAttr attr = new DarwinFileAttr();
+        attr.mode = mode == null ? 0 : mode | (isDirectory(file) ? IO.S_IFDIR : IO.S_IFREG); // so that it is not 0 without permissions
+        attr.uid = getUid();
+        attr.gid = getGid();
+        attr.flags = flags;
+        attr.xattr = xattr;
+        try {
+            FileUtils.writeStringToFile(getAttrFile(file), JSON.toJSONString(attr), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    int getGroup() {
+        load();
+        return getGid();
+    }
+
+    public void setFlags(int flags) {
+        load();
+        this.flags = flags;
+        setChanged();
+        save();
+    }
+
+    /**
+     * @return the names in the order that HFS+ has them in
+     */
+    public Collection<String> getXattrNames() {
+        load();
+        return new TreeSet<>(xattr.keySet());
+    }
+
+    /**
+     * @return null when the file does not have the attribute
+     */
+    public byte[] getXattr(String name) {
+        load();
+        return xattr.get(name);
+    }
+
+    /**
+     * @param data null to remove it
+     */
+    public void setXattr(String name, byte[] data) {
+        load();
+        if (data == null) {
+            xattr.remove(name);
+        } else {
+            xattr.put(name, data);
+        }
+        setChanged();
+        save();
+    }
+
+    /**
+     * Never later than the last modification: setting that to an earlier time takes it along. A host that does not know it
+     * has the time of the modification.
+     */
+    public FileTime getBirthTime() {
+        FileTime modifyTime = getModifyTime();
+        if (birthTime == null) {
+            birthTime = getFile() == null ? modifyTime : getHostBirthTime();
+        }
+        if (modifyTime.compareTo(birthTime) < 0) {
+            birthTime = modifyTime;
+        }
+        return birthTime;
+    }
+
+    private FileTime getHostBirthTime() {
+        try {
+            return Files.readAttributes(getFile().toPath(), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).creationTime();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    public void setBirthTime(FileTime birthTime) {
+        this.birthTime = birthTime;
+        setChanged();
+    }
+
+    @Override
+    public void setTimes(FileTime accessTime, FileTime modifyTime) {
+        birthTime = getBirthTime(); // the host may take its own along, also to a later time
+        super.setTimes(accessTime, modifyTime);
+        birthTime = getBirthTime();
+    }
+
+    /**
+     * @param type S_IFREG, S_IFDIR, S_IFLNK or S_IFCHR
+     */
+    public void stat(StatStructure stat, int type, int links, long size) {
+        load();
+        stat.st_dev = 1;
+        stat.st_ino = getNumber();
+        stat.st_mode = (short) getMode(type, 0755);
+        stat.st_nlink = (short) (isDeleted() && type != IO.S_IFDIR ? 0 : links);
+        stat.st_uid = getUid();
+        stat.st_gid = getGid();
+        stat.st_rdev = 0;
+        stat.setSize(size);
+        stat.setBlockCount(type == IO.S_IFDIR ? 0 : getBlocks(size));
+        stat.st_blksize = BLOCK_SIZE;
+        stat.st_flags = flags;
+        stat.st_gen = 0;
+
+        Instant accessTime = getAccessTime().toInstant(), modifyTime = getModifyTime().toInstant();
+        Instant changeTime = getChangeTime().toInstant(), birthTime = getBirthTime().toInstant();
+        stat.setSt_atimespec(accessTime.getEpochSecond(), accessTime.getNano());
+        stat.setSt_mtimespec(modifyTime.getEpochSecond(), modifyTime.getNano());
+        stat.setSt_ctimespec(changeTime.getEpochSecond(), changeTime.getNano());
+        stat.setSt_birthtimespec(birthTime.getEpochSecond(), birthTime.getNano());
+        stat.pack();
+    }
+
+}

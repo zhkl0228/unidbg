@@ -128,19 +128,13 @@ public class JarEntryFileIO extends BaseDarwinFileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        int blockSize = emulator.getPageSize();
-        stat.st_dev = 1;
-        stat.st_mode = (short) (IO.S_IFREG | 0x777);
-        stat.setSize(entry.getSize());
-        stat.setBlockCount(entry.getSize() / blockSize);
-        stat.st_blksize = blockSize;
-        stat.st_ino = 7;
-        stat.st_uid = 0;
-        stat.st_gid = 0;
+        getInode(emulator).stat(stat, IO.S_IFREG, 1, entry.getSize());
         FileTime ct = entry.getCreationTime();
         FileTime at = entry.getLastAccessTime();
         FileTime mt = entry.getLastModifiedTime();
-        stat.setLastModification(mt == null ? System.currentTimeMillis() : mt.toMillis());
+        if (mt != null) {
+            stat.setLastModification(mt.toMillis());
+        }
         if (ct != null) {
             Instant instant = ct.toInstant();
             stat.setSt_ctimespec(instant.getEpochSecond(), instant.getNano());
@@ -151,11 +145,6 @@ public class JarEntryFileIO extends BaseDarwinFileIO {
             stat.setSt_atimespec(instant.getEpochSecond(), instant.getNano());
         }
         stat.pack();
-        return 0;
-    }
-
-    @Override
-    public int listxattr(Pointer namebuf, int size, int options) {
         return 0;
     }
 

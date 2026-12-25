@@ -366,7 +366,16 @@ int read_link() {
   int fd = open(TMP "link", O_RDONLY);
   result = result * 10 + (fstat(fd, &st) == 0 && st.st_ino == target.st_ino && lstat(TMP "target", &st) == 0 && st.st_ino == target.st_ino);
   int dir = open(TMP, O_RDONLY | O_DIRECTORY);
-  return result * 10 + (syscall(__NR_readlinkat, dir, "link", buffer, sizeof(buffer)) == 6 && memcmp(buffer, "target", 6) == 0);
+  result = result * 10 + (syscall(__NR_readlinkat, dir, "link", buffer, sizeof(buffer)) == 6 && memcmp(buffer, "target", 6) == 0);
+  int listed = 0;
+  lstat(TMP "link", &st);
+  DIR *entries = opendir(TMP);
+  for (struct dirent *entry; (entry = readdir(entries)) != NULL;) {
+    listed += strcmp(entry->d_name, "link") == 0 && entry->d_type == DT_LNK && entry->d_ino == st.st_ino;
+    listed += strcmp(entry->d_name, "target") == 0 && entry->d_type == DT_REG && entry->d_ino == target.st_ino;
+  }
+  closedir(entries);
+  return result * 10 + (listed == 2);
 }
 
 static int link_of(int fd, const char *expected) {

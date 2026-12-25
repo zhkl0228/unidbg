@@ -36,4 +36,11 @@ public interface NewFileIO extends FileIO {
     default void onOpen(Emulator<?> emulator) {
     }
 
+    /**
+     * @return what chmod, chown and utimes change, null for a file that does not have it
+     */
+    default BaseInode getInode(Emulator<?> emulator) {
+        return null;
+    }
+
 }

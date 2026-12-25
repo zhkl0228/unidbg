@@ -23,6 +23,7 @@ public interface UnixEmulator {
     int ENOTTY = 25; /* Inappropriate ioctl for device */
     int ESPIPE = 29; /* Illegal seek */
     int EPIPE = 32; /* Broken pipe */
+    int ERANGE = 34; /* Math result not representable */
     int ENOSYS = 38; /* Function not implemented */
     int ENOTEMPTY = 39; /* Directory not empty */
     int EOVERFLOW = 75; /* Value too large for defined data type */

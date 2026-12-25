@@ -7,6 +7,8 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.OpenFile;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
+import com.github.unidbg.file.ios.DarwinFileSystem;
+import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.struct.kernel.StatFS;
@@ -22,7 +24,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.nio.file.Files;
 
 public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
 
@@ -31,6 +32,7 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
     protected final File file;
     protected final String path;
     private OpenFile _openFile;
+    private DarwinInode inode;
 
     private synchronized OpenFile checkOpenFile() {
         try {
@@ -52,7 +54,19 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
     @SuppressWarnings("resource")
     @Override
     public void onOpen(Emulator<?> emulator) {
+        if (_openFile == null) {
+            inode = null; // of the last time when the resolver gives the same object again
+        }
+        getInode(emulator);
         checkOpenFile();
+    }
+
+    @Override
+    public DarwinInode getInode(Emulator<?> emulator) {
+        if (inode == null) {
+            inode = ((DarwinFileSystem) emulator.getFileSystem()).getInode(file);
+        }
+        return inode;
     }
 
     public SimpleFileIO(int oflags, File file, String path) {
@@ -207,26 +221,7 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        int blockSize = emulator.getPageSize();
-        long length = getFileLength();
-        int st_mode;
-        if (IO.STDOUT.equals(file.getName())) {
-            st_mode = IO.S_IFCHR | 0x777;
-        } else if(Files.isSymbolicLink(file.toPath())) {
-            st_mode = IO.S_IFLNK;
-        } else {
-            st_mode = IO.S_IFREG;
-        }
-        stat.st_dev = 1;
-        stat.st_mode = (short) (st_mode);
-        stat.setSize(length);
-        stat.setBlockCount((length + blockSize - 1) / blockSize);
-        stat.st_blksize = blockSize;
-        stat.st_ino = 7;
-        stat.st_uid = 0;
-        stat.st_gid = 0;
-        stat.setLastModification(file.lastModified());
-        stat.pack();
+        getInode(emulator).stat(stat, IO.S_IFREG, 1, getFileLength());
         return 0;
     }
 
@@ -243,11 +238,6 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
     }
 
     @Override
-    public int listxattr(Pointer namebuf, int size, int options) {
-        return listxattr(file, namebuf, size);
-    }
-
-    @Override
     public int fstatfs(StatFS statFS) {
         statFS.f_iosize = (int) file.length();
         statFS.pack();
@@ -255,37 +245,8 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
     }
 
     @Override
-    public int removexattr(String name) {
-        return removexattr(file, name);
-    }
-
-    @Override
-    public int setxattr(String name, byte[] data) {
-        return setxattr(file, name, data);
-    }
-
-    @Override
-    public int chown(int uid, int gid) {
-        return chown(file, uid, gid);
-    }
-
-    @Override
-    public int chmod(int mode) {
-        return chmod(file, mode);
-    }
-
-    @Override
-    public int chflags(int flags) {
-        return chflags(file, flags);
-    }
-
-    @Override
     public String getPath() {
         return path;
     }
 
-    @Override
-    public int getxattr(Emulator<?> emulator, String name, Pointer value, int size) {
-        return getxattr(emulator, file, name, value, size);
-    }
 }

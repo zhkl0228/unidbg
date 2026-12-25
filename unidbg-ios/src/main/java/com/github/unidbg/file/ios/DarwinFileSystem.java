@@ -14,10 +14,10 @@ import org.apache.commons.io.FileUtils;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 
-public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO> implements FileSystem<DarwinFileIO>, IOConstants {
+public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> implements FileSystem<DarwinFileIO>, IOConstants {
 
     private static final int ENOTEMPTY = 66; // the number that Darwin has
 
@@ -85,18 +85,49 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO> implements Fi
     }
 
     @Override
+    protected DarwinInode createInode(long number, File file) {
+        return new DarwinInode(number, file);
+    }
+
+    /**
+     * lstat of a symbolic link.
+     * @param target what {@link #readLink(String)} has for the path
+     */
+    public final void statLink(String path, String target, StatStructure stat) {
+        getLinkInode(new File(rootDir, path)).stat(stat, IO.S_IFLNK, 1, target.getBytes(StandardCharsets.UTF_8).length);
+    }
+
+    @Override
+    protected void onCreated(File file) {
+        FileUtils.deleteQuietly(DarwinInode.getAttrFile(file)); // of one that the host deleted
+        super.onCreated(file);
+    }
+
+    /**
+     * That of the directory.
+     */
+    @Override
+    protected int getNewGroup(File file) {
+        return getInode(file.getParentFile()).getGroup();
+    }
+
+    @Override
     protected void beforeDelete(File file) {
-        if (file.exists()) { // not a link that leads nowhere
-            FileUtils.deleteQuietly(BaseDarwinFileIO.createAttrFile(file));
-        }
+        super.beforeDelete(file);
+        FileUtils.deleteQuietly(DarwinInode.getAttrFile(file));
     }
 
     @Override
     protected void onRenamed(File oldFile, File newFile) {
-        File attrFile = BaseDarwinFileIO.getAttrFile(oldFile);
-        if (newFile.isFile() && attrFile.exists()) { // that of a directory is in it
+        super.onRenamed(oldFile, newFile);
+        if (!newFile.isFile()) {
+            return; // that of a directory is in it
+        }
+        File attrFile = DarwinInode.getAttrFile(oldFile), newAttrFile = DarwinInode.getAttrFile(newFile);
+        FileUtils.deleteQuietly(newAttrFile); // of one that the host deleted
+        if (attrFile.exists()) {
             try {
-                Files.move(attrFile.toPath(), BaseDarwinFileIO.getAttrFile(newFile).toPath(), StandardCopyOption.REPLACE_EXISTING);
+                Files.move(attrFile.toPath(), newAttrFile.toPath());
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }

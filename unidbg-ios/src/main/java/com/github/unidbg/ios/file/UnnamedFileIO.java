@@ -1,7 +1,9 @@
 package com.github.unidbg.ios.file;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.file.BaseInode;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
+import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.kevent.KEventSource;
@@ -19,13 +21,7 @@ abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO, 
     private static final int FIONREAD = 0x4004667f;
     private static final int FIONBIO = 0x8004667e;
 
-    private static int lastInode;
-
-    private final int inode = nextInode();
-
-    private static synchronized int nextInode() {
-        return ++lastInode;
-    }
+    private final long inode = BaseInode.nextAnonymous();
 
     UnnamedFileIO(int oflags) {
         super(oflags);
@@ -116,6 +112,11 @@ abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO, 
     @Override
     public final long lseek(long offset, int whence) {
         return -UnixEmulator.ESPIPE;
+    }
+
+    @Override
+    public final DarwinInode getInode(Emulator<?> emulator) {
+        return null;
     }
 
     @Override

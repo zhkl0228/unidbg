@@ -2,10 +2,10 @@ package com.github.unidbg.linux.file;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.file.BaseInode;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
-import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
@@ -401,7 +401,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         return 0;
     }
 
-    private final long inode = Inode.nextAnonymous();
+    private final long inode = BaseInode.nextAnonymous();
 
     @Override
     public String getPath() {

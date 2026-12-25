@@ -36,12 +36,12 @@ public class DriverFileIO extends BaseDarwinFileIO implements NewFileIO, DarwinF
 
     @Override
     public int write(byte[] data) {
-        throw new AbstractMethodError();
+        return data.length;
     }
 
     @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        throw new AbstractMethodError();
+        return 0;
     }
 
     @Override
@@ -51,7 +51,19 @@ public class DriverFileIO extends BaseDarwinFileIO implements NewFileIO, DarwinF
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        return 0;
+        return statDevice(emulator, stat, getDevice());
+    }
+
+    /**
+     * @return the major number in the upper eight bits, and the minor one
+     */
+    int getDevice() {
+        return 0x3000002;
+    }
+
+    @Override
+    public String getPath() {
+        return path;
     }
 
     @Override
@@ -60,12 +72,7 @@ public class DriverFileIO extends BaseDarwinFileIO implements NewFileIO, DarwinF
     }
 
     @Override
-    public int getattrlist(AttrList attrList, Pointer attrBuf, int attrBufSize) {
-        throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public int getdirentries64(Pointer buf, int bufSize) {
+    public int getattrlist(Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize) {
         throw new UnsupportedOperationException();
     }
 

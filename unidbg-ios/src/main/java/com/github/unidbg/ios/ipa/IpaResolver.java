@@ -88,8 +88,6 @@ class IpaResolver implements IOResolver<DarwinFileIO> {
 
     private DarwinFileIO createDirectoryFileIO(String dirEntry, String pathname, int oflags) throws IOException {
         List<DirectoryFileIO.DirectoryEntry> list = new ArrayList<>();
-        list.add(new DirectoryFileIO.DirectoryEntry(false, "."));
-        list.add(new DirectoryFileIO.DirectoryEntry(false, ".."));
         Set<String> dirSet = new HashSet<>();
         try (JarFile jarFile = new JarFile(ipa)) {
             Enumeration<JarEntry> enumeration = jarFile.entries();
@@ -115,7 +113,7 @@ class IpaResolver implements IOResolver<DarwinFileIO> {
                 }
             }
         }
-        return new DirectoryFileIO(oflags, pathname, ipa.getParentFile(), list.toArray(new DirectoryFileIO.DirectoryEntry[0]));
+        return new DirectoryFileIO(oflags, pathname, list.toArray(new DirectoryFileIO.DirectoryEntry[0]));
     }
 
 }

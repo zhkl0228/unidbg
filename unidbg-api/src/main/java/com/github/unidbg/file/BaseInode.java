@@ -1,0 +1,262 @@
+package com.github.unidbg.file;
+
+import com.github.unidbg.unix.IO;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * What the guest knows of a file besides its content: the host does not have the mode and the owner that the guest gives
+ * it. A file keeps them when it gets another name, and as long as it is open when it is deleted.
+ */
+public abstract class BaseInode {
+
+    protected static final int BLOCK_SIZE = 0x1000;
+
+    private static final int FILE_MODE = 0644;
+    private static final int DIRECTORY_MODE = 0755;
+
+    private static final AtomicLong ANONYMOUS = new AtomicLong(20000);
+
+    /**
+     * @return a number for what has no name in the file system, like a pipe or a socket
+     */
+    public static long nextAnonymous() {
+        return ANONYMOUS.incrementAndGet();
+    }
+
+    private final long number;
+
+    /**
+     * On the host, null when it is in memory only or deleted.
+     */
+    private File file;
+    private boolean deleted;
+
+    /**
+     * The guest made the file with the call that is under way.
+     */
+    private boolean created;
+
+    /**
+     * The permission bits, null as long as the guest did not set them.
+     */
+    private Integer mode;
+    private int uid, gid;
+
+    private FileTime accessTime; // null for that of the last modification
+    private FileTime modifyTime; // what the guest set, or that of a file that is not on the host
+    private FileTime hostModifyTime; // what the host made of modifyTime, which can be less precise
+    private FileTime changeTime; // null for that of the last modification
+
+    protected BaseInode(long number, File file) {
+        this.number = number;
+        this.file = file;
+        if (file == null) {
+            modifyTime = now();
+        }
+    }
+
+    private static FileTime now() {
+        return FileTime.from(Instant.now());
+    }
+
+    public final long getNumber() {
+        return number;
+    }
+
+    protected final File getFile() {
+        return file;
+    }
+
+    protected final boolean isDeleted() {
+        return deleted;
+    }
+
+    /**
+     * Reads what is kept with the file on the host, where another emulator may have changed it, also before the file goes.
+     */
+    protected void load() {
+    }
+
+    /**
+     * Keeps with the file on the host what is to outlast the emulator.
+     */
+    protected void save() {
+    }
+
+    /**
+     * @param mode null when the guest did not set it
+     */
+    protected final void restore(Integer mode, int uid, int gid) {
+        this.mode = mode;
+        this.uid = uid;
+        this.gid = gid;
+    }
+
+    final void setFile(File file) {
+        this.file = file;
+    }
+
+    final void setDeleted() {
+        load();
+        modifyTime = getModifyTime();
+        file = null;
+        deleted = true;
+        setChanged();
+    }
+
+    final void setCreated(int gid) {
+        created = true;
+        this.gid = gid;
+    }
+
+    protected final void setChanged() {
+        changeTime = now();
+    }
+
+    /**
+     * Sets the permission bits when the guest just made the file.
+     */
+    public final void create(int mode) {
+        if (created) {
+            created = false;
+            this.mode = mode;
+            if (gid != 0 || mode != (file.isDirectory() ? DIRECTORY_MODE : FILE_MODE)) { // else it has it anyway
+                save();
+            }
+        }
+    }
+
+    /**
+     * @param mode the permission bits, with S_ISUID, S_ISGID and S_ISVTX
+     */
+    public final void setMode(int mode) {
+        load();
+        this.mode = mode;
+        setChanged();
+        save();
+    }
+
+    /**
+     * @return the permission bits, null as long as the guest did not set them
+     */
+    protected final Integer getMode() {
+        return mode;
+    }
+
+    /**
+     * @param type     S_IFREG, S_IFDIR, S_IFLNK or S_IFCHR
+     * @param linkMode the permission bits of a symbolic link, which nothing changes
+     * @return the type with the permission bits
+     */
+    protected final int getMode(int type, int linkMode) {
+        switch (type) {
+            case IO.S_IFLNK:
+                return type | linkMode;
+            case IO.S_IFREG:
+                return type | (mode == null ? FILE_MODE : mode);
+            case IO.S_IFDIR:
+                return type | (mode == null ? DIRECTORY_MODE : mode);
+            case IO.S_IFCHR:
+                return type | (mode == null ? 0666 : mode);
+            default:
+                throw new IllegalArgumentException("type=0x" + Integer.toHexString(type));
+        }
+    }
+
+    /**
+     * @return whether the guest took the permission to execute it from everybody, which holds for root as well. Of a file
+     * that the guest did not make the mode on a device is not known.
+     */
+    public final boolean isNotExecutable() {
+        load();
+        return mode != null && (mode & 0111) == 0;
+    }
+
+    /**
+     * @param uid -1 to keep it
+     * @param gid -1 to keep it
+     */
+    public final void setOwner(int uid, int gid) {
+        load();
+        if (uid != -1) {
+            this.uid = uid;
+        }
+        if (gid != -1) {
+            this.gid = gid;
+        }
+        setChanged();
+        save();
+    }
+
+    protected final int getUid() {
+        return uid;
+    }
+
+    protected final int getGid() {
+        return gid;
+    }
+
+    /**
+     * @return for a symbolic link its own, as what it leads to has another inode, or does not exist
+     */
+    private FileTime getHostModifyTime() throws IOException {
+        return Files.getLastModifiedTime(file.toPath(), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    public final FileTime getModifyTime() {
+        if (file == null) {
+            return modifyTime;
+        }
+        try {
+            FileTime time = getHostModifyTime();
+            return time.equals(hostModifyTime) ? modifyTime : time;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    protected final FileTime getAccessTime() {
+        return accessTime == null ? getModifyTime() : accessTime;
+    }
+
+    protected final FileTime getChangeTime() {
+        FileTime modifyTime = getModifyTime();
+        return changeTime == null || changeTime.compareTo(modifyTime) < 0 ? modifyTime : changeTime;
+    }
+
+    /**
+     * @param accessTime null to keep it
+     * @param modifyTime null to keep it
+     */
+    public void setTimes(FileTime accessTime, FileTime modifyTime) {
+        this.accessTime = accessTime == null ? getAccessTime() : accessTime;
+        if (modifyTime != null) {
+            this.modifyTime = modifyTime;
+            if (file != null) {
+                try {
+                    Files.setLastModifiedTime(file.toPath(), modifyTime);
+                    hostModifyTime = getHostModifyTime();
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }
+        }
+        setChanged();
+    }
+
+    /**
+     * @return how many blocks of 512 bytes a file of the size has
+     */
+    protected static long getBlocks(long size) {
+        return (size + BLOCK_SIZE - 1) / BLOCK_SIZE * (BLOCK_SIZE / 512);
+    }
+
+}

@@ -28,6 +28,14 @@ public class RandomFileIO extends DriverFileIO {
         return total;
     }
 
+    /**
+     * The kernel picks the major number: it is the one of a Mac.
+     */
+    @Override
+    int getDevice() {
+        return "/dev/urandom".equals(getPath()) ? 0x11000001 : 0x11000000;
+    }
+
     protected void randBytes(byte[] bytes) {
         ThreadLocalRandom.current().nextBytes(bytes);
     }

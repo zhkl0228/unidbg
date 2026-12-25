@@ -40,12 +40,8 @@ public class DumpFileIO extends BaseDarwinFileIO implements DarwinFileIO {
     }
 
     @Override
-    public int getattrlist(AttrList attrList, Pointer attrBuf, int attrBufSize) {
+    public int getattrlist(Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize) {
         throw new UnsupportedOperationException();
     }
 
-    @Override
-    public int getdirentries64(Pointer buf, int bufSize) {
-        throw new UnsupportedOperationException();
-    }
 }

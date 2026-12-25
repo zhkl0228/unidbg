@@ -4,24 +4,32 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.file.UnidbgFileFilter;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
+import com.github.unidbg.file.ios.DarwinFileSystem;
+import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.struct.Dirent;
 import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
+import org.apache.commons.io.FilenameUtils;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.*;
 
 public class DirectoryFileIO extends BaseDarwinFileIO {
 
     public static class DirectoryEntry {
-        private final boolean isFile;
+        private final byte type;
         private final String name;
+        private File file; // on the host
         public DirectoryEntry(boolean isFile, String name) {
-            this.isFile = isFile;
+            this(isFile ? Dirent.DT_REG : Dirent.DT_DIR, name);
+        }
+        private DirectoryEntry(byte type, String name) {
+            this.type = type;
             this.name = name;
         }
     }
@@ -32,7 +40,10 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
         if (files != null) {
             Arrays.sort(files);
             for (File file : files) {
-                list.add(new DirectoryEntry(file.isFile(), file.getName()));
+                byte type = Files.isSymbolicLink(file.toPath()) ? Dirent.DT_LNK : file.isFile() ? Dirent.DT_REG : Dirent.DT_DIR;
+                DirectoryEntry entry = new DirectoryEntry(type, file.getName());
+                entry.file = file;
+                list.add(entry);
             }
         }
         return list.toArray(new DirectoryEntry[0]);
@@ -43,6 +54,35 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
     private final List<DirectoryEntry> entries;
 
     private final File dir;
+
+    private DarwinInode inode;
+    private DarwinFileSystem fileSystem;
+
+    @Override
+    public void onOpen(Emulator<?> emulator) {
+        pos = 0;
+        inode = null;
+        getInode(emulator);
+    }
+
+    @Override
+    public DarwinInode getInode(Emulator<?> emulator) {
+        if (inode == null) {
+            fileSystem = (DarwinFileSystem) emulator.getFileSystem();
+            inode = dir == null ? fileSystem.getInode(path) : fileSystem.getInode(dir);
+        }
+        return inode;
+    }
+
+    /**
+     * @return never 0, as readdir leaves such an entry out
+     */
+    private long getInodeNumber(DirectoryEntry entry) {
+        if (entry.file == null) {
+            return fileSystem.getInode(FilenameUtils.normalizeNoEndSeparator(path + "/" + entry.name, true)).getNumber();
+        }
+        return (entry.type == Dirent.DT_LNK ? fileSystem.getLinkInode(entry.file) : fileSystem.getInode(entry.file)).getNumber();
+    }
 
     public DirectoryFileIO(int oflags, String path, File dir) {
         this(oflags, path, dir, createEntries(dir));
@@ -61,6 +101,10 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
         this.entries = new ArrayList<>();
         this.entries.add(new DirectoryEntry(false, "."));
         this.entries.add(new DirectoryEntry(false, ".."));
+        if (dir != null) {
+            this.entries.get(0).file = dir;
+            this.entries.get(1).file = new File(dir, "..");
+        }
         if (entries != null) {
             Collections.addAll(this.entries, entries);
         }
@@ -73,17 +117,13 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        stat.st_dev = 1;
-        stat.st_mode = IO.S_IFDIR | 0x777;
-        stat.setSize(dir == null ? 0 : dir.getTotalSpace());
-        stat.st_blksize = 0;
-        stat.st_ino = 7;
-        stat.st_uid = 0;
-        stat.st_gid = 0;
-        if (dir != null) {
-            stat.setLastModification(dir.lastModified());
+        int links = 0; // "." and ".." and the directories in it
+        for (DirectoryEntry entry : entries) {
+            if (entry.type == Dirent.DT_DIR) {
+                links++;
+            }
         }
-        stat.pack();
+        getInode(emulator).stat(stat, IO.S_IFDIR, links, (long) entries.size() * DarwinInode.DIRECTORY_ENTRY_SIZE);
         return 0;
     }
 
@@ -146,9 +186,9 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
             }
 
             Dirent dirent = new Dirent(buf.share(offset));
-            dirent.d_fileno = 1;
+            dirent.d_fileno = getInodeNumber(entry);
             dirent.d_reclen = (short) d_reclen;
-            dirent.d_type = entry.isFile ? Dirent.DT_REG : Dirent.DT_DIR;
+            dirent.d_type = entry.type;
             dirent.d_namlen = (short) (data.length);
             dirent.d_name = Arrays.copyOf(data, data.length + 1);
             dirent.pack();
@@ -158,59 +198,4 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
         return offset;
     }
 
-    @Override
-    public int listxattr(Pointer namebuf, int size, int options) {
-        if (dir == null) {
-            throw new UnsupportedOperationException("path=" + path + ", options=0x" + Integer.toHexString(options));
-        }
-        return listxattr(dir, namebuf, size);
-    }
-
-    @Override
-    public int removexattr(String name) {
-        if (dir == null) {
-            throw new UnsupportedOperationException("path=" + path + ", name=" + name);
-        }
-        return removexattr(dir, name);
-    }
-
-    @Override
-    public int setxattr(String name, byte[] data) {
-        if (dir == null) {
-            throw new UnsupportedOperationException("path=" + path + ", name=" + name);
-        }
-        return setxattr(dir, name, data);
-    }
-
-    @Override
-    public int getxattr(Emulator<?> emulator, String name, Pointer value, int size) {
-        if (dir == null) {
-            throw new UnsupportedOperationException("path=" + path + ", name=" + name);
-        }
-        return getxattr(emulator, dir, name, value, size);
-    }
-
-    @Override
-    public int chmod(int mode) {
-        if (dir == null) {
-            throw new UnsupportedOperationException("path=" + path + ", mode=0x" + Integer.toHexString(mode));
-        }
-        return chmod(dir, mode);
-    }
-
-    @Override
-    public int chown(int uid, int gid) {
-        if (dir == null) {
-            throw new UnsupportedOperationException("path=" + path + ", uid=" + uid + ", gid=" + gid);
-        }
-        return chown(dir, uid, gid);
-    }
-
-    @Override
-    public int chflags(int flags) {
-        if (dir == null) {
-            throw new UnsupportedOperationException("path=" + path + ", flags=0x" + Integer.toHexString(flags));
-        }
-        return chflags(dir, flags);
-    }
 }

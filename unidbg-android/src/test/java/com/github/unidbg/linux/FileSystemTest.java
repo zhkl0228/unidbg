@@ -129,7 +129,7 @@ public class FileSystemTest extends NativeLibraryTest {
     public void readLink() throws IOException {
         assumeFalse("It takes a privilege to make a link there", Platform.isWindows());
         link = true;
-        check(11111111, "read_link");
+        check(111111111, "read_link");
     }
 
     @Test

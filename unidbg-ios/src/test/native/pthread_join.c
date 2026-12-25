@@ -1,6 +1,10 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <libkern/OSAtomic.h>
+#include <mach/mach.h>
+#include <mach/thread_switch.h>
 #include <pthread.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #define API __attribute__((visibility("default")))
@@ -103,4 +107,71 @@ API long errno_of_each(void) {
   errno = 0;
   open("/missing", O_RDONLY);
   return (long) other * 100 + errno;
+}
+
+static long millis(void) {
+  struct timeval now;
+  gettimeofday(&now, NULL);
+  return now.tv_sec * 1000 + now.tv_usec / 1000;
+}
+
+#define TURNS 50
+
+static volatile int turn;
+static int switch_option;
+
+static void take_turns(int mine) {
+  for (int i = 0; i < TURNS; i++) {
+    while (turn != mine) {
+      thread_switch(MACH_PORT_NULL, switch_option, 1);
+    }
+    turn = !mine;
+  }
+}
+
+static void *takes_turns(void *arg) {
+  take_turns(1);
+  return NULL;
+}
+
+// The milliseconds that two threads need, of which one always waits for the other. One that does not let the other run
+// spins until its time slice is over.
+API long turns(int option) {
+  pthread_t id;
+  long begin = millis();
+  turn = 0;
+  switch_option = option;
+  pthread_create(&id, NULL, takes_turns, NULL);
+  take_turns(0);
+  pthread_join(id, NULL);
+  return millis() - begin;
+}
+
+API int switch_to_nobody(int option, int time) {
+  return thread_switch(MACH_PORT_NULL, option, time);
+}
+
+static OSSpinLock spin_lock = OS_SPINLOCK_INIT;
+static int locked;
+
+static void *locks(void *arg) {
+  for (int i = 0; i < TURNS; i++) {
+    OSSpinLockLock(&spin_lock);
+    int before = locked;
+    usleep(1000);
+    locked = before + 1;
+    OSSpinLockUnlock(&spin_lock);
+  }
+  return NULL;
+}
+
+// The milliseconds of two threads that want the lock while the other one sleeps with it, or -1 when both had it
+API long spin_locks(void) {
+  pthread_t id;
+  long begin = millis();
+  locked = 0;
+  pthread_create(&id, NULL, locks, NULL);
+  locks(NULL);
+  pthread_join(id, NULL);
+  return locked == 2 * TURNS ? millis() - begin : -1;
 }

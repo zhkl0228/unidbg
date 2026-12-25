@@ -7,6 +7,7 @@ import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.ios.struct.kernel.StatFS;
+import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
 
 import java.io.IOException;
@@ -52,7 +53,12 @@ public class Stdin extends BaseDarwinFileIO implements DarwinFileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        throw new UnsupportedOperationException();
+        return statDevice(emulator, stat, 0x10000000); // the first terminal
+    }
+
+    @Override
+    public String getPath() {
+        return IO.STDIN;
     }
 
     @Override
@@ -66,12 +72,8 @@ public class Stdin extends BaseDarwinFileIO implements DarwinFileIO {
     }
 
     @Override
-    public int getattrlist(AttrList attrList, Pointer attrBuf, int attrBufSize) {
+    public int getattrlist(Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize) {
         throw new UnsupportedOperationException();
     }
 
-    @Override
-    public int getdirentries64(Pointer buf, int bufSize) {
-        throw new UnsupportedOperationException();
-    }
 }

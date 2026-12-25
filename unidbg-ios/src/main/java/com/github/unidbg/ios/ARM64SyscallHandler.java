@@ -17,6 +17,7 @@ import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.ios.file.ByteArrayFileIO;
 import com.github.unidbg.ios.file.DriverFileIO;
@@ -134,8 +135,6 @@ import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.IntSupplier;
 
-import static com.github.unidbg.file.ios.DarwinFileIO.XATTR_CREATE;
-import static com.github.unidbg.file.ios.DarwinFileIO.XATTR_REPLACE;
 import static com.github.unidbg.ios.MachO.MAP_MY_FIXED;
 import static com.github.unidbg.ios.file.SocketIO.*;
 
@@ -329,10 +328,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, unlink(emulator));
                     return;
                 case 15:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, chmod(emulator));
+                    returnResult(emulator, chmod(emulator, false));
                     return;
                 case 16:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, chown(emulator));
+                    returnResult(emulator, chown(emulator, false));
                     return;
                 case 20:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getpid(emulator));
@@ -369,10 +368,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, access(emulator));
                     return;
                 case 34:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, chflags(emulator));
+                    returnResult(emulator, chflags(emulator, false));
                     return;
                 case 35:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fchflags(emulator));
+                    returnResult(emulator, chflags(emulator, true));
                     return;
                 case 37:
                     returnResult(emulator, kill(emulator));
@@ -404,7 +403,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, ioctl(emulator));
                     return;
                 case 58:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, readlink(emulator));
+                    returnResult(emulator, readlink(emulator));
+                    return;
+                case 60:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, umask(emulator));
                     return;
                 case 65:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, msync(emulator));
@@ -474,10 +476,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, writev(emulator));
                     return;
                 case 123:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fchown(emulator));
+                    returnResult(emulator, chown(emulator, true));
                     return;
                 case 124:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fchmod(emulator));
+                    returnResult(emulator, chmod(emulator, true));
                     return;
                 case 128:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, rename(emulator));
@@ -502,10 +504,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, rmdir(emulator));
                     return;
                 case 138:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, utimes(emulator, 0));
+                    returnResult(emulator, utimes(emulator, false, 0));
                     return;
                 case 139:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, futimes(emulator));
+                    returnResult(emulator, utimes(emulator, true, 0));
                     return;
                 case 159:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, unmount(emulator));
@@ -545,31 +547,37 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, poll(emulator));
                     return;
                 case 234:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getxattr(emulator));
+                    returnResult(emulator, getxattr(emulator, false));
+                    return;
+                case 235:
+                    returnResult(emulator, getxattr(emulator, true));
                     return;
                 case 236:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setxattr(emulator));
+                    returnResult(emulator, setxattr(emulator, false));
                     return;
                 case 237:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fsetxattr(emulator));
+                    returnResult(emulator, setxattr(emulator, true));
                     return;
                 case 238:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, removexattr(emulator));
+                    returnResult(emulator, removexattr(emulator, false));
+                    return;
+                case 239:
+                    returnResult(emulator, removexattr(emulator, true));
                     return;
                 case 240:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, listxattr(emulator));
+                    returnResult(emulator, listxattr(emulator, false));
                     return;
                 case 241:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, flistxattr(emulator));
+                    returnResult(emulator, listxattr(emulator, true));
                     return;
                 case 266:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, shm_open(emulator));
                     return;
                 case 282:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, chmodx_np(emulator));
+                    returnResult(emulator, chmodx_np(emulator, false));
                     return;
                 case 283:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fchmodx_np(emulator));
+                    returnResult(emulator, chmodx_np(emulator, true));
                     return;
                 case 286:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, pthread_getugid_np(emulator));
@@ -621,22 +629,22 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, proc_info(emulator, 0));
                     return;
                 case 338:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, stat64(emulator, 0));
+                    returnResult(emulator, stat64(emulator, 0));
                     return;
                 case 339:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fstat(emulator));
+                    returnResult(emulator, fstat(emulator));
                     return;
                 case 340:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, lstat(emulator, 0));
+                    returnResult(emulator, lstat(emulator, 0));
                     return;
                 case 341:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, statx_np(emulator));
+                    returnResult(emulator, withoutAcl(emulator, stat64(emulator, 0)));
                     return;
                 case 342:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, lstatx_np(emulator));
+                    returnResult(emulator, withoutAcl(emulator, lstat(emulator, 0)));
                     return;
                 case 343:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fstatx_np(emulator));
+                    returnResult(emulator, withoutAcl(emulator, fstat(emulator)));
                     return;
                 case 344:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getdirentries64(emulator, 0));
@@ -736,76 +744,18 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
     }
 
-    private long fstatx_np(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        Pointer sb = context.getPointerArg(1);
-        Pointer fsacl = context.getPointerArg(2);
-        Pointer fsacl_size = context.getPointerArg(3);
-        DarwinFileIO io = fdMap.get(fd);
-        if (io != null) {
-            fsacl_size.setLong(0, 0);
-            io.fstat(emulator, new Stat64(sb));
-            log.debug("fstatx_np fd={}, sb={}, fsacl={}, fsacl_size={}, io={}", fd, sb, fsacl, fsacl_size, io);
-            return 0;
+    /**
+     * For stat, lstat and fstat with a buffer for the access control list: no file has one.
+     */
+    private static int withoutAcl(Emulator<?> emulator, int ret) {
+        if (ret == 0) {
+            emulator.getContext().getPointerArg(3).setLong(0, 0); // fsacl_size
         }
-
-        int errno = UnixEmulator.ENOENT;
-        if (verbose) {
-            System.out.printf("File fstatx_np '%s' errno is %d from %s%n", fd, errno, emulator.getContext().getLRPointer());
-        }
-        Cpsr.getArm64(emulator.getBackend()).setCarry(true);
-        return errno;
-    }
-
-    private long lstatx_np(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer obj = context.getPointerArg(0);
-        Pointer sb = context.getPointerArg(1);
-        Pointer fsacl = context.getPointerArg(2);
-        Pointer fsacl_size = context.getPointerArg(3);
-        String path = obj.getString(0);
-        FileResult<DarwinFileIO> result = resolve(emulator, path, IOConstants.O_RDONLY);
-        if (result != null && result.isSuccess()) {
-            fsacl_size.setLong(0, 0);
-            result.io.fstat(emulator, new Stat64(sb));
-            log.debug("lstatx_np path={}, sb={}, fsacl={}, fsacl_size={}, result={}", path, sb, fsacl, fsacl_size, result.io);
-            return 0;
-        }
-
-        int errno = result != null ? result.errno : UnixEmulator.ENOENT;
-        if (verbose) {
-            System.out.printf("File lstatx_np '%s' errno is %d from %s%n", path, errno, emulator.getContext().getLRPointer());
-        }
-        Cpsr.getArm64(emulator.getBackend()).setCarry(true);
-        return errno;
-    }
-
-    private long statx_np(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer obj = context.getPointerArg(0);
-        Pointer sb = context.getPointerArg(1);
-        Pointer fsacl = context.getPointerArg(2);
-        Pointer fsacl_size = context.getPointerArg(3);
-        String path = obj.getString(0);
-        FileResult<DarwinFileIO> result = resolve(emulator, path, IOConstants.O_RDONLY);
-        if (result != null && result.isSuccess()) {
-            fsacl_size.setLong(0, 0);
-            result.io.fstat(emulator, new Stat64(sb));
-            log.debug("statx_np path={}, sb={}, fsacl={}, fsacl_size={}, result={}", path, sb, fsacl, fsacl_size, result.io);
-            return 0;
-        }
-
-        int errno = result != null ? result.errno : UnixEmulator.ENOENT;
-        if (verbose) {
-            System.out.printf("File statx '%s' errno is %d from %s%n", path, errno, emulator.getContext().getLRPointer());
-        }
-        Cpsr.getArm64(emulator.getBackend()).setCarry(true);
-        return errno;
+        return ret;
     }
 
     private long kern_invalid() {
-        return 0x4; // KERN_INVALID_ARGUMENT
+        return KERN_INVALID_ARGUMENT;
     }
 
     private long getrusage(Emulator<DarwinFileIO> emulator) {
@@ -909,51 +859,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private long fchown(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        int uid = context.getIntArg(1);
-        int gid = context.getIntArg(2);
-        DarwinFileIO io = fdMap.get(fd);
-        if (io != null) {
-            int ret = io.chown(uid, gid);
-            if (ret == -1) {
-                log.info("fchown fd={}, uid={}, gid={}", fd, uid, gid);
-            } else {
-                if (log.isDebugEnabled()) {
-                    log.debug("fchown fd={}, uid={}, gid={}", fd, uid, gid);
-                }
-            }
-            return ret;
-        } else {
-            log.info("fchown bad fd={}, uid={}, gid={}", fd, uid, gid);
-            Cpsr.getArm64(emulator.getBackend()).setCarry(true);
-            return UnixEmulator.ENOENT;
-        }
-    }
-
-    private long chown(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer path = context.getPointerArg(0);
-        int uid = context.getIntArg(1);
-        int gid = context.getIntArg(2);
-        String pathname = path.getString(0);
-        FileResult<DarwinFileIO> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
-        if (result != null && result.isSuccess()) {
-            int ret = result.io.chown(uid, gid);
-            if (ret == -1) {
-                log.info("chown path={}, uid={}, gid={}", pathname, uid, gid);
-            } else {
-                log.debug("chown path={}, uid={}, gid={}", pathname, uid, gid);
-            }
-            return ret;
-        } else {
-            log.info("chown path={}, uid={}, gid={}, result={}", pathname, uid, gid, result);
-            Cpsr.getArm64(emulator.getBackend()).setCarry(true);
-            return UnixEmulator.ENOENT;
-        }
-    }
-
     private boolean handleMachineDependentSyscall(Emulator<?> emulator, int NR) {
         Backend backend = emulator.getBackend();
         switch (NR) {
@@ -1055,31 +960,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    /**
-     * set file access and modification times
-     * int utimes(const char *path, const struct timeval times[2]);
-     */
-    private long utimes(Emulator<?> emulator, int offset) {
-        RegisterContext context = emulator.getContext();
-        Pointer path = context.getPointerArg(offset);
-        Pointer times = context.getPointerArg(offset + 1);
-        String pathname = path.getString(0);
-        if (log.isDebugEnabled()) {
-            log.debug("utimes pathname={}, times={}", pathname, times);
-        }
-        return 0;
-    }
-
-    private long futimes(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        Pointer times = context.getPointerArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("futimes fd={}, times={}", fd, times);
-        }
-        return 0;
-    }
-
     protected boolean handleIndirect(Emulator<DarwinFileIO> emulator, int indirectNR) {
         Backend backend = emulator.getBackend();
         switch (indirectNR) {
@@ -1108,11 +988,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 returnResult(emulator, connect(emulator, 1));
                 return true;
             case 138:
-                backend.reg_write(Arm64Const.UC_ARM64_REG_X0, utimes(emulator, 1));
+                returnResult(emulator, utimes(emulator, false, 1));
                 return true;
             case 190:
             case 340:
-                backend.reg_write(Arm64Const.UC_ARM64_REG_X0, lstat(emulator, 1));
+                returnResult(emulator, lstat(emulator, 1));
                 return true;
             case 202:
                 backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sysctl(emulator, 1));
@@ -1121,7 +1001,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 backend.reg_write(Arm64Const.UC_ARM64_REG_X0, proc_info(emulator, 1));
                 return true;
             case 338:
-                backend.reg_write(Arm64Const.UC_ARM64_REG_X0, stat64(emulator, 1));
+                returnResult(emulator, stat64(emulator, 1));
                 return true;
             case 344:
                 backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getdirentries64(emulator, 1));
@@ -1191,15 +1071,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             String threadName = pthread.getName();
             log.debug("pthread_set_self={}, pthread={}, threadName={}, LR={}", self, pthread, threadName, emulator.getContext().getLRPointer());
         }
-        return 0;
-    }
-
-    private int thread_switch(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int thread_name = context.getIntArg(0);
-        int option = context.getIntArg(1);
-        int option_time = context.getIntArg(2);
-        log.info("thread_switch thread_name={}, option={}, option_time={}", thread_name, option, option_time);
         return 0;
     }
 
@@ -1389,51 +1260,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return -1;
     }
 
-    private long fchflags(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        int flags = context.getIntArg(1);
-        DarwinFileIO io = fdMap.get(fd);
-        if (io != null) {
-            int ret = io.chflags(flags);
-            if (ret == -1) {
-                log.info("fchflags fd={}, flags=0x{}", io, Integer.toHexString(flags));
-            } else {
-                if (log.isDebugEnabled()) {
-                    log.debug("fchflags fd={}, flags=0x{}", io, Integer.toHexString(flags));
-                }
-            }
-            return ret;
-        } else {
-            log.info("fchflags bad fd={}, flags=0x{}", fd, Integer.toHexString(flags));
-            Cpsr.getArm64(emulator.getBackend()).setCarry(true);
-            return UnixEmulator.ENOENT;
-        }
-    }
-
-    private long chflags(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer path = context.getPointerArg(0);
-        int flags = context.getIntArg(1);
-        String pathname = path.getString(0);
-        FileResult<DarwinFileIO> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
-        if (result != null && result.isSuccess()) {
-            int ret = result.io.chflags(flags);
-            if (ret == -1) {
-                log.info("chflags pathname={}, flags=0x{}", pathname, Integer.toHexString(flags));
-            } else {
-                if (log.isDebugEnabled()) {
-                    log.debug("chflags pathname={}, flags=0x{}", pathname, Integer.toHexString(flags));
-                }
-            }
-            return ret;
-        } else {
-            log.info("chflags pathname={}, flags=0x{}, result={}", pathname, Integer.toHexString(flags), result);
-            Cpsr.getArm64(emulator.getBackend()).setCarry(true);
-            return UnixEmulator.ENOENT;
-        }
-    }
-
     private int getppid(Emulator<?> emulator) {
         if (log.isDebugEnabled()) {
             log.debug("getppid");
@@ -1453,20 +1279,18 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     }
 
     protected int stat64(Emulator<DarwinFileIO> emulator, String pathname, Pointer statbuf) {
-        FileResult<DarwinFileIO> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
-        if (result != null && result.isSuccess()) {
+        FileResult<DarwinFileIO> result = lookup(emulator, pathname);
+        if (result.isSuccess()) {
             if (verbose) {
                 System.out.printf("File stat '%s' from %s: %s%n", pathname, emulator.getContext().getLRPointer(), result.io.getClass().getName());
             }
             return result.io.fstat(emulator, new Stat64(statbuf));
         }
 
-        int errno = result != null ? result.errno : UnixEmulator.ENOENT;
         if (verbose) {
-            System.out.printf("File stat '%s' errno is %d from %s%n", pathname, errno, emulator.getContext().getLRPointer());
+            System.out.printf("File stat '%s' errno is %d from %s%n", pathname, result.errno, emulator.getContext().getLRPointer());
         }
-        Cpsr.getArm64(emulator.getBackend()).setCarry(true);
-        return errno;
+        return -result.errno;
     }
 
     private int write_NOCANCEL(Emulator<?> emulator) {
@@ -1486,7 +1310,14 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         Pointer stat = context.getPointerArg(offset + 1);
         String pathStr = pathname.getString(0);
         String path = FilenameUtils.normalize(pathStr, true);
-        int ret = stat64(emulator, path, stat);
+        DarwinFileSystem fileSystem = (DarwinFileSystem) emulator.getFileSystem();
+        String target = fileSystem.readLink(path);
+        int ret = 0;
+        if (target == null) {
+            ret = stat64(emulator, path, stat);
+        } else {
+            fileSystem.statLink(path, target, new Stat64(stat));
+        }
         if (log.isDebugEnabled()) {
             log.debug("lstat path={}, pathStr={}, stat={}, ret={}, LR={}", path, pathStr, stat, ret, context.getLRPointer());
         }
@@ -1776,22 +1607,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
         this.start_wqthread = start_wqthread;
         return bsdthread_register(thread_start, pthreadSize);
-    }
-
-    private int readlink(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer pathname = context.getPointerArg(0);
-        Pointer buf = context.getPointerArg(1);
-        int bufSize = context.getIntArg(2);
-        String path = pathname.getString(0);
-        if (log.isDebugEnabled()) {
-            log.debug("readlink path={}, buf={}, bufSize={}", path, buf, bufSize);
-        }
-        if ("/var/db/timezone/localtime".equals(path)) { // 设置时区
-            path = "/var/db/timezone/zoneinfo/Asia/Shanghai";
-        }
-        buf.setString(0, path);
-        return path.length() + 1;
     }
 
     private int munmap(Emulator<?> emulator) {
@@ -2349,7 +2164,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int dpflags = context.getIntArg(3);
         int mode = context.getIntArg(4);
         String pathname = path.getString(0);
-        int fd = open(emulator, pathname, flags);
+        int fd = open(emulator, pathname, flags, mode);
         if (log.isDebugEnabled()) {
             log.debug("open_dprotected_np path={}, flags=0x{}, class={}, dpflags=0x{}, mode=0x{}", pathname, Integer.toHexString(flags), _class, Integer.toHexString(dpflags), Integer.toHexString(mode));
         }
@@ -2370,7 +2185,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         String msg = "getattrlist path=" + pathname + ", attrList=" + attrList + ", attrBuf=" + attrBuf + ", attrBufSize=" + attrBufSize + ", options=0x" + Integer.toHexString(options);
         FileResult<DarwinFileIO> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
         if (result != null && result.isSuccess()) {
-            int ret = result.io.getattrlist(attrList, attrBuf, attrBufSize);
+            int ret = result.io.getattrlist(emulator, attrList, attrBuf, attrBufSize);
             if (ret != 0) {
                 log.info("{}, ret={}", msg, ret);
                 if (log.isDebugEnabled() || LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
@@ -2402,7 +2217,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         String msg = "setattrlist path=" + pathname + ", attrList=" + attrList + ", attrBuf=" + attrBuf + ", attrBufSize=" + attrBufSize + ", options=0x" + Integer.toHexString(options);
         FileResult<DarwinFileIO> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
         if (result != null && result.isSuccess()) {
-            int ret = result.io.setattrlist(attrList, attrBuf, attrBufSize);
+            int ret = result.io.setattrlist(emulator, attrList, attrBuf, attrBufSize);
             if (ret != 0) {
                 log.info("{}, ret={}, result={}", msg, ret, result);
             } else {
@@ -2416,123 +2231,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         emulator.getMemory().setErrno(result != null ? result.errno : UnixEmulator.EACCES);
         log.info(msg);
         return -1;
-    }
-
-    private long getxattr(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer path = context.getPointerArg(0);
-        Pointer name = context.getPointerArg(1);
-        UnidbgPointer value = context.getPointerArg(2);
-        int size = context.getIntArg(3);
-        int position = context.getIntArg(4);
-        int options = context.getIntArg(5);
-        String pathname = path.getString(0);
-        if (position != 0 || (options & XATTR_CREATE) != 0 || (options & XATTR_REPLACE) != 0) {
-            log.info("getxattr path={}, name={}, value={}, size={}, position={}, options=0x{}", pathname, name.getString(0), value, size, position, Integer.toHexString(options));
-            return -1;
-        }
-        if (value != null) {
-            value.setSize(size);
-        }
-        FileResult<DarwinFileIO> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
-        if (result != null && result.isSuccess()) {
-            int ret = result.io.getxattr(emulator, name.getString(0), value, size);
-            if (ret == -1) {
-                log.info("getxattr path={}, name={}, value={}, size={}, position={}, options=0x{}", pathname, name.getString(0), value, size, position, Integer.toHexString(options));
-            } else {
-                if (log.isDebugEnabled()) {
-                    log.debug("getxattr path={}, name={}, value={}, size={}, position={}, options=0x{}", pathname, name.getString(0), value, size, position, Integer.toHexString(options));
-                }
-            }
-            return ret;
-        } else {
-            log.info("getxattr path={}, name={}, value={}, size={}, position={}, options=0x{}", pathname, name.getString(0), value, size, position, Integer.toHexString(options));
-            emulator.getMemory().setErrno(UnixEmulator.ENOENT);
-            return -1;
-        }
-    }
-
-    private long removexattr(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer path = context.getPointerArg(0);
-        Pointer name = context.getPointerArg(1);
-        int options = context.getIntArg(2);
-        String pathname = path.getString(0);
-        FileResult<DarwinFileIO> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
-        if (result != null && result.isSuccess()) {
-            int ret = result.io.removexattr(name.getString(0));
-            if (ret == -1) {
-                log.info("removexattr path={}, name={}, options=0x{}", pathname, name.getString(0), Integer.toHexString(options));
-            } else {
-                if (log.isDebugEnabled()) {
-                    log.debug("removexattr path={}, name={}, options=0x{}", pathname, name.getString(0), Integer.toHexString(options));
-                }
-            }
-            return ret;
-        } else {
-            log.info("removexattr path={}, name={}, options=0x{}, result={}", pathname, name.getString(0), Integer.toHexString(options), result);
-            emulator.getMemory().setErrno(UnixEmulator.ENOENT);
-            return -1;
-        }
-    }
-
-    private long setxattr(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer path = context.getPointerArg(0);
-        Pointer name = context.getPointerArg(1);
-        Pointer value = context.getPointerArg(2);
-        int size = context.getIntArg(3);
-        int position = context.getIntArg(4);
-        int options = context.getIntArg(5);
-        String pathname = path.getString(0);
-        if (position != 0 || (options & XATTR_CREATE) != 0 || (options & XATTR_REPLACE) != 0) {
-            log.info("setxattr path={}, name={}, value={}, size={}, position={}, options=0x{}", pathname, name.getString(0), value, size, position, Integer.toHexString(options));
-            return -1;
-        }
-        FileResult<DarwinFileIO> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
-        if (result != null && result.isSuccess()) {
-            int ret = result.io.setxattr(name.getString(0), value.getByteArray(0, size));
-            if (ret == -1) {
-                log.info("setxattr path={}, name={}, value={}, size={}, position={}, options=0x{}", pathname, name.getString(0), value, size, position, Integer.toHexString(options));
-            } else {
-                if (log.isDebugEnabled()) {
-                    log.debug("setxattr path={}, name={}, value={}, size={}, position={}, options=0x{}", pathname, name.getString(0), value, size, position, Integer.toHexString(options));
-                }
-            }
-            return ret;
-        } else {
-            log.info("setxattr path={}, name={}, value={}, size={}, position={}, options=0x{}", pathname, name.getString(0), value, size, position, Integer.toHexString(options));
-            Cpsr.getArm64(emulator.getBackend()).setCarry(true);
-            return UnixEmulator.ENOENT;
-        }
-    }
-
-    private long fsetxattr(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        Pointer name = context.getPointerArg(1);
-        Pointer value = context.getPointerArg(2);
-        int size = context.getIntArg(3);
-        int position = context.getIntArg(4);
-        int options = context.getIntArg(5);
-        DarwinFileIO io = fdMap.get(fd);
-        if (position != 0 || (options & XATTR_CREATE) != 0 || (options & XATTR_REPLACE) != 0) {
-            log.info("fsetxattr fd={}, name={}, value={}, size={}, position={}, options=0x{}", fd, name.getString(0), value, size, position, Integer.toHexString(options));
-            return -1;
-        }
-        if (io != null) {
-            int ret = io.setxattr(name.getString(0), value.getByteArray(0, size));
-            if (ret == -1) {
-                log.info("fsetxattr fd={}, name={}, value={}, size={}, position={}, options=0x{}", fd, name.getString(0), value, size, position, Integer.toHexString(options));
-            } else {
-                if (log.isDebugEnabled()) {
-                    log.debug("fsetxattr fd={}, name={}, value={}, size={}, position={}, options=0x{}", fd, name.getString(0), value, size, position, Integer.toHexString(options));
-                }
-            }
-            return ret;
-        }
-        log.info("fsetxattr fd={}, name={}, value={}, size={}, position={}, options=0x{}", fd, name.getString(0), value, size, position, Integer.toHexString(options));
-        return 0;
     }
 
     private int _kernelrpc_mach_vm_deallocate_trap(Emulator<?> emulator) {

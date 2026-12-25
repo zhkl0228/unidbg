@@ -1160,21 +1160,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return (absolute ? "/" : "") + String.join("/", names) + (path.endsWith("/") ? "/" : "");
     }
 
-    /**
-     * Finds a file or a device by its name, for a call that does not open it.
-     */
-    protected final FileResult<AndroidFileIO> lookup(Emulator<AndroidFileIO> emulator, String path) {
-        FileResult<AndroidFileIO> result = resolve(emulator, path, IOConstants.O_RDONLY);
-        if (result != null && result.isSuccess()) {
-            return result;
-        }
-        AndroidFileIO device = createDriverFileIO(emulator, IOConstants.O_RDONLY, path);
-        if (device != null) {
-            return FileResult.success(device);
-        }
-        return result == null ? FileResult.failed(UnixEmulator.ENOENT) : result;
-    }
-
     protected int fchmodat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int dirfd = context.getIntArg(0);
@@ -1309,7 +1294,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         } else if (lookup(emulator, path).isSuccess()) {
             ret = -UnixEmulator.EEXIST; // perhaps from a resolver
         } else {
-            ret = emulator.getFileSystem().mkdir(path, mode & 07777 & ~mask);
+            ret = emulator.getFileSystem().mkdir(path, applyMask(mode & 07777));
         }
         if (ret == 0) {
             log.debug("mkdir path={}, mode=0{}", path, Integer.toOctalString(mode));
@@ -2390,15 +2375,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return 0;
     }
 
-    private int mask = 022;
-
-    protected int umask(Emulator<?> emulator) {
-        int old = this.mask;
-        this.mask = emulator.getContext().getIntArg(0) & 0777;
-        log.debug("umask mask=0{}, old=0{}", Integer.toOctalString(mask), Integer.toOctalString(old));
-        return old;
-    }
-
     private int persona;
 
     protected int personality(Emulator<?> emulator) {
@@ -2565,7 +2541,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
         Inode inode = (oflags & IOConstants.O_CREAT) == 0 ? null : fdMap.get(fd).getInode(emulator);
         if (inode != null) {
-            inode.create(mode & 07777 & ~mask);
+            inode.create(applyMask(mode & 07777));
         }
         return fd;
     }

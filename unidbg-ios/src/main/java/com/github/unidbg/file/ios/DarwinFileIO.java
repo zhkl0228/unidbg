@@ -63,17 +63,15 @@ public interface DarwinFileIO extends NewFileIO {
 
     int fstatfs(StatFS statFS);
 
-    int getattrlist(AttrList attrList, Pointer attrBuf, int attrBufSize);
-    int setattrlist(AttrList attrList, Pointer attrBuf, int attrBufSize);
+    int getattrlist(Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize);
+    int setattrlist(Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize);
 
     int getdirentries64(Pointer buf, int bufSize);
 
-    int listxattr(Pointer namebuf, int size, int options);
-    int removexattr(String name);
-    int setxattr(String name, byte[] data);
-    int getxattr(Emulator<?> emulator, String name, Pointer value, int size);
-    int chown(int uid, int gid);
-    int chmod(int mode);
-    int chflags(int flags);
+    /**
+     * @return what the file has besides its content, null for what has no name in the file system, like a pipe
+     */
+    @Override
+    DarwinInode getInode(Emulator<?> emulator);
 
 }

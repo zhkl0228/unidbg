@@ -32,6 +32,7 @@ public interface AndroidFileIO extends NewFileIO {
      * @return what fchmod, fchown and futimens change, null for what has no name in the file system, like a pipe, and for
      * a device.
      */
+    @Override
     default Inode getInode(Emulator<?> emulator) {
         return null;
     }

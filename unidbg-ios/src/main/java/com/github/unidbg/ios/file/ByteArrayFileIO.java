@@ -96,17 +96,7 @@ public class ByteArrayFileIO extends BaseDarwinFileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        int blockSize = emulator.getPageSize();
-        stat.st_dev = 1;
-        stat.st_mode = (short) (IO.S_IFREG | 0x777);
-        stat.setSize(bytes.length);
-        stat.setBlockCount(bytes.length / blockSize);
-        stat.st_blksize = blockSize;
-        stat.st_ino = 7;
-        stat.st_uid = 0;
-        stat.st_gid = 0;
-        stat.setLastModification(System.currentTimeMillis());
-        stat.pack();
+        getInode(emulator).stat(stat, IO.S_IFREG, 1, bytes.length);
         return 0;
     }
 

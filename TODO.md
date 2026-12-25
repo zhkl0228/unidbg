@@ -19,8 +19,6 @@ take out what gets done, and add what a change leaves open.
 - `epoll_ctl` throws with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file that is not a pipe, a socket or one
   of `eventfd`, `timerfd` and `signalfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` report nothing for `exceptfds`: there is no out-of-band data.
-- `getdents64` lists a symbolic link as what it leads to: `DT_REG` or `DT_DIR`, with the inode of that, where Linux has
-  `DT_LNK` and the inode of the link.
 - `chdir`, `symlinkat` and `linkat` are not implemented, and `getcwd` gives `.` instead of a path.
 - The permissions, the owner and the number (`st_ino`) that a file has for the guest last as long as the emulator. The file
   on the host keeps its own permissions, and the guest, which is root, may read and write every file whatever they are.
@@ -88,8 +86,16 @@ take out what gets done, and add what a change leaves open.
 
 ### System calls, 64-bit
 
-- `stat` gives neither the permissions, the owner nor the flags that `chmod`, `chown` and `chflags` keep of a file, counts
-  `st_blocks` in pages where they are of 512 bytes, and gives all files the same `st_ino`.
+- The number (`st_ino`) that a file has for the guest, its access time, its change time and a time of birth that the guest
+  set last as long as the emulator. The permissions, the owner, the flags and the extended attributes are kept in a file
+  next to it on the host. The file itself keeps the permissions of the host, and the guest, which is root, may read and
+  write every file whatever they are.
+- As on Android `mkdir`, `rename` and `open` with `O_CREAT` make the parents of the path too.
+- The flags that `chflags` sets are only told by `stat`: a file with `UF_IMMUTABLE` can be written and deleted.
+- `fstat` tells of standard output and standard error as regular files, where a device has a terminal or `/dev/null`.
+- `symlink`, `link` and `lchown` are not implemented. Links that the host made are followed, and `lstat`, `readlink` and
+  `getdirentries64` tell of them.
+- `setattrlist` sets the times of a file. The Finder info that it is given is ignored.
 - A signal without a handler does not end or stop the process, `SIGPIPE` neither: the log warns of it.
 
 ### Pipes and sockets, 64-bit

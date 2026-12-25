@@ -15,6 +15,7 @@ import com.sun.jna.Pointer;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -56,7 +57,8 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
         if (files != null) {
             Arrays.sort(files);
             for (File file : files) {
-                DirectoryEntry entry = new DirectoryEntry(file.isFile(), file.getName());
+                DirentType type = Files.isSymbolicLink(file.toPath()) ? DirentType.DT_LNK : file.isFile() ? DirentType.DT_REG : DirentType.DT_DIR;
+                DirectoryEntry entry = new DirectoryEntry(type, file.getName());
                 entry.file = file;
                 list.add(entry);
             }
@@ -74,6 +76,13 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
     private File dir;
     private Inode inode;
     private LinuxFileSystem fileSystem;
+
+    private long getInodeNumber(DirectoryEntry entry) {
+        if (entry.file == null || fileSystem == null) {
+            return 0;
+        }
+        return (entry.type == DirentType.DT_LNK ? fileSystem.getLinkInode(entry.file) : fileSystem.getInode(entry.file)).getNumber();
+    }
 
     public DirectoryFileIO(int oflags, String path, File dir) {
         this(oflags, path, createEntries(dir));
@@ -153,7 +162,7 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
             }
 
             Dirent dirent = new Dirent(dirp.share(offset));
-            dirent.d_ino = entry.file == null || fileSystem == null ? 0 : fileSystem.getInode(entry.file).getNumber();
+            dirent.d_ino = getInodeNumber(entry);
             dirent.d_off = pos + 1;
             dirent.d_reclen = (short) d_reclen;
             dirent.d_type = entry.type.type;

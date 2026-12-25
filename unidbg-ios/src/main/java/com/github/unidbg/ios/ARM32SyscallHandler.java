@@ -281,10 +281,10 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, unlink(emulator));
                     return;
                 case 15:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, chmod(emulator));
+                    returnResult(emulator, chmod(emulator, false));
                     return;
                 case 16:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, chown(emulator));
+                    returnResult(emulator, chown(emulator, false));
                     return;
                 case 20:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, getpid(emulator));
@@ -302,7 +302,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, access(emulator));
                     return;
                 case 34:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, chflags(emulator));
+                    returnResult(emulator, chflags(emulator, false));
                     return;
                 case 37:
                     returnResult(emulator, kill(emulator));
@@ -326,7 +326,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, ioctl(emulator));
                     return;
                 case 58:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, readlink(emulator));
+                    returnResult(emulator, readlink(emulator));
                     return;
                 case 73:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, munmap(emulator));
@@ -394,7 +394,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, setattrlist(emulator));
                     return;
                 case 240:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, listxattr(emulator));
+                    returnResult(emulator, listxattr(emulator, false));
                     return;
                 case 236:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, setxattr(emulator));
@@ -557,15 +557,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private int chflags(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer path = context.getPointerArg(0);
-        int flags = context.getIntArg(1);
-        String pathname = path.getString(0);
-        log.info("chflags paht={}, flags=0x{}", pathname, Integer.toHexString(flags));
-        return -1;
-    }
-
     private int open_dprotected_np(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         Pointer path = context.getPointerArg(0);
@@ -615,7 +606,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         String msg = "getattrlist path=" + pathname + ", attrList=" + attrList + ", attrBuf=" + attrBuf + ", attrBufSize=" + attrBufSize + ", options=0x" + Integer.toHexString(options);
         FileResult<DarwinFileIO> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
         if (result != null && result.isSuccess()) {
-            int ret = result.io.getattrlist(attrList, attrBuf, attrBufSize);
+            int ret = result.io.getattrlist(emulator, attrList, attrBuf, attrBufSize);
             if (ret != 0) {
                 log.info("{}, ret={}", msg, ret);
             } else {
@@ -643,7 +634,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         String msg = String.format("path=%s, attrList=%s, attrBuf=%s, attrBufSize=%d, options=0x%s", pathname, attrList, attrBuf, attrBufSize, Integer.toHexString(options));
         FileResult<DarwinFileIO> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
         if (result != null && result.isSuccess()) {
-            int ret = result.io.setattrlist(attrList, attrBuf, attrBufSize);
+            int ret = result.io.setattrlist(emulator, attrList, attrBuf, attrBufSize);
             if (ret != 0) {
                 log.info("{} {}, ret={}", "setattrlist", msg, ret);
             } else {
@@ -793,22 +784,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private int readlink(Emulator<?> emulator) {
-        Backend emulatorBackend = emulator.getBackend();
-        Pointer pathname = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R0);
-        Pointer buf = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R1);
-        int bufSize = emulatorBackend.reg_read(ArmConst.UC_ARM_REG_R2).intValue();
-        String path = pathname.getString(0);
-        if (log.isDebugEnabled()) {
-            log.debug("readlink path={}, buf={}, bufSize={}", path, buf, bufSize);
-        }
-        if ("/var/db/timezone/localtime".equals(path)) { // 设置时区
-            path = "/var/db/timezone/zoneinfo/Asia/Shanghai";
-        }
-        buf.setString(0, path);
-        return path.length() + 1;
-    }
-
     private int psynch_mutexdrop(Emulator<?> emulator) {
         Arm32RegisterContext context = emulator.getContext();
         Pointer mutex = context.getPointerArg(0);
@@ -924,16 +899,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private int thread_switch(Emulator<?> emulator) {
-        // TODO: implement
-        RegisterContext context = emulator.getContext();
-        int thread_name = context.getIntArg(0);
-        int option = context.getIntArg(1);
-        int option_time = context.getIntArg(2);
-        log.info("thread_switch thread_name={}, option={}, option_time={}", thread_name, option, option_time);
-        return 0;
-    }
-
     private int psynch_cvwait(Emulator<?> emulator) {
         if (threadDispatcherEnabled) {
             throw new ThreadContextSwitchException();
@@ -989,16 +954,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
             throw new UnsupportedOperationException();
         }
         return file.ftruncate(length);
-    }
-
-    private int chown(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer path = context.getPointerArg(0);
-        int uid = context.getIntArg(1);
-        int gid = context.getIntArg(2);
-        String pathname = path.getString(0);
-        log.info("chown path={}, uid={}, gid={}", pathname, uid, gid);
-        return 0;
     }
 
     private int getdirentries64(Emulator<DarwinFileIO> emulator) {

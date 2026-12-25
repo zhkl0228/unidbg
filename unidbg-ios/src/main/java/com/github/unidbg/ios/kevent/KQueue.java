@@ -1,7 +1,9 @@
 package com.github.unidbg.ios.kevent;
 
+import com.github.unidbg.Emulator;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.ios.DarwinErrno;
 import com.github.unidbg.ios.file.DriverFileIO;
@@ -55,6 +57,11 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
     public KQueue(Map<Integer, DarwinFileIO> files) {
         super(IOConstants.O_RDWR);
         this.files = files;
+    }
+
+    @Override
+    public DarwinInode getInode(Emulator<?> emulator) {
+        return null;
     }
 
     /**

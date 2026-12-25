@@ -41,6 +41,8 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
 
     private static final Logger log = LoggerFactory.getLogger(UnixSyscallHandler.class);
 
+    private static final int O_RDONLY = 0; // the same on Linux and Darwin
+
     private final List<IOResolver<T>> resolvers = new ArrayList<>(5);
 
     protected final Map<Integer, T> fdMap = new TreeMap<>();
@@ -252,6 +254,21 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return failResult;
     }
 
+    /**
+     * For a call that takes a path and does not open it: finds a device as well.
+     */
+    protected final FileResult<T> lookup(Emulator<T> emulator, String path) {
+        FileResult<T> result = resolve(emulator, path, O_RDONLY);
+        if (result != null && result.isSuccess()) {
+            return result;
+        }
+        T device = createDriverFileIO(emulator, O_RDONLY, path);
+        if (device != null) {
+            return FileResult.success(device);
+        }
+        return result == null ? FileResult.failed(UnixEmulator.ENOENT) : result;
+    }
+
     protected FileResult<T> createTaskDir(Emulator<T> emulator, int oflags, String pathname) {
         throw new UnsupportedOperationException(pathname);
     }
@@ -424,6 +441,25 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             System.out.printf("File opened '%s' with oflags=0x%x errno is %d from %s%n", pathname, oflags, errno, emulator.getContext().getLRPointer());
         }
         return -1;
+    }
+
+    /**
+     * The permission bits that a file does not get when the guest makes it.
+     */
+    private int mask = 022;
+
+    /**
+     * @return the permission bits of a file that the guest makes with the mode
+     */
+    protected final int applyMask(int mode) {
+        return mode & ~mask;
+    }
+
+    protected final int umask(Emulator<?> emulator) {
+        int old = this.mask;
+        this.mask = emulator.getContext().getIntArg(0) & 0777;
+        log.debug("umask mask=0{}, old=0{}", Integer.toOctalString(mask), Integer.toOctalString(old));
+        return old;
     }
 
     protected abstract T createDriverFileIO(Emulator<?> emulator, int oflags, String pathname);

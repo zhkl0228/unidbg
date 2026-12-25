@@ -9,12 +9,16 @@ import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.Objects;
 
-public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<T> {
+public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> implements FileSystem<T> {
 
     /**
      * The mask of O_RDONLY, which is 0, O_WRONLY and O_RDWR, the same on Linux and Darwin.
@@ -39,6 +43,79 @@ public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<
 
     protected void initialize(File rootDir) throws IOException {
         FileUtils.forceMkdir(new File(rootDir, "tmp"));
+    }
+
+    /**
+     * Of the files and directories on the host that the guest has asked about, also outside of the root directory.
+     */
+    private final Map<File, I> hostInodes = new HashMap<>();
+    /**
+     * Of those that are in memory only, by the path of the guest.
+     */
+    private final Map<String, I> memoryInodes = new HashMap<>();
+    private long lastInode = 20; // more than those that the file system has for itself
+
+    /**
+     * @param file on the host, null for one that is in memory only
+     */
+    protected abstract I createInode(long number, File file);
+
+    /**
+     * For a file that exists not the canonical path, which Java 8 remembers for a while: a link may lead elsewhere by now.
+     */
+    private static File getRealFile(File file) throws IOException {
+        return file.exists() ? file.toPath().toRealPath().toFile() : file.getCanonicalFile();
+    }
+
+    /**
+     * @param file on the host. A link gives what it leads to.
+     */
+    public final I getInode(File file) {
+        try {
+            return hostInodes.computeIfAbsent(getRealFile(file), key -> createInode(++lastInode, key));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * @param path of the guest, for a file or a directory that is not on the host
+     */
+    public final I getInode(String path) {
+        return memoryInodes.computeIfAbsent(path, key -> createInode(++lastInode, null));
+    }
+
+    /**
+     * @return the name itself also when it is a link
+     */
+    private static File getKey(File file) {
+        try {
+            return new File(getRealFile(file.getParentFile()), file.getName());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * @param file on the host. A link gives its own, not that of what it leads to.
+     */
+    public final I getLinkInode(File file) {
+        return hostInodes.computeIfAbsent(getKey(file), key -> createInode(++lastInode, key));
+    }
+
+    /**
+     * @return what a symbolic link has, which only the host makes, or null when the path is none
+     */
+    public final String readLink(String path) {
+        File file = resolveFileInRootDir(path);
+        if (file == null || !Files.isSymbolicLink(file.toPath())) {
+            return null;
+        }
+        try {
+            return Files.readSymbolicLink(file.toPath()).toString().replace(File.separatorChar, '/');
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /**
@@ -153,15 +230,48 @@ public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<
      * The guest made the file, or the directory by opening it.
      */
     protected void onCreated(File file) {
+        hostInodes.remove(getKey(file)); // of one that the host deleted
+        getLinkInode(file).setCreated(getNewGroup(file));
+    }
+
+    /**
+     * @return the group of a file that the guest makes
+     */
+    protected int getNewGroup(File file) {
+        return 0;
     }
 
     /**
      * The file, the link or the directory is deleted next, by its name or because another one gets it.
      */
     protected void beforeDelete(File file) {
+        I inode = hostInodes.remove(getKey(file));
+        if (inode != null) {
+            inode.setDeleted();
+        }
     }
 
     protected void onRenamed(File oldFile, File newFile) {
+        File oldKey = getKey(oldFile), newKey = getKey(newFile);
+        hostInodes.remove(newKey); // of one that the host deleted
+        String oldPrefix = oldKey.getPath() + File.separator;
+        Map<File, I> renamed = new HashMap<>();
+        for (Iterator<Map.Entry<File, I>> iterator = hostInodes.entrySet().iterator(); iterator.hasNext(); ) {
+            Map.Entry<File, I> entry = iterator.next();
+            File key = entry.getKey();
+            if (key.equals(oldKey)) {
+                entry.getValue().setChanged();
+                renamed.put(newKey, entry.getValue());
+                iterator.remove();
+            } else if (key.getPath().startsWith(oldPrefix)) {
+                renamed.put(new File(newKey, key.getPath().substring(oldPrefix.length())), entry.getValue());
+                iterator.remove();
+            }
+        }
+        for (Map.Entry<File, I> entry : renamed.entrySet()) {
+            entry.getValue().setFile(entry.getKey());
+        }
+        hostInodes.putAll(renamed);
     }
 
     private static boolean exists(File file) {
@@ -201,7 +311,12 @@ public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<
         if (dir.getParentFile().isFile()) {
             return -UnixEmulator.ENOTDIR;
         }
-        return dir.mkdirs() ? 0 : -UnixEmulator.EACCES;
+        if (!dir.mkdirs()) {
+            return -UnixEmulator.EACCES;
+        }
+        onCreated(dir);
+        getInode(dir).create(mode);
+        return 0;
     }
 
     @Override

@@ -12,8 +12,10 @@ import org.junit.Test;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /**
  * pthread_join of the iOS library, without ThreadJoin64. The source is src/test/native/pthread_join.c.
@@ -95,6 +97,36 @@ public class PthreadJoinTest {
         check(() -> {
             assertEquals(UnixEmulator.EBADF * 100 + UnixEmulator.ENOENT, call("_errno_of_each"));
             assertEquals(UnixEmulator.EBADF * 100 + UnixEmulator.ENOENT, call("_errno_of_each"));
+        });
+    }
+
+    /** A time slice has 100 ms, so 100 of them if the thread that waits used up its own. */
+    @Test
+    public void threadThatWaitsLetsTheOtherRun() throws IOException {
+        check(() -> {
+            for (int option = 0; option <= 5; option++) {
+                long millis = call("_turns", option);
+                assertTrue("option " + option + " took " + millis + " ms", millis < 3000);
+            }
+        });
+    }
+
+    @Test
+    public void spinLock() throws IOException {
+        check(() -> {
+            long millis = call("_spin_locks");
+            assertTrue("It took " + millis + " ms", millis >= 100 && millis < 3000);
+        });
+    }
+
+    @Test
+    public void threadSwitchWithoutAnotherThread() throws IOException {
+        check(() -> {
+            assertEquals(0, call("_switch_to_nobody", 0, 0));
+            assertEquals(4, call("_switch_to_nobody", 6, 0)); // KERN_INVALID_ARGUMENT
+            long begin = System.nanoTime();
+            assertEquals(0, call("_switch_to_nobody", 2, 50)); // SWITCH_OPTION_WAIT
+            assertTrue(System.nanoTime() - begin >= TimeUnit.MILLISECONDS.toNanos(50));
         });
     }
 
