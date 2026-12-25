@@ -4,10 +4,12 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/uio.h>
 #include <time.h>
@@ -231,6 +233,195 @@ int messages() {
     FAILS(recvmsg(server, &received, MSG_DONTWAIT), EAGAIN);
     close(server);
     close(client);
+    return 0;
+}
+
+struct message { // a struct mmsghdr, which Android has since version 5.0, as the two calls for them
+    struct msghdr header;
+    unsigned int length;
+};
+
+static void set_message(struct message *message, struct iovec *buffer, void *data, size_t size, struct sockaddr_in *address) {
+    memset(message, 0, sizeof(*message));
+    buffer->iov_base = data;
+    buffer->iov_len = size;
+    message->header.msg_iov = buffer;
+    message->header.msg_iovlen = 1;
+    message->header.msg_name = address;
+    message->header.msg_namelen = address ? sizeof(*address) : 0;
+    message->length = 99;
+}
+
+static int send_messages(int fd, struct message *messages, unsigned int count, int flags) {
+    return syscall(__NR_sendmmsg, fd, messages, count, flags);
+}
+
+static int receive_messages(int fd, struct message *messages, unsigned int count, int flags, struct timespec *timeout) {
+    return syscall(__NR_recvmmsg, fd, messages, count, flags, timeout);
+}
+
+#define WAIT_FOR_ONE 0x10000 // MSG_WAITFORONE
+
+int many_messages() {
+    static char large[65508];
+    char data[5][8];
+    struct message messages[5];
+    struct iovec buffers[5];
+    struct sockaddr_in server_address, client_address, from[5];
+    int server = open_bound(&server_address), client = open_bound(&client_address), fds[2];
+
+    set_message(&messages[0], &buffers[0], "one", 3, &server_address);
+    set_message(&messages[1], &buffers[1], "", 0, &server_address);
+    set_message(&messages[2], &buffers[2], "three", 5, &server_address);
+    CHECK(send_messages(client, messages, 0, 0) == 0);
+    CHECK(send_messages(client, messages, 3, MSG_NOSIGNAL) == 3);
+    CHECK(messages[0].length == 3 && messages[1].length == 0 && messages[2].length == 5);
+    memset(from, 0, sizeof(from));
+    for (int i = 0; i < 5; i++) {
+        set_message(&messages[i], &buffers[i], data[i], 4, &from[i]);
+    }
+    CHECK(receive_messages(server, messages, 0, 0, NULL) == 0);
+    CHECK(receive_messages(server, messages, 5, MSG_DONTWAIT, NULL) == 3);
+    CHECK(messages[0].length == 3 && memcmp(data[0], "one", 3) == 0 && is_same(&from[0], &client_address));
+    CHECK(messages[1].length == 0 && is_same(&from[1], &client_address));
+    CHECK(messages[2].length == 4 && memcmp(data[2], "thre", 4) == 0 && messages[2].header.msg_flags == MSG_TRUNC);
+    CHECK(messages[0].header.msg_flags == 0 && messages[2].header.msg_namelen == sizeof(from[2]) && messages[3].length == 99);
+    FAILS(receive_messages(server, messages, 5, MSG_DONTWAIT, NULL), EAGAIN);
+
+    // It stops at the first that fails, whose error is lost when there are others before it
+    set_message(&messages[0], &buffers[0], "one", 3, &server_address);
+    set_message(&messages[1], &buffers[1], large, sizeof(large), &server_address);
+    set_message(&messages[2], &buffers[2], "three", 5, &server_address);
+    CHECK(send_messages(client, messages, 3, 0) == 1 && messages[0].length == 3 && messages[1].length == 99);
+    FAILS(send_messages(client, messages + 1, 2, 0), EMSGSIZE);
+    CHECK(recv(server, data[0], 8, 0) == 3);
+    FAILS(recv(server, data[0], 8, MSG_DONTWAIT), EAGAIN);
+
+    CHECK(pipe(fds) == 0 && write(fds[1], "a", 1) == 1);
+    FAILS(send_messages(fds[1], messages, 1, 0), ENOTSOCK);
+    FAILS(receive_messages(fds[0], messages, 1, MSG_DONTWAIT, NULL), ENOTSOCK);
+    close(fds[0]);
+    close(fds[1]);
+    close(client);
+    close(server);
+    FAILS(send_messages(client, messages, 1, 0), EBADF);
+    FAILS(receive_messages(server, messages, 1, 0, NULL), EBADF);
+    return 0;
+}
+
+#define FIRST 40 // ms until the first message, and from there to the others
+#define NEXT 80
+
+struct sender {
+    struct sockaddr_in address;
+    pthread_t receiver;
+    int signo;
+};
+
+// Sends one, and two more later, or a signal to the thread that receives, and then the two.
+static void *send_later(void *arg) {
+    struct sender *sender = arg;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    for (int i = 0; i < 3; i++) {
+        if (i < 2) {
+            usleep((i == 0 ? FIRST : NEXT) * 1000);
+        }
+        if (i == 1 && sender->signo) {
+            pthread_kill(sender->receiver, sender->signo);
+            usleep(20000);
+        }
+        sendto(fd, "data", i + 1, 0, (Address *) &sender->address, sizeof(sender->address));
+    }
+    close(fd);
+    return NULL;
+}
+
+static void do_nothing(int signo) {
+}
+
+int wait_for_messages() {
+    char data[4][8];
+    struct message messages[4];
+    struct iovec buffers[4];
+    struct sender sender = {.receiver = pthread_self(), .signo = 0};
+    pthread_t thread;
+    int server = open_bound(&sender.address);
+    for (int i = 0; i < 4; i++) {
+        set_message(&messages[i], &buffers[i], data[i], 8, NULL);
+    }
+
+    long start = millis();
+    pthread_create(&thread, NULL, send_later, &sender);
+    CHECK(receive_messages(server, messages, 3, 0, NULL) == 3); // all of them
+    CHECK(messages[0].length == 1 && messages[1].length == 2 && messages[2].length == 3 && millis() - start >= FIRST + NEXT);
+    pthread_join(thread, NULL);
+
+    pthread_create(&thread, NULL, send_later, &sender);
+    CHECK(receive_messages(server, messages, 3, WAIT_FOR_ONE, NULL) == 1 && messages[0].length == 1);
+    CHECK(receive_messages(server, messages, 2, 0, NULL) == 2 && messages[0].length == 2);
+    pthread_join(thread, NULL);
+
+    // The time is looked at when a message has come
+    struct timespec timeout = {.tv_sec = 0, .tv_nsec = (FIRST + NEXT / 2) * 1000000};
+    pthread_create(&thread, NULL, send_later, &sender);
+    CHECK(receive_messages(server, messages, 4, 0, &timeout) == 2 && timeout.tv_sec == 0 && timeout.tv_nsec == 0);
+    timeout.tv_sec = 5;
+    CHECK(receive_messages(server, messages, 1, 0, &timeout) == 1 && messages[0].length == 3);
+    CHECK(timeout.tv_sec == 4 && timeout.tv_nsec > 0);
+    pthread_join(thread, NULL);
+    timeout.tv_nsec = -1;
+    FAILS(receive_messages(server, messages, 1, 0, &timeout), EINVAL);
+
+    // A socket has a limit for the wait of each message
+    int wait = FIRST + NEXT - 10;
+    struct timeval limit = {.tv_sec = 0, .tv_usec = wait * 1000};
+    CHECK(setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit)) == 0);
+    start = millis();
+    pthread_create(&thread, NULL, send_later, &sender);
+    CHECK(receive_messages(server, messages, 4, 0, NULL) == 3 && millis() - start >= FIRST + NEXT + wait - 1);
+    FAILS(receive_messages(server, messages, 4, 0, NULL), EAGAIN);
+    pthread_join(thread, NULL);
+    limit.tv_usec = 0;
+    CHECK(setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit)) == 0);
+
+    // A signal ends the wait, whatever came before is told
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = do_nothing;
+    action.sa_flags = SA_RESTART;
+    sigaction(SIGUSR1, &action, NULL);
+    sender.signo = SIGUSR1;
+    pthread_create(&thread, NULL, send_later, &sender);
+    CHECK(receive_messages(server, messages, 3, 0, NULL) == 1);
+    int error;
+    socklen_t length = sizeof(error);
+    CHECK(getsockopt(server, SOL_SOCKET, SO_ERROR, &error, &length) == 0); // Linux leaves one there, 512
+    CHECK(receive_messages(server, messages, 2, 0, NULL) == 2);
+    pthread_join(thread, NULL);
+    close(server);
+    return 0;
+}
+
+// The same limit where only one thread runs
+int wait_for_messages_alone() {
+    char data[3][8];
+    struct message messages[3];
+    struct iovec buffers[3];
+    struct sockaddr_in address;
+    int server = open_bound(&address);
+    for (int i = 0; i < 3; i++) {
+        set_message(&messages[i], &buffers[i], data[i], 8, NULL);
+    }
+    struct timeval limit = {.tv_sec = 0, .tv_usec = 30000};
+    CHECK(setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit)) == 0);
+    long start = millis();
+    FAILS(receive_messages(server, messages, 3, 0, NULL), EAGAIN);
+    CHECK(sendto(server, "one", 3, 0, (Address *) &address, sizeof(address)) == 3);
+    CHECK(sendto(server, "two!", 4, 0, (Address *) &address, sizeof(address)) == 4);
+    CHECK(receive_messages(server, messages, 3, 0, NULL) == 2 && messages[1].length == 4 && millis() - start >= 59);
+    CHECK(sendto(server, "one", 3, 0, (Address *) &address, sizeof(address)) == 3);
+    CHECK(receive_messages(server, messages, 3, WAIT_FOR_ONE, NULL) == 1);
+    close(server);
     return 0;
 }
 

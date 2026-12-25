@@ -542,6 +542,23 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, epoll_wait(emulator, context.getR4Pointer()));
                     return;
                 }
+                case 280: {
+                    Arm32RegisterContext context = emulator.getContext();
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, waitid(emulator, context.getR4Pointer()));
+                    return;
+                }
+                case 350:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, timerfd_create(emulator));
+                    return;
+                case 353:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, timerfd_settime(emulator));
+                    return;
+                case 354:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, timerfd_gettime(emulator));
+                    return;
+                case 355:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, signalfd4(emulator));
+                    return;
                 case 356:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, eventfd2(emulator));
                     return;
@@ -557,8 +574,16 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 359:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, pipe2(emulator));
                     return;
+                case 365: {
+                    Arm32RegisterContext context = emulator.getContext();
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, recvmmsg(emulator, context.getR4Pointer()));
+                    return;
+                }
                 case 366:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, accept4(emulator));
+                    return;
+                case 374:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, sendmmsg(emulator));
                     return;
                 case 384:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, getrandom(emulator));
@@ -599,24 +624,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
 
     private int clone(Emulator<?> emulator) {
         Arm32RegisterContext context = emulator.getContext();
-        Pointer child_stack = context.getPointerArg(1);
-        if (child_stack == null && (context.getIntArg(0) & CLONE_VFORK) != 0) {
-            return vfork(emulator);
-        }
-        if (child_stack == null &&
-                context.getPointerArg(2) == null) {
-            // http://androidxref.com/6.0.1_r10/xref/bionic/libc/bionic/fork.cpp#47
-            return fork(emulator);
-        }
-
-        int fn = context.getR5Int();
-        int arg = context.getR6Int();
-        if (child_stack != null && child_stack.getInt(0) == fn && child_stack.getInt(4) == arg) {
-            // http://androidxref.com/6.0.1_r10/xref/bionic/libc/arch-arm/bionic/__bionic_clone.S#49
-            return bionic_clone(emulator);
-        } else {
-            return pthread_clone(emulator);
-        }
+        return clone(emulator, () -> fork(emulator), context.getR4Pointer(), context.getR5Pointer(), context.getR6Pointer());
     }
 
     private int tkill(Emulator<AndroidFileIO> emulator) {
@@ -695,11 +703,6 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         }
         emulator.getMemory().setErrno(UnixEmulator.ENOSYS);
         return -1;
-    }
-
-    private int bionic_clone(Emulator<?> emulator) {
-        Arm32RegisterContext context = emulator.getContext();
-        return bionic_clone(emulator, context.getR0Int(), context.getR1Pointer(), context.getR2Pointer(), context.getR3Pointer(), context.getR4Pointer(), context.getR5Pointer(), context.getR6Pointer());
     }
 
     private int flock(Backend backend) {

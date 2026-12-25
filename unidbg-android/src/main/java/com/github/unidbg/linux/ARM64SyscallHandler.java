@@ -174,6 +174,27 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 22:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, epoll_wait(emulator, emulator.getContext().getPointerArg(4)));
                     return;
+                case 74:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, signalfd4(emulator));
+                    return;
+                case 85:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, timerfd_create(emulator));
+                    return;
+                case 86:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, timerfd_settime(emulator));
+                    return;
+                case 87:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, timerfd_gettime(emulator));
+                    return;
+                case 95:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, waitid(emulator, emulator.getContext().getPointerArg(4)));
+                    return;
+                case 243:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, recvmmsg(emulator, emulator.getContext().getPointerArg(4)));
+                    return;
+                case 269:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sendmmsg(emulator));
+                    return;
                 case 64:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, write(emulator));
                     return;
@@ -550,26 +571,9 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         }
     }
 
-    private long clone(Emulator<?> emulator) {
-        Arm64RegisterContext context = emulator.getContext();
-        Pointer child_stack = context.getPointerArg(1);
-        if (child_stack == null && (context.getIntArg(0) & CLONE_VFORK) != 0) {
-            return vfork(emulator);
-        }
-        if (child_stack == null &&
-                context.getPointerArg(2) == null) {
-            // http://androidxref.com/6.0.1_r10/xref/bionic/libc/bionic/fork.cpp#47
-            return fork(emulator);
-        }
-
-        long fn = context.getXLong(5);
-        long arg = context.getXLong(6);
-        if (child_stack != null && child_stack.getLong(0) == fn && child_stack.getLong(8) == arg) {
-            // http://androidxref.com/6.0.1_r10/xref/bionic/libc/arch-arm/bionic/__bionic_clone.S#49
-            return bionic_clone(emulator);
-        } else {
-            return pthread_clone(emulator);
-        }
+    private int clone(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        return clone(emulator, () -> (int) fork(emulator), context.getPointerArg(4), context.getPointerArg(5), context.getPointerArg(6));
     }
 
     protected long fork(Emulator<?> emulator) {
@@ -579,11 +583,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         log.info("fork");
         emulator.getMemory().setErrno(UnixEmulator.ENOSYS);
         return -1;
-    }
-
-    private int bionic_clone(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        return bionic_clone(emulator, context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), context.getPointerArg(4), context.getPointerArg(5), context.getPointerArg(6));
     }
 
     private int flock(Emulator<?> emulator) {

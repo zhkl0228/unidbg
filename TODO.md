@@ -12,9 +12,10 @@ take out what gets done, and add what a change leaves open.
 
 ### System calls
 
-- `timerfd` and `signalfd4` are not implemented.
+- `timer_create` is not implemented, nor is `setitimer` in 64-bit code. In 32-bit code it returns 0, but the signal never
+  comes.
 - `epoll_pwait` throws with a signal mask, `epoll_ctl` with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file
-  that is not a pipe, a socket pair, a TCP socket or an `eventfd`. `EPOLLPRI` is accepted and never reported.
+  that is not a pipe, a socket or one of `eventfd`, `timerfd` and `signalfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` with `exceptfds` fail with `ENOMEM`.
 - `chdir`, `symlinkat` and `linkat` are not implemented, and `getcwd` gives `.` instead of a path.
 - The permissions, the owner and the number (`st_ino`) that a file has for the guest last as long as the emulator. The file
@@ -28,20 +29,21 @@ take out what gets done, and add what a change leaves open.
   the file, or `msync`.
 - Descriptors that `dup` made share `FD_CLOEXEC`, where each has its own.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready and `select` ignores its timeout, unless a
-  UDP socket is among the files, and a read of another file with `O_NONBLOCK` waits where it would fail with `EAGAIN`.
+  UDP socket, a `timerfd` or a `signalfd` is among the files, and a read of another file with `O_NONBLOCK` waits where
+  it would fail with `EAGAIN`.
 - Without the thread dispatcher a signal that `tgkill` sends, which is what `raise` does, is lost.
 - `fork` fails with `ENOSYS`, or with a `ProgramRunner` works like `vfork`: the child runs on the memory of its parent, which
   goes on when the child calls `execve` or `_exit`. `getpid` gives the child the pid of its parent.
 - A program that a `ProgramRunner` runs has ended before the parent goes on, so it gets no input that the parent writes
   later, as with `popen` for writing.
-- `waitid` is not implemented.
+- `waitid` throws for a process group.
 
 ### Pipes and sockets
 
 - A connected UDP socket throws when it sends to another address than that of its peer, and one that joins a multicast
   group is told that it did, but gets nothing from it.
-- `sendmsg` throws with control data, such as the descriptors of `SCM_RIGHTS`, and `recvmsg` never gives any. `sendmmsg`
-  and `recvmmsg` are not implemented.
+- `sendmsg` throws with control data, such as the descriptors of `SCM_RIGHTS`, and `recvmsg` never gives any.
+- `recvfrom` and `recvmsg` of an empty pipe wait for input, where they would fail with `ENOTSOCK`.
 - Raw sockets, those for `IPPROTO_ICMP` and `shutdown` of a UDP socket throw.
 - `SIOCGIFNETMASK`, `SIOCGIFMTU` and the requests about wireless networks, such as `SIOCGIWAP`, are not implemented.
 - `connect` of a TCP socket with `O_NONBLOCK` waits for the connection and returns 0, where it would fail with

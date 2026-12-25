@@ -9,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/resource.h>
+#include <sys/signalfd.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 
@@ -163,6 +164,65 @@ int fork_program() {
   return result * 10 + (getpid() != pid);
 }
 
+static int is_info(siginfo_t *info, pid_t pid, int status) {
+  return info->si_signo == SIGCHLD && info->si_errno == 0 && info->si_code == CLD_EXITED && info->si_pid == pid &&
+         info->si_uid == getuid() && info->si_status == status;
+}
+
+static pid_t exit_with(int status) {
+  pid_t pid = vfork();
+  if (pid == 0) {
+    _exit(status);
+  }
+  return pid;
+}
+
+int wait_info() {
+  siginfo_t info;
+  memset(&info, 0, sizeof(info));
+  pid_t first = exit_with(7);
+  int result = waitid(P_ALL, 0, &info, WEXITED | WNOWAIT) == 0 && is_info(&info, first, 7); // it can be waited for again
+  pid_t second = exit_with(-1);
+  result = result * 10 + (waitid(P_PID, second, &info, WEXITED) == 0 && is_info(&info, second, 255));
+  result = result * 10 + (waitid(P_PID, second, &info, WEXITED) == -1 && errno == ECHILD);
+  result = result * 10 + (waitid(P_PID, first, &info, WSTOPPED | WCONTINUED) == -1 && errno == ECHILD);
+  struct rusage usage;
+  memset(&usage, 0xff, sizeof(usage));
+  result = result * 10 + (syscall(__NR_waitid, P_PID, first, NULL, WEXITED | WNOHANG, &usage) == 0 && usage.ru_utime.tv_sec == 0 && usage.ru_nivcsw >= 0);
+  result = result * 10 + (waitid(P_ALL, 0, &info, WEXITED | WNOHANG) == -1 && errno == ECHILD);
+  return result;
+}
+
+int wait_errors() {
+  siginfo_t info;
+  int result = waitid(P_ALL, 0, &info, 0) == -1 && errno == EINVAL;
+  result = result * 10 + (waitid(P_ALL, 0, &info, WNOHANG | WNOWAIT) == -1 && errno == EINVAL);
+  result = result * 10 + (waitid(P_ALL, 0, &info, WEXITED | 0x10) == -1 && errno == EINVAL);
+  result = result * 10 + (waitid(P_PID, 0, &info, WEXITED) == -1 && errno == EINVAL);
+  result = result * 10 + (waitid(P_PGID, -1, &info, WEXITED) == -1 && errno == EINVAL);
+  return result * 10 + (waitid((idtype_t) 9, 1, &info, WEXITED) == -1 && errno == EINVAL);
+}
+
+// The end of a child, told by a file
+int read_child() {
+  sigset_t set, old;
+  sigemptyset(&set);
+  sigaddset(&set, SIGCHLD);
+  sigprocmask(SIG_BLOCK, &set, &old);
+  int fd = signalfd(-1, &set, SFD_NONBLOCK);
+  pid_t pid = exit_with(-2);
+  struct signalfd_siginfo info;
+  int status;
+  int result = waitpid(pid, &status, 0) == pid && exited_with(status, 254);
+  result = result * 10 + (read(fd, &info, sizeof(info)) == sizeof(info) && info.ssi_signo == SIGCHLD);
+  result = result * 10 + (info.ssi_code == CLD_EXITED && info.ssi_pid == pid && info.ssi_uid == getuid());
+  result = result * 10 + (info.ssi_status == 254 && info.ssi_int == 0 && info.ssi_ptr == 0);
+  result = result * 10 + (read(fd, &info, sizeof(info)) == -1 && errno == EAGAIN);
+  close(fd);
+  sigprocmask(SIG_SETMASK, &old, NULL);
+  return result;
+}
+
 #ifdef MAIN
 #define RUN(name) printf("%s %d\n", #name, name())
 
@@ -176,6 +236,9 @@ int main() {
   RUN(signal_parent);
   RUN(no_program);
   RUN(fork_program);
+  RUN(wait_info);
+  RUN(wait_errors);
+  RUN(read_child);
   return 0;
 }
 #endif

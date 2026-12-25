@@ -32,9 +32,11 @@ import com.github.unidbg.linux.file.PipeBuffer;
 import com.github.unidbg.linux.file.PipedReadFileIO;
 import com.github.unidbg.linux.file.PipedSocketIO;
 import com.github.unidbg.linux.file.PipedWriteFileIO;
+import com.github.unidbg.linux.file.SignalFD;
 import com.github.unidbg.linux.file.SimpleFileIO;
 import com.github.unidbg.linux.file.SocketIO;
 import com.github.unidbg.linux.file.TcpSocket;
+import com.github.unidbg.linux.file.TimerFD;
 import com.github.unidbg.linux.file.UdpSocket;
 import com.github.unidbg.linux.signal.SigAction;
 import com.github.unidbg.linux.signal.SignalFunction;
@@ -51,6 +53,7 @@ import com.github.unidbg.linux.thread.FutexNanoSleepWaiter;
 import com.github.unidbg.linux.thread.FutexWaiter;
 import com.github.unidbg.linux.thread.KitKatThread;
 import com.github.unidbg.linux.thread.MarshmallowThread;
+import com.github.unidbg.linux.thread.MessagesWaiter;
 import com.github.unidbg.linux.thread.NanoSleepWaiter;
 import com.github.unidbg.linux.thread.PollWaiter;
 import com.github.unidbg.linux.thread.ReadWaiter;
@@ -99,6 +102,7 @@ import java.util.BitSet;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
@@ -109,7 +113,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     private static final Logger log = LoggerFactory.getLogger(AndroidSyscallHandler.class);
 
-    static final int CLONE_VFORK = 0x4000;
+    private static final int CLONE_VFORK = 0x4000;
 
     /**
      * The names of the clone flags, from CLONE_VM, 0x100, a bit each: 0x1000 has none.
@@ -260,13 +264,123 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         }
         boolean nonblock = (flags & EFD_NONBLOCK) != 0;
         boolean semaphore = (flags & EFD_SEMAPHORE) != 0;
-        AndroidFileIO fileIO = new EventFD(initval, semaphore, nonblock);
-        int minFd = this.getMinFd();
-        this.fdMap.put(minFd, fileIO);
+        return openFile(emulator, new EventFD(initval, semaphore, nonblock), "eventfd(" + initval + ")", flags);
+    }
+
+    /**
+     * @param call which made the file, for the log
+     */
+    private int openFile(Emulator<?> emulator, AndroidFileIO file, String call, int flags) {
+        int fd = getMinFd();
+        fdMap.put(fd, file);
         if (verbose) {
-            System.out.printf("eventfd(%d) with flags=0x%x fd=%d from %s%n", initval, flags, minFd, emulator.getContext().getLRPointer());
+            System.out.printf("%s with flags=0x%x fd=%d from %s%n", call, flags, fd, emulator.getContext().getLRPointer());
         }
-        return minFd;
+        return fd;
+    }
+
+    private static final int TFD_TIMER_ABSTIME = 1;
+    private static final int TFD_TIMER_CANCEL_ON_SET = 2; // means nothing here, where the guest does not set the clock
+
+    final int timerfd_create(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int clock = context.getIntArg(0);
+        int flags = context.getIntArg(1);
+        if (log.isDebugEnabled()) {
+            log.debug("timerfd_create clock={}, flags=0x{}", clock, Integer.toHexString(flags));
+        }
+        boolean known = clock == CLOCK_REALTIME || clock == CLOCK_MONOTONIC || clock == CLOCK_BOOTTIME || clock == CLOCK_REALTIME_ALARM || clock == CLOCK_BOOTTIME_ALARM;
+        if (!known || (flags & ~(IOConstants.O_NONBLOCK | IOConstants.O_CLOEXEC)) != 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        return openFile(emulator, new TimerFD(clock, flags), "timerfd_create(" + clock + ")", flags);
+    }
+
+    final int timerfd_settime(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int fd = context.getIntArg(0);
+        int flags = context.getIntArg(1);
+        Pointer newTimer = context.getPointerArg(2);
+        Pointer oldTimer = context.getPointerArg(3);
+        TimeSpec interval = TimeSpec.createTimeSpec(emulator, newTimer);
+        TimeSpec value = TimeSpec.createTimeSpec(emulator, newTimer.share(interval.size()));
+        AndroidFileIO file = fdMap.get(fd);
+        if (log.isDebugEnabled()) {
+            log.debug("timerfd_settime fd={}, flags=0x{}, interval={}, value={}, oldTimer={}, file={}", fd, Integer.toHexString(flags), interval.toNanos(), value.toNanos(), oldTimer, file);
+        }
+        if ((flags & ~(TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET)) != 0 || !interval.isValid() || !value.isValid()) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (!(file instanceof TimerFD)) {
+            return file == null ? -UnixEmulator.EBADF : -UnixEmulator.EINVAL;
+        }
+        TimerFD timer = (TimerFD) file;
+        if (oldTimer != null) {
+            getTimer(emulator, timer, oldTimer);
+        }
+        long nanos = value.toNanos();
+        if (nanos == 0) {
+            timer.stop(interval.toNanos());
+        } else {
+            timer.start((flags & TFD_TIMER_ABSTIME) == 0 ? nanos : nanos - getClockNanos(timer.getClock()), interval.toNanos());
+        }
+        return 0;
+    }
+
+    final int timerfd_gettime(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int fd = context.getIntArg(0);
+        Pointer timer = context.getPointerArg(1);
+        AndroidFileIO file = fdMap.get(fd);
+        if (log.isDebugEnabled()) {
+            log.debug("timerfd_gettime fd={}, timer={}, file={}", fd, timer, file);
+        }
+        if (!(file instanceof TimerFD)) {
+            return file == null ? -UnixEmulator.EBADF : -UnixEmulator.EINVAL;
+        }
+        getTimer(emulator, (TimerFD) file, timer);
+        return 0;
+    }
+
+    /**
+     * Writes a struct itimerspec, the interval and the time that is left.
+     */
+    private static void getTimer(Emulator<?> emulator, TimerFD timer, Pointer pointer) {
+        for (long nanos : new long[]{timer.getIntervalNanos(), timer.getRemainingNanos()}) {
+            TimeSpec time = TimeSpec.createTimeSpec(emulator, pointer);
+            time.setNanos(nanos);
+            time.pack();
+            pointer = pointer.share(time.size());
+        }
+    }
+
+    private static final int SIGSET_SIZE = 8;
+
+    /**
+     * @return the file, a new one unless the guest gives one to change the signals of.
+     */
+    final int signalfd4(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int fd = context.getIntArg(0);
+        Pointer set = context.getPointerArg(1);
+        int size = context.getIntArg(2);
+        int flags = context.getIntArg(3);
+        long mask = set.getLong(0);
+        if (log.isDebugEnabled()) {
+            log.debug("signalfd4 fd={}, mask=0x{}, size={}, flags=0x{}", fd, Long.toHexString(mask), size, Integer.toHexString(flags));
+        }
+        if (size != SIGSET_SIZE || (flags & ~(IOConstants.O_NONBLOCK | IOConstants.O_CLOEXEC)) != 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (fd == -1) {
+            return openFile(emulator, new SignalFD(emulator, getSignals(emulator), mask, flags), "signalfd(0x" + Long.toHexString(mask) + ")", flags);
+        }
+        AndroidFileIO file = fdMap.get(fd);
+        if (!(file instanceof SignalFD)) {
+            return file == null ? -UnixEmulator.EBADF : -UnixEmulator.EINVAL;
+        }
+        ((SignalFD) file).setMask(mask);
+        return fd;
     }
 
     protected int sched_setscheduler(Emulator<AndroidFileIO> emulator) {
@@ -1217,7 +1331,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (canWait(emulator)) {
             return waitForFiles(emulator, ready, result, waitMillis);
         }
-        if (read.stream().anyMatch(this::isDatagramSocket)) {
+        if (read.stream().anyMatch(this::mayStayUnready)) {
             waitInJava(call, ready, waitMillis);
             return result.getAsInt();
         }
@@ -1249,10 +1363,11 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     }
 
     /**
-     * Such a socket is not taken for ready where no other thread of the guest runs: a datagram may never come.
+     * Such a file is not taken for ready where no other thread of the guest runs: a datagram may never come.
      */
-    private boolean isDatagramSocket(int fd) {
-        return fdMap.get(fd) instanceof UdpSocket;
+    private boolean mayStayUnready(int fd) {
+        AndroidFileIO file = fdMap.get(fd);
+        return file instanceof UdpSocket || file instanceof TimerFD || file instanceof SignalFD;
     }
 
     private BitSet getReadableFds(BitSet fds) {
@@ -1287,8 +1402,24 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (ready.getAsBoolean()) {
             return call.getAsInt();
         }
-        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new PollWaiter(ready, call, waitMillis));
+        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new PollWaiter(askInThread(emulator, ready), call, waitMillis));
         throw new ThreadContextSwitchException();
+    }
+
+    /**
+     * Asks as the thread that calls this, whichever runs then: a file with signals has those of the thread.
+     */
+    private static BooleanSupplier askInThread(Emulator<?> emulator, BooleanSupplier ready) {
+        Task thread = emulator.get(Task.TASK_KEY);
+        return () -> {
+            Task running = emulator.get(Task.TASK_KEY);
+            emulator.set(Task.TASK_KEY, thread);
+            try {
+                return ready.getAsBoolean();
+            } finally {
+                emulator.set(Task.TASK_KEY, running);
+            }
+        };
     }
 
     /**
@@ -1312,7 +1443,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (dontWait || (file.fcntl(emulator, AbstractFileIO.F_GETFL, 0) & IOConstants.O_NONBLOCK) != 0) {
             throw new ThreadContextSwitchException().setReturnValue(-UnixEmulator.EAGAIN);
         }
-        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new ReadWaiter(file, call, file.getReceiveTimeout()));
+        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new ReadWaiter(askInThread(emulator, file::canRead), call, file.getReceiveTimeout()));
         throw new ThreadContextSwitchException();
     }
 
@@ -1384,7 +1515,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (canWait(emulator)) {
             return waitForFiles(emulator, () -> poll(fds, nfds, true) > 0, () -> poll(fds, nfds, true), waitMillis);
         }
-        if (IntStream.range(0, nfds).map(i -> fds.getInt(i * 8L)).anyMatch(this::isDatagramSocket)) {
+        if (IntStream.range(0, nfds).map(i -> fds.getInt(i * 8L)).anyMatch(this::mayStayUnready)) {
             waitInJava("poll", () -> poll(fds, nfds, true) > 0, waitMillis);
             return poll(fds, nfds, true);
         }
@@ -1431,12 +1562,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if ((flags & ~IOConstants.O_CLOEXEC) != 0) {
             throw new UnsupportedOperationException("epoll_create1 flags=0x" + Integer.toHexString(flags));
         }
-        int fd = getMinFd();
-        fdMap.put(fd, new EpollFD(fdMap));
-        if (verbose) {
-            System.out.printf("epoll_create1 with flags=0x%x fd=%d from %s%n", flags, fd, emulator.getContext().getLRPointer());
-        }
-        return fd;
+        return openFile(emulator, new EpollFD(fdMap), "epoll_create1", flags);
     }
 
     final int epoll_ctl(Emulator<?> emulator) {
@@ -2343,6 +2469,31 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     }
 
     /**
+     * The functions of bionic that call clone differ in the stack that they give the child. What follows the first four
+     * arguments is in other registers in 32-bit code.
+     *
+     * @param fork that of the subclass
+     */
+    final int clone(Emulator<?> emulator, IntSupplier fork, Pointer ctid, UnidbgPointer fn, UnidbgPointer arg) {
+        RegisterContext context = emulator.getContext();
+        int flags = context.getIntArg(0);
+        UnidbgPointer child_stack = context.getPointerArg(1);
+        Pointer pid = context.getPointerArg(2);
+        if (child_stack == null && (flags & CLONE_VFORK) != 0) {
+            return vfork(emulator);
+        }
+        if (child_stack == null && pid == null) {
+            // http://androidxref.com/6.0.1_r10/xref/bionic/libc/bionic/fork.cpp#47
+            return fork.getAsInt();
+        }
+        if (child_stack != null && Objects.equals(child_stack.getPointer(0), fn) && Objects.equals(child_stack.getPointer(emulator.getPointerSize()), arg)) {
+            // http://androidxref.com/6.0.1_r10/xref/bionic/libc/arch-arm/bionic/__bionic_clone.S#49
+            return bionic_clone(emulator, flags, child_stack, pid, context.getPointerArg(3), ctid, fn, arg);
+        }
+        return pthread_clone(emulator);
+    }
+
+    /**
      * The clone of KitKat's __pthread_clone, which leaves the function and its argument on the new stack.
      */
     protected int pthread_clone(Emulator<?> emulator) {
@@ -2466,6 +2617,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
      * @return what vfork returns to the parent, that goes on
      */
     private int exitChild(Emulator<?> emulator, int status) {
+        status &= 0xff;
         Signals signals = getSignals(emulator);
         int pid = childProcesses.exit(emulator, status, signals);
         if (log.isDebugEnabled()) {
@@ -2495,12 +2647,55 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         }
         int status = childProcesses.takeStatus(child);
         if (wstatus != null) {
-            wstatus.setInt(0, (status & 0xff) << 8);
+            wstatus.setInt(0, status << 8);
         }
+        clearUsage(emulator, rusage);
+        return child;
+    }
+
+    private static void clearUsage(Emulator<?> emulator, Pointer rusage) {
         if (rusage != null) {
             rusage.setMemory(0, 18L * emulator.getPointerSize(), (byte) 0); // two timeval and 14 numbers
         }
-        return child;
+    }
+
+    private static final int P_ALL = 0, P_PID = 1, P_PGID = 2;
+    private static final int WNOHANG = 1, WSTOPPED = 2, WEXITED = 4, WCONTINUED = 8, WNOWAIT = 0x1000000;
+
+    /**
+     * Fills a siginfo, that of the SIGCHLD of the child.
+     */
+    final int waitid(Emulator<?> emulator, Pointer rusage) {
+        RegisterContext context = emulator.getContext();
+        int idtype = context.getIntArg(0);
+        int id = context.getIntArg(1);
+        Pointer info = context.getPointerArg(2);
+        int options = context.getIntArg(3);
+        if (log.isDebugEnabled()) {
+            log.debug("waitid idtype={}, id={}, info={}, options=0x{}, rusage={}", idtype, id, info, Integer.toHexString(options), rusage);
+        }
+        int events = WEXITED | WSTOPPED | WCONTINUED;
+        if ((options & events) == 0 || (options & ~(events | WNOHANG | WNOWAIT)) != 0 ||
+                idtype != P_ALL && ((idtype != P_PID && idtype != P_PGID) || id <= 0)) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (idtype == P_PGID) {
+            throw new UnsupportedOperationException("waitid for the process group " + id + ", options=0x" + Integer.toHexString(options));
+        }
+        int child = (options & WEXITED) == 0 ? 0 : childProcesses.findExited(idtype == P_ALL ? 0 : id);
+        if (child == 0) {
+            return -UnixEmulator.ECHILD;
+        }
+        int status = childProcesses.getStatus(child);
+        if ((options & WNOWAIT) == 0) {
+            childProcesses.takeStatus(child);
+        }
+        if (info != null) {
+            Signals signals = getSignals(emulator);
+            info.write(0, signals.createChildInfo(child, status), 0, signals.getChildInfoSize());
+        }
+        clearUsage(emulator, rusage);
+        return 0;
     }
 
     protected int sigprocmask(Emulator<?> emulator) {
@@ -2557,15 +2752,22 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         int sockfd = context.getIntArg(0);
         Pointer msg = context.getPointerArg(1);
         int flags = context.getIntArg(2);
-        long size = emulator.getPointerSize();
-        byte[] data = gather(emulator, msg.getPointer(MSG_IOV * size), msg.getInt(MSG_IOVLEN * size));
         if (log.isDebugEnabled()) {
-            Inspector.inspect(data, "sendmsg sockfd=" + sockfd + ", msg=" + msg + ", flags=0x" + Integer.toHexString(flags));
+            log.debug("sendmsg sockfd={}, msg={}, flags=0x{}", sockfd, msg, Integer.toHexString(flags));
         }
 
         FileIO file = fdMap.get(sockfd);
         if (file == null) {
             return -UnixEmulator.EBADF;
+        }
+        return sendmsg(emulator, file, msg, flags);
+    }
+
+    private static int sendmsg(Emulator<?> emulator, FileIO file, Pointer msg, int flags) {
+        long size = emulator.getPointerSize();
+        byte[] data = gather(emulator, msg.getPointer(MSG_IOV * size), msg.getInt(MSG_IOVLEN * size));
+        if (log.isDebugEnabled()) {
+            Inspector.inspect(data, "sendmsg file=" + file + ", msg=" + msg);
         }
         int controlLength = msg.getInt(MSG_CONTROLLEN * size);
         if (controlLength != 0) {
@@ -2605,6 +2807,94 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         msg.setInt(MSG_CONTROLLEN * size, 0);
         msg.setInt(MSG_FLAGS * size, received > capacity ? SocketIO.MSG_TRUNC : 0);
         return (flags & SocketIO.MSG_TRUNC) != 0 ? received : Math.min(received, capacity);
+    }
+
+    /**
+     * A struct mmsghdr, in units of the size of a pointer: a msghdr, and the number of bytes as an int.
+     */
+    private static final int MMSG_LEN = 7, MMSG_SIZE = 8;
+    private static final int MAX_MESSAGES = 1024; // UIO_MAXIOV
+
+    /**
+     * Stops at the first message that fails, whose error only counts when it is the first of all.
+     */
+    final int sendmmsg(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int sockfd = context.getIntArg(0);
+        Pointer messages = context.getPointerArg(1);
+        int vlen = context.getIntArg(2);
+        int flags = context.getIntArg(3);
+        if (log.isDebugEnabled()) {
+            log.debug("sendmmsg sockfd={}, messages={}, vlen={}, flags=0x{}", sockfd, messages, vlen, Integer.toHexString(flags));
+        }
+        FileIO file = fdMap.get(sockfd);
+        if (file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        long size = emulator.getPointerSize();
+        int count = Math.min(vlen, MAX_MESSAGES);
+        for (int i = 0; i < count; i++) {
+            Pointer msg = messages.share(i * MMSG_SIZE * size);
+            int sent = sendmsg(emulator, file, msg, flags);
+            if (sent < 0) {
+                return i == 0 ? sent : i;
+            }
+            msg.setInt(MMSG_LEN * size, sent);
+        }
+        return count;
+    }
+
+    private static final int MSG_WAITFORONE = 0x10000;
+
+    /**
+     * @param time how long the call may take, or null
+     */
+    final int recvmmsg(Emulator<?> emulator, Pointer time) {
+        RegisterContext context = emulator.getContext();
+        int sockfd = context.getIntArg(0);
+        Pointer messages = context.getPointerArg(1);
+        int vlen = context.getIntArg(2);
+        int flags = context.getIntArg(3);
+        TimeSpec timeout = TimeSpec.createTimeSpec(emulator, time);
+        if (log.isDebugEnabled()) {
+            log.debug("recvmmsg sockfd={}, messages={}, vlen={}, flags=0x{}, timeout={}", sockfd, messages, vlen, Integer.toHexString(flags), timeout == null ? null : timeout.toNanos());
+        }
+        if (timeout != null && !timeout.isValid()) {
+            return -UnixEmulator.EINVAL;
+        }
+        AndroidFileIO file = fdMap.get(sockfd);
+        if (file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        long size = emulator.getPointerSize();
+        MessagesWaiter waiter = new MessagesWaiter(file, index -> {
+            Pointer msg = messages.share(index * MMSG_SIZE * size);
+            int received = recvmsg(emulator, file, msg, flags & ~(SocketIO.MSG_DONTWAIT | MSG_WAITFORONE));
+            if (received >= 0) {
+                msg.setInt(MMSG_LEN * size, received);
+            }
+            return received;
+        }, vlen);
+        if ((flags & SocketIO.MSG_DONTWAIT) != 0 || (file.fcntl(emulator, AbstractFileIO.F_GETFL, 0) & IOConstants.O_NONBLOCK) != 0) {
+            waiter.setDontWait();
+        }
+        if ((flags & MSG_WAITFORONE) != 0) {
+            waiter.setWaitForOne();
+        }
+        if (timeout != null) {
+            waiter.setTimeout(timeout);
+        }
+        if (!canWait(emulator)) {
+            waiter.setBlocksInJava();
+        }
+        if (!waiter.canDispatch()) {
+            emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, waiter);
+            throw new ThreadContextSwitchException();
+        }
+        if (canWait(emulator) && waiter.getResult() == -UnixEmulator.EAGAIN) {
+            throw new ThreadContextSwitchException().setReturnValue(-UnixEmulator.EAGAIN); // the other threads may send some
+        }
+        return waiter.getResult();
     }
 
     private static int getCapacity(Emulator<?> emulator, Pointer iov, int iovcnt) {
@@ -2669,11 +2959,18 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     private static final int CLOCK_REALTIME_COARSE = 5;
     private static final int CLOCK_MONOTONIC_COARSE = 6;
     private static final int CLOCK_BOOTTIME = 7;
+    private static final int CLOCK_REALTIME_ALARM = 8; // the same as the one without ALARM, but wakes a device that sleeps
+    private static final int CLOCK_BOOTTIME_ALARM = 9;
 
     private final long nanoTime = System.nanoTime();
 
+    private long getClockNanos(int clk_id) {
+        boolean isTimeOfDay = clk_id == CLOCK_REALTIME || clk_id == CLOCK_REALTIME_COARSE || clk_id == CLOCK_REALTIME_ALARM;
+        return isTimeOfDay ? currentTimeMillis() * 1000000L : System.nanoTime() - nanoTime;
+    }
+
     protected final int clock_gettime(Emulator<?> emulator, int clk_id, Pointer tp) {
-        long offset = clk_id == CLOCK_REALTIME || clk_id == CLOCK_REALTIME_COARSE ? currentTimeMillis() * 1000000L : System.nanoTime() - nanoTime;
+        long offset = getClockNanos(clk_id);
         long tv_sec = offset / 1000000000L;
         long tv_nsec = offset % 1000000000L;
         if (log.isDebugEnabled()) {

@@ -4,7 +4,11 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.pointer.UnidbgStructure;
 import com.sun.jna.Pointer;
 
+import java.util.concurrent.TimeUnit;
+
 public abstract class TimeSpec extends UnidbgStructure {
+
+    private static final long NANOS_PER_SECOND = 1000000000L;
 
     public static TimeSpec createTimeSpec(Emulator<?> emulator, Pointer ptr) {
         if (ptr == null) {
@@ -34,6 +38,25 @@ public abstract class TimeSpec extends UnidbgStructure {
         long tvNsec = millis % 1000L * 1000000L;
 
         setTv(tvSec, tvNsec);
+    }
+
+    /**
+     * @return the most that a long holds for what is longer
+     */
+    public long toNanos() {
+        long nanos = TimeUnit.SECONDS.toNanos(getTvSec()) + getTvNsec();
+        return nanos < 0 ? Long.MAX_VALUE : nanos;
+    }
+
+    public void setNanos(long nanos) {
+        setTv(nanos / NANOS_PER_SECOND, nanos % NANOS_PER_SECOND);
+    }
+
+    /**
+     * @return whether Linux takes it for the time that a call waits
+     */
+    public boolean isValid() {
+        return getTvSec() >= 0 && getTvNsec() >= 0 && getTvNsec() < NANOS_PER_SECOND;
     }
 
     protected abstract void setTv(long tvSec, long tvNsec);

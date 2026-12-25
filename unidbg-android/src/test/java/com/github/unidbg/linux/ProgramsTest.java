@@ -83,4 +83,19 @@ public class ProgramsTest extends NativeLibraryTest {
     public void forkProgram() throws IOException {
         check(111, "fork_program");
     }
+
+    @Test
+    public void waitInfo() throws IOException {
+        check(111111, "wait_info");
+    }
+
+    @Test
+    public void waitErrors() throws IOException {
+        check(111111, "wait_errors");
+    }
+
+    @Test
+    public void readChild() throws IOException {
+        check(11111, "read_child");
+    }
 }

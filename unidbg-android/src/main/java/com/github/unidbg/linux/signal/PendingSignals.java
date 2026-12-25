@@ -21,14 +21,15 @@ class PendingSignals extends UnixSigSet {
     private final Map<Integer, Queue<byte[]>> infos = new HashMap<>();
 
     /**
-     * Adds a signal. One that waits already is not added again, unless it is a real-time signal.
+     * Adds a signal, unless it waits already and is not a real-time signal.
      */
-    void add(int signum, byte[] info) {
+    boolean add(int signum, byte[] info) {
         Queue<byte[]> queue = infos.computeIfAbsent(signum, key -> new ArrayDeque<>());
-        if (queue.isEmpty() || signum >= FIRST_REAL_TIME) {
-            queue.add(info);
+        if (!queue.isEmpty() && signum < FIRST_REAL_TIME) {
+            return false;
         }
         addSigNumber(signum);
+        return queue.add(info);
     }
 
     byte[] take(int signum) {

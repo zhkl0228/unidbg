@@ -8,6 +8,7 @@ import com.github.unidbg.signal.UnixSigSet;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.thread.Waiter;
+import org.apache.commons.codec.binary.Hex;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -34,6 +35,8 @@ public class Signals {
     /** The si_code of a kill and of a tgkill. */
     public static final int SI_USER = 0;
     public static final int SI_TKILL = -6;
+    /** The si_code of a sigqueue. */
+    private static final int SI_QUEUE = -1;
     /** The si_code of the SIGCHLD of a child that called _exit. */
     private static final int CLD_EXITED = 1;
 
@@ -76,8 +79,43 @@ public class Signals {
      */
     public byte[] createChildInfo(int pid, int status) {
         ByteBuffer buffer = ByteBuffer.wrap(createInfo(SIGCHLD, CLD_EXITED)).order(ByteOrder.LITTLE_ENDIAN);
-        buffer.position(emulator.is64Bit() ? 16 : 12);
+        buffer.position(getInfoOffset());
         buffer.putInt(pid).putInt(0).putInt(status); // si_pid, si_uid and si_status
+        return buffer.array();
+    }
+
+    /**
+     * @return where what is particular to the kind of signal starts in a siginfo, which may have pointers
+     */
+    private int getInfoOffset() {
+        return emulator.is64Bit() ? 16 : 12;
+    }
+
+    /**
+     * @return the size of the siginfo that a call for a child fills, up to si_status
+     */
+    public int getChildInfoSize() {
+        return getInfoOffset() + 12;
+    }
+
+    /**
+     * @return the struct signalfd_siginfo that a file gives for a siginfo, which has the same size
+     */
+    public byte[] toFileInfo(byte[] info) {
+        ByteBuffer from = ByteBuffer.wrap(info).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer buffer = ByteBuffer.allocate(SIGINFO_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        int signum = from.getInt(), errno = from.getInt(), code = from.getInt();
+        from.position(getInfoOffset());
+        buffer.putInt(signum).putInt(errno).putInt(code).putInt(from.getInt()).putInt(from.getInt()); // up to ssi_pid and ssi_uid
+        if (signum == SIGCHLD && code == CLD_EXITED) {
+            buffer.putInt(40, from.getInt()); // ssi_status
+        } else if (code == SI_QUEUE || code == SI_TKILL) {
+            int value = from.getInt(from.position());
+            buffer.putInt(44, value); // ssi_int
+            buffer.putLong(48, emulator.is64Bit() ? from.getLong() : value & 0xffffffffL); // ssi_ptr, of the same union
+        } else if (code != SI_USER) {
+            throw new UnsupportedOperationException("signalfd signum=" + signum + ", code=" + code + ", info=" + Hex.encodeHexString(info));
+        }
         return buffer.array();
     }
 
@@ -121,7 +159,7 @@ public class Signals {
     public boolean send(Task task, int signum, byte[] info) {
         SignalOps signalOps = emulator.getThreadDispatcher().getSignalOps(task);
         if (getAwaited(task).containsSigNumber(signum) || isBlocked(signalOps, signum)) {
-            getPending(signalOps).add(signum, info);
+            addPending(getPending(signalOps), signum, info);
             return false;
         }
         SigAction action = actions.get(signum);
@@ -159,8 +197,23 @@ public class Signals {
                 return send(entry.getValue(), signum, info);
             }
         }
-        processPending.add(signum, info);
+        addPending(processPending, signum, info);
         return false;
+    }
+
+    private long totalPending;
+
+    private void addPending(PendingSignals pending, int signum, byte[] info) {
+        if (pending.add(signum, info)) {
+            totalPending++;
+        }
+    }
+
+    /**
+     * @return how many signals had to wait so far, for any thread
+     */
+    public long getTotalPending() {
+        return totalPending;
     }
 
     /**
@@ -171,12 +224,14 @@ public class Signals {
     }
 
     /**
-     * @return the siginfo of the first signal of the set that waits for the thread or for any, null without one.
+     * @return the siginfo of the first signal of the set that waits for the thread, else of the first for any, null
+     * without one.
      */
     public byte[] take(SignalOps signalOps, long set) {
-        PendingSignals pending = getPending(signalOps);
-        for (int signum : new UnixSigSet(getPendingMask(signalOps) & set)) {
-            return (pending.containsSigNumber(signum) ? pending : processPending).take(signum);
+        for (PendingSignals pending : new PendingSignals[]{getPending(signalOps), processPending}) {
+            for (int signum : new UnixSigSet(pending.getMask() & set)) {
+                return pending.take(signum);
+            }
         }
         return null;
     }

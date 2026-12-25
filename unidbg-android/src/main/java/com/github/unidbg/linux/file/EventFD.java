@@ -16,27 +16,27 @@ public class EventFD extends BaseAndroidFileIO implements NewFileIO {
 
     private static final Logger log = LoggerFactory.getLogger(EventFD.class);
 
+    private static final int COUNTER_SIZE = 8;
+
     private final boolean semaphore;
-    private final boolean nonblock;
     private long counter;
 
     public EventFD(int initval, boolean semaphore, boolean nonblock) {
         super(nonblock ? IOConstants.O_RDWR | IOConstants.O_NONBLOCK : IOConstants.O_RDWR);
-        this.counter = initval;
+        this.counter = initval & 0xffffffffL;
         this.semaphore = semaphore;
-        this.nonblock = nonblock;
     }
 
     @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        if (count != 8) {
-            return super.read(backend, buffer, count);
+        if (count < COUNTER_SIZE) {
+            return -UnixEmulator.EINVAL;
         }
         if (counter == 0) {
-            if (nonblock) {
+            if ((oflags & IOConstants.O_NONBLOCK) != 0) {
                 return -UnixEmulator.EAGAIN;
             } else {
-                throw new UnsupportedOperationException();
+                throw new UnsupportedOperationException("The guest waits for a counter that is 0, and no other thread of it runs meanwhile that could add to it");
             }
         }
         if (semaphore) {
@@ -46,7 +46,7 @@ public class EventFD extends BaseAndroidFileIO implements NewFileIO {
             buffer.setLong(0, counter);
             counter = 0;
         }
-        return 8;
+        return COUNTER_SIZE;
     }
 
     @Override
@@ -63,8 +63,8 @@ public class EventFD extends BaseAndroidFileIO implements NewFileIO {
 
     @Override
     public int write(byte[] data) {
-        if (data.length != 8) {
-            return super.write(data);
+        if (data.length < COUNTER_SIZE) {
+            return -UnixEmulator.EINVAL;
         }
 
         ByteBuffer buffer = ByteBuffer.wrap(data);
@@ -73,7 +73,7 @@ public class EventFD extends BaseAndroidFileIO implements NewFileIO {
         counter += cnt;
         totalWrites++;
         log.debug("write cnt={}, counter={}", cnt, counter);
-        return 8;
+        return COUNTER_SIZE;
     }
 
     @Override

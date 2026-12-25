@@ -1,12 +1,20 @@
 package com.github.unidbg.linux;
 
+import com.github.unidbg.AndroidEmulator;
 import org.junit.Test;
 
 /** Datagrams between sockets of the guest, through the network of the host. In src/test/native/android/udp.c. */
 public class UdpTest extends NativeLibraryTest {
 
+    private boolean threads = true;
+
     public UdpTest() {
         super("udp");
+    }
+
+    @Override
+    protected void configure(AndroidEmulator emulator) {
+        emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
     }
 
     @Test
@@ -37,6 +45,24 @@ public class UdpTest extends NativeLibraryTest {
     @Test
     public void messages() throws Exception {
         check(0, "messages");
+    }
+
+    @Test
+    public void manyMessages() throws Exception {
+        check(0, "many_messages");
+    }
+
+    @Test
+    public void waitForMessages() throws Exception {
+        check(0, "wait_for_messages");
+    }
+
+    @Test
+    public void waitForMessagesAlone() throws Exception {
+        check(0, "wait_for_messages_alone");
+        threads = false;
+        check(0, "wait_for_messages_alone");
+        check(0, "many_messages");
     }
 
     @Test

@@ -147,6 +147,10 @@ final class ChildProcesses {
         return exited.isEmpty() ? 0 : exited.keySet().iterator().next();
     }
 
+    int getStatus(int pid) {
+        return exited.get(pid);
+    }
+
     /**
      * @return the exit status of the child, which is gone then
      */

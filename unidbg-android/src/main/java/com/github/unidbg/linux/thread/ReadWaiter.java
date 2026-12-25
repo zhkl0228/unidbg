@@ -1,7 +1,6 @@
 package com.github.unidbg.linux.thread;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.signal.SignalTask;
 import com.github.unidbg.unix.UnixEmulator;
@@ -9,6 +8,7 @@ import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 
 /**
@@ -17,7 +17,7 @@ import java.util.function.IntSupplier;
  */
 public class ReadWaiter extends AndroidWaiter {
 
-    private final NewFileIO file;
+    private final BooleanSupplier canRead;
     private final IntSupplier call;
     private final long timeoutMillis;
     private final long startNanos = System.nanoTime();
@@ -25,8 +25,8 @@ public class ReadWaiter extends AndroidWaiter {
     /**
      * @param timeoutMillis 0 to wait without a limit
      */
-    public ReadWaiter(NewFileIO file, IntSupplier call, long timeoutMillis) {
-        this.file = file;
+    public ReadWaiter(BooleanSupplier canRead, IntSupplier call, long timeoutMillis) {
+        this.canRead = canRead;
         this.call = call;
         this.timeoutMillis = timeoutMillis;
     }
@@ -38,14 +38,14 @@ public class ReadWaiter extends AndroidWaiter {
     public void onSignal(SignalTask task) {
         super.onSignal(task);
 
-        if (!isRestart(task) && !file.canRead()) {
+        if (!isRestart(task) && !canRead.getAsBoolean()) {
             interrupted = true;
         }
     }
 
     @Override
     public boolean canDispatch() {
-        if (interrupted || file.canRead()) {
+        if (interrupted || canRead.getAsBoolean()) {
             return true;
         }
         if (timeoutMillis > 0 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos) >= timeoutMillis) {
