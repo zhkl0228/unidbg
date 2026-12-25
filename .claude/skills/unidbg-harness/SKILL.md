@@ -100,3 +100,25 @@ Rules that keep the patching honest:
 - **Other debuggers**: `emulator.attach(DebuggerType.GDB_SERVER)` or `LLDB_SERVER` (port 1234), `ANDROID_SERVER_V9_5` or `ANDROID_SERVER_V9_1` for IDA (port 23946). The target stops at its next instruction until the client connects, so use them only when somebody is there to connect.
 - **Who called**: the WARN line of an unhandled syscall or a failed access carries `PC=` (and on Android `LR=`) with `module+offset`; verbose file lines end with `from <module+offset>`. Open that offset in IDA or another disassembler to see what the target was doing.
 - **Memory**: `UnidbgPointer.pointer(emulator, address)`, then `getByteArray`, `getString`; `Inspector.inspect(bytes, label)` prints a hex dump.
+
+## Keep one run alive: MCP
+
+Rerunning the harness is the default. Work in a live process instead when every question would cost another run: the output differs from the sample and a value has to be followed through registers and memory, a wild pointer has to be traced back, or the target takes long to load. The debugger starts an MCP server for that with the console command `mcp`, which a pipe can give it in place of `< /dev/null`. Run it in the background:
+
+```bash
+echo mcp | timeout 1800 java -cp "..." com.example.FooHarness > target/harness.log 2>&1
+```
+
+It answers once the log says `MCP server started on port 9239`. The harness decides what happens there:
+
+- **Stop at a breakpoint**: `emulator.attach().addBreakPoint(module.base + offset)` before the call. The process ends when the program comes to its end, and the request that resumed it then gets no answer.
+- **Call the function again with other inputs**: end the harness with an `McpToolkit` that has a tool for the call and `toolkit.run(emulator.attach())` (example in the README, "Custom MCP Tools"). The first tool runs once without parameters before the server starts. The process goes on until you kill it, by its pid.
+
+No client setup is needed, each call is one POST:
+
+```bash
+curl -s http://localhost:9239/mcp -H 'Content-Type: application/json' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_registers","arguments":{}}}'
+```
+
+`initialize` with `"params":{}` tells how the tools work together, `tools/list` has their arguments. What the harness itself prints is in the log, not in the answer. A person who wants the tools in their own client finds the setup in the README, "MCP Debugger".
