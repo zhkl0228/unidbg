@@ -88,7 +88,7 @@ public final class DataAccess {
         }
         int index = 0;
         if (elements.registers.length > 1) {
-            long offset = far - elements.address;
+            long offset = (far - elements.address) << 8 >> 8; // the registers have the top byte the access ignores
             if (offset < 0 || offset >= (long) elements.size * elements.registers.length) {
                 throw new IllegalStateException("Abort outside the access: " + set + " insn=0x" + Integer.toHexString(insn) + ", address=0x" + Long.toHexString(far) +
                         ", access=0x" + Long.toHexString(elements.address) + ", elements=" + elements.registers.length + "x" + elements.size + ", pc=0x" + Long.toHexString(pc));
@@ -178,13 +178,18 @@ public final class DataAccess {
     }
 
     /**
+     * V0 to V31 of A64, D0 to D31 of A32: a list that goes on after the last one has the first one next.
+     */
+    private static final int VECTORS = 32;
+
+    /**
      * Consecutive SIMD and floating-point registers from first, each in elements of 8 bytes: the halves of a 128-bit one
      * when wide.
      */
-    private static int[] vectors(int first, int count, boolean wide, int modulo) {
+    private static int[] vectors(int first, int count, boolean wide) {
         int[] registers = new int[wide ? count * 2 : count];
         for (int i = 0; i < count; i++) {
-            int n = (first + i) % modulo;
+            int n = (first + i) % VECTORS;
             if (wide) {
                 registers[2 * i] = n;
                 registers[2 * i + 1] = n | 8 << OFFSET_SHIFT;
@@ -211,7 +216,8 @@ public final class DataAccess {
                 address += (long) ((insn >> 10) & 0xfff) << scale;
             } else if ((insn & 0x00200000) == 0) {
                 if (((insn >> 10) & 3) != 1) { // not post-indexed
-                    address += (insn << 11) >> 23;
+                    int imm9 = (insn << 11) >> 23; // signed
+                    address += imm9;
                 }
             } else {
                 long offset = general(backend, true, (insn >> 16) & 0x1f);
@@ -222,7 +228,7 @@ public final class DataAccess {
                 address += (insn & 0x1000) != 0 ? offset << scale : offset;
             }
             if (wide) {
-                return new Elements(8, (opc & 1) == 0, true, address, vectors(rt, 1, true, 32));
+                return new Elements(8, (opc & 1) == 0, true, address, vectors(rt, 1, true));
             }
             return new Elements(1 << size, vector ? (opc & 1) == 0 : opc == 0, vector, address, rt);
         }
@@ -233,7 +239,8 @@ public final class DataAccess {
             int scale = vector ? 2 + size : 2 + (size >> 1);
             long address = base64(backend, rn);
             if (((insn >> 23) & 3) != 1) { // not post-indexed
-                address += (long) ((insn << 10) >> 25) << scale;
+                int imm7 = (insn << 10) >> 25; // signed
+                address += (long) imm7 << scale;
             }
             int rt2 = (insn >> 10) & 0x1f;
             if (vector && size == 2) {
@@ -273,7 +280,7 @@ public final class DataAccess {
                 default: // LD2, LD3, LD4 and their stores
                     return null;
             }
-            return new Elements(8, !load, true, base64(backend, rn), vectors(rt, count, (insn & 0x40000000) != 0, 32));
+            return new Elements(8, !load, true, base64(backend, rn), vectors(rt, count, (insn & 0x40000000) != 0));
         }
         return null;
     }
@@ -317,7 +324,7 @@ public final class DataAccess {
                     return null;
             }
             int d = (insn >> 18) & 0x10 | (insn >> 12) & 0xf;
-            return new Elements(8, (insn & 0x00200000) == 0, true, general(backend, false, rn), vectors(d, count, false, 32));
+            return new Elements(8, (insn & 0x00200000) == 0, true, general(backend, false, rn), vectors(d, count, false));
         }
         if ((insn & 0x0c000000) == 0x04000000) { // LDR, STR, LDRB and STRB
             return new Elements((insn & 0x00400000) != 0 ? 1 : 4, !load, false, 0, rt);

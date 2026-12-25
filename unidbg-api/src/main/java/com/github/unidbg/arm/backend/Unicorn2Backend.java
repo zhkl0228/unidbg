@@ -86,6 +86,12 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
     private static final long CPACR_FPEN = 3 << 20; // no trap of the FP and SIMD registers
 
     /**
+     * Loads, stores and branches ignore the top byte of an address, as Linux and iOS have it for 64-bit code, which may
+     * keep a tag there.
+     */
+    private static final long TCR_TBI0 = 1L << 37;
+
+    /**
      * Writes the system register op0 3, op1 0. Unlike a write of the pstate, or of CPACR_EL1 by an id of its own, this
      * has unicorn work out anew what it translates code for: the exception level, and whether FP traps.
      */
@@ -110,6 +116,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
             unicorn.reg_write(Arm64Const.UC_ARM64_REG_PSTATE, 0); // EL0t, the flags clear
             writeSystemRegister(1, 0, 0, SCTLR); // SCTLR_EL1
             writeSystemRegister(14, 1, 0, CNTKCTL_COUNTERS); // CNTKCTL_EL1
+            writeSystemRegister(2, 0, 2, TCR_TBI0); // TCR_EL1
         } else {
             switchUserMode(false);
         }

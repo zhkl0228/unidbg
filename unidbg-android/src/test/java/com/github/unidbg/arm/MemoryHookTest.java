@@ -211,8 +211,14 @@ public class MemoryHookTest {
         }
     }
 
-    /** What the hooks see of each case, then its registers and its data after. */
-    private static Map<String, List<String>> run(BackendFactory factory, boolean is64Bit, boolean thumb, Map<String, int[]> cases, Mode mode) throws IOException {
+    private static final int TAG_SHIFT = 56;
+
+    /**
+     * What the hooks see of each case, then its registers and its data after.
+     *
+     * @param tag the top byte of the address that the second register has, which 64-bit code has ignored
+     */
+    private static Map<String, List<String>> run(BackendFactory factory, boolean is64Bit, boolean thumb, Map<String, int[]> cases, Mode mode, long tag) throws IOException {
         Map<String, List<String>> results = new LinkedHashMap<>();
         AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
         try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
@@ -243,13 +249,18 @@ public class MemoryHookTest {
                 }
                 Object low = is64Bit ? (Object) 0x8877665544332211L : 0x44332211;
                 Object high = is64Bit ? (Object) 0xffeeddccbbaa9988L : 0xbbaa9988;
-                Module.emulateFunction(emulator, function.peer + (thumb ? 1 : 0), low, data, 8, high);
-                String name = backend.getClass().getSimpleName() + " " + mode + ": " + entry.getKey();
+                Object address = is64Bit ? (Object) (data.peer | tag << TAG_SHIFT) : data;
+                Module.emulateFunction(emulator, function.peer + (thumb ? 1 : 0), low, address, 8, high);
+                String name = backend.getClass().getSimpleName() + " " + mode + " tag=" + tag + ": " + entry.getKey();
                 assertNull(name, emulator.getFailure());
                 List<String> result = new ArrayList<>(recorder.seen);
                 recorder.seen.clear();
                 for (int i = 0; i <= 6; i++) {
                     long value = backend.reg_read(first + i).longValue();
+                    if (i == 1 && is64Bit) {
+                        assertEquals(name, tag, value >>> TAG_SHIFT);
+                        value ^= tag << TAG_SHIFT;
+                    }
                     result.add((is64Bit ? "x" : "r") + i + "=0x" + Long.toHexString(is64Bit ? value : value & 0xffffffffL));
                 }
                 result.add(new BigInteger(1, UnidbgPointer.pointer(emulator, data.peer - bytes.length / 2).getByteArray(0, bytes.length)).toString(16));
@@ -260,9 +271,13 @@ public class MemoryHookTest {
     }
 
     private void check(boolean is64Bit, boolean thumb, Map<String, int[]> cases, Mode mode) throws IOException {
-        Map<String, List<String>> expected = run(new Unicorn2Factory(false), is64Bit, thumb, cases, Mode.LOOKING_AT_CODE_TOO);
+        check(is64Bit, thumb, cases, mode, 0);
+    }
+
+    private void check(boolean is64Bit, boolean thumb, Map<String, int[]> cases, Mode mode, long tag) throws IOException {
+        Map<String, List<String>> expected = run(new Unicorn2Factory(false), is64Bit, thumb, cases, Mode.LOOKING_AT_CODE_TOO, 0);
         for (BackendFactory factory : TestBackends.of(is64Bit)) {
-            Map<String, List<String>> results = run(factory, is64Bit, thumb, cases, mode);
+            Map<String, List<String>> results = run(factory, is64Bit, thumb, cases, mode, tag);
             for (Map.Entry<String, List<String>> entry : results.entrySet()) {
                 List<String> steps = new ArrayList<>(expected.get(entry.getKey()));
                 if (mode != Mode.LOOKING_AT_CODE_TOO) {
@@ -316,6 +331,14 @@ public class MemoryHookTest {
     @Test
     public void a64LookingAtCodeToo() throws IOException {
         check(true, false, A64, Mode.LOOKING_AT_CODE_TOO);
+    }
+
+    /** The hooks see the address that the memory has */
+    @Test
+    public void a64TaggedAddress() throws IOException {
+        for (Mode mode : Mode.values()) {
+            check(true, false, A64, mode, 0x5a);
+        }
     }
 
 }

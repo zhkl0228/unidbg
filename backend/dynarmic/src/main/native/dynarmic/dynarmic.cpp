@@ -646,6 +646,12 @@ public:
         return read_code<u32>(this, vaddr); // None for memory not mapped or not executable: see NoExecuteFault
     }
 
+    // The accesses ignore the top byte of the address, as ignore_top_byte has the page tables do: Linux and iOS set
+    // TCR_EL1.TBI0
+    static u64 untagged(u64 vaddr) {
+        return vaddr & (1ULL << 55) ? vaddr : vaddr & ((1ULL << 56) - 1);
+    }
+
     u8 MemoryRead8(u64 vaddr) override {
         return (u8) read(vaddr, 1);
     }
@@ -660,6 +666,7 @@ public:
     }
     // Two halves of 8 bytes, as unicorn reads 16
     Dynarmic::A64::Vector MemoryRead128(u64 vaddr) override {
+        vaddr = untagged(vaddr);
         u64 low, high = 0;
         if(hooked_read(this, vaddr, 8, low)) {
             hooked_read(this, vaddr + 8, 8, high);
@@ -668,20 +675,21 @@ public:
     }
 
     void MemoryWrite8(u64 vaddr, u8 value) override {
-        hooked_write(this, vaddr, 1, value);
+        hooked_write(this, untagged(vaddr), 1, value);
     }
     void MemoryWrite16(u64 vaddr, u16 value) override {
-        hooked_write(this, vaddr, 2, value);
+        hooked_write(this, untagged(vaddr), 2, value);
     }
     void MemoryWrite32(u64 vaddr, u32 value) override {
-        hooked_write(this, vaddr, 4, value);
+        hooked_write(this, untagged(vaddr), 4, value);
     }
     void MemoryWrite64(u64 vaddr, u64 value) override {
-        hooked_write(this, vaddr, 8, value);
+        hooked_write(this, untagged(vaddr), 8, value);
     }
     // Two halves of 8 bytes, as unicorn writes 16; a DC ZVA, which writes its block 16 bytes at a time, a byte at a
     // time as unicorn zeroes it
     void MemoryWrite128(u64 vaddr, Dynarmic::A64::Vector value) override {
+        vaddr = untagged(vaddr);
         std::optional<u32> insn = read_code<u32>(this, cpu->GetPC());
         if(insn && (*insn & 0xffffffe0) == 0xd50b7420) { // DC ZVA, Xt
             for(int i = 0; i < 16 && hooked_write(this, vaddr + i, 1, 0); i++) {
@@ -693,29 +701,29 @@ public:
 
     bool MemoryWriteExclusive8(u64 vaddr, std::uint8_t value, std::uint8_t expected) override {
         u64 values[] = {value};
-        return exclusive_write(this, vaddr, 1, values);
+        return exclusive_write(this, untagged(vaddr), 1, values);
     }
     bool MemoryWriteExclusive16(u64 vaddr, std::uint16_t value, std::uint16_t expected) override {
         u64 values[] = {value};
-        return exclusive_write(this, vaddr, 2, values);
+        return exclusive_write(this, untagged(vaddr), 2, values);
     }
     bool MemoryWriteExclusive32(u64 vaddr, std::uint32_t value, std::uint32_t expected) override {
         u64 values[] = {value};
-        return exclusive_write(this, vaddr, 4, values);
+        return exclusive_write(this, untagged(vaddr), 4, values);
     }
     bool MemoryWriteExclusive64(u64 vaddr, std::uint64_t value, std::uint64_t expected) override {
         u64 values[] = {value};
-        return exclusive_write(this, vaddr, 8, values);
+        return exclusive_write(this, untagged(vaddr), 8, values);
     }
     bool MemoryWriteExclusive128(u64 vaddr, Dynarmic::A64::Vector value, Dynarmic::A64::Vector expected) override {
         u64 values[] = {value[0], value[1]};
-        return exclusive_write(this, vaddr, 16, values);
+        return exclusive_write(this, untagged(vaddr), 16, values);
     }
 
     // A read, 0 when it stopped the run: see hooked_read
     u64 read(u64 vaddr, int size) {
         u64 value;
-        hooked_read(this, vaddr, size, value);
+        hooked_read(this, untagged(vaddr), size, value);
         return value;
     }
 
@@ -852,7 +860,7 @@ public:
     void InstructionCacheOperationRaised(Dynarmic::A64::InstructionCacheOperation op, u64 value) override {
         switch(op) {
           case Dynarmic::A64::InstructionCacheOperation::InvalidateByVAToPoU:
-            levels.invalidate(value & ~(u64) 63, 64);
+            levels.invalidate(untagged(value) & ~(u64) 63, 64);
             break;
           case Dynarmic::A64::InstructionCacheOperation::InvalidateAllToPoU:
           case Dynarmic::A64::InstructionCacheOperation::InvalidateAllToPoUInnerSharable:
@@ -1859,6 +1867,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     config.separate_page_table_for_writes = true;
     config.page_table_address_space_bits = PAGE_TABLE_ADDRESS_SPACE_BITS;
     config.silently_mirror_page_table = false;
+    config.ignore_top_byte = true;
     config.absolute_offset_page_table = false;
     config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
     config.only_detect_misalignment_via_page_table_on_page_boundary = true;

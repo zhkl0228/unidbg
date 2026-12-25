@@ -274,7 +274,8 @@ static t_kvm_cpu create_kvm_cpu(t_kvm kvm) {
       (64 - PAGE_TABLE_ADDRESS_SPACE_BITS) // T0SZ: 36-bit addresses, the walk starting at level 1
       | 1ULL << 8 | 1ULL << 10 | 3ULL << 12 // table walks write-back and inner shareable, a 4 KB granule
       | 1ULL << 23                          // EPD1: no walks through TTBR1_EL1
-      | 1ULL << 32));                       // IPS: 36-bit output addresses
+      | 1ULL << 32                          // IPS: 36-bit output addresses
+      | 1ULL << 37));                       // TBI0: EL0 has the top byte of an address ignored, as under Linux and iOS
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_TTBR0_EL1, STAGE1_TABLE_ADDRESS));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SCTLR_EL1, 0x4c5d865)); // M on
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_CNTV_CVAL_EL0, 0x0));
@@ -1288,6 +1289,9 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
         }
         uint64_t esr = control[CONTROL_ESR];
         uint64_t far = control[CONTROL_FAR];
+        if(!(far & (1ULL << 55))) { // the top byte, which TCR_EL1.TBI0 has ignored, is as the code gave it
+          far &= (1ULL << 56) - 1;
+        }
         uint64_t elr = control[CONTROL_ELR];
         cpsr = control[CONTROL_SPSR];
         if(control[CONTROL_VECTOR] != synchronous) {

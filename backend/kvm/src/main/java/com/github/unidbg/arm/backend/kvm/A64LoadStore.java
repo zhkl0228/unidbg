@@ -375,6 +375,13 @@ final class A64LoadStore {
     }
 
     /**
+     * The address an access goes to: TCR_EL1.TBI0 has the top byte ignored, where bit 55 selects TTBR0_EL1.
+     */
+    static long untagged(long address) {
+        return (address & (1L << 55)) != 0 ? address : address & ((1L << 56) - 1);
+    }
+
+    /**
      * The address of the access from the registers it reads: the base, and the offset register, 0 for the zero register
      * and for none.
      */
@@ -389,7 +396,7 @@ final class A64LoadStore {
             }
             address += value << shift;
         }
-        return address;
+        return untagged(address);
     }
 
     String describe(long pc) {

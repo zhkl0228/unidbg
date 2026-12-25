@@ -257,6 +257,14 @@ static uint64_t read_x(t_hypervisor_cpu cpu, int reg) {
 }
 
 /*
+ * The address an access goes to: TCR_EL1.TBI0 has the top byte ignored, where bit 55 selects TTBR0_EL1. The registers
+ * and FAR_EL1 have it as the code gave it.
+ */
+static uint64_t untagged(uint64_t address) {
+  return address & (1ULL << 55) ? address : address & ((1ULL << 56) - 1);
+}
+
+/*
  * SP_EL0 as cpu_loop read it after the run, or as a hook wrote it since.
  */
 static uint64_t ldst_address(t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst) {
@@ -276,7 +284,7 @@ static uint64_t ldst_address(t_hypervisor hypervisor, t_hypervisor_cpu cpu, cons
     }
     address += offset << ldst->shift;
   }
-  return address;
+  return untagged(address);
 }
 
 static void register_bytes(t_hypervisor_cpu cpu, const t_ldst *ldst, int reg, uint8_t bytes[16]) {
@@ -424,7 +432,7 @@ static bool report_zero_block(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor
   uint64_t dczid;
   __asm__ volatile("mrs %0, dczid_el0" : "=r"(dczid));
   uint64_t block = 4ULL << (dczid & 0xf);
-  uint64_t target = read_x(cpu, ldst->regs[0]);
+  uint64_t target = untagged(read_x(cpu, ldst->regs[0]));
   if(denies(hypervisor, target, true)) { // like unicorn, the store that faults is the one at the address given
     return report_access(env, hypervisor, true, target, 1, 0);
   }
@@ -710,6 +718,7 @@ static bool replay_watch(JNIEnv *env, t_hypervisor hypervisor, int record, const
     }
     address += offset << ldst.shift;
   }
+  address = untagged(address);
   const uint64_t *regs = ldst.write ? before : after;
   for(int i = 0; i < ldst.count; i++) {
     // As report_bytes: it faulted there, without the record after it
@@ -997,6 +1006,7 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
       } else { // FAR is UNKNOWN after a software step
         // Before the hooks are called: the runs they start take exceptions of their own
         HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu->vcpu, HV_SYS_REG_FAR_EL1, &far));
+        far = untagged(far);
         if(cpu->watch_off) {
           if(guest_ec != EC_INSNABORT) { // the instruction stepped over stopped with another exception: reported
             end_step_over(hypervisor, cpu);
@@ -1199,7 +1209,8 @@ static t_hypervisor_cpu get_hypervisor_cpu(JNIEnv *env, t_hypervisor hypervisor)
         (64 - PAGE_TABLE_ADDRESS_SPACE_BITS) // T0SZ: 36-bit addresses, the walk starting at level 1
         | 1ULL << 8 | 1ULL << 10 | 3ULL << 12 // table walks write-back and inner shareable, a 4 KB granule
         | 1ULL << 23                          // EPD1: no walks through TTBR1_EL1
-        | 1ULL << 32));                       // IPS: 36-bit output addresses
+        | 1ULL << 32                          // IPS: 36-bit output addresses
+        | 1ULL << 37));                       // TBI0: the top byte of an address is ignored, as Linux and iOS have it
     HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_TTBR0_EL1,
         STAGE1_TABLES));
     HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_SCTLR_EL1, 0x4c5d865)); // M on

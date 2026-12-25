@@ -209,7 +209,7 @@ public class KvmBackend64 extends KvmBackend {
     }
 
     private void reportZeroBlock(A64LoadStore ldst) {
-        long target = xzr(ldst.regs[0]);
+        long target = A64LoadStore.untagged(xzr(ldst.regs[0]));
         if (tables.denies(target, true)) { // like unicorn, the store that faults is the one at the address given
             watchpoints.reportAccess(true, target, 1, 0);
             return;
