@@ -14,26 +14,60 @@ import java.util.List;
 
 public class ModuleSymbol {
 
-    static final long WEAK_BASE = -1;
-
     final String soName;
-    private final long load_base;
     final ElfSymbol symbol;
     final Pointer relocationAddr;
     final String toSoName;
+
     /**
-     * The addend, which counts for a hook too: a guest may keep the address of a function plus a key. With WEAK_BASE the
-     * whole value.
+     * The address of the symbol, without the addend.
+     */
+    private final long address;
+
+    /**
+     * The addend, which counts for a hook too: a guest may keep the address of a function plus a key.
      */
     final long offset;
 
-    ModuleSymbol(String soName, long load_base, ElfSymbol symbol, Pointer relocationAddr, String toSoName, long offset) {
+    /**
+     * It stays when a program is loaded that has the symbol too: the address is that of a hook, or 0 for a weak symbol that
+     * no library has.
+     */
+    private final boolean fixed;
+
+    /**
+     * A symbol for {@link #resolve(Collection, boolean, List, SvcMemory)}
+     */
+    ModuleSymbol(String soName, ElfSymbol symbol, Pointer relocationAddr, long offset) {
+        this(soName, symbol, relocationAddr, null, 0, offset, false);
+    }
+
+    ModuleSymbol(String soName, ElfSymbol symbol, Pointer relocationAddr, String toSoName, long address, long offset, boolean fixed) {
         this.soName = soName;
-        this.load_base = load_base;
         this.symbol = symbol;
         this.relocationAddr = relocationAddr;
         this.toSoName = toSoName;
+        this.address = address;
         this.offset = offset;
+        this.fixed = fixed;
+    }
+
+    private ModuleSymbol resolve(ElfSymbol symbol, String toSoName, long address, boolean fixed) {
+        return new ModuleSymbol(soName, symbol, relocationAddr, toSoName, address, offset, fixed);
+    }
+
+    /**
+     * @param module the library that has the symbol
+     */
+    ModuleSymbol resolve(LinuxModule module, ElfSymbol elfSymbol, List<HookListener> listeners, SvcMemory svcMemory) throws IOException {
+        long address = module.getAddress(elfSymbol);
+        for (HookListener listener : listeners) {
+            long hook = listener.hook(svcMemory, module.name, elfSymbol.getName(), address);
+            if (hook > 0) {
+                return resolve(elfSymbol, module.name, hook, true);
+            }
+        }
+        return resolve(elfSymbol, module.name, address, false);
     }
 
     ModuleSymbol resolve(Collection<Module> modules, boolean resolveWeak, List<HookListener> listeners, SvcMemory svcMemory) throws IOException {
@@ -42,7 +76,7 @@ public class ModuleSymbol {
             LinuxModule module = (LinuxModule) m;
             Long symbolHook = module.hookMap.get(symbolName);
             if (symbolHook != null) {
-                return new ModuleSymbol(soName, WEAK_BASE, symbol, relocationAddr, module.name, symbolHook + offset);
+                return resolve(symbol, module.name, symbolHook, true);
             }
 
             ElfSymbol elfSymbol = module.getELFSymbolByName(symbolName);
@@ -50,20 +84,17 @@ public class ModuleSymbol {
                 switch (elfSymbol.getBinding()) {
                     case ElfSymbol.BINDING_GLOBAL:
                     case ElfSymbol.BINDING_WEAK:
-                        for (HookListener listener : listeners) {
-                            long hook = listener.hook(svcMemory, module.name, symbolName, module.base + elfSymbol.value);
-                            if (hook > 0) {
-                                module.hookMap.put(symbolName, hook);
-                                return new ModuleSymbol(soName, WEAK_BASE, elfSymbol, relocationAddr, module.name, hook + offset);
-                            }
+                        ModuleSymbol resolved = resolve(module, elfSymbol, listeners, svcMemory);
+                        if (resolved.fixed) {
+                            module.hookMap.put(symbolName, resolved.address);
                         }
-                        return new ModuleSymbol(soName, module.base, elfSymbol, relocationAddr, module.name, offset);
+                        return resolved;
                 }
             }
         }
 
         if (resolveWeak && symbol.getBinding() == ElfSymbol.BINDING_WEAK) {
-            return new ModuleSymbol(soName, WEAK_BASE, symbol, relocationAddr, "0", offset);
+            return resolve(symbol, "0", 0, true);
         }
 
         if ("dlopen".equals(symbolName) ||
@@ -81,12 +112,14 @@ public class ModuleSymbol {
                 "android_create_namespace".equals(symbolName) ||
                 "dlvsym".equals(symbolName) ||
                 "android_dlwarning".equals(symbolName) ||
-                "dl_unwind_find_exidx".equals(symbolName)) {
+                "dl_unwind_find_exidx".equals(symbolName) ||
+                "__tls_get_addr".equals(symbolName) ||
+                "__aeabi_read_tp".equals(symbolName)) {
             if (resolveWeak) {
                 for (HookListener listener : listeners) {
                     long hook = listener.hook(svcMemory, "libdl.so", symbolName, 0);
                     if (hook > 0) {
-                        return new ModuleSymbol(soName, WEAK_BASE, symbol, relocationAddr, "libdl.so", hook + offset);
+                        return resolve(symbol, "libdl.so", hook, true);
                     }
                 }
             }
@@ -95,29 +128,20 @@ public class ModuleSymbol {
         return null;
     }
 
+    /**
+     * @param module the program that has the symbol too
+     */
     long relocation(Emulator<?> emulator, LinuxModule module, ElfSymbol symbol) {
-        final long value;
-        if (load_base == WEAK_BASE) {
-            value = offset;
-        } else {
-            value = module.base + (symbol == null ? 0 : symbol.value) + offset;
-        }
+        final long value = (fixed ? address : module.getAddress(symbol)) + offset;
         relocationAddr.setPointer(0, UnidbgPointer.pointer(emulator, value));
         return value;
     }
 
     void relocation(Emulator<?> emulator, LinuxModule owner) throws IOException {
-        if (symbol != null) {
-            owner.resolvedSymbols.put(symbol.getName(), this);
-        }
-        final long value;
-        if (load_base == WEAK_BASE) {
-            value = offset;
-        } else {
-            value = load_base + (symbol == null ? 0 : symbol.value) + offset;
-        }
+        final long value = address + offset;
         relocationAddr.setPointer(0, UnidbgPointer.pointer(emulator, value));
         if (symbol != null) {
+            owner.resolvedSymbols.put(symbol.getName(), this);
             owner.registerImportedSymbol(UnidbgPointer.nativeValue(relocationAddr),
                     toSoName == null ? soName : toSoName, symbol.getName(), value);
         }

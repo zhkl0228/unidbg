@@ -3,6 +3,8 @@ package com.github.unidbg.linux.thread;
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.linux.AndroidElfLoader;
+import com.github.unidbg.linux.ThreadLocals;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.ThreadTask;
 import com.sun.jna.Pointer;
@@ -16,6 +18,7 @@ public class MarshmallowThread extends ThreadTask {
 
     public MarshmallowThread(Emulator<?> emulator, UnidbgPointer fn, UnidbgPointer thread, Pointer tidptr, int tid) {
         super(tid, emulator.getReturnAddress());
+        this.threadLocals = ((AndroidElfLoader) emulator.getMemory()).getThreadLocals();
         this.fn = fn;
         this.thread = thread;
         this.tidptr = tidptr;
@@ -29,7 +32,11 @@ public class MarshmallowThread extends ThreadTask {
             // set tid
             tidptr.setInt(0, 0);
         }
+        threadLocals.exitThread(slots, tls); // another thread may get the memory of this one next
     }
+
+    private final ThreadLocals threadLocals;
+    private UnidbgPointer slots, tls;
 
     private Pointer errno;
 
@@ -51,19 +58,19 @@ public class MarshmallowThread extends ThreadTask {
     protected Number runThread(AbstractEmulator<?> emulator) {
         Backend backend = emulator.getBackend();
         UnidbgPointer stack = allocateStack(emulator);
+        slots = thread.share(emulator.is32Bit() ? 0x48 : 0xb0, 0);
+        tls = threadLocals.startThread(slots);
         if (emulator.is32Bit()) {
-            Pointer tls = thread.share(0x48);
             this.errno = tls.share(8);
             backend.reg_write(ArmConst.UC_ARM_REG_R0, UnidbgPointer.nativeValue(thread));
             backend.reg_write(ArmConst.UC_ARM_REG_SP, stack.peer);
-            backend.reg_write(ArmConst.UC_ARM_REG_C13_C0_3, UnidbgPointer.nativeValue(tls));
+            backend.reg_write(ArmConst.UC_ARM_REG_C13_C0_3, tls.peer);
             backend.reg_write(ArmConst.UC_ARM_REG_LR, until);
         } else {
-            Pointer tls = thread.share(0xb0);
             this.errno = tls.share(16);
             backend.reg_write(Arm64Const.UC_ARM64_REG_X0, UnidbgPointer.nativeValue(thread));
             backend.reg_write(Arm64Const.UC_ARM64_REG_SP, stack.peer);
-            backend.reg_write(Arm64Const.UC_ARM64_REG_TPIDR_EL0, UnidbgPointer.nativeValue(tls));
+            backend.reg_write(Arm64Const.UC_ARM64_REG_TPIDR_EL0, tls.peer);
             backend.reg_write(Arm64Const.UC_ARM64_REG_LR, until);
         }
         return emulator.emulate(this.fn.peer, until);

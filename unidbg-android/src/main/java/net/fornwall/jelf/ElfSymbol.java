@@ -40,6 +40,8 @@ public final class ElfSymbol {
 
 	/** Lower bound for range reserved for operating system-specific semantics. */
 	public static final byte STT_LOOS = 10;
+	/** A function that returns the address of the function to use. */
+	public static final byte STT_GNU_IFUNC = STT_LOOS;
 	/** Upper bound for range reserved for operating system-specific semantics. */
 	public static final byte STT_HIOS = 12;
 	/** Lower bound for range reserved for processor-specific semantics. */
@@ -108,9 +110,10 @@ public final class ElfSymbol {
 		}
 	}
 
-	final boolean matches(long soaddr) {
+	boolean matches(long soaddr) {
 		long value = this.value & ~1L;
 		return section_header_ndx != SHN_UNDEF &&
+				getType() != STT_TLS && // its value is the place in the block of a thread
 				soaddr >= value &&
 						soaddr < value + size;
 	}

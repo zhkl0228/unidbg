@@ -24,6 +24,9 @@ public interface ARMEmulator<T extends NewFileIO> extends Emulator<T> {
 
     int R_ARM_ABS32 = 2;
     int R_ARM_REL32 = 3;
+    int R_ARM_TLS_DTPMOD32 = 17;
+    int R_ARM_TLS_DTPOFF32 = 18;
+    int R_ARM_TLS_TPOFF32 = 19;
     int R_ARM_COPY = 20;
     int R_ARM_GLOB_DAT = 21;
     int R_ARM_JUMP_SLOT = 22;
@@ -41,7 +44,7 @@ public interface ARMEmulator<T extends NewFileIO> extends Emulator<T> {
     int R_AARCH64_JUMP_SLOT = 1026;
     int R_AARCH64_RELATIVE = 1027;
     int R_AARCH64_TLS_TPREL64 = 1030;
-    int R_AARCH64_TLS_DTPREL32 = 1031;
+    int R_AARCH64_TLSDESC = 1031;
     int R_AARCH64_IRELATIVE = 1032;
 
     int PAGE_ALIGN = 0x1000; // 4k

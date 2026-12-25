@@ -46,7 +46,7 @@ public class AndroidRelocationTest extends TestCase {
                 case ARMEmulator.R_AARCH64_JUMP_SLOT:
                 case ARMEmulator.R_AARCH64_RELATIVE:
                 case ARMEmulator.R_AARCH64_TLS_TPREL64:
-                case ARMEmulator.R_AARCH64_TLS_DTPREL32:
+                case ARMEmulator.R_AARCH64_TLSDESC:
                 case ARMEmulator.R_AARCH64_IRELATIVE:
                 case ARMEmulator.R_AARCH64_ABS32:
                 case ARMEmulator.R_AARCH64_ABS16:

@@ -61,7 +61,7 @@ public class LinuxModule extends Module {
                 Collections.emptyList(), Collections.emptyList(),
                 Collections.emptyMap(), Collections.emptyList(),
                 null, null, null, null, null, null,
-                null) {
+                null, null, null) {
             @Override
             public Symbol findSymbolByName(String name, boolean withDependencies) {
                 return findRegisteredSymbol(name);
@@ -91,12 +91,14 @@ public class LinuxModule extends Module {
     public final ElfDynamicStructure dynamicStructure;
     public final long virtualBase;
     private final InitFunctionFilter initFunctionFilter;
+    final ThreadLocals.Segment threadLocalSegment;
+    private final AndroidElfLoader loader;
 
     LinuxModule(long virtualBase, long base, long size, String name, SymbolLocator dynsym,
                 List<ModuleSymbol> unresolvedSymbol, List<InitFunction> initFunctionList, Map<String, Module> neededLibraries, List<MemRegion> regions,
                 MemoizedObject<ArmExIdx> armExIdx, MemoizedObject<GnuEhFrameHeader> ehFrameHeader,
                 ElfSection symbolTableSection, ElfFile elfFile, ElfDynamicStructure dynamicStructure, LibraryFile libraryFile,
-                InitFunctionFilter initFunctionFilter) {
+                InitFunctionFilter initFunctionFilter, ThreadLocals.Segment threadLocalSegment, AndroidElfLoader loader) {
         super(name, base, size, neededLibraries, regions, libraryFile);
 
         this.virtualBase = virtualBase;
@@ -109,6 +111,44 @@ public class LinuxModule extends Module {
         this.elfFile = elfFile;
         this.dynamicStructure = dynamicStructure;
         this.initFunctionFilter = initFunctionFilter;
+        this.threadLocalSegment = threadLocalSegment;
+        this.loader = loader;
+    }
+
+    /**
+     * @return for a function that a resolver picks the one it picked, and for a thread local variable that of the thread
+     * that runs
+     */
+    long getAddress(ElfSymbol symbol) {
+        switch (symbol.getType()) {
+            case ElfSymbol.STT_GNU_IFUNC:
+                return getPickedFunction(symbol.value);
+            case ElfSymbol.STT_TLS:
+                return loader.getThreadLocals().getAddress(threadLocalSegment, symbol.value);
+            default:
+                return base + symbol.value;
+        }
+    }
+
+    /**
+     * @return for a function that a resolver picks the resolver: it is what the library has there, and does not run for this
+     */
+    private Symbol createSymbolInFile(ElfSymbol symbol) throws IOException {
+        return symbol.getType() == ElfSymbol.STT_GNU_IFUNC ? new VirtualSymbol(symbol.getName(), this, base + symbol.value) : new LinuxSymbol(this, symbol);
+    }
+
+    private final Map<Long, Long> pickedFunctions = new HashMap<>();
+
+    /**
+     * @param resolver the offset of the function that returns the address of the one to use
+     */
+    long getPickedFunction(long resolver) {
+        Long function = pickedFunctions.get(resolver);
+        if (function == null) {
+            function = loader.callResolver(this, resolver);
+            pickedFunctions.put(resolver, function);
+        }
+        return function;
     }
 
     @Override
@@ -243,7 +283,7 @@ public class LinuxModule extends Module {
             }
             Symbol symbol = null;
             if (elfSymbol != null) {
-                symbol = new LinuxSymbol(this, elfSymbol);
+                symbol = createSymbolInFile(elfSymbol);
             }
             long entry = base + entryPoint;
             if (entryPoint != 0 && address >= entry && (symbol == null || entry > symbol.getAddress())) { // A library has no entry point: 0
@@ -344,8 +384,9 @@ public class LinuxModule extends Module {
             List<Symbol> result = new ArrayList<>();
             for (int i = 0; i < section.getNumberOfSymbols(); i++) {
                 ElfSymbol elfSym = section.getELFSymbol(i);
-                if (elfSym != null && !elfSym.isUndef() && elfSym.getName() != null && !elfSym.getName().isEmpty()) {
-                    result.add(new LinuxSymbol(this, elfSym));
+                if (elfSym != null && !elfSym.isUndef() && elfSym.getName() != null && !elfSym.getName().isEmpty() &&
+                        elfSym.getType() != ElfSymbol.STT_TLS) { // no address of the library
+                    result.add(createSymbolInFile(elfSym));
                 }
             }
             return result;

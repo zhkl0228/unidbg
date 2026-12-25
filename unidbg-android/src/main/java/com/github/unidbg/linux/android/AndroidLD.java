@@ -5,6 +5,7 @@ import com.github.unidbg.Module;
 import com.github.unidbg.Svc;
 import com.github.unidbg.Symbol;
 import com.github.unidbg.arm.context.RegisterContext;
+import com.github.unidbg.linux.AndroidElfLoader;
 import com.github.unidbg.linux.LinuxModule;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryBlock;
@@ -79,6 +80,10 @@ abstract class AndroidLD extends Dlfcn {
                 return createSvc(this::dlsym);
             case "dl_unwind_find_exidx":
                 return createSvc(AndroidLD::dl_unwind_find_exidx);
+            case "__tls_get_addr": // of libc.so, since Android 10
+                return createSvc(emulator -> ((AndroidElfLoader) emulator.getMemory()).getThreadLocals().getAddress(emulator.getContext().getPointerArg(0)));
+            case "__aeabi_read_tp": // of libc.so too, 32-bit code finds the thread pointer with it
+                return createSvc(emulator -> emulator.getBackend().reg_read(ArmConst.UC_ARM_REG_C13_C0_3).longValue());
             case "android_get_application_target_sdk_version":
                 return createSvc(emulator -> 0);
             default:

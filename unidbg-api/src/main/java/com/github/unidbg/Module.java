@@ -1,6 +1,5 @@
 package com.github.unidbg;
 
-import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.memory.MemRegion;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -139,12 +138,6 @@ public abstract class Module {
     @SuppressWarnings("unused")
     public void setForceCallInit() {
         this.forceCallInit = true;
-    }
-
-    public final void unload(Backend backend) {
-        for (MemRegion region : regions) {
-            backend.mem_unmap(region.begin, region.end - region.begin);
-        }
     }
 
     public Collection<Module> getNeededLibraries() {

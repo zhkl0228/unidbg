@@ -45,7 +45,8 @@ jobs:
             SingleStepTest
             # com.github.unidbg.linux
             BlockingIoTest DlfcnTest DnsTest FileSystemTest FilesTest MadviseTest MmapAddressTest NetworkInterfaceTest
-            OverlappingSegmentsTest ProgramsTest RegisterSymbolTest RelocationsTest SharedMappingTest SignalsTest UdpTest
+            OverlappingSegmentsTest ProgramsTest RegisterSymbolTest RelocationsTest SharedMappingTest SignalsTest
+            ThreadLocalsTest UdpTest
             # com.github.unidbg.linux.android.dvm
             ApkManifestTest DirectByteBufferTest JniFunctionsTest JniIdTest JniLocalRefTest JniNestedCallTest
             JniStringTest ReleasedCopiesTest SplitApkTest

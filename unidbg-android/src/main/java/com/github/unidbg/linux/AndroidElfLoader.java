@@ -64,8 +64,16 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
     private Symbol malloc, free;
 
+    private final ThreadLocals threadLocals;
+
+    /**
+     * The thread pointer of the main thread.
+     */
+    private UnidbgPointer threadPointer;
+
     public AndroidElfLoader(Emulator<AndroidFileIO> emulator, UnixSyscallHandler<AndroidFileIO> syscallHandler) {
         super(emulator, syscallHandler);
+        this.threadLocals = new ThreadLocals(emulator);
 
         // init stack
         stackSize = STACK_SIZE_OF_PAGE * emulator.getPageAlign();
@@ -147,14 +155,8 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         final UnidbgPointer tls = allocateStack(0x80 * 4); // tls size
         assert tls != null;
         tls.setPointer(emulator.getPointerSize(), thread);
-        this.errno = tls.share(emulator.getPointerSize() * 2L);
         tls.setPointer(emulator.getPointerSize() * 3L, argv);
-
-        if (emulator.is32Bit()) {
-            backend.reg_write(ArmConst.UC_ARM_REG_C13_C0_3, tls.peer);
-        } else {
-            backend.reg_write(Arm64Const.UC_ARM64_REG_TPIDR_EL0, tls.peer);
-        }
+        setThreadPointer(tls);
 
         long sp = getStackPoint();
         sp &= (~(emulator.is64Bit() ? 15 : 7));
@@ -164,6 +166,16 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             log.debug("initializeTLS tls={}, argv={}, auxv={}, thread={}, environ={}, sp=0x{}", tls, argv, auxv, thread, environ, Long.toHexString(getStackPoint()));
         }
         return argv.share(2L * emulator.getPointerSize(), 0);
+    }
+
+    private void setThreadPointer(UnidbgPointer threadPointer) {
+        this.threadPointer = threadPointer;
+        this.errno = threadPointer.share(emulator.getPointerSize() * 2L);
+        backend.reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_C13_C0_3 : Arm64Const.UC_ARM64_REG_TPIDR_EL0, threadPointer.peer);
+    }
+
+    public ThreadLocals getThreadLocals() {
+        return threadLocals;
     }
 
     private final Map<String, LinuxModule> modules = new LinkedHashMap<>();
@@ -204,6 +216,9 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                     log.info("[{}]symbol {} is missing relocationAddr={}, offset=0x{}", moduleSymbol.soName, moduleSymbol.symbol, moduleSymbol.relocationAddr, Long.toHexString(moduleSymbol.offset));
                 }
             }
+        }
+        if (threadLocals.isStarting()) { // only then it is the main thread that runs
+            setThreadPointer(threadLocals.start(threadPointer));
         }
     }
 
@@ -302,7 +317,12 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             LinuxModule module = iterator.next().getValue();
             if (module.base == handle) {
                 if (module.decrementReferenceCount() <= 0) {
-                    module.unload(backend);
+                    List<MemRegion> regions = module.getRegions();
+                    long begin = regions.get(0).begin;
+                    munmap(begin, (int) (regions.get(regions.size() - 1).end - begin)); // with the holes between them
+                    if (module.threadLocalSegment != null) {
+                        threadLocals.removeSegment(module.threadLocalSegment);
+                    }
                     iterator.remove();
                 }
                 return true;
@@ -313,25 +333,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
     private LinuxModule loadInternal(LibraryFile libraryFile) throws IOException {
         final ElfFile elfFile = ElfFile.fromBuffer(libraryFile.mapBuffer());
-
-        if (emulator.is32Bit() && elfFile.objectSize != ElfFile.CLASS_32) {
-            throw new ElfException("Must be 32-bit");
-        }
-        if (emulator.is64Bit() && elfFile.objectSize != ElfFile.CLASS_64) {
-            throw new ElfException("Must be 64-bit");
-        }
-
-        if (elfFile.encoding != ElfFile.DATA_LSB) {
-            throw new ElfException("Must be LSB");
-        }
-
-        if (emulator.is32Bit() && elfFile.arch != ElfFile.ARCH_ARM) {
-            throw new ElfException("Must be ARM arch.");
-        }
-
-        if (emulator.is64Bit() && elfFile.arch != ElfFile.ARCH_AARCH64) {
-            throw new ElfException("Must be ARM64 arch.");
-        }
+        checkFile(elfFile);
 
         long start = System.currentTimeMillis();
         long bound_high = 0;
@@ -362,75 +364,21 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         MemoizedObject<ArmExIdx> armExIdx = null;
         MemoizedObject<GnuEhFrameHeader> ehFrameHeader = null;
         Alignment lastAlignment = null;
+        ElfSegment threadLocalHeader = null;
         for (int i = 0; i < elfFile.num_ph; i++) {
             ElfSegment ph = elfFile.getProgramHeader(i);
             switch (ph.type) {
                 case ElfSegment.PT_LOAD:
-                    int prot = get_segment_protection(ph.flags);
-                    if (prot == UnicornConst.UC_PROT_NONE) {
-                        prot = UnicornConst.UC_PROT_ALL;
-                    }
-
-                    final long begin = load_base + ph.virtual_address;
-                    final long end = begin + ph.mem_size;
                     if (load_virtual_address == 0) {
-                        load_virtual_address = begin;
+                        load_virtual_address = load_base + ph.virtual_address;
                     }
-
-                    Alignment check = ARM.align(begin, ph.mem_size, Math.max(emulator.getPageAlign(), ph.alignment));
-                    final int regionSize = regions.size();
-                    MemRegion last = regionSize == 0 ? null : regions.get(regionSize - 1);
-                    MemRegion overall = null;
-                    if (last != null && check.address >= last.begin && check.address < last.end) {
-                        overall = last;
-                    }
-                    if (overall != null) {
-                        long overallSize = overall.end - check.address;
-                        int perms = overall.perms | prot;
-                        if (mMapListener != null) {
-                            perms = mMapListener.onProtect(check.address, overallSize, perms);
-                        }
-                        backend.mem_protect(check.address, overallSize, perms);
-                        if (end > overall.end) {
-                            Alignment alignment = this.mem_map(overall.end, end - overall.end, prot, libraryFile.getName(), Math.max(emulator.getPageAlign(), ph.alignment));
-                            regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, libraryFile, ph.virtual_address));
-                            lastAlignment = alignment;
-                        }
-                    } else {
-                        Alignment alignment = this.mem_map(begin, ph.mem_size, prot, libraryFile.getName(), Math.max(emulator.getPageAlign(), ph.alignment));
-                        regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, libraryFile, ph.virtual_address));
-                        if (lastAlignment != null) {
-                            long base = lastAlignment.address + lastAlignment.size;
-                            long off = alignment.address - base;
-                            if (off < 0) {
-                                throw new IllegalStateException();
-                            }
-                            if (off > 0) {
-                                backend.mem_map(base, off, UnicornConst.UC_PROT_NONE);
-                                if (mMapListener != null) {
-                                    mMapListener.onMap(base, off, UnicornConst.UC_PROT_NONE);
-                                }
-                                if (memoryMap.put(base, new MemoryMap(base, off, UnicornConst.UC_PROT_NONE)) != null) {
-                                    log.warn("mem_map replace exists memory map base={}", Long.toHexString(base));
-                                }
-                            }
-                        }
-                        lastAlignment = alignment;
-                    }
-
-                    PtLoadData loadData = ph.getPtLoadData();
-                    loadData.writeTo(pointer(begin));
-                    if (overall != null && (prot & UnicornConst.UC_PROT_WRITE) != 0) {
-                        // as the linker does: what the segment before left behind the data here reads as zero
-                        long dataEnd = begin + loadData.getDataSize();
-                        int left = (int) (Math.min(ARM.alignSize(end, emulator.getPageAlign()), overall.end) - dataEnd);
-                        if (left > 0) {
-                            pointer(dataEnd).write(0, new byte[left], 0, left);
-                        }
-                    }
+                    lastAlignment = mapSegment(ph, load_base, libraryFile, regions, lastAlignment);
                     break;
                 case ElfSegment.PT_DYNAMIC:
                     dynamicStructure = ph.getDynamicStructure();
+                    break;
+                case ElfSegment.PT_TLS:
+                    threadLocalHeader = ph;
                     break;
                 case ElfSegment.PT_INTERP:
                     if (log.isDebugEnabled()) {
@@ -456,6 +404,162 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         }
         final String soName = dynamicStructure.getSOName(libraryFile.getName());
 
+        boolean executable = elfFile.file_type == ElfFile.FT_EXEC || dynamicStructure.getPreInitArraySize() > 0;
+        ThreadLocals.Segment threadLocalSegment = threadLocalHeader == null ? null : threadLocals.addSegment(executable, pointer(load_base + threadLocalHeader.virtual_address),
+                (int) threadLocalHeader.file_size, (int) threadLocalHeader.mem_size, threadLocalHeader.alignment);
+        if (executable) {
+            threadLocals.loadProgram(threadLocalSegment);
+        }
+
+        Map<String, Module> neededLibraries = loadNeededLibraries(dynamicStructure, libraryFile, soName);
+        resolveSymbolsOfNeededLibraries();
+
+        Relocations relocations = new Relocations(load_base, soName, neededLibraries.values(), threadLocalSegment);
+        for (MemoizedObject<ElfRelocation> relocation : dynamicStructure.getRelocations()) {
+            relocations.add(relocation.getValue());
+        }
+
+        List<InitFunction> initFunctionList = new ArrayList<>();
+        if (executable) {
+            addInitFunctions(initFunctionList, load_base, soName, dynamicStructure.getPreInitArrayOffset(), dynamicStructure.getPreInitArraySize());
+        }
+        if (elfFile.file_type == ElfFile.FT_DYN) { // not executable
+            int init = dynamicStructure.getInit();
+            if (init != 0) {
+                initFunctionList.add(new LinuxInitFunction(load_base, soName, init));
+            }
+            addInitFunctions(initFunctionList, load_base, soName, dynamicStructure.getInitArrayOffset(), dynamicStructure.getInitArraySize());
+        }
+
+        SymbolLocator dynsym = dynamicStructure.getSymbolStructure();
+        if (dynsym == null) {
+            log.warn("dynsym is null for {}, SO may be packed", libraryFile.getName());
+            dynsym = new EmptySymbolLocator();
+        }
+        ElfSection symbolTableSection = null;
+        try {
+            symbolTableSection = elfFile.getSymbolTableSection();
+        } catch(Throwable ignored) {}
+        if (load_virtual_address == 0) {
+            throw new IllegalStateException("load_virtual_address");
+        }
+        InitFunctionFilter initFunctionFilter = null;
+        if(libraryResolver instanceof InitFunctionFilter) {
+            initFunctionFilter = (InitFunctionFilter) libraryResolver;
+        }
+        LinuxModule module = new LinuxModule(load_virtual_address, load_base, size, soName, dynsym, relocations.unresolvedSymbols, initFunctionList, neededLibraries, regions,
+                armExIdx, ehFrameHeader, symbolTableSection, elfFile, dynamicStructure, libraryFile, initFunctionFilter, threadLocalSegment, this);
+        relocations.apply(module);
+        if (executable) {
+            interposeSymbols(module);
+        }
+        if ("libc.so".equals(soName)) { // libc
+            malloc = module.findSymbolByName("malloc", false);
+            free = module.findSymbolByName("free", false);
+        }
+
+        modules.put(soName, module);
+        if (maxSoName == null || soName.length() > maxSoName.length()) {
+            maxSoName = soName;
+        }
+        if (bound_high > maxSizeOfSo) {
+            maxSizeOfSo = bound_high;
+        }
+        module.setEntryPoint(elfFile.entry_point);
+        log.debug("Load library {} offset={}ms, entry_point=0x{}", soName, System.currentTimeMillis() - start, Long.toHexString(elfFile.entry_point));
+        notifyModuleLoaded(module);
+        return module;
+    }
+
+    private void checkFile(ElfFile elfFile) throws ElfException {
+        if (emulator.is32Bit() && elfFile.objectSize != ElfFile.CLASS_32) {
+            throw new ElfException("Must be 32-bit");
+        }
+        if (emulator.is64Bit() && elfFile.objectSize != ElfFile.CLASS_64) {
+            throw new ElfException("Must be 64-bit");
+        }
+
+        if (elfFile.encoding != ElfFile.DATA_LSB) {
+            throw new ElfException("Must be LSB");
+        }
+
+        if (emulator.is32Bit() && elfFile.arch != ElfFile.ARCH_ARM) {
+            throw new ElfException("Must be ARM arch.");
+        }
+
+        if (emulator.is64Bit() && elfFile.arch != ElfFile.ARCH_AARCH64) {
+            throw new ElfException("Must be ARM64 arch.");
+        }
+    }
+
+    /**
+     * @param lastAlignment what the segment before was mapped to, null for the first one
+     * @return what this one was mapped to, or the one before when it had all of it
+     */
+    private Alignment mapSegment(ElfSegment ph, long load_base, LibraryFile libraryFile, List<MemRegion> regions, Alignment lastAlignment) throws IOException {
+        int prot = get_segment_protection(ph.flags);
+        if (prot == UnicornConst.UC_PROT_NONE) {
+            prot = UnicornConst.UC_PROT_ALL;
+        }
+
+        final long begin = load_base + ph.virtual_address;
+        final long end = begin + ph.mem_size;
+
+        Alignment check = ARM.align(begin, ph.mem_size, Math.max(emulator.getPageAlign(), ph.alignment));
+        final int regionSize = regions.size();
+        MemRegion last = regionSize == 0 ? null : regions.get(regionSize - 1);
+        MemRegion overall = null;
+        if (last != null && check.address >= last.begin && check.address < last.end) {
+            overall = last;
+        }
+        if (overall != null) {
+            long overallSize = overall.end - check.address;
+            int perms = overall.perms | prot;
+            if (mMapListener != null) {
+                perms = mMapListener.onProtect(check.address, overallSize, perms);
+            }
+            backend.mem_protect(check.address, overallSize, perms);
+            if (end > overall.end) {
+                Alignment alignment = this.mem_map(overall.end, end - overall.end, prot, libraryFile.getName(), Math.max(emulator.getPageAlign(), ph.alignment));
+                regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, libraryFile, ph.virtual_address));
+                lastAlignment = alignment;
+            }
+        } else {
+            Alignment alignment = this.mem_map(begin, ph.mem_size, prot, libraryFile.getName(), Math.max(emulator.getPageAlign(), ph.alignment));
+            regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, libraryFile, ph.virtual_address));
+            if (lastAlignment != null) {
+                long base = lastAlignment.address + lastAlignment.size;
+                long off = alignment.address - base;
+                if (off < 0) {
+                    throw new IllegalStateException();
+                }
+                if (off > 0) {
+                    backend.mem_map(base, off, UnicornConst.UC_PROT_NONE);
+                    if (mMapListener != null) {
+                        mMapListener.onMap(base, off, UnicornConst.UC_PROT_NONE);
+                    }
+                    if (memoryMap.put(base, new MemoryMap(base, off, UnicornConst.UC_PROT_NONE)) != null) {
+                        log.warn("mem_map replace exists memory map base={}", Long.toHexString(base));
+                    }
+                }
+            }
+            lastAlignment = alignment;
+        }
+
+        PtLoadData loadData = ph.getPtLoadData();
+        loadData.writeTo(pointer(begin));
+        if (overall != null && (prot & UnicornConst.UC_PROT_WRITE) != 0) {
+            // as the linker does: what the segment before left behind the data here reads as zero
+            long dataEnd = begin + loadData.getDataSize();
+            int left = (int) (Math.min(ARM.alignSize(end, emulator.getPageAlign()), overall.end) - dataEnd);
+            if (left > 0) {
+                pointer(dataEnd).write(0, new byte[left], 0, left);
+            }
+        }
+        return lastAlignment;
+    }
+
+    private Map<String, Module> loadNeededLibraries(ElfDynamicStructure dynamicStructure, LibraryFile libraryFile, String soName) throws IOException {
         Map<String, Module> neededLibraries = new HashMap<>();
         for (String neededLibrary : dynamicStructure.getNeededLibraries()) {
             if (log.isDebugEnabled()) {
@@ -480,7 +584,10 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 log.info("{} load dependency {} failed", soName, neededLibrary);
             }
         }
+        return neededLibraries;
+    }
 
+    private void resolveSymbolsOfNeededLibraries() throws IOException {
         for (LinuxModule module : modules.values()) {
             for (Iterator<ModuleSymbol> iterator = module.getUnresolvedSymbol().iterator(); iterator.hasNext(); ) {
                 ModuleSymbol moduleSymbol = iterator.next();
@@ -494,88 +601,130 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 }
             }
         }
+    }
 
-        List<ModuleSymbol> list = new ArrayList<>();
-        List<ModuleSymbol> resolvedSymbols = new ArrayList<>();
-        final Logger relocationLog = LoggerFactory.getLogger("com.github.unidbg.linux." + soName);
-        for (MemoizedObject<ElfRelocation> object : dynamicStructure.getRelocations()) {
-            ElfRelocation relocation = object.getValue();
+    /**
+     * @param offset of an array with the addresses of functions, DT_PREINIT_ARRAY or DT_INIT_ARRAY
+     */
+    private void addInitFunctions(List<InitFunction> initFunctionList, long load_base, String soName, long offset, int size) {
+        for (int i = 0; i < size; i += emulator.getPointerSize()) {
+            initFunctionList.add(new AbsoluteInitFunction(load_base, soName, UnidbgPointer.pointer(emulator, load_base + offset + i)));
+        }
+    }
+
+    /**
+     * The symbols of a program go before those of the libraries that were loaded for it.
+     */
+    private void interposeSymbols(LinuxModule program) throws IOException {
+        for (LinuxModule linuxModule : modules.values()) {
+            for (Map.Entry<String, ModuleSymbol> entry : linuxModule.resolvedSymbols.entrySet()) {
+                ElfSymbol symbol = program.getELFSymbolByName(entry.getKey());
+                if (symbol != null && !symbol.isUndef()) {
+                    long value = entry.getValue().relocation(emulator, program, symbol);
+                    linuxModule.registerImportedSymbol(UnidbgPointer.nativeValue(entry.getValue().getRelocationAddr()),
+                            program.name, symbol.getName(), value);
+                }
+            }
+            linuxModule.resolvedSymbols.clear();
+        }
+    }
+
+    /**
+     * The relocations of a library while it is loaded.
+     */
+    private class Relocations {
+
+        private final Logger relocationLog;
+        private final long load_base;
+        private final String soName;
+        private final Collection<Module> neededLibraries;
+        private final ThreadLocals.Segment threadLocalSegment;
+
+        private final List<ModuleSymbol> unresolvedSymbols = new ArrayList<>();
+        private final List<ModuleSymbol> resolvedSymbols = new ArrayList<>();
+
+        /**
+         * The functions of this library that a resolver picks, which needs the other relocations.
+         */
+        private final List<ModuleSymbol> pickedFunctions = new ArrayList<>();
+        private final Map<Pointer, Long> resolvers = new LinkedHashMap<>();
+
+        Relocations(long load_base, String soName, Collection<Module> neededLibraries, ThreadLocals.Segment threadLocalSegment) {
+            this.relocationLog = LoggerFactory.getLogger("com.github.unidbg.linux." + soName);
+            this.load_base = load_base;
+            this.soName = soName;
+            this.neededLibraries = neededLibraries;
+            this.threadLocalSegment = threadLocalSegment;
+        }
+
+        void add(ElfRelocation relocation) throws IOException {
             final int type = relocation.type();
             if (type == 0) { // R_ARM_NONE and R_AARCH64_NONE: nothing to relocate
-                continue;
+                return;
             }
             ElfSymbol symbol = relocation.sym() == 0 ? null : relocation.symbol();
             long sym_value = symbol != null ? symbol.value : 0;
             Pointer relocationAddr = UnidbgPointer.pointer(emulator, load_base + relocation.offset());
             assert relocationAddr != null;
 
-            Logger log = relocationLog;
-            if (log.isDebugEnabled()) {
-                log.debug("symbol={}, type={}, relocationAddr={}, offset=0x{}, addend={}, sym={}, android={}", symbol, type, relocationAddr, Long.toHexString(relocation.offset()), relocation.addend(), relocation.sym(), relocation.isAndroid());
+            if (relocationLog.isDebugEnabled()) {
+                relocationLog.debug("symbol={}, type={}, relocationAddr={}, offset=0x{}, addend={}, sym={}, android={}", symbol, type, relocationAddr, Long.toHexString(relocation.offset()), relocation.addend(), relocation.sym(), relocation.isAndroid());
             }
 
-            ModuleSymbol moduleSymbol;
+            final long offset; // what a relocation with the address of the symbol adds to it
             switch (type) {
-                case ARMEmulator.R_ARM_ABS32: {
-                    int offset = relocationAddr.getInt(0);
-                    moduleSymbol = resolveSymbol(load_base, symbol, relocationAddr, soName, neededLibraries.values(), offset);
-                    if (moduleSymbol == null) {
-                        list.add(new ModuleSymbol(soName, load_base, symbol, relocationAddr, null, offset));
-                    } else {
-                        resolvedSymbols.add(moduleSymbol);
-                    }
+                case ARMEmulator.R_ARM_ABS32:
+                    offset = relocationAddr.getInt(0);
                     break;
-                }
-                case ARMEmulator.R_AARCH64_ABS64: {
-                    long offset = relocationAddr.getLong(0) + relocation.addend();
-                    moduleSymbol = resolveSymbol(load_base, symbol, relocationAddr, soName, neededLibraries.values(), offset);
-                    if (moduleSymbol == null) {
-                        list.add(new ModuleSymbol(soName, load_base, symbol, relocationAddr, null, offset));
-                    } else {
-                        resolvedSymbols.add(moduleSymbol);
-                    }
+                case ARMEmulator.R_AARCH64_ABS64:
+                    offset = relocationAddr.getLong(0) + relocation.addend();
                     break;
-                }
-                case ARMEmulator.R_ARM_RELATIVE: {
-                    int offset = relocationAddr.getInt(0);
+                case ARMEmulator.R_ARM_GLOB_DAT:
+                case ARMEmulator.R_ARM_JUMP_SLOT:
+                case ARMEmulator.R_AARCH64_GLOB_DAT:
+                case ARMEmulator.R_AARCH64_JUMP_SLOT:
+                    offset = relocation.addend();
+                    break;
+                case ARMEmulator.R_ARM_RELATIVE:
                     if (sym_value == 0) {
-                        relocationAddr.setInt(0, (int) load_base + offset);
+                        relocationAddr.setInt(0, (int) load_base + relocationAddr.getInt(0));
                     } else {
                         throw new IllegalStateException("sym_value=0x" + Long.toHexString(sym_value));
                     }
-                    break;
-                }
+                    return;
                 case ARMEmulator.R_AARCH64_RELATIVE:
                     if (sym_value == 0) {
                         relocationAddr.setLong(0, load_base + relocation.addend());
                     } else {
                         throw new IllegalStateException("sym_value=0x" + Long.toHexString(sym_value));
                     }
-                    break;
-                case ARMEmulator.R_ARM_GLOB_DAT:
-                case ARMEmulator.R_ARM_JUMP_SLOT:
-                    moduleSymbol = resolveSymbol(load_base, symbol, relocationAddr, soName, neededLibraries.values(), 0);
-                    if (moduleSymbol == null) {
-                        list.add(new ModuleSymbol(soName, load_base, symbol, relocationAddr, null, 0));
-                        if (type == ARMEmulator.R_ARM_JUMP_SLOT) {
-                            relocationAddr.setPointer(0, getMissingFunction());
-                        }
-                    } else {
-                        resolvedSymbols.add(moduleSymbol);
+                    return;
+                case ARMEmulator.R_ARM_IRELATIVE:
+                    resolvers.put(relocationAddr, (long) relocationAddr.getInt(0));
+                    return;
+                case ARMEmulator.R_AARCH64_IRELATIVE:
+                    resolvers.put(relocationAddr, relocation.addend());
+                    return;
+                case ARMEmulator.R_ARM_TLS_DTPMOD32:
+                case ARMEmulator.R_ARM_TLS_DTPOFF32:
+                case ARMEmulator.R_ARM_TLS_TPOFF32:
+                case ARMEmulator.R_AARCH64_TLSDESC:
+                case ARMEmulator.R_AARCH64_TLS_TPREL64: {
+                    long addend = type == ARMEmulator.R_ARM_TLS_DTPOFF32 || type == ARMEmulator.R_ARM_TLS_TPOFF32 ? relocationAddr.getInt(0) : relocation.addend();
+                    if (symbol == null || !symbol.isUndef()) {
+                        resolvedSymbols.add(new ThreadLocalSymbol(threadLocals, type, threadLocalSegment, soName, symbol, relocationAddr, soName, sym_value + addend));
+                        return;
                     }
-                    break;
-                case ARMEmulator.R_AARCH64_GLOB_DAT:
-                case ARMEmulator.R_AARCH64_JUMP_SLOT:
-                    moduleSymbol = resolveSymbol(load_base, symbol, relocationAddr, soName, neededLibraries.values(), relocation.addend());
-                    if (moduleSymbol == null) {
-                        list.add(new ModuleSymbol(soName, load_base, symbol, relocationAddr, null, relocation.addend()));
-                        if (type == ARMEmulator.R_AARCH64_JUMP_SLOT) {
-                            relocationAddr.setPointer(0, getMissingFunction());
-                        }
+                    ThreadLocalSymbol variable = new ThreadLocalSymbol(threadLocals, type, null, soName, symbol, relocationAddr, null, addend);
+                    ModuleSymbol resolved = variable.resolve(neededLibraries, false, hookListeners, emulator.getSvcMemory());
+                    if (resolved == null) {
+                        unresolvedSymbols.add(variable);
+                        threadLocals.relocateMissing(type, relocationAddr);
                     } else {
-                        resolvedSymbols.add(moduleSymbol);
+                        resolvedSymbols.add(resolved);
                     }
-                    break;
+                    return;
+                }
                 case ARMEmulator.R_ARM_COPY:
                     throw new IllegalStateException("R_ARM_COPY relocations are not supported");
                 case ARMEmulator.R_AARCH64_COPY:
@@ -585,103 +734,57 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 case ARMEmulator.R_AARCH64_PREL64:
                 case ARMEmulator.R_AARCH64_PREL32:
                 case ARMEmulator.R_AARCH64_PREL16:
-                case ARMEmulator.R_AARCH64_IRELATIVE:
-                case ARMEmulator.R_AARCH64_TLS_TPREL64:
-                case ARMEmulator.R_AARCH64_TLS_DTPREL32:
-                case ARMEmulator.R_ARM_IRELATIVE:
                 case ARMEmulator.R_ARM_REL32:
                 default:
-                    log.warn("[{}]Unhandled relocation type {}, symbol={}, relocationAddr={}, offset=0x{}, addend={}, android={}", soName, type, symbol, relocationAddr, Long.toHexString(relocation.offset()), relocation.addend(), relocation.isAndroid());
-                    break;
+                    relocationLog.warn("[{}]Unhandled relocation type {}, symbol={}, relocationAddr={}, offset=0x{}, addend={}, android={}", soName, type, symbol, relocationAddr, Long.toHexString(relocation.offset()), relocation.addend(), relocation.isAndroid());
+                    return;
+            }
+
+            if (symbol != null && !symbol.isUndef() && symbol.getType() == ElfSymbol.STT_GNU_IFUNC) {
+                pickedFunctions.add(new ModuleSymbol(soName, symbol, relocationAddr, offset));
+                return;
+            }
+            ModuleSymbol moduleSymbol = resolveSymbol(symbol, relocationAddr, offset);
+            if (moduleSymbol == null) {
+                unresolvedSymbols.add(new ModuleSymbol(soName, symbol, relocationAddr, offset));
+                if (type == ARMEmulator.R_ARM_JUMP_SLOT || type == ARMEmulator.R_AARCH64_JUMP_SLOT) {
+                    relocationAddr.setPointer(0, getMissingFunction());
+                }
+            } else {
+                resolvedSymbols.add(moduleSymbol);
             }
         }
 
-        List<InitFunction> initFunctionList = new ArrayList<>();
-        int preInitArraySize = dynamicStructure.getPreInitArraySize();
-        boolean executable = elfFile.file_type == ElfFile.FT_EXEC || preInitArraySize > 0;
-        if (executable) {
-            int count = preInitArraySize / emulator.getPointerSize();
-            if (count > 0) {
-                UnidbgPointer pointer = UnidbgPointer.pointer(emulator, load_base + dynamicStructure.getPreInitArrayOffset());
-                if (pointer == null) {
-                    throw new IllegalStateException("DT_PREINIT_ARRAY is null");
-                }
-                for (int i = 0; i < count; i++) {
-                    UnidbgPointer ptr = pointer.share((long) i * emulator.getPointerSize(), 0);
-                    initFunctionList.add(new AbsoluteInitFunction(load_base, soName, ptr));
-                }
-            }
-        }
-        if (elfFile.file_type == ElfFile.FT_DYN) { // not executable
-            int init = dynamicStructure.getInit();
-            if (init != 0) {
-                initFunctionList.add(new LinuxInitFunction(load_base, soName, init));
+        private ModuleSymbol resolveSymbol(ElfSymbol symbol, Pointer relocationAddr, long offset) throws IOException {
+            if (symbol == null) {
+                return new ModuleSymbol(soName, null, relocationAddr, soName, load_base, offset, false);
             }
 
-            int initArraySize = dynamicStructure.getInitArraySize();
-            int count = initArraySize / emulator.getPointerSize();
-            if (count > 0) {
-                UnidbgPointer pointer = UnidbgPointer.pointer(emulator, load_base + dynamicStructure.getInitArrayOffset());
-                if (pointer == null) {
-                    throw new IllegalStateException("DT_INIT_ARRAY is null");
-                }
-                for (int i = 0; i < count; i++) {
-                    UnidbgPointer ptr = pointer.share((long) i * emulator.getPointerSize(), 0);
-                    initFunctionList.add(new AbsoluteInitFunction(load_base, soName, ptr));
-                }
-            }
-        }
-
-        SymbolLocator dynsym = dynamicStructure.getSymbolStructure();
-        if (dynsym == null) {
-            log.warn("dynsym is null for {}, SO may be packed", libraryFile.getName());
-            dynsym = new EmptySymbolLocator();
-        }
-        ElfSection symbolTableSection = null;
-        try {
-            symbolTableSection = elfFile.getSymbolTableSection();
-        } catch(Throwable ignored) {}
-        if (load_virtual_address == 0) {
-            throw new IllegalStateException("load_virtual_address");
-        }
-        InitFunctionFilter initFunctionFilter = null;
-        if(libraryResolver instanceof InitFunctionFilter) {
-            initFunctionFilter = (InitFunctionFilter) libraryResolver;
-        }
-        LinuxModule module = new LinuxModule(load_virtual_address, load_base, size, soName, dynsym, list, initFunctionList, neededLibraries, regions,
-                armExIdx, ehFrameHeader, symbolTableSection, elfFile, dynamicStructure, libraryFile, initFunctionFilter);
-        for (ModuleSymbol symbol : resolvedSymbols) {
-            symbol.relocation(emulator, module);
-        }
-        if (executable) {
-            for (LinuxModule linuxModule : modules.values()) {
-                for (Map.Entry<String, ModuleSymbol> entry : linuxModule.resolvedSymbols.entrySet()) {
-                    ElfSymbol symbol = module.getELFSymbolByName(entry.getKey());
-                    if (symbol != null && !symbol.isUndef()) {
-                        long value = entry.getValue().relocation(emulator, module, symbol);
-                        linuxModule.registerImportedSymbol(UnidbgPointer.nativeValue(entry.getValue().getRelocationAddr()),
-                                module.name, symbol.getName(), value);
+            if (!symbol.isUndef()) {
+                for (HookListener listener : hookListeners) {
+                    long hook = listener.hook(emulator.getSvcMemory(), soName, symbol.getName(), load_base + symbol.value);
+                    if (hook > 0) {
+                        return new ModuleSymbol(soName, symbol, relocationAddr, soName, hook, offset, true);
                     }
                 }
-                linuxModule.resolvedSymbols.clear();
+                return new ModuleSymbol(soName, symbol, relocationAddr, soName, load_base + symbol.value, offset, false);
             }
-        }
-        if ("libc.so".equals(soName)) { // libc
-            malloc = module.findSymbolByName("malloc", false);
-            free = module.findSymbolByName("free", false);
+
+            return new ModuleSymbol(soName, symbol, relocationAddr, offset).resolve(neededLibraries, false, hookListeners, emulator.getSvcMemory());
         }
 
-        modules.put(soName, module);
-        if (maxSoName == null || soName.length() > maxSoName.length()) {
-            maxSoName = soName;
+        void apply(LinuxModule module) throws IOException {
+            for (ModuleSymbol symbol : resolvedSymbols) {
+                symbol.relocation(emulator, module);
+            }
+            for (ModuleSymbol symbol : pickedFunctions) {
+                symbol.resolve(module, symbol.symbol, hookListeners, emulator.getSvcMemory()).relocation(emulator, module);
+            }
+            for (Map.Entry<Pointer, Long> entry : resolvers.entrySet()) {
+                entry.getKey().setPointer(0, UnidbgPointer.pointer(emulator, module.getPickedFunction(entry.getValue())));
+            }
         }
-        if (bound_high > maxSizeOfSo) {
-            maxSizeOfSo = bound_high;
-        }
-        module.setEntryPoint(elfFile.entry_point);
-        log.debug("Load library {} offset={}ms, entry_point=0x{}", soName, System.currentTimeMillis() - start, Long.toHexString(elfFile.entry_point));
-        notifyModuleLoaded(module);
-        return module;
+
     }
 
     private Pointer missingFunction;
@@ -695,12 +798,12 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             missingFunction = emulator.getSvcMemory().registerSvc(emulator.is64Bit() ? new Arm64Svc("MissingFunction") {
                 @Override
                 public long handle(Emulator<?> emulator) {
-                    throw createMissingFunctionException(Arm64Const.UC_ARM64_REG_X16);
+                    throw createMissingSymbolException(UnidbgPointer.register(emulator, Arm64Const.UC_ARM64_REG_X16));
                 }
             } : new ArmSvc("MissingFunction") {
                 @Override
                 public long handle(Emulator<?> emulator) {
-                    throw createMissingFunctionException(ArmConst.UC_ARM_REG_R12);
+                    throw createMissingSymbolException(UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R12));
                 }
             });
         }
@@ -708,19 +811,44 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     }
 
     /**
-     * @param slotRegister where the PLT leaves the address of the slot, as a linker that binds lazily needs it
+     * @param slot what the relocation is for. The PLT leaves its address in a register, as a linker that binds lazily needs
+     * it, and code that uses a thread local variable gives it to the function that finds the variable.
      */
-    private RuntimeException createMissingFunctionException(int slotRegister) {
-        Pointer slot = UnidbgPointer.register(emulator, slotRegister);
+    final RuntimeException createMissingSymbolException(Pointer slot) {
         for (LinuxModule module : modules.values()) {
             for (ModuleSymbol symbol : module.getUnresolvedSymbol()) {
                 if (symbol.relocationAddr.equals(slot)) {
-                    return new UnsupportedOperationException(module.name + " calls " + symbol.getSymbolName() + ", which no loaded library has, LR=" + emulator.getContext().getLRPointer());
+                    return new UnsupportedOperationException(module.name + (symbol instanceof ThreadLocalSymbol ? " uses " : " calls ") + symbol.getSymbolName() + ", which no loaded library has, LR=" + emulator.getContext().getLRPointer());
                 }
             }
         }
-        return new IllegalStateException("Call of a missing function without its slot: " + slot + ", LR=" + emulator.getContext().getLRPointer());
+        return new IllegalStateException("Use of a missing symbol without its slot: " + slot + ", LR=" + emulator.getContext().getLRPointer());
     }
+
+    private static final long IFUNC_ARG_HWCAP = 1L << 62; // 64-bit code gets a second argument
+
+    /**
+     * Calls the resolver of a function as the linker does, with the features of the CPU, AT_HWCAP: getauxval gives none.
+     */
+    final long callResolver(LinuxModule module, long resolver) {
+        Number function;
+        if (emulator.is64Bit()) {
+            if (resolverArgument == null) {
+                int size = 3 * 8; // its size, AT_HWCAP and AT_HWCAP2
+                resolverArgument = emulator.getSvcMemory().allocate(size, "__ifunc_arg_t");
+                resolverArgument.setLong(0, size);
+            }
+            function = module.callFunction(emulator, resolver, IFUNC_ARG_HWCAP, resolverArgument);
+        } else {
+            function = module.callFunction(emulator, resolver, 0);
+        }
+        if (emulator.getFailure() != null) {
+            throw new IllegalStateException("The resolver of a function failed: " + module.name + " 0x" + Long.toHexString(resolver), emulator.getFailure());
+        }
+        return emulator.is64Bit() ? function.longValue() : function.intValue() & 0xffffffffL;
+    }
+
+    private UnidbgPointer resolverArgument;
 
     @Override
     public Module loadVirtualModule(String name, Map<String, UnidbgPointer> symbols) {
@@ -734,24 +862,6 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
     private String maxSoName;
     private long maxSizeOfSo;
-
-    private ModuleSymbol resolveSymbol(long load_base, ElfSymbol symbol, Pointer relocationAddr, String soName, Collection<Module> neededLibraries, long offset) throws IOException {
-        if (symbol == null) {
-            return new ModuleSymbol(soName, load_base, null, relocationAddr, soName, offset);
-        }
-
-        if (!symbol.isUndef()) {
-            for (HookListener listener : hookListeners) {
-                long hook = listener.hook(emulator.getSvcMemory(), soName, symbol.getName(), load_base + symbol.value);
-                if (hook > 0) {
-                    return new ModuleSymbol(soName, ModuleSymbol.WEAK_BASE, symbol, relocationAddr, soName, hook + offset);
-                }
-            }
-            return new ModuleSymbol(soName, load_base, symbol, relocationAddr, soName, offset);
-        }
-
-        return new ModuleSymbol(soName, load_base, symbol, relocationAddr, null, offset).resolve(neededLibraries, false, hookListeners, emulator.getSvcMemory());
-    }
 
     private int get_segment_protection(int flags) {
         int prot = UnicornConst.UC_PROT_NONE;

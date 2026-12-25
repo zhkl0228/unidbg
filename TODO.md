@@ -68,11 +68,13 @@ take out what gets done, and add what a change leaves open.
 
 - `dlvsym` does not look at the version it is given: it finds what `dlsym` finds.
 - An `InitFunctionListener` is not told about the init functions that run because native code calls `dlopen`.
-- Functions that a resolver picks (`STT_GNU_IFUNC`): the symbol gives the address of the resolver instead of that of the
-  function, and `R_AARCH64_IRELATIVE` and `R_ARM_IRELATIVE` are left as they are. Thread local variables of ELF
-  (`R_AARCH64_TLS_TPREL64`, TLS descriptors) are not relocated either, NDK libraries use `emutls` for them below API 29.
-- System libraries newer than those of Android 6.0. The `libc.so` of Android 13 maps, and all of its relocations but one
-  are known, but it does not start. It needs, besides the two kinds of symbols above, what the linker does for it: the
+- `dlclose` neither calls the destructors of a library nor lets go of the libraries that it needed.
+- `dl_iterate_phdr` does not tell where the thread local variables of a library are (`dlpi_tls_modid`, `dlpi_tls_data`).
+- The resolver of a function (`STT_GNU_IFUNC`) is told of no feature of the CPU, as `getauxval(AT_HWCAP)` gives none, so it
+  picks the plain function. When native code calls `dlopen` for a library with such functions the KVM backend throws: it
+  does not run a call inside a call.
+- System libraries newer than those of Android 6.0. The `libc.so` of Android 13 maps, and all of its relocations are
+  known, so that a function like `strlen` runs, but it does not start. It needs what the linker does for it: the
   functions of `ld-android.so`, `__loader_shared_globals`, and the thread structures of the main thread with the TLS
   slots of bionic. After that come `scudo`, the allocator, which reserves gigabytes of addresses, the properties, which
   are a directory since Android 7, and `ThreadJoin` for the version. Until then a call of a function that Android 6.0

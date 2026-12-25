@@ -29,12 +29,12 @@ public class LinuxSymbol extends Symbol {
 
     @Override
     public long getAddress() {
-        return module.base + getValue();
+        return module.getAddress(elfSymbol);
     }
 
     @Override
     public long getValue() {
-        return elfSymbol.value;
+        return getAddress() - module.base;
     }
 
     @Override

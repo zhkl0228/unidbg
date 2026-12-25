@@ -21,3 +21,6 @@ build init_order.mk sdk19.mk
 build jni_functions.mk sdk19.mk
 build dns.mk sdk19.mk
 build udp.mk sdk19.mk
+build programs.mk sdk19.mk
+build filesystem.mk sdk19.mk
+build thread_locals.mk sdk29.mk
