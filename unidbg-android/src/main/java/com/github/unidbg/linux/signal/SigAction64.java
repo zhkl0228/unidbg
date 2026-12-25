@@ -34,8 +34,8 @@ public class SigAction64 extends SigAction {
         this.sa_restorer = sa_restorer;
     }
 
+    public int sa_flags; // unsigned long
     public long sa_mask;
-    public int sa_flags;
 
     @Override
     public long getMask() {
@@ -59,7 +59,7 @@ public class SigAction64 extends SigAction {
 
     @Override
     protected List<String> getFieldOrder() {
-        return Arrays.asList("sa_handler", "sa_flags", "sa_mask", "sa_restorer");
+        return Arrays.asList("sa_handler", "sa_flags", "sa_restorer", "sa_mask");
     }
 
 }

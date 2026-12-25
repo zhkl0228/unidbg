@@ -305,7 +305,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, chflags(emulator));
                     return;
                 case 37:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, kill(emulator));
+                    returnResult(emulator, kill(emulator));
                     return;
                 case 39:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, getppid(emulator));
@@ -314,10 +314,10 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, sigaction(emulator));
                     return;
                 case 48:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, sigprocmask(emulator));
+                    returnResult(emulator, sigprocmask(emulator));
                     return;
                 case 52:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, sigpending(emulator));
+                    returnResult(emulator, sigpending(emulator));
                     return;
                 case 53:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, sigaltstack(emulator));
@@ -421,13 +421,13 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, issetugid());
                     return;
                 case 328:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, pthread_kill(emulator));
+                    returnResult(emulator, pthread_kill(emulator));
                     return;
                 case 329:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, pthread_sigmask(emulator));
+                    returnResult(emulator, pthread_sigmask(emulator));
                     return;
                 case 330:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, sigwait(emulator));
+                    returnResult(emulator, sigwait(emulator));
                     return;
                 case 331:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, disable_threadsignal(emulator));

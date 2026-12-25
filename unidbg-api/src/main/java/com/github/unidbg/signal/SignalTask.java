@@ -5,7 +5,7 @@ import com.github.unidbg.thread.RunnableTask;
 
 public interface SignalTask extends RunnableTask {
 
-    Number callHandler(SignalOps signalOps, AbstractEmulator<?> emulator);
+    Number callHandler(AbstractEmulator<?> emulator);
 
     /**
      * @param limited whether the wait has a limit, such as SO_RCVTIMEO

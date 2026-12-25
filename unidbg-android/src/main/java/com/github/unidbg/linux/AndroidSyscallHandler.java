@@ -61,7 +61,6 @@ import com.github.unidbg.linux.thread.FutexNanoSleepWaiter;
 import com.github.unidbg.linux.thread.FutexWaiter;
 import com.github.unidbg.linux.thread.KitKatThread;
 import com.github.unidbg.linux.thread.MarshmallowThread;
-import com.github.unidbg.linux.thread.MaskedPollWaiter;
 import com.github.unidbg.linux.thread.MessagesWaiter;
 import com.github.unidbg.linux.thread.NanoSleepWaiter;
 import com.github.unidbg.linux.thread.SendMessagesWaiter;
@@ -86,6 +85,7 @@ import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.LimitedFileIO;
 import com.github.unidbg.unix.struct.TimeSpec;
+import com.github.unidbg.unix.thread.MaskedPollWaiter;
 import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
@@ -119,7 +119,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
-import java.util.function.ToIntFunction;
 import java.util.stream.IntStream;
 
 public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<AndroidFileIO> implements SyscallHandler<AndroidFileIO> {
@@ -528,8 +527,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     private int sigprocmask(Emulator<?> emulator, int how, Pointer set, Pointer oldset, int sigsetsize) {
         Task task = emulator.get(Task.TASK_KEY);
-        SigSet sigSet = emulator.getThreadDispatcher().getSignalOps(task).getSigMaskSet();
-        long old = sigSet == null ? 0 : sigSet.getMask();
+        long old = getSignals(emulator).getMask(task);
         if (oldset != null) {
             setSigSet(oldset, old, sigsetsize);
         }
@@ -549,7 +547,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     private int setSigMask(Emulator<?> emulator, Task task, long mask) {
-        return handleSignal(getSignals(emulator).setMask(emulator.getThreadDispatcher().getTask(task.getId()), mask));
+        return handleSignal(getSignals(emulator).setMask(getSignals(emulator).getThread(task.getId()), mask));
     }
 
     /**
@@ -560,17 +558,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     @Override
     protected final boolean raisePipeSignal(Emulator<?> emulator, Task thread) {
         Signals signals = getSignals(emulator);
-        return signals.send(emulator.getThreadDispatcher().getTask(thread.getId()), signals.createInfo(Signals.SIGPIPE, Signals.SI_USER));
-    }
-
-    /**
-     * @param handled whether a handler is to run, which it does before the call returns
-     */
-    private static int handleSignal(boolean handled) {
-        if (handled) {
-            throw new ThreadContextSwitchException().setReturnValue(0);
-        }
-        return 0;
+        return signals.send(signals.getThread(thread.getId()), signals.createInfo(Signals.SIGPIPE, Signals.SI_USER));
     }
 
     private static void setSigSet(Pointer set, long mask, int sigsetsize) {
@@ -1033,11 +1021,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     private int waitWithMask(Emulator<?> emulator, long mask, BooleanSupplier ready, IntSupplier call, long waitMillis) {
         Signals signals = getSignals(emulator);
-        Task task = emulator.get(Task.TASK_KEY);
-        Task thread = emulator.getThreadDispatcher().getTask(task.getId());
-        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new MaskedPollWaiter(signals, thread, ready, call, waitMillis));
-        signals.setMask(thread, mask); // which can end the wait at once
-        throw new ThreadContextSwitchException();
+        return waitWithMask(emulator, new MaskedPollWaiter(signals, signals.getThread(getCurrentThreadId(emulator)), ready, call, waitMillis), mask);
     }
 
     @Override
@@ -1523,11 +1507,17 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("tgkill tgid={}, tid={}, sig={}", tgid, tid, sig);
         }
-        if (sig <= 0 || sig > 64) { // 0 only checks that the process is there
-            return sig == 0 ? 0 : -UnixEmulator.EINVAL;
+        if (sig < 0 || sig > 64) {
+            return -UnixEmulator.EINVAL;
         }
-        Task task = threadDispatcherEnabled ? emulator.getThreadDispatcher().getTask(tid) : null;
-        return handleSignal(task != null && getSignals(emulator).send(task, getSignals(emulator).createInfo(sig, Signals.SI_TKILL)));
+        if (!isThread(emulator, tid)) {
+            return -UnixEmulator.ESRCH;
+        }
+        if (sig == 0 || !threadDispatcherEnabled) { // 0 only checks that the thread is there
+            return 0;
+        }
+        Signals signals = getSignals(emulator);
+        return handleSignal(signals.send(signals.getThread(tid), signals.createInfo(sig, Signals.SI_TKILL)));
     }
 
     protected int set_tid_address(Emulator<AndroidFileIO> emulator) {
@@ -3099,47 +3089,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return waitFor(emulator, waiter);
         }
         return waiter.getResult() == -UnixEmulator.EAGAIN ? failWithoutWaiting(emulator) : waiter.getResult();
-    }
-
-    private static int getCapacity(Emulator<?> emulator, Pointer iov, int iovcnt) {
-        long pointerSize = emulator.getPointerSize(); // of iov_base, and of iov_len, whose low word is read
-        int capacity = 0;
-        for (int i = 0; i < iovcnt; i++) {
-            capacity += iov.getInt((i * 2L + 1) * pointerSize);
-        }
-        return capacity;
-    }
-
-    /**
-     * What the buffers of an iovec hold, one after the other.
-     */
-    private static byte[] gather(Emulator<?> emulator, Pointer iov, int iovcnt) {
-        long pointerSize = emulator.getPointerSize();
-        ByteBuffer buffer = ByteBuffer.allocate(getCapacity(emulator, iov, iovcnt));
-        for (int i = 0; i < iovcnt; i++) {
-            int iov_len = iov.getInt((i * 2L + 1) * pointerSize);
-            if (iov_len > 0) {
-                buffer.put(iov.getPointer(i * 2L * pointerSize).getByteArray(0, iov_len));
-            }
-        }
-        return buffer.array();
-    }
-
-    /**
-     * Makes one read, and fills the buffers of an iovec with it, one after the other.
-     */
-    private static int scatter(Emulator<?> emulator, Pointer iov, int iovcnt, ToIntFunction<Pointer> read) {
-        long pointerSize = emulator.getPointerSize();
-        int capacity = getCapacity(emulator, iov, iovcnt);
-        com.sun.jna.Memory buffer = new com.sun.jna.Memory(Math.max(capacity, 1));
-        int count = read.applyAsInt(buffer);
-        int offset = 0;
-        for (int i = 0; i < iovcnt && offset < Math.min(count, capacity); i++) {
-            int length = Math.min(iov.getInt((i * 2L + 1) * pointerSize), Math.min(count, capacity) - offset);
-            iov.getPointer(i * 2L * pointerSize).write(0, buffer.getByteArray(offset, length), 0, length);
-            offset += length;
-        }
-        return count;
     }
 
     private static final int CLOCK_REALTIME = 0;

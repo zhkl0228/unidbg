@@ -1,14 +1,17 @@
 package com.github.unidbg.ios.signal;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.signal.SignalAction;
 import com.sun.jna.Pointer;
 
 /**
  * What a signal does.
  */
-public final class SigAction {
+public final class SigAction implements SignalAction {
 
     private static final int SA_RESTART = 0x0002; /* restart system on signal return */
+    private static final int SA_RESETHAND = 0x0004; /* reset to SIG_DFL when taking signal */
+    private static final int SA_NODEFER = 0x0010; /* don't mask the signal we're delivering */
     private static final int SA_SIGINFO = 0x0040; /* signal handler with SA_SIGINFO args */
 
     private static final int SIG_DFL = 0;
@@ -41,18 +44,41 @@ public final class SigAction {
         oldact.setInt(emulator.getPointerSize() + 4L, flags);
     }
 
-    public long getHandler() {
+    private SigAction(int mask, int flags) {
+        this.handler = SIG_DFL;
+        this.mask = mask;
+        this.flags = flags;
+    }
+
+    /**
+     * @return whether the default action is back once the handler was called
+     */
+    boolean isForOnce() {
+        return (flags & SA_RESETHAND) != 0;
+    }
+
+    SigAction toDefault() {
+        return new SigAction(mask, flags & ~(SA_RESETHAND | SA_NODEFER | SA_SIGINFO));
+    }
+
+    long getHandler() {
         return handler;
     }
 
-    public int getMask() {
-        return mask;
+    /**
+     * @return the signals that are blocked while the handler runs, on top of those of the thread
+     */
+    long getHandlerMask(int signum) {
+        long set = mask & 0xffffffffL;
+        return (flags & SA_NODEFER) != 0 ? set : set | Signals.bit(signum);
     }
 
+    @Override
     public boolean hasHandler() {
         return handler != SIG_DFL && handler != SIG_IGN;
     }
 
+    @Override
     public boolean isIgnored() {
         return handler == SIG_IGN;
     }

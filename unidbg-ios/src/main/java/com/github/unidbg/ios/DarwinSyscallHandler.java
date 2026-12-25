@@ -15,7 +15,7 @@ import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.file.TcpSocket;
 import com.github.unidbg.ios.kevent.KQueue;
 import com.github.unidbg.ios.signal.SigAction;
-import com.github.unidbg.ios.signal.SignalTask;
+import com.github.unidbg.ios.signal.Signals;
 import com.github.unidbg.ios.struct.VMStatistics;
 import com.github.unidbg.ios.struct.kernel.HostStatisticsReply;
 import com.github.unidbg.ios.struct.kernel.HostStatisticsRequest;
@@ -27,21 +27,20 @@ import com.github.unidbg.ios.struct.kernel.VprocMigLookupData;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupReply;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupRequest;
 import com.github.unidbg.ios.thread.BsdThread;
+import com.github.unidbg.ios.thread.SignalWaiter;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.pointer.UnidbgStructure;
-import com.github.unidbg.signal.SigSet;
-import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
 import com.github.unidbg.spi.SyscallHandler;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
-import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.thread.ThreadTask;
 import com.github.unidbg.unix.BlockingSyscallHandler;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.LimitedFileIO;
 import com.github.unidbg.unix.struct.TimeSpec;
+import com.github.unidbg.unix.thread.MaskedPollWaiter;
 import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.unix.thread.WriteWaiter;
 import com.sun.jna.Pointer;
@@ -52,6 +51,8 @@ import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -153,19 +154,12 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return (flags & SocketIO.MSG_NOSIGNAL) == 0;
     }
 
-    private static final int SIGPIPE = 13;
-
+    /**
+     * One for the process: its handler can run on another thread.
+     */
     @Override
     protected final boolean raisePipeSignal(Emulator<?> emulator, Task thread) {
-        onSignal(SIGPIPE);
-        SigAction action = sigActionMap.get(SIGPIPE);
-        if (action != null && action.hasHandler()) {
-            return emulator.getThreadDispatcher().sendSignal(thread.getId(), SIGPIPE, new SignalTask(SIGPIPE, action));
-        }
-        if (action == null || !action.isIgnored()) {
-            log.warn("SIGPIPE has no handler, on a device it ends the process. It goes on, LR={}", emulator.getContext().getLRPointer());
-        }
-        return false;
+        return sendToProcess(emulator, Signals.SIGPIPE);
     }
 
     /**
@@ -178,11 +172,36 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     @Override
     protected int read(Emulator<?> emulator, int fd, Pointer buffer, int count) {
+        return readWhenReady(emulator, fd, count, () -> super.read(emulator, fd, buffer, count));
+    }
+
+    private int readWhenReady(Emulator<?> emulator, int fd, int count, IntSupplier call) {
         DarwinFileIO file = fdMap.get(fd);
-        if (file == null || !waitsToRead(file, count)) {
-            return super.read(emulator, fd, buffer, count);
+        return file == null || !waitsToRead(file, count) ? call.getAsInt() : waitToRead(emulator, file, call);
+    }
+
+    private static final int UIO_MAXIOV = 1024;
+
+    /**
+     * @return whether a call takes that many buffers
+     */
+    protected static boolean isBufferCount(int iovcnt) {
+        return iovcnt > 0 && iovcnt <= UIO_MAXIOV;
+    }
+
+    protected final int readv(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int fd = context.getIntArg(0);
+        Pointer iov = context.getPointerArg(1);
+        int iovcnt = context.getIntArg(2);
+        if (log.isDebugEnabled()) {
+            log.debug("readv fd={}, iov={}, iovcnt={}, LR={}", fd, iov, iovcnt, context.getLRPointer());
         }
-        return waitToRead(emulator, file, () -> super.read(emulator, fd, buffer, count));
+        if (!isBufferCount(iovcnt)) {
+            return -UnixEmulator.EINVAL;
+        }
+        int capacity = getCapacity(emulator, iov, iovcnt);
+        return readWhenReady(emulator, fd, capacity, () -> scatter(emulator, iov, iovcnt, buffer -> super.read(emulator, fd, buffer, capacity)));
     }
 
     @Override
@@ -720,26 +739,23 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return (++threadId) & 0xffff;
     }
 
-    /**
-     * Tells the kqueues of a signal for the process, whatever it does with it. One for a thread they do not get.
-     */
-    private void onSignal(int sig) {
-        fdMap.values().stream().filter(KQueue.class::isInstance).distinct().forEach(file -> ((KQueue) file).onSignal(sig));
+    private Signals signals;
+
+    private Signals getSignals(Emulator<?> emulator) {
+        if (signals == null) {
+            signals = new Signals(emulator);
+        }
+        return signals;
     }
 
-    private int processSignal(ThreadDispatcher threadDispatcher, int sig, Task task, SigAction action) {
-        if (action != null && action.hasHandler()) {
-            SignalOps signalOps = task.isMainThread() ? threadDispatcher : task;
-            SigSet sigMaskSet = signalOps.getSigMaskSet();
-            SigSet sigPendingSet = signalOps.getSigPendingSet();
-            if (sigMaskSet == null || !sigMaskSet.containsSigNumber(sig)) {
-                task.addSignalTask(new SignalTask(sig, action));
-                throw new ThreadContextSwitchException().setReturnValue(0);
-            } else if (sigPendingSet != null) {
-                sigPendingSet.addSigNumber(sig);
-            }
-        }
-        return 0;
+    /**
+     * Also tells the kqueues, whatever the process does with the signal. One for a thread they do not get.
+     *
+     * @return whether a handler is to run
+     */
+    private boolean sendToProcess(Emulator<?> emulator, int sig) {
+        fdMap.values().stream().filter(KQueue.class::isInstance).distinct().forEach(file -> ((KQueue) file).onSignal(sig));
+        return getSignals(emulator).sendToProcess(sig);
     }
 
     /**
@@ -754,21 +770,22 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return port;
     }
 
-    protected int pthread_kill(Emulator<?> emulator) {
+    protected final int pthread_kill(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int threadPort = context.getIntArg(0);
         int sig = context.getIntArg(1);
         if (log.isDebugEnabled()) {
             log.debug("pthread_kill threadPort={}, sig={}", threadPort, sig);
         }
-        if (sig > 0) {
-            SigAction action = sigActionMap.get(sig);
-            int tid = threadPort == MAIN_THREAD_PORT ? 0 : threadPort;
-            if (emulator.getThreadDispatcher().sendSignal(tid, sig, action == null || !action.hasHandler() ? null : new SignalTask(sig, action))) {
-                throw new ThreadContextSwitchException().setReturnValue(0);
-            }
+        Signals signals = getSignals(emulator);
+        Task thread = signals.getThread(threadPort == MAIN_THREAD_PORT ? 0 : threadPort);
+        if (thread == null) {
+            return -UnixEmulator.ESRCH;
         }
-        return 0;
+        if (!Signals.isValid(sig)) {
+            return -UnixEmulator.EINVAL;
+        }
+        return handleSignal(sig != 0 && signals.send(thread, sig));
     }
 
     /**
@@ -883,78 +900,93 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return 0;
     }
 
-    protected int sigpending(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer set = context.getPointerArg(0);
+    protected final int sigpending(Emulator<?> emulator) {
+        Pointer set = emulator.getContext().getPointerArg(0);
+        Signals signals = getSignals(emulator);
+        long pending = signals.getPendingMask(getCurrentThread(emulator));
         if (log.isDebugEnabled()) {
-            log.debug("sigpending set={}", set);
+            log.debug("sigpending set={}, pending=0x{}", set, Long.toHexString(pending));
         }
-        Task task = emulator.get(Task.TASK_KEY);
-        SignalOps signalOps = task.isMainThread() ? emulator.getThreadDispatcher() : task;
-        SigSet sigSet = signalOps.getSigPendingSet();
-        if (set != null && sigSet != null) {
-            set.setInt(0, (int) sigSet.getMask());
-        }
+        set.setInt(0, (int) pending);
         return 0;
     }
 
-    protected int sigwait(Emulator<?> emulator) {
+    private Task getCurrentThread(Emulator<?> emulator) {
+        Task task = emulator.get(Task.TASK_KEY);
+        return getSignals(emulator).getThread(task.getId());
+    }
+
+    protected final int sigwait(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         Pointer set = context.getPointerArg(0);
         Pointer sig = context.getPointerArg(1);
-
-        int mask = set.getInt(0);
-        Task task = emulator.get(Task.TASK_KEY);
-        SigSet sigSet = new UnixSigSet(mask);
-        SignalOps signalOps = task.isMainThread() ? emulator.getThreadDispatcher() : task;
-        SigSet sigPendingSet = signalOps.getSigPendingSet();
-        if (sigPendingSet != null) {
-            for (Integer signum : sigSet) {
-                if (sigPendingSet.containsSigNumber(signum)) {
-                    sigPendingSet.removeSigNumber(signum);
-                    sig.setInt(0, signum);
-                    return 0;
-                }
+        long mask = getMask(set);
+        if (log.isDebugEnabled()) {
+            log.debug("sigwait set={}, sig={}, LR={}", new UnixSigSet(mask), sig, context.getLRPointer());
+        }
+        if (mask == 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        Signals signals = getSignals(emulator);
+        for (Task thread : signals.getThreads()) { // also one that waits for another thread
+            int signum = signals.take(thread, mask);
+            if (signum != 0) {
+                sig.setInt(0, signum);
+                return 0;
             }
         }
-        if (!task.isMainThread()) {
-            throw new ThreadContextSwitchException().setReturnValue(-1);
+        if (canWait(emulator) && emulator.getThreadDispatcher().getTaskCount() > 1) { // else none can come
+            Task thread = getCurrentThread(emulator);
+            int[] taken = new int[1];
+            BooleanSupplier ready = () -> taken[0] != 0 || (taken[0] = signals.take(thread, mask)) != 0;
+            return waitWithMask(emulator, new SignalWaiter(signals, thread, new UnixSigSet(mask), ready, () -> {
+                sig.setInt(0, taken[0]);
+                return 0;
+            }), ~mask);
         }
-        log.info("sigwait set={}, sig={}", set, sig);
-        Logger log = LoggerFactory.getLogger(AbstractEmulator.class);
-        if (log.isDebugEnabled()) {
+        log.info("sigwait set={}, sig={}, LR={}", new UnixSigSet(mask), sig, context.getLRPointer());
+        if (LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
             emulator.attach().debug("sigwait");
         }
         return 0;
     }
 
-    protected int kill(Emulator<?> emulator) {
+    /**
+     * Waits for a signal with another mask.
+     */
+    protected final int sigsuspend(Emulator<?> emulator) {
+        long mask = emulator.getContext().getIntArg(0) & 0xffffffffL;
+        if (log.isDebugEnabled()) {
+            log.debug("sigsuspend mask={}, LR={}", new UnixSigSet(mask), emulator.getContext().getLRPointer());
+        }
+        return waitWithMask(emulator, new MaskedPollWaiter(getSignals(emulator), getCurrentThread(emulator), () -> false, () -> -UnixEmulator.EINTR, -1), mask);
+    }
+
+    protected final int kill(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int pid = context.getIntArg(0);
         int sig = context.getIntArg(1);
         if (log.isDebugEnabled()) {
             log.debug("kill pid={}, sig={}", pid, sig);
         }
-        Task task = emulator.get(Task.TASK_KEY);
-        if ((pid == 0 || pid == emulator.getPid()) && sig > 0 && task != null) {
-            onSignal(sig);
-            SigAction action = sigActionMap.get(sig);
-            return processSignal(emulator.getThreadDispatcher(), sig, task, action);
+        if (!Signals.isValid(sig)) {
+            return -UnixEmulator.EINVAL;
         }
-        throw new UnsupportedOperationException("kill pid=" + pid + ", sig=" + sig + ", LR=" + context.getLRPointer());
+        if (pid != 0 && pid != emulator.getPid()) {
+            throw new UnsupportedOperationException("kill pid=" + pid + ", sig=" + sig + ", LR=" + context.getLRPointer());
+        }
+        return handleSignal(sig != 0 && sendToProcess(emulator, sig));
     }
-
-    private final Map<Integer, SigAction> sigActionMap = new HashMap<>();
 
     @Override
     protected int sigaction(Emulator<?> emulator, int signum, Pointer act, Pointer oldact) {
         SigAction action = act == null ? null : new SigAction(emulator, act);
-        SigAction lastAction = sigActionMap.get(signum);
+        SigAction lastAction = getSignals(emulator).getAction(signum);
         if (log.isDebugEnabled()) {
             log.debug("sigaction signum={}, action={}, lastAction={}", signum, action, lastAction);
         }
         if (action != null) { // else it only asks
-            sigActionMap.put(signum, action);
+            getSignals(emulator).setAction(signum, action);
         }
         if (oldact != null) {
             if (lastAction == null) {
@@ -985,50 +1017,47 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     private static final int SIG_UNBLOCK = 2; /* unblock specified signal set */
     private static final int SIG_SETMASK = 3; /* set specified signal set */
 
-    protected int pthread_sigmask(Emulator<?> emulator) {
+    protected final int pthread_sigmask(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        int how = context.getIntArg(0);
-        Pointer set = context.getPointerArg(1);
-        Pointer oset = context.getPointerArg(2);
-        if (log.isDebugEnabled()) {
-            log.debug("pthread_sigmask how={}, set={}, oset={}", how, set, oset);
-        }
+        return changeMask(emulator, context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), Collections.singleton(getCurrentThread(emulator)));
+    }
 
-        Task task = emulator.get(Task.TASK_KEY);
-        SignalOps signalOps = task.isMainThread() ? emulator.getThreadDispatcher() : task;
-        SigSet old = signalOps.getSigMaskSet();
-        if (oset != null && old != null) {
-            oset.setInt(0, (int) old.getMask());
+    /**
+     * Changes the mask of every thread.
+     */
+    @Override
+    protected final int sigprocmask(Emulator<?> emulator, int how, Pointer set, Pointer oldset) {
+        return changeMask(emulator, how, set, oldset, getSignals(emulator).getThreads());
+    }
+
+    private int changeMask(Emulator<?> emulator, int how, Pointer set, Pointer oldset, Collection<Task> threads) {
+        Signals signals = getSignals(emulator);
+        long old = signals.getMask(getCurrentThread(emulator));
+        if (log.isDebugEnabled()) {
+            log.debug("changeMask how={}, set={}, oldset={}, old=0x{}, threads={}, LR={}", how, set, oldset, Long.toHexString(old), threads, emulator.getContext().getLRPointer());
         }
-        if (set == null) {
-            return 0;
+        if (set != null && (how < SIG_BLOCK || how > SIG_SETMASK)) {
+            return -UnixEmulator.EINVAL;
         }
-        int mask = set.getInt(0);
-        switch (how) {
-            case SIG_BLOCK:
-                if (old == null) {
-                    SigSet sigSet = new UnixSigSet(mask);
-                    SigSet sigPendingSet = new UnixSigSet(0);
-                    signalOps.setSigMaskSet(sigSet);
-                    signalOps.setSigPendingSet(sigPendingSet);
-                } else {
-                    old.blockSigSet(mask);
-                }
-                return 0;
-            case SIG_UNBLOCK:
-                if (old != null) {
-                    old.unblockSigSet(mask);
-                }
-                return 0;
-            case SIG_SETMASK:
-                SigSet sigSet = new UnixSigSet(mask);
-                SigSet sigPendingSet = new UnixSigSet(0);
-                signalOps.setSigMaskSet(sigSet);
-                signalOps.setSigPendingSet(sigPendingSet);
-                return 0;
-            default:
-                throw new IllegalStateException();
+        boolean handled = false;
+        if (set != null) {
+            long mask = getMask(set);
+            for (Task thread : threads) {
+                handled |= signals.setMask(thread, changeMask(signals.getMask(thread), how, mask));
+            }
         }
+        if (oldset != null) {
+            oldset.setInt(0, (int) old);
+        }
+        return handleSignal(handled);
+    }
+
+    private static long changeMask(long former, int how, long mask) {
+        return how == SIG_BLOCK ? former | mask : how == SIG_UNBLOCK ? former & ~mask : mask;
+    }
+
+    private static long getMask(Pointer set) {
+        return set.getInt(0) & 0xffffffffL;
     }
 
     protected final int kqueue() {

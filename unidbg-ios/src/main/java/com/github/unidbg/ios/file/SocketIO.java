@@ -67,7 +67,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
     private static final int TCP_NOTSENT_LOWAT = 0x201;
 
     private static final int MSG_PEEK = 0x2;
-    private static final int MSG_TRUNC = 0x10; // a read takes it, and does nothing about it
+    public static final int MSG_TRUNC = 0x10; // a read takes it, and does nothing about it
     public static final int MSG_DONTWAIT = 0x80;
     public static final int MSG_NOSIGNAL = 0x80000;
 
@@ -149,6 +149,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
 
     /**
      * @param src_addr gets where the data is from, unless it is null
+     * @return how much was read, or the size of the message, also when that is more
      */
     protected abstract int receive(Pointer buf, int len, boolean peek, Pointer src_addr, Pointer addrlen);
 
@@ -171,13 +172,20 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
 
     @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        return receive(buffer, count, false, null, null);
+        return Math.min(receive(buffer, count, false, null, null), count);
     }
 
     @Override
     public int recvfrom(Backend backend, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
+        return Math.min(receiveMessage(buf, len, flags, src_addr, addrlen), len);
+    }
+
+    /**
+     * @return like {@link #recvfrom}, but the size of all of a message that is longer
+     */
+    public final int receiveMessage(Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
         if ((flags & ~(MSG_PEEK | MSG_TRUNC | MSG_NOSIGNAL)) != 0) {
-            throw new AbstractMethodError("recvfrom " + this + ", len=" + len + ", flags=0x" + Integer.toHexString(flags) + ", src_addr=" + src_addr + ", addrlen=" + addrlen);
+            throw new AbstractMethodError("receive " + this + ", len=" + len + ", flags=0x" + Integer.toHexString(flags) + ", src_addr=" + src_addr + ", addrlen=" + addrlen);
         }
         return receive(buf, len, (flags & MSG_PEEK) != 0, src_addr, addrlen);
     }

@@ -108,7 +108,8 @@ public class UdpSocket extends InetSocketIO {
         if (src_addr != null) {
             writeAddress(datagram.getSource(), src_addr, addrlen);
         }
-        return datagram.copyTo(buf, len);
+        datagram.copyTo(buf, len);
+        return datagram.length();
     }
 
     @Override

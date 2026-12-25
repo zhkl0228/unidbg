@@ -1,9 +1,9 @@
-package com.github.unidbg.linux.thread;
+package com.github.unidbg.unix.thread;
 
-import com.github.unidbg.linux.signal.Signals;
+import com.github.unidbg.signal.AbstractSignalTask;
+import com.github.unidbg.signal.AbstractSignals;
 import com.github.unidbg.signal.SignalTask;
 import com.github.unidbg.thread.Task;
-import com.github.unidbg.unix.thread.PollWaiter;
 
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
@@ -13,18 +13,25 @@ import java.util.function.IntSupplier;
  */
 public class MaskedPollWaiter extends PollWaiter {
 
-    private final Signals signals;
+    private final AbstractSignals<?> signals;
     private final Task thread;
     private final long formerMask;
 
     /**
      * @param thread the one that calls
      */
-    public MaskedPollWaiter(Signals signals, Task thread, BooleanSupplier ready, IntSupplier call, long waitMillis) {
+    public MaskedPollWaiter(AbstractSignals<?> signals, Task thread, BooleanSupplier ready, IntSupplier call, long waitMillis) {
         super(ready, call, waitMillis);
         this.signals = signals;
         this.thread = thread;
         this.formerMask = signals.getMask(thread);
+    }
+
+    /**
+     * To call once the thread has this waiter: a signal that the mask lets through can end the wait at once.
+     */
+    public final void setMask(long mask) {
+        signals.setMask(thread, mask);
     }
 
     private boolean ended; // the thread has the former mask, or gets it from the handler that ends the wait
@@ -37,7 +44,7 @@ public class MaskedPollWaiter extends PollWaiter {
         super.onSignal(task);
 
         ended = true;
-        ((com.github.unidbg.linux.signal.SignalTask) task).setReturnMask(formerMask);
+        ((AbstractSignalTask) task).setReturnMask(formerMask);
     }
 
     @Override

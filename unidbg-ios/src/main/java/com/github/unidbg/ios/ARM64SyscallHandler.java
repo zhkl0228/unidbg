@@ -24,6 +24,7 @@ import com.github.unidbg.ios.file.LocalDarwinUdpSocket;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.file.TcpSocket;
 import com.github.unidbg.ios.file.UdpSocket;
+import com.github.unidbg.ios.signal.Signals;
 import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.ios.struct.kernel.AslServerMessageRequest;
 import com.github.unidbg.ios.struct.kernel.ClockGetTimeReply;
@@ -102,6 +103,7 @@ import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.pointer.UnidbgStructure;
+import com.github.unidbg.signal.UnixSigSet;
 import com.github.unidbg.thread.PopContextException;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
@@ -110,13 +112,13 @@ import com.github.unidbg.unix.struct.TimeSpec;
 import com.github.unidbg.unix.struct.TimeVal64;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
+import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.UnicornConst;
 
-import java.io.ByteArrayOutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
@@ -130,6 +132,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.IntSupplier;
 
 import static com.github.unidbg.file.ios.DarwinFileIO.XATTR_CREATE;
 import static com.github.unidbg.file.ios.DarwinFileIO.XATTR_REPLACE;
@@ -340,6 +343,14 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 47: // getgid
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, 0);
                     return;
+                case 27:
+                case 401: // recvmsg_nocancel
+                    returnResult(emulator, recvmsg(emulator));
+                    return;
+                case 28:
+                case 402: // sendmsg_nocancel
+                    returnResult(emulator, sendmsg(emulator));
+                    return;
                 case 29:
                 case 403: // recvfrom_nocancel
                     returnResult(emulator, recvfrom(emulator));
@@ -364,7 +375,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fchflags(emulator));
                     return;
                 case 37:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, kill(emulator));
+                    returnResult(emulator, kill(emulator));
                     return;
                 case 39:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getppid(emulator));
@@ -381,10 +392,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sigaction(emulator));
                     return;
                 case 48:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sigprocmask(emulator));
+                    returnResult(emulator, sigprocmask(emulator));
                     return;
                 case 52:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sigpending(emulator));
+                    returnResult(emulator, sigpending(emulator));
                     return;
                 case 53:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sigaltstack(emulator));
@@ -441,6 +452,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 106:
                     returnResult(emulator, listen(emulator));
                     return;
+                case 111:
+                case 410: // sigsuspend_nocancel
+                    returnResult(emulator, sigsuspend(emulator));
+                    return;
                 case 116:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, gettimeofday(emulator));
                     return;
@@ -449,6 +464,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     return;
                 case 118:
                     returnResult(emulator, getsockopt(emulator));
+                    return;
+                case 120:
+                case 411: // readv_nocancel
+                    returnResult(emulator, readv(emulator));
                     return;
                 case 121:
                 case 412: // __writev_nocancel
@@ -580,13 +599,14 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, issetugid());
                     return;
                 case 328:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, pthread_kill(emulator));
+                    returnResult(emulator, pthread_kill(emulator));
                     return;
                 case 329:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, pthread_sigmask(emulator));
+                    returnResult(emulator, pthread_sigmask(emulator));
                     return;
                 case 330:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sigwait(emulator));
+                case 422: // sigwait_nocancel
+                    returnResult(emulator, sigwait(emulator));
                     return;
                 case 331:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, disable_threadsignal(emulator));
@@ -2708,7 +2728,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             if (parked != null) {
                 parked.reuse(request);
             } else {
-                emulator.getThreadDispatcher().addThread(new WorkqueueThread(emulator, incrementThreadId(emulator), start_wqthread, pthreadSize, request));
+                WorkqueueThread worker = new WorkqueueThread(emulator, incrementThreadId(emulator), start_wqthread, pthreadSize, request);
+                emulator.getThreadDispatcher().addThread(worker);
+                worker.setSigMaskSet(new UnixSigSet(Signals.WORKER_MASK)); // not that of the thread that needs it
             }
         }
     }
@@ -3766,20 +3788,16 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int fd = context.getIntArg(0);
         Pointer iov = context.getPointerArg(1);
         int iovcnt = context.getIntArg(2);
-        ByteArrayOutputStream data = new ByteArrayOutputStream();
-        for (int i = 0; i < iovcnt; i++) {
-            Pointer iov_base = iov.getPointer(i * 16L);
-            int iov_len = iov.getInt(i * 16L + 8);
-            if (iov_len > 0) {
-                data.write(iov_base.getByteArray(0, iov_len), 0, iov_len);
-            }
+        if (!isBufferCount(iovcnt)) {
+            return -UnixEmulator.EINVAL;
         }
+        byte[] data = gather(emulator, iov, iovcnt);
         if (log.isDebugEnabled()) {
-            Inspector.inspect(data.toByteArray(), "writev fd=" + fd + ", iov=" + iov + ", iovcnt=" + iovcnt);
+            Inspector.inspect(data, "writev fd=" + fd + ", iov=" + iov + ", iovcnt=" + iovcnt);
         }
 
         FileIO file = fdMap.get(fd);
-        return file == null ? -UnixEmulator.EBADF : write(emulator, file, data.toByteArray()); // one write of all of it
+        return file == null ? -UnixEmulator.EBADF : write(emulator, file, data); // one write of all of it
     }
 
     private long mach_absolute_time() {
@@ -3832,6 +3850,82 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private int recvfrom(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         return recvfrom(emulator, context.getIntArg(0), context.getPointerArg(1), context.getIntArg(2), context.getIntArg(3), context.getPointerArg(4), context.getPointerArg(5));
+    }
+
+    /**
+     * The fields of a struct msghdr.
+     */
+    private static final int MSG_NAME = 0, MSG_NAMELEN = 8, MSG_IOV = 0x10, MSG_IOVLEN = 0x18, MSG_CONTROL = 0x20, MSG_CONTROLLEN = 0x28, MSG_FLAGS = 0x2c;
+
+    private static final int CMSGHDR_SIZE = 12;
+
+    private int sendmsg(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int sockfd = context.getIntArg(0);
+        Pointer msg = context.getPointerArg(1);
+        int flags = context.getIntArg(2);
+        if (log.isDebugEnabled()) {
+            log.debug("sendmsg sockfd={}, msg={}, flags=0x{}", sockfd, msg, Integer.toHexString(flags));
+        }
+        int iovlen = msg.getInt(MSG_IOVLEN);
+        if (!isBufferCount(iovlen)) {
+            return -UnixEmulator.EMSGSIZE;
+        }
+        DarwinFileIO file = fdMap.get(sockfd);
+        if (file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        if (!file.isSocket()) {
+            return -UnixEmulator.ENOTSOCK;
+        }
+        byte[] data = gather(emulator, msg.getPointer(MSG_IOV), iovlen);
+        if (log.isDebugEnabled()) {
+            Inspector.inspect(data, "sendmsg file=" + file + ", msg=" + msg);
+        }
+        Pointer control = msg.getPointer(MSG_CONTROL);
+        if (control != null) {
+            int controllen = msg.getInt(MSG_CONTROLLEN);
+            if (controllen < CMSGHDR_SIZE) {
+                return -UnixEmulator.EINVAL;
+            }
+            throw new UnsupportedOperationException("sendmsg file=" + file + ", control=" + Hex.encodeHexString(control.getByteArray(0, controllen)));
+        }
+        return sendto(emulator, file, data, flags, msg.getPointer(MSG_NAME), msg.getInt(MSG_NAMELEN));
+    }
+
+    private int recvmsg(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int sockfd = context.getIntArg(0);
+        Pointer msg = context.getPointerArg(1);
+        int flags = context.getIntArg(2);
+        if (log.isDebugEnabled()) {
+            log.debug("recvmsg sockfd={}, msg={}, flags=0x{}", sockfd, msg, Integer.toHexString(flags));
+        }
+        Pointer iov = msg.getPointer(MSG_IOV);
+        int iovlen = msg.getInt(MSG_IOVLEN);
+        if (!isBufferCount(iovlen)) {
+            return -UnixEmulator.EMSGSIZE;
+        }
+        DarwinFileIO file = fdMap.get(sockfd);
+        if (file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        if (!file.isSocket()) {
+            return -UnixEmulator.ENOTSOCK;
+        }
+        SocketIO socket = (SocketIO) file;
+        int capacity = getCapacity(emulator, iov, iovlen);
+        Pointer name = msg.getPointer(MSG_NAME);
+        IntSupplier call = () -> {
+            int size = scatter(emulator, iov, iovlen, buffer ->
+                    socket.receiveMessage(buffer, capacity, flags & ~SocketIO.MSG_DONTWAIT, name, name == null ? null : msg.share(MSG_NAMELEN)));
+            if (size >= 0) {
+                msg.setInt(MSG_CONTROLLEN, 0);
+                msg.setInt(MSG_FLAGS, size > capacity ? flags | SocketIO.MSG_TRUNC : flags);
+            }
+            return Math.min(size, capacity);
+        };
+        return waitsToRead(file, capacity) ? waitToRead(emulator, file, flags, call) : call.getAsInt();
     }
 
     private int setsockopt(Emulator<?> emulator) {

@@ -719,3 +719,187 @@ API int ipv6() {
   close(fd);
   return 0;
 }
+
+// Two buffers for 3 and 4 bytes, in the struct msghdr of a call
+static char first[4], second[5];
+static struct iovec vectors[3];
+static struct msghdr message;
+static struct sockaddr_storage message_name;
+static char control[64];
+
+static struct msghdr *new_message() {
+  memset(first, 0, sizeof(first));
+  memset(second, 0, sizeof(second));
+  memset(&message_name, 0, sizeof(message_name));
+  vectors[0] = (struct iovec) {.iov_base = first, .iov_len = 3};
+  vectors[1] = (struct iovec) {.iov_base = NULL, .iov_len = 0};
+  vectors[2] = (struct iovec) {.iov_base = second, .iov_len = 4};
+  message = (struct msghdr) {.msg_name = &message_name, .msg_namelen = sizeof(message_name), .msg_iov = vectors, .msg_iovlen = 3,
+    .msg_control = control, .msg_controllen = sizeof(control), .msg_flags = 0x777};
+  return &message;
+}
+
+static long read_vectors(int fd) {
+  new_message();
+  return CALL(readv(fd, vectors, 3));
+}
+
+static long receive_message(int fd, int flags) {
+  return CALL(recvmsg(fd, new_message(), flags));
+}
+
+static int is_message(const char *text, int name_size, int family, int flags) {
+  char all[9];
+  strcat(strcpy(all, first), second);
+  return strcmp(all, text) == 0 && message.msg_namelen == name_size && message_name.ss_family == family && message.msg_controllen == 0 && message.msg_flags == flags;
+}
+
+// What a call that fails leaves as it was
+static int is_untouched() {
+  return first[0] == 0 && message.msg_namelen == sizeof(message_name) && message.msg_controllen == sizeof(control) && message.msg_flags == 0x777;
+}
+
+static struct msghdr *message_of(const char *one, const char *two) {
+  vectors[0] = (struct iovec) {.iov_base = (char *) one, .iov_len = strlen(one)};
+  vectors[1] = (struct iovec) {.iov_base = NULL, .iov_len = 0};
+  vectors[2] = (struct iovec) {.iov_base = (char *) two, .iov_len = strlen(two)};
+  message = (struct msghdr) {.msg_iov = vectors, .msg_iovlen = 3};
+  return &message;
+}
+
+API int vector_reads() {
+  const char *path = "/tmp/unidbg_vectors";
+  int fds[2], fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  struct action action;
+  start();
+  message_of("0123", "456789");
+  EXPECT(10, writev(fd, vectors, 3));
+  EXPECT(1, lseek(fd, 1, SEEK_SET));
+  CHECK(read_vectors(fd) == 7 && strcmp(first, "123") == 0 && strcmp(second, "4567") == 0 && lseek(fd, 0, SEEK_CUR) == 8);
+  CHECK(read_vectors(fd) == 2 && strcmp(first, "89") == 0 && second[0] == 0);
+  CHECK(read_vectors(fd) == 0);
+  close(fd);
+  unlink(path);
+
+  pipe(fds);
+  message_of("hello", " world");
+  EXPECT(11, writev(fds[1], vectors, 3));
+  CHECK(read_vectors(fds[0]) == 7 && strcmp(first, "hel") == 0 && strcmp(second, "lo w") == 0);
+  CHECK(read_vectors(fds[0]) == 4 && strcmp(first, "orl") == 0 && strcmp(second, "d") == 0);
+  CHECK(read_vectors(fds[1]) == -EBADF && read_vectors(99) == -EBADF);
+  EXPECT(-EINVAL, readv(fds[0], vectors, 0));
+  EXPECT(-EINVAL, readv(fds[0], vectors, -1));
+  EXPECT(-EINVAL, readv(fds[0], vectors, 1025));
+  EXPECT(-EINVAL, writev(fds[1], vectors, 0));
+  EXPECT(-EINVAL, writev(fds[1], vectors, 1025));
+  EXPECT(0, readv(fds[0], vectors + 1, 1));
+  set_nonblock(fds[0]);
+  CHECK(read_vectors(fds[0]) == -EAGAIN);
+  close_both(fds);
+
+  pipe(fds);
+  later(&action, do_write, fds[1], 0);
+  CHECK(read_vectors(fds[0]) == 5 && strcmp(first, "lat") == 0 && strcmp(second, "er") == 0);
+  finish(&action);
+  close(fds[1]);
+  CHECK(read_vectors(fds[0]) == 0);
+  close(fds[0]);
+  return 0;
+}
+
+API int stream_messages() {
+  int fds[2];
+  struct action action;
+  struct sockaddr_in address;
+  start();
+  socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+  EXPECT(11, sendmsg(fds[0], message_of("hello", " world"), 0));
+  CHECK(receive_message(fds[1], MSG_PEEK) == 7 && is_message("hello w", 0, 0, MSG_PEEK));
+  CHECK(receive_message(fds[1], 0) == 7 && is_message("hello w", 0, 0, 0));
+  CHECK(receive_message(fds[1], MSG_DONTWAIT) == 4 && is_message("orld", 0, 0, MSG_DONTWAIT));
+  CHECK(receive_message(fds[1], MSG_DONTWAIT) == -EAGAIN && is_untouched());
+  later(&action, do_write, fds[0], 0);
+  CHECK(receive_message(fds[1], 0) == 5 && is_message("later", 0, 0, 0));
+  finish(&action);
+  later(&action, do_kill, 0, SIGUSR1);
+  CHECK(receive_message(fds[1], 0) == -EINTR && is_untouched() && take_handled() == SIGUSR1);
+  finish(&action);
+
+  new_message()->msg_iovlen = 0;
+  EXPECT(-EMSGSIZE, recvmsg(fds[1], &message, 0));
+  EXPECT(-EMSGSIZE, sendmsg(fds[1], &message, 0));
+  message.msg_iovlen = 1025;
+  EXPECT(-EMSGSIZE, recvmsg(fds[1], &message, 0));
+  message_of("a", "b")->msg_control = control;
+  EXPECT(-EINVAL, sendmsg(fds[0], &message, 0)); // no space for a cmsghdr
+  close(fds[0]);
+  CHECK(receive_message(fds[1], 0) == 0 && is_message("", 0, 0, 0));
+  EXPECT(-EPIPE, sendmsg(fds[1], message_of("a", "b"), 0));
+  CHECK(take_handled() == SIGPIPE);
+  close(fds[1]);
+  CHECK(receive_message(fds[1], 0) == -EBADF);
+  EXPECT(-EBADF, sendmsg(fds[1], message_of("a", "b"), 0));
+  pipe(fds);
+  CHECK(receive_message(fds[0], 0) == -ENOTSOCK);
+  EXPECT(-ENOTSOCK, sendmsg(fds[1], message_of("a", "b"), 0));
+  close_both(fds);
+
+  fds[0] = socket(AF_INET, SOCK_STREAM, 0);
+  CHECK(receive_message(fds[0], 0) == -ENOTCONN && is_untouched());
+  close(fds[0]);
+  CHECK(new_connection(fds));
+  EXPECT(8, sendmsg(fds[0], message_of("tcp", " data"), 0));
+  CHECK(wait_for(fds[1], POLLIN) == POLLIN);
+  CHECK(receive_message(fds[1], 0) == 7 && is_message("tcp dat", 0, 0, 0));
+  CHECK(read_vectors(fds[1]) == 1 && strcmp(first, "a") == 0);
+  message_of("abc", "")->msg_name = address_of(&address, 1);
+  message.msg_namelen = sizeof(address);
+  EXPECT(3, sendmsg(fds[0], &message, 0)); // it goes to the other end
+  CHECK(receive_message(fds[1], 0) == 3 && is_message("abc", 0, 0, 0));
+  close(fds[0]);
+  CHECK(receive_message(fds[1], 0) == 0 && is_message("", 0, 0, 0));
+  close(fds[1]);
+  return 0;
+}
+
+API int datagram_messages() {
+  int fds[2];
+  struct sockaddr_in address;
+  struct action action;
+  start();
+  socketpair(AF_UNIX, SOCK_DGRAM, 0, fds);
+  EXPECT(5, sendmsg(fds[0], message_of("he", "llo"), 0)); // one message of both buffers
+  EXPECT(11, sendmsg(fds[0], message_of("hello", " world"), 0));
+  EXPECT(11, sendmsg(fds[0], message_of("hello", " again"), 0));
+  EXPECT(11, sendmsg(fds[0], message_of("fourth", " time"), 0));
+  CHECK(receive_message(fds[1], 0) == 5 && is_message("hello", 16, AF_UNIX, 0));
+  CHECK(receive_message(fds[1], MSG_PEEK) == 7 && is_message("hello w", 16, AF_UNIX, MSG_PEEK | MSG_TRUNC));
+  CHECK(receive_message(fds[1], 0) == 7 && is_message("hello w", 16, AF_UNIX, MSG_TRUNC));
+  CHECK(receive_message(fds[1], MSG_TRUNC) == 7 && is_message("hello a", 16, AF_UNIX, MSG_TRUNC)); // not the 11 of Linux
+  CHECK(read_vectors(fds[1]) == 7 && strcmp(first, "fou") == 0 && strcmp(second, "rth ") == 0);
+  CHECK(receive_message(fds[1], MSG_DONTWAIT) == -EAGAIN && is_untouched());
+  close_both(fds);
+
+  fds[0] = socket(AF_INET, SOCK_DGRAM, 0);
+  fds[1] = socket(AF_INET, SOCK_DGRAM, 0);
+  CHECK(bind_free(fds[1], &address));
+  EXPECT(-EDESTADDRREQ, sendmsg(fds[0], message_of("a", "b"), 0));
+  message_of("hello", " udp")->msg_name = &address;
+  message.msg_namelen = sizeof(address);
+  EXPECT(9, sendmsg(fds[0], &message, 0));
+  EXPECT(9, sendmsg(fds[0], &message, 0));
+  CHECK(wait_for(fds[1], POLLIN) == POLLIN && receive_message(fds[1], 0) == 7 && is_message("hello u", 16, AF_INET, MSG_TRUNC));
+  CHECK(((struct sockaddr_in *) &message_name)->sin_addr.s_addr == htonl(INADDR_LOOPBACK));
+  new_message()->msg_namelen = 4; // of which the call tells the full size
+  message.msg_iovlen = 1;
+  EXPECT(3, recvmsg(fds[1], &message, 0));
+  CHECK(is_message("hel", 16, AF_INET, MSG_TRUNC) && ((struct sockaddr_in *) &message_name)->sin_addr.s_addr == 0);
+  EXPECT(0, connect(fds[0], (struct sockaddr *) &address, sizeof(address)));
+  later(&action, do_write, fds[0], 0);
+  new_message()->msg_name = NULL;
+  EXPECT(5, recvmsg(fds[1], &message, 0));
+  CHECK(is_message("later", sizeof(message_name), 0, 0));
+  finish(&action);
+  close_both(fds);
+  return 0;
+}

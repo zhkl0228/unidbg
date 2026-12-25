@@ -7,6 +7,7 @@ take out what gets done, and add what a change leaves open.
 
 - Without the thread dispatcher a thread of the guest never runs, so a call that waits for one waits for good. This
   includes `pthread_join`. On Android the log warns of it.
+- The handler of a signal runs on a stack of its own, neither on that of the thread nor on the one that `sigaltstack` sets.
 
 ## unidbg-android
 
@@ -87,21 +88,21 @@ take out what gets done, and add what a change leaves open.
 
 ### System calls, 64-bit
 
-- Not implemented: `readv`, `sendmsg`, `recvmsg` and `pselect`.
 - `stat` gives neither the permissions, the owner nor the flags that `chmod`, `chown` and `chflags` keep of a file, counts
   `st_blocks` in pages where they are of 512 bytes, and gives all files the same `st_ino`.
+- A signal without a handler does not end or stop the process, `SIGPIPE` neither: the log warns of it.
 
 ### Pipes and sockets, 64-bit
 
 - A socket for `AF_UNIX` can be made by `socketpair` only: one of `SOCK_STREAM` fails with `EACCES`, and one of
   `SOCK_DGRAM` does not connect to a path. Raw sockets and those for `IPPROTO_ICMP` throw.
+- `sendmsg` throws with control data, such as the descriptors of `SCM_RIGHTS`, and `recvmsg` never gives any.
 - The flags of `send` and `recv` that throw are among others `MSG_WAITALL` and `MSG_OOB`, and `getsockopt` throws for an
   option that is not known. `setsockopt` logs it and succeeds, where a device fails with `ENOPROTOOPT`.
 - When the other side has ended a TCP connection and then resets it, only the next write tells: a poll and a kqueue still
   report the end alone, as on Android.
 - `EVFILT_READ` gives the size of the next datagram for a UDP socket, where a device gives that of all, and 1 for a socket
   that listens, however many connections wait.
-- `SIGPIPE` does not end the process when it has no handler, the log warns of it.
 
 ### Libdispatch and system services
 
@@ -115,10 +116,6 @@ take out what gets done, and add what a change leaves open.
   `mach_msg_trap`. `NSFileCoordinator` does nothing, by a default in `.GlobalPreferences.plist`, as there is no
   `filecoordinationd`.
 - All mach ports have the same name, 0x88, except those of `mach_port_construct`.
-
-### Threads
-
-- A signal that comes while it is blocked is not delivered once it is unblocked. On Android it is.
 
 ## Backends
 

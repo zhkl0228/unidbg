@@ -135,13 +135,11 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
 
     @Override
     protected int receive(Pointer buf, int len, boolean peek, Pointer src_addr, Pointer addrlen) {
-        if (addrlen != null) {
+        int count = len == 0 && channel.isConnected() ? 0 : channel.receive(buf, len, peek, isNonBlock(), getReceiveTimeout());
+        if (count >= 0 && addrlen != null) {
             addrlen.setInt(0, 0); // a connection does not tell where the data is from
         }
-        if (len == 0 && channel.isConnected()) {
-            return 0;
-        }
-        return channel.receive(buf, len, peek, isNonBlock(), getReceiveTimeout());
+        return count;
     }
 
     @Override

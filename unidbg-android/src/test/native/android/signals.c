@@ -200,6 +200,68 @@ long blocked_without_handler() {
   return signo * 1000 + result * 100 + waiting * 10 + after;
 }
 
+// A signal that waits is gone once it is ignored, also when it has a handler again.
+long ignored_while_blocked() {
+  handle(SIGUSR1, handler);
+  mask(SIG_BLOCK, SIGUSR1);
+  kill(getpid(), SIGUSR1);
+  raise(SIGUSR1);
+  int waiting = pending(SIGUSR1);
+  handle(SIGUSR1, SIG_IGN);
+  int after = pending(SIGUSR1);
+  handle(SIGUSR1, handler);
+  mask(SIG_UNBLOCK, SIGUSR1);
+  return 1000 + waiting * 100 + after * 10 + handled;
+}
+
+static volatile long order;
+
+static void in_order(int signo) {
+  order = order * 100 + signo;
+}
+
+// The handler of the second signal interrupts that of the first, unless that one blocks it.
+long unblocked_together() {
+  struct sigaction action;
+  sigset_t both;
+  long result = 0;
+  sigemptyset(&both);
+  sigaddset(&both, SIGUSR1);
+  sigaddset(&both, SIGUSR2);
+  handle(SIGUSR2, in_order);
+  for (int blocks = 0; blocks < 2; blocks++) {
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = in_order;
+    if (blocks) {
+      sigaddset(&action.sa_mask, SIGUSR2);
+    }
+    sigaction(SIGUSR1, &action, NULL);
+    order = 0;
+    sigprocmask(SIG_BLOCK, &both, NULL);
+    kill(getpid(), SIGUSR1);
+    kill(getpid(), SIGUSR2);
+    sigprocmask(SIG_UNBLOCK, &both, NULL);
+    result = result * 10000 + order;
+  }
+  return result;
+}
+
+static volatile int ended_thread;
+
+static void *ends(void *arg) {
+  ended_thread = syscall(__NR_gettid);
+  return NULL;
+}
+
+long kill_ended_thread() {
+  pthread_t id;
+  pthread_create(&id, NULL, ends, NULL);
+  pthread_join(id, NULL);
+  usleep(1000);
+  long sent = error(syscall(__NR_tgkill, getpid(), ended_thread, SIGUSR1));
+  return sent * 10 + error(syscall(__NR_tgkill, getpid(), ended_thread, 0));
+}
+
 long kill_info() {
   handle_info(SIGUSR1);
   kill(getpid(), SIGUSR1);

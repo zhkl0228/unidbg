@@ -2,9 +2,10 @@ package com.github.unidbg.linux.signal;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.pointer.UnidbgStructure;
+import com.github.unidbg.signal.SignalAction;
 import com.sun.jna.Pointer;
 
-public abstract class SigAction extends UnidbgStructure {
+public abstract class SigAction extends UnidbgStructure implements SignalAction {
 
     private static final int SA_SIGINFO = 0x00000004;
     private static final int SA_RESTART = 0x10000000;
@@ -34,10 +35,12 @@ public abstract class SigAction extends UnidbgStructure {
     public abstract long getSaRestorer();
     public abstract void setSaRestorer(long sa_restorer);
 
+    @Override
     public boolean isIgnored() {
         return getSaHandler() == SIG_IGN;
     }
 
+    @Override
     public boolean hasHandler() {
         return getSaHandler() != SIG_DFL && !isIgnored();
     }

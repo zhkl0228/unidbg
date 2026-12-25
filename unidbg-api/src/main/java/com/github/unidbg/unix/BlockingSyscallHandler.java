@@ -10,19 +10,23 @@ import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.thread.Waiter;
 import com.github.unidbg.unix.file.LimitedFileIO;
 import com.github.unidbg.unix.file.StreamSocket;
+import com.github.unidbg.unix.thread.MaskedPollWaiter;
 import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.unix.thread.ReadWaiter;
 import com.github.unidbg.unix.thread.WriteWaiter;
+import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
+import java.util.function.ToIntFunction;
 import java.util.stream.IntStream;
 
 /**
@@ -70,6 +74,25 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     protected static int waitFor(Emulator<?> emulator, Waiter waiter) {
         emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, waiter);
         throw new ThreadContextSwitchException();
+    }
+
+    /**
+     * Waits as the waiter says, while the thread has another mask of signals.
+     */
+    protected static int waitWithMask(Emulator<?> emulator, MaskedPollWaiter waiter, long mask) {
+        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, waiter);
+        waiter.setMask(mask);
+        throw new ThreadContextSwitchException();
+    }
+
+    /**
+     * @param handled whether a handler is to run, which it does before the call returns
+     */
+    protected static int handleSignal(boolean handled) {
+        if (handled) {
+            throw new ThreadContextSwitchException().setReturnValue(0);
+        }
+        return 0;
     }
 
     /**
@@ -294,6 +317,52 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
         }
         IntSupplier call = () -> file.recvfrom(emulator.getBackend(), buf, len, flags & ~getDontWaitFlag(), src_addr, addrlen);
         return waitsToRead(file, len) ? waitToRead(emulator, file, flags, call) : call.getAsInt();
+    }
+
+    /**
+     * @return how many bytes the buffers of an iovec hold
+     */
+    protected static int getCapacity(Emulator<?> emulator, Pointer iov, int iovcnt) {
+        long pointerSize = emulator.getPointerSize(); // of iov_base, and of iov_len, whose low word is read
+        int capacity = 0;
+        for (int i = 0; i < iovcnt; i++) {
+            capacity += iov.getInt((i * 2L + 1) * pointerSize);
+        }
+        return capacity;
+    }
+
+    /**
+     * What the buffers of an iovec hold, one after the other.
+     */
+    protected static byte[] gather(Emulator<?> emulator, Pointer iov, int iovcnt) {
+        long pointerSize = emulator.getPointerSize();
+        ByteBuffer buffer = ByteBuffer.allocate(getCapacity(emulator, iov, iovcnt));
+        for (int i = 0; i < iovcnt; i++) {
+            int iov_len = iov.getInt((i * 2L + 1) * pointerSize);
+            if (iov_len > 0) {
+                buffer.put(iov.getPointer(i * 2L * pointerSize).getByteArray(0, iov_len));
+            }
+        }
+        return buffer.array();
+    }
+
+    /**
+     * Makes one read, and fills the buffers of an iovec with it, one after the other.
+     */
+    protected static int scatter(Emulator<?> emulator, Pointer iov, int iovcnt, ToIntFunction<Pointer> read) {
+        long pointerSize = emulator.getPointerSize();
+        int capacity = getCapacity(emulator, iov, iovcnt);
+        Memory buffer = new Memory(Math.max(capacity, 1));
+        int count = read.applyAsInt(buffer);
+        int offset = 0;
+        for (int i = 0; i < iovcnt && offset < Math.min(count, capacity); i++) {
+            int length = Math.min(iov.getInt((i * 2L + 1) * pointerSize), Math.min(count, capacity) - offset);
+            if (length > 0) {
+                iov.getPointer(i * 2L * pointerSize).write(0, buffer.getByteArray(offset, length), 0, length);
+                offset += length;
+            }
+        }
+        return count;
     }
 
     /**

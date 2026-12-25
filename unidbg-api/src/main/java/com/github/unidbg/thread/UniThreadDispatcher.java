@@ -92,16 +92,16 @@ public class UniThreadDispatcher implements ThreadDispatcher {
 
     @Override
     public List<Task> getTaskList() {
-        return taskList;
+        List<Task> list = new ArrayList<>(taskList);
+        list.addAll(threadTaskList);
+        return list;
     }
 
     @Override
     public Task getTask(int tid) {
-        List<Task> list = new ArrayList<>(taskList);
-        list.addAll(threadTaskList);
-        for (Task task : list) {
+        for (Task task : getTaskList()) {
             Task thread = getThread(task);
-            if (tid == thread.getId() || (tid == 0 && thread.isMainThread())) {
+            if (!task.isFinish() && (tid == thread.getId() || (tid == 0 && thread.isMainThread()))) {
                 return task;
             }
         }
@@ -112,34 +112,6 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     public SignalOps getSignalOps(Task task) {
         Task thread = getThread(task);
         return thread.isMainThread() ? this : thread;
-    }
-
-    @Override
-    public boolean sendSignal(int tid, int sig, SignalTask signalTask) {
-        Task task = getTask(tid);
-        if (task == null) {
-            return false;
-        }
-        SignalOps signalOps = getSignalOps(task);
-        SigSet sigSet = signalOps.getSigMaskSet();
-        SigSet sigPendingSet = signalOps.getSigPendingSet();
-        if (sigPendingSet == null) {
-            sigPendingSet = new UnixSigSet(0);
-            signalOps.setSigPendingSet(sigPendingSet);
-        }
-        if (sigSet != null && sigSet.containsSigNumber(sig)) {
-            sigPendingSet.addSigNumber(sig);
-            return false;
-        }
-        if (signalTask != null) {
-            task.addSignalTask(signalTask);
-            if (log.isTraceEnabled()) {
-                emulator.attach().debug("Signal dispatched: sig=" + sig);
-            }
-        } else {
-            sigPendingSet.addSigNumber(sig);
-        }
-        return true;
     }
 
     private RunnableTask runningTask;
@@ -319,7 +291,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             log.debug("Start run signalTask={}", signalTask);
             try {
                 this.runningTask = signalTask;
-                Number ret = signalTask.callHandler(getSignalOps(task), emulator);
+                Number ret = signalTask.callHandler(emulator);
                 countRunTime(null);
                 log.debug("End run signalTask={}, ret={}", signalTask, ret);
                 RunnableTask left = getInterruptedTask(task, signalTask, interrupted);

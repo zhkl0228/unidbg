@@ -70,6 +70,21 @@ public class SignalsTest extends NativeLibraryTest {
     }
 
     @Test
+    public void ignoredWhileBlocked() throws IOException {
+        check(1100, "ignored_while_blocked");
+    }
+
+    @Test
+    public void unblockedTogether() throws IOException {
+        check(12101012, "unblocked_together");
+    }
+
+    @Test
+    public void killEndedThread() throws IOException {
+        check(33, "kill_ended_thread");
+    }
+
+    @Test
     public void killInfo() throws IOException {
         check(10111, "kill_info");
     }

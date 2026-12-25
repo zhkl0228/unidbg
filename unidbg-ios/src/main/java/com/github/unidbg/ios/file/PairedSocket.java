@@ -200,13 +200,16 @@ public final class PairedSocket extends SocketIO {
             return -takeError();
         }
         byte[] data;
+        int size;
         if (messages && hasData()) {
-            data = incoming.read(Math.min(len, incoming.getFirstSize()), true);
+            size = incoming.getFirstSize();
+            data = incoming.read(Math.min(len, size), true);
             if (!peek) {
                 incoming.removeFirst();
             }
         } else {
             data = incoming.read(len, peek);
+            size = data.length;
         }
         buf.write(0, data, 0, data.length);
         if (log.isDebugEnabled()) {
@@ -217,7 +220,7 @@ public final class PairedSocket extends SocketIO {
         } else if (addrlen != null) {
             addrlen.setInt(0, 0); // a stream does not tell where the data is from
         }
-        return data.length;
+        return size;
     }
 
     @Override

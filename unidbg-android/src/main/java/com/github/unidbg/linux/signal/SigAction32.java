@@ -39,7 +39,7 @@ public class SigAction32 extends SigAction {
 
     @Override
     public long getMask() {
-        return sa_mask;
+        return sa_mask & 0xffffffffL;
     }
 
     @Override

@@ -44,6 +44,16 @@ public class SocketIoTest extends AbstractNativeTest {
     }
 
     @Test
+    public void vectors() throws IOException {
+        check("vector_reads");
+    }
+
+    @Test
+    public void messages() throws IOException {
+        check("stream_messages", "datagram_messages");
+    }
+
+    @Test
     public void tcpConnect() throws IOException {
         check("tcp_unconnected", "tcp_connect", "tcp_refused");
     }

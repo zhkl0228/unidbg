@@ -1,7 +1,6 @@
 package com.github.unidbg.thread;
 
 import com.github.unidbg.signal.SignalOps;
-import com.github.unidbg.signal.SignalTask;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -11,6 +10,9 @@ public interface ThreadDispatcher extends SignalOps {
 
     void addThread(ThreadTask task);
 
+    /**
+     * @return the tasks of now, also of the threads that have yet to run
+     */
     List<Task> getTaskList();
 
     Number runMainForResult(MainTask main);
@@ -24,8 +26,6 @@ public interface ThreadDispatcher extends SignalOps {
     void runThreads(long timeout, TimeUnit unit);
 
     int getTaskCount();
-
-    boolean sendSignal(int tid, int sig, SignalTask signalTask);
 
     /**
      * @param tid the id of a thread, 0 for the main thread.
