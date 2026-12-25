@@ -293,6 +293,19 @@ public interface Backend {
     void emu_stop() throws BackendException;
 
     /**
+     * Has the emulation that runs leave for other code, to go on at its pc later: unlike the other methods, for another
+     * thread to call. It leaves between two instructions, the code hooks of the next one not called yet, and not for a
+     * request that comes as it starts, so the caller asks again while it runs. {@link #isInterrupted()} tells, and an
+     * exclusive load has lost its reservation.
+     */
+    void emu_interrupt();
+
+    /**
+     * @return whether the last {@link #emu_start} returned for {@link #emu_interrupt()}, the code not at its end
+     */
+    boolean isInterrupted();
+
+    /**
      * @return whether 64-bit code can use the instructions for AES, SHA1 and SHA256, which not every CPU has that runs the
      * code itself
      */
@@ -339,14 +352,6 @@ public interface Backend {
      * @param context handle returned by {@link #context_alloc()}
      */
     void context_free(long context);
-
-    /**
-     * Registers a hook that stops emulation after the specified number of instructions
-     * have been executed. Used for instruction counting and preemptive scheduling.
-     *
-     * @param emu_count maximum number of instructions before the hook fires; must be &gt; 0
-     */
-    void registerEmuCountHook(long emu_count);
 
     /**
      * Returns the CPU feature flags supported by the backend.

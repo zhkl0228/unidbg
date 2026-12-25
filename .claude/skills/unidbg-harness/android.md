@@ -395,7 +395,9 @@ public List<NetworkIF> getNetworkIFs() throws IOException {    // com.github.uni
 
 A thread the target starts (`pthread_create`) never runs unless the thread dispatcher is on: `emulator.getSyscallHandler().setEnableThreadDispatcher(true)`, before `loadLibrary`. Turn it on when the target waits for a thread it started, or the result is computed in one: a run that hangs after the warning `The guest waits for another thread, which never runs because the thread dispatcher is off` is such a one. A `read`, `recv`, `accept`, `poll`, `select` or `epoll_wait` that waits then lets the other threads run; without it, one that waits for another thread never returns.
 
-A timer of the target (`setitimer`, `alarm`, `timer_create`) sends its signal when the target makes a system call or its threads wait, so a loop that does neither until the handler has run never ends. The function of a `SIGEV_THREAD` timer runs in a thread, which needs the thread dispatcher. When a timer only checks for a debugger or reports to a server, override `setitimer(emulator)` or `timer_settime(emulator)` in the handler to return 0: it then never expires.
+Threads run one at a time: until the one that runs waits, or has run for 100 ms while others want to. A target that spins until another thread has done something thus goes on, but slowly: `emulator.getThreadDispatcher().setTimeSlice(5, TimeUnit.MILLISECONDS)` makes the turns shorter. `setTimeSlice(0, TimeUnit.MILLISECONDS)` has threads and the signals of timers wait for a system call, for a run to be the same each time.
+
+A timer of the target (`setitimer`, `alarm`, `timer_create`) sends its signal while the target runs, spinning or not, as on a device. The function of a `SIGEV_THREAD` timer runs in a thread, which needs the thread dispatcher. When a timer only checks for a debugger or reports to a server, override `setitimer(emulator)` or `timer_settime(emulator)` in the handler to return 0: it then never expires.
 
 ## Virtual modules
 

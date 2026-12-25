@@ -189,6 +189,16 @@ class ByteArrayBackend extends AbstractBackend implements Backend {
     }
 
     @Override
+    public void emu_interrupt() {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public boolean isInterrupted() {
+        throw new UnsupportedOperationException();
+    }
+
+    @Override
     public void destroy() throws BackendException {
         throw new UnsupportedOperationException();
     }
@@ -210,11 +220,6 @@ class ByteArrayBackend extends AbstractBackend implements Backend {
 
     @Override
     public void context_free(long context) {
-        throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public void registerEmuCountHook(long emu_count) {
         throw new UnsupportedOperationException();
     }
 }

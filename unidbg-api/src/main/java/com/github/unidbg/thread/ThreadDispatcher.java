@@ -41,6 +41,29 @@ public interface ThreadDispatcher extends SignalOps {
     RunnableTask getRunningTask();
 
     /**
+     * Sets how long the code of a thread runs before the other threads get their turn: 100 milliseconds unless set, as
+     * with SCHED_RR on Linux. The signal of a timer interrupts it before. Code that is alone, without such a timer, is not
+     * interrupted. A store-exclusive fails when its load-exclusive ran in an earlier slice, so that the two, with the hooks
+     * they call, have to take less than one.
+     *
+     * @param time 0 for code to be left only where it waits, or makes a system call once a signal has come
+     */
+    void setTimeSlice(long time, TimeUnit unit);
+
+    /**
+     * The backend runs the code of the running task from now on, up to {@link #endRun()}.
+     */
+    void beginRun();
+
+    void endRun();
+
+    /**
+     * Has the code that runs, if any does, be interrupted for what it was not before: a thread or a timer that it has
+     * started.
+     */
+    void limitRun();
+
+    /**
      * @return how long the code of the guest has run so far, what it had Java do included, but not the time it waited
      */
     long getRunNanos();

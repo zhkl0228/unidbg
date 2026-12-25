@@ -25,6 +25,11 @@ public class Hypervisor implements Closeable {
 
     public static final long PSTATE$SS = 1 << 21;
 
+    /**
+     * What emu_start returns when the run left for {@link #emu_interrupt()}.
+     */
+    public static final int INTERRUPTED = 2;
+
     private static native int setHypervisorCallback(long handle, HypervisorCallback callback);
 
     private static native long nativeInitialize(boolean is64Bit);
@@ -68,6 +73,7 @@ public class Hypervisor implements Closeable {
 
     private static native int emu_start(long handle, long pc);
     private static native int emu_stop(long handle);
+    private static native void emu_interrupt(long handle);
 
     private static native long mem_allocated_size(long handle);
     private static native long mem_resident_size(long handle);
@@ -504,9 +510,24 @@ public class Hypervisor implements Closeable {
         return cpacr;
     }
 
-    public void emu_start(long begin) {
+    /**
+     * @return whether the run left for {@link #emu_interrupt()}, and is to go on at the pc
+     */
+    public boolean emu_start(long begin) {
         int ret = emu_start(nativeHandle, begin);
+        if (ret == INTERRUPTED) {
+            return true;
+        }
         checkReturnCode(ret);
+        return false;
+    }
+
+    /**
+     * Has the run leave between two instructions, the code hooks of the next one not called yet: called by another thread
+     * while it runs.
+     */
+    public void emu_interrupt() {
+        emu_interrupt(nativeHandle);
     }
 
     public void emu_stop() {

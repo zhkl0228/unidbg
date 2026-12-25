@@ -96,6 +96,7 @@ public class Dynarmic implements Closeable {
     private static native void resume_run(long handle);
     private static native int emu_start(long handle, long pc);
     private static native int emu_stop(long handle);
+    private static native void emu_interrupt(long handle);
 
     private static native long context_alloc(long handle);
     private static native void context_save(long handle, long context);
@@ -150,11 +151,27 @@ public class Dynarmic implements Closeable {
         resume_run(nativeHandle);
     }
 
-    public void emu_start(long begin) {
+    /**
+     * What the native emu_start gives for a run that left for {@link #emu_interrupt()}.
+     */
+    private static final int INTERRUPTED = 2;
+
+    /**
+     * @return whether the run left for {@link #emu_interrupt()}, and is to go on at the pc
+     */
+    public boolean emu_start(long begin) {
         int ret = emu_start(nativeHandle, begin);
-        if (ret != 0) {
+        if (ret != 0 && ret != INTERRUPTED) {
             throw new DynarmicException("ret=" + ret);
         }
+        return ret == INTERRUPTED;
+    }
+
+    /**
+     * Has the run leave before an instruction whose hooks have not run, called by another thread while it runs.
+     */
+    public void emu_interrupt() {
+        emu_interrupt(nativeHandle);
     }
 
     public void emu_stop() {

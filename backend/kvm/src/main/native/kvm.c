@@ -3,6 +3,8 @@
 #include <sys/errno.h>
 
 #include <fcntl.h>
+#include <pthread.h>
+#include <signal.h>
 #include <sys/ioctl.h>
 
 #include <stdio.h>
@@ -18,6 +20,9 @@ typedef struct kvm_cpu {
   // The last exit was a KVM_EXIT_MMIO, which the next KVM_RUN completes: writing the register of a load and moving
   // past the access
   bool mmio_pending;
+  // The thread of the run, for emu_interrupt to kick out of KVM_RUN while in_guest
+  pthread_t thread;
+  bool in_guest;
 } *t_kvm_cpu;
 
 
@@ -26,10 +31,14 @@ typedef struct kvm {
   // By page number: the host memory of each page mapped, null when not
   size_t num_page_table_entries;
   void **page_table;
+  // Which parts of page_table have had an entry, see next_page
+  bool table_used[1UL << (PAGE_TABLE_ADDRESS_SPACE_BITS - PAGE_BITS - TABLE_PART_BITS)];
   uint64_t mapped_pages;
   t_kvm_cpu cpu;
   jobject callback;
   volatile bool stop_request;
+  // Another thread asked the run to leave, by emu_interrupt, and to go on later
+  bool interrupt_request;
   // iOS code reads the comm page, which the guest cannot map: answered by comm_page_read
   bool comm_page;
   // Java changed a page the TLB may hold, see invalidate_tlb
@@ -219,6 +228,23 @@ static void remove_pages(t_kvm kvm, uint64_t first, uint64_t count, bool unmap) 
   kvm->mapped_pages -= count;
 }
 
+/*
+ * The first page mapped from idx on, or num_page_table_entries. Skips the parts of the table that never had an entry: to
+ * read them has the host map a page for each.
+ */
+static uint64_t next_page(t_kvm kvm, uint64_t idx) {
+  while(idx < kvm->num_page_table_entries) {
+    if(!kvm->table_used[idx >> TABLE_PART_BITS]) {
+      idx = ((idx >> TABLE_PART_BITS) + 1) << TABLE_PART_BITS;
+    } else if(kvm->page_table[idx] == NULL) {
+      idx++;
+    } else {
+      break;
+    }
+  }
+  return idx;
+}
+
 static t_kvm_cpu create_kvm_cpu(t_kvm kvm) {
   struct kvm_vcpu_init vcpu_init;
   if (ioctl(kvm->gKvmFd, KVM_ARM_PREFERRED_TARGET, &vcpu_init) == -1) {
@@ -355,7 +381,10 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_nativeInitial
   kvm->gMaxSlots = ioctl(kvm_open, KVM_CHECK_EXTENSION, KVM_CAP_NR_MEMSLOTS);
   kvm->hasMultiAddressSpace = ioctl(kvm_open, KVM_CHECK_EXTENSION, KVM_CAP_MULTI_ADDRESS_SPACE);
 
-  int fd = ioctl(kvm_open, KVM_CREATE_VM, KVM_VM_TYPE_ARM_IPA_SIZE(0));
+  int fd;
+  do {
+    fd = ioctl(kvm_open, KVM_CREATE_VM, KVM_VM_TYPE_ARM_IPA_SIZE(0));
+  } while (fd == -1 && errno == EINTR); // a signal to this thread, which another part of the process may use
   if (fd == -1) {
     fprintf(stderr, "createVM failed\n");
     abort();
@@ -377,6 +406,8 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_nativeInitial
     abort();
     return 0;
   }
+  // The few entries used are far apart: each would take 2M of memory. Kernels may not know it.
+  madvise(kvm->page_table, size, MADV_NOHUGEPAGE);
   kvm->cpu = create_kvm_cpu(kvm);
   if(!kvm->is64Bit) {
     // EL1 stays AArch64, so 32-bit code runs at EL0 only, which KVM_CAP_ARM_EL1_32BIT does not tell: the Cortex-A76
@@ -406,16 +437,14 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_nativeDestroy
   close(kvm->cpu->fd);
   free(kvm->cpu);
 
-  uint64_t idx = 0;
-  while(kvm->mapped_pages > 0 && idx < kvm->num_page_table_entries) {
-    uint64_t run = 0;
+  uint64_t idx;
+  for(idx = next_page(kvm, 0); idx < kvm->num_page_table_entries; idx = next_page(kvm, idx)) {
+    uint64_t run = 1;
     while(idx + run < kvm->num_page_table_entries && kvm->page_table[idx + run] != NULL) {
       run++;
     }
-    if(run > 0) {
-      remove_pages(kvm, idx, run, true);
-    }
-    idx += run + 1;
+    remove_pages(kvm, idx, run, true);
+    idx += run;
   }
   if(kvm->callback) {
     (*env)->DeleteGlobalRef(env, kvm->callback);
@@ -536,6 +565,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1user_1me
   uint64_t i;
   for(i = 0; i < count; i++) {
     kvm->page_table[first + i] = &start_addr[i * KVM_PAGE_SIZE];
+    kvm->table_used[(first + i) >> TABLE_PART_BITS] = true;
   }
   kvm->mapped_pages += count;
 
@@ -1244,8 +1274,108 @@ static void sync_el1(t_kvm kvm, t_kvm_cpu cpu) {
   HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_PC, SYNC_STUB_ADDRESS));
 }
 
+/*
+ * The signal that has KVM_RUN return for emu_interrupt, which nothing else in the process handles.
+ */
+static int kick_signal = 0;
+
+static void on_kick(int signal) {
+}
+
+static void install_kick() {
+  int signal;
+  for(signal = SIGRTMAX; signal >= SIGRTMIN; signal--) {
+    struct sigaction action;
+    if(sigaction(signal, NULL, &action) == 0 && !(action.sa_flags & SA_SIGINFO) && action.sa_handler == SIG_DFL) {
+      memset(&action, 0, sizeof(action));
+      action.sa_handler = on_kick;
+      action.sa_flags = SA_RESTART; // for what the thread does when the signal comes late
+      sigaction(signal, &action, NULL);
+      kick_signal = signal;
+      return;
+    }
+  }
+  fprintf(stderr, "No real-time signal is left to interrupt KVM_RUN with.\n");
+  abort();
+}
+
+/*
+ * KVM_RUN, which emu_interrupt has return before the guest runs or while it does. False with errno set.
+ */
+static bool run_guest(t_kvm_cpu cpu) {
+  __atomic_store_n(&cpu->in_guest, true, __ATOMIC_SEQ_CST);
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  int ret = ioctl(cpu->fd, KVM_RUN, NULL);
+  int code = errno;
+  __atomic_store_n(&cpu->in_guest, false, __ATOMIC_SEQ_CST);
+  // This run completed what the last exit left
+  cpu->mmio_pending = false;
+  errno = code;
+  return ret != -1;
+}
+
+static bool interrupt_requested(t_kvm kvm) {
+  return __atomic_load_n(&kvm->interrupt_request, __ATOMIC_SEQ_CST);
+}
+
+static void clear_interrupt(t_kvm kvm) {
+  __atomic_store_n(&kvm->interrupt_request, false, __ATOMIC_SEQ_CST);
+  kvm->cpu->run->immediate_exit = 0;
+  ((uint32_t *) get_memory_page(kvm, CONTROL_ADDRESS))[CONTROL_INTERRUPT] = 0;
+}
+
+/*
+ * Whether the code can leave for an emu_interrupt before the instruction EL0 is to run next, with nothing of it done yet.
+ * While it runs by steps the hooks of that instruction may have been called, and while it steps over the watchpoints they
+ * have: the next step exception leaves then.
+ */
+static bool can_leave(t_kvm kvm) {
+  uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
+  if((kvm->mdscr & DBG_MDSCR_SS) || control[CONTROL_STEP_OVER]) {
+    ((uint32_t *) control)[CONTROL_INTERRUPT] = 1;
+    return false;
+  }
+  return true;
+}
+
+/*
+ * As can_leave, where a signal took the vCPU out of the guest: not in EL1, on its way in or out, which has the registers
+ * of EL0 in part. ELR_EL1 and SPSR_EL1 hold the pc and pstate of EL0 after, as they do in a trap.
+ */
+static bool can_leave_guest(t_kvm kvm, t_kvm_cpu cpu) {
+  if(!can_leave(kvm)) {
+    return false;
+  }
+  uint64_t pstate = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_CPSR, &pstate));
+  if((pstate & PSR_MODE_MASK) != PSR_MODE_EL0t) {
+    return false;
+  }
+  uint64_t pc = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_PC, &pc));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, pc));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, pstate));
+  ((uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS))[CONTROL_SNAPSHOT_VALID] = 0; // of the last trap
+  return true;
+}
+
+/*
+ * The steps recorded, which ran before the exception the guest left for: the hooks see them first. False when one threw.
+ */
+static bool drain_ring(JNIEnv *env, t_kvm kvm) {
+  uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
+  uint64_t cur = control[CONTROL_RING_CUR];
+  if(cur > STEP_RING_ADDRESS) {
+    control[CONTROL_RING_CUR] = STEP_RING_ADDRESS;
+    (*env)->CallVoidMethod(env, kvm->callback, onSteps, (jint) ((cur - STEP_RING_ADDRESS) / STEP_RECORD_SIZE));
+    return !(*env)->ExceptionCheck(env);
+  }
+  return true;
+}
+
 static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
   kvm->stop_request = false;
+  clear_interrupt(kvm); // one that came too late for the last run
 
   uint64_t pc = 0;
   uint64_t cpsr = 0;
@@ -1256,11 +1386,16 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
     if(kvm->tlb_stale || kvm->watchpoints_stale) {
       sync_el1(kvm, cpu);
     }
-    int ret = ioctl(cpu->fd, KVM_RUN, NULL);
-    // This run completed what the last exit left
-    cpu->mmio_pending = false;
-    if (ret == -1) {
+    if (!run_guest(cpu)) {
       int code = errno;
+      if(code == EINTR) { // a signal, that of emu_interrupt or any other
+        cpu->run->immediate_exit = 0;
+        if(interrupt_requested(kvm) && can_leave_guest(kvm, cpu)) {
+          clear_interrupt(kvm);
+          return drain_ring(env, kvm) ? com_github_unidbg_arm_backend_kvm_Kvm_INTERRUPTED : -1;
+        }
+        continue;
+      }
       HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_PC, &pc));
       HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_CPSR, &cpsr));
       snprintf(msg, sizeof(msg), "KVM_RUN failed: reason=%d, cpsr=0x%llx, pc=0x%llx, err=%s(%d)", cpu->run->exit_reason, (unsigned long long) cpsr, (unsigned long long) pc, strerror(code), code);
@@ -1299,14 +1434,13 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
           (*env)->ThrowNew(env, cKvmException, msg);
           return -1;
         }
-        // The steps recorded, which ran before this exception: the hooks see them first
-        uint64_t cur = control[CONTROL_RING_CUR];
-        if(cur > STEP_RING_ADDRESS) {
-          control[CONTROL_RING_CUR] = STEP_RING_ADDRESS;
-          (*env)->CallVoidMethod(env, kvm->callback, onSteps, (jint) ((cur - STEP_RING_ADDRESS) / STEP_RECORD_SIZE));
-          if ((*env)->ExceptionCheck(env)) {
-            return -1;
-          }
+        if(!drain_ring(env, kvm)) {
+          return -1;
+        }
+        // A software step, before the hooks of the instruction to run next are called, which KvmBackend does not wait for
+        if(interrupt_requested(kvm) && (esr >> 26) == 0x32 && !((uint32_t *) control)[CONTROL_EVERY_STEP]) {
+          clear_interrupt(kvm);
+          return com_github_unidbg_arm_backend_kvm_Kvm_INTERRUPTED;
         }
         // A data abort from EL0 in the comm page: a translation fault at level 0, or an address size fault at level 0
         // with HCR_EL2.DC
@@ -1339,6 +1473,10 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
     if(kvm->stop_request) {
       break;
     }
+    if(interrupt_requested(kvm) && can_leave(kvm)) {
+      clear_interrupt(kvm);
+      return com_github_unidbg_arm_backend_kvm_Kvm_INTERRUPTED;
+    }
   }
   return 0;
 }
@@ -1365,10 +1503,17 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_emu_1start
     uint32_t cpsr = (uint32_t) (spsr & 0xf80f0000) | PSR_AA32_A_BIT | PSR_AA32_I_BIT | PSR_AA32_F_BIT | PSR_AA32_MODE_USR;
     if(pc & 1) {
       cpsr |= PSR_AA32_T_BIT;
+      // Going on where the last run left, or where the one context_restore brings back did, in its IT block
+      uint64_t elr = 0;
+      HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_ELR_EL1, &elr));
+      if(elr == (pc & ~1)) {
+        cpsr |= (uint32_t) spsr & PSR_AA32_IT_MASK;
+      }
     }
     HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_CPSR, cpsr));
     HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_PC, (uint32_t) (pc & ~1)));
   }
+  cpu->thread = pthread_self();
   int ret = cpu_loop(env, kvm, cpu);
   if(cpu->mmio_pending) {
     complete_mmio(cpu);
@@ -1388,6 +1533,22 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_emu_1stop
   return 0;
 }
 
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    emu_interrupt
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_emu_1interrupt
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  t_kvm kvm = (t_kvm) handle;
+  t_kvm_cpu cpu = kvm->cpu;
+  __atomic_store_n(&kvm->interrupt_request, true, __ATOMIC_SEQ_CST);
+  cpu->run->immediate_exit = 1; // for a KVM_RUN that is about to start
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  if(__atomic_load_n(&cpu->in_guest, __ATOMIC_SEQ_CST)) {
+    pthread_kill(cpu->thread, kick_signal);
+  }
+}
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
@@ -1491,15 +1652,9 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_mem_1resident
   if(pages_per_kvm == 0) pages_per_kvm = 1;
   uint64_t resident = 0;
   unsigned char vec[16];
-  uint64_t seen = 0;
   uint64_t idx;
-  for(idx = 0; seen < kvm->mapped_pages && idx < kvm->num_page_table_entries; idx++) {
-    void *page = kvm->page_table[idx];
-    if(page == NULL) {
-      continue;
-    }
-    seen++;
-    if(mincore(page, KVM_PAGE_SIZE, vec) == 0) {
+  for(idx = next_page(kvm, 0); idx < kvm->num_page_table_entries; idx = next_page(kvm, idx + 1)) {
+    if(mincore(kvm->page_table[idx], KVM_PAGE_SIZE, vec) == 0) {
       size_t i;
       for(i = 0; i < pages_per_kvm; i++) {
         if(vec[i] & 1) {
@@ -1529,6 +1684,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   }
   cKvmException = (jclass) (*env)->NewGlobalRef(env, localKvmException);
   (*env)->DeleteLocalRef(env, localKvmException);
+
+  install_kick();
 
   return JNI_VERSION_1_6;
 }

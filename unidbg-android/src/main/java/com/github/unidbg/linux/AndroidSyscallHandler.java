@@ -797,6 +797,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         } else {
             timer.start(TimeUnit.MICROSECONDS.toNanos(value), TimeUnit.MICROSECONDS.toNanos(interval));
         }
+        emulator.getThreadDispatcher().limitRun();
         return 0;
     }
 
@@ -905,6 +906,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         } else {
             timer.startAt(nanos, interval.toNanos());
         }
+        emulator.getThreadDispatcher().limitRun();
         return 0;
     }
 
@@ -974,6 +976,19 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (main == null || main.isContextSaved()) {
             expireTimers(emulator);
         }
+    }
+
+    /**
+     * A child runs on without the other threads, which are those of its parent.
+     */
+    @Override
+    public boolean isPreemptible(Emulator<?> emulator) {
+        return !childProcesses.isChild(emulator);
+    }
+
+    @Override
+    public long getNextSignalNanos() {
+        return signals == null ? -1 : signals.getTimers().getNextNanos();
     }
 
     /**
@@ -3128,6 +3143,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             log.debug("start child pid={}, ownStack={}, LR={}", pid, ownStack, emulator.getContext().getLRPointer());
         }
         childProcesses.start(emulator, pid, getSignals(emulator), ownStack);
+        emulator.getThreadDispatcher().limitRun();
         return 0;
     }
 
@@ -3138,6 +3154,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         status &= 0xff;
         Signals signals = getSignals(emulator);
         int pid = childProcesses.exit(emulator, status, signals);
+        emulator.getThreadDispatcher().limitRun();
         if (log.isDebugEnabled()) {
             log.debug("child {} exits with {}", pid, status);
         }

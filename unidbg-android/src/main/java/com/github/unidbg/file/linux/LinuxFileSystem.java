@@ -45,11 +45,18 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO> implements Fi
     private long lastInode = 10; // of those that ext4 has for itself
 
     /**
+     * For a file that exists not the canonical path, which Java 8 remembers for a while: a link may lead elsewhere by now.
+     */
+    private static File getRealFile(File file) throws IOException {
+        return file.exists() ? file.toPath().toRealPath().toFile() : file.getCanonicalFile();
+    }
+
+    /**
      * @param file on the host. A link gives what it leads to.
      */
     public final Inode getInode(File file) {
         try {
-            return hostInodes.computeIfAbsent(file.getCanonicalFile(), key -> new Inode(++lastInode, key));
+            return hostInodes.computeIfAbsent(getRealFile(file), key -> new Inode(++lastInode, key));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -67,7 +74,7 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO> implements Fi
      */
     private static File getKey(File file) {
         try {
-            return new File(file.getParentFile().getCanonicalFile(), file.getName());
+            return new File(getRealFile(file.getParentFile()), file.getName());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

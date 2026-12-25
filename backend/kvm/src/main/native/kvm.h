@@ -16,6 +16,10 @@
 #define CONTROL_VECTOR 6
 #define CONTROL_TLBI 7
 #define CONTROL_RING_CUR 12
+// Two 32-bit halves, for the guest to leave with every step when either is nonzero: KvmBackend's, as it has something to
+// do at each, and the one of an emu_interrupt, which leaves for good at a step KvmBackend does not wait for
+#define CONTROL_EVERY_STEP (16 * 2)
+#define CONTROL_INTERRUPT (16 * 2 + 1)
 // Nonzero while an instruction a watchpoint stopped steps over the watchpoints: 1 when the guest recorded it, 2 when
 // the host reported it; then the MDSCR_EL1 the step exception after it restores
 #define CONTROL_STEP_OVER 18
@@ -52,6 +56,7 @@ extern const char kvm_vectors_end[];
 #define PAGE_TABLE_ADDRESS_SPACE_BITS 36
 #define PAGE_BITS 12 // 4k
 #define KVM_PAGE_SIZE (1UL << PAGE_BITS)
+#define TABLE_PART_BITS 9 // the entries of page_table in one page of the host, or part of one
 #define KVM_PAGE_MASK (KVM_PAGE_SIZE-1)
 
 #define ARM64_CORE_REG(x)	(KVM_REG_ARM64 | KVM_REG_SIZE_U64 | \
@@ -188,6 +193,7 @@ hv_return_t hv_vcpu_set_simd_fp_reg(hv_vcpu_t vcpu, hv_simd_fp_reg_t reg, hv_sim
 #define PSR_AA32_I_BIT          0x00000080
 #define PSR_AA32_A_BIT          0x00000100
 #define PSR_AA32_E_BIT          0x00000200
+#define PSR_AA32_IT_MASK        0x0600fc00
 
 // The registers of a task, of either guest: an AArch32 one has its registers in the low ones of an AArch64 one
 typedef struct context {

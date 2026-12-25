@@ -357,7 +357,7 @@ public abstract class AbstractARMDebugger implements Debugger {
         }
     }
 
-    private boolean debugging;
+    private volatile boolean debugging;
 
     @Override
     public boolean isDebugging() {

@@ -394,6 +394,11 @@ typedef struct hypervisor_cpu {
   uint64_t exclusive_address;
   int exclusive_size;
   uint8_t exclusive_value[16];
+  // The code left for an emu_interrupt since its last store-exclusive that a watchpoint stopped: others may have run
+  // between its load-exclusive and the next one
+  bool exclusive_lost;
+  // The run leaves for an emu_interrupt at a step exception, see step_in_window
+  bool interrupted;
 } *t_hypervisor_cpu;
 
 static const mach_header *findHypervisorHeader(intptr_t *out_slide) {

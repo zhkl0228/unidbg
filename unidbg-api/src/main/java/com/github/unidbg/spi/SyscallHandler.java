@@ -42,6 +42,21 @@ public interface SyscallHandler<T extends NewFileIO> extends InterruptHook, Seri
     default void onDispatch(Emulator<?> emulator) {
     }
 
+    /**
+     * @return whether the threads may take turns where the code that runs now makes no system call
+     */
+    default boolean isPreemptible(Emulator<?> emulator) {
+        return true;
+    }
+
+    /**
+     * @return how long until a timer sends a signal, in nanoseconds, for {@link #onDispatch(Emulator)} to be called then:
+     * Long.MAX_VALUE for one that has yet to go on, negative when there is none.
+     */
+    default long getNextSignalNanos() {
+        return -1;
+    }
+
     FileIO getFileIO(int fd);
 
     void closeFileIO(int fd);

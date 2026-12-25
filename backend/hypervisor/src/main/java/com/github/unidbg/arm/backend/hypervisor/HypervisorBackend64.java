@@ -331,7 +331,10 @@ public class HypervisorBackend64 extends HypervisorBackend {
     }
 
     @Override
-    protected void onUntilChanged() {
+    protected void onRunStart() {
+        if (steppingHandler instanceof CodeHookEscaper) {
+            ((CodeHookEscaper) steppingHandler).onRunStart();
+        }
         updateStepWindow();
     }
 
@@ -938,6 +941,15 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 hypervisor.disable_hw_breakpoint(reentrySlot);
                 reentrySlot = -1;
             }
+        }
+        /**
+         * The run may start within the range, and be of another thread than the last one, whose return to the range a
+         * fast-forward waits for: it runs by steps until it is out of the range.
+         */
+        void onRunStart() {
+            endFastForward();
+            visitorStack.removeIf(visitor -> visitor instanceof FastForward);
+            step();
         }
         private boolean tryFastForwardToAddress(long target) {
             for (int i = 0; i < breakpoints.length; i++) {

@@ -35,6 +35,10 @@ abstract class NativeLibraryTest {
 
     final void check(int expected, String function) throws IOException {
         check64(expected, function);
+        check32(expected, function);
+    }
+
+    final void check32(int expected, String function) throws IOException {
         for (BackendFactory factory : TestBackends.of(false)) {
             check(expected, function, AndroidEmulatorBuilder.for32Bit(), factory, 23, "armeabi-v7a");
             check(expected, function, AndroidEmulatorBuilder.for32Bit(), factory, 19, "armeabi-v7a");
@@ -70,6 +74,12 @@ abstract class NativeLibraryTest {
     protected void configure(AndroidEmulator emulator) {
     }
 
+    /**
+     * Prepares the library before its function is called.
+     */
+    protected void prepare(AndroidEmulator emulator, Module module) {
+    }
+
     private void check(int expected, String function, AndroidEmulatorBuilder builder, BackendFactory factory, int sdk, String abi) throws IOException {
         try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
             Memory memory = emulator.getMemory();
@@ -78,6 +88,7 @@ abstract class NativeLibraryTest {
             emulator.getSyscallHandler().addIOResolver((e, path, oflags) -> resolve(path, oflags));
             configure(emulator);
             Module module = memory.load(new File("src/test/native/android/libs/" + abi + "/lib" + library + ".so"));
+            prepare(emulator, module);
             assertEquals(factory.getClass().getSimpleName() + ", sdk " + sdk + ", " + abi, expected, module.callFunction(emulator, function).intValue());
         }
     }

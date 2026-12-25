@@ -91,11 +91,6 @@ public abstract class AbstractBackend implements Backend {
     }
 
     @Override
-    public void registerEmuCountHook(long emu_count) {
-        throw new UnsupportedOperationException();
-    }
-
-    @Override
     public void removeJitCodeCache(long begin, long end) throws BackendException {
     }
 

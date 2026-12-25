@@ -273,7 +273,7 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
 
     protected long until;
 
-    protected void onUntilChanged() {
+    protected void onRunStart() {
     }
 
     @Override
@@ -282,12 +282,24 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
             log.debug("emu_start begin=0x{}, until=0x{}, timeout={}, count={}", Long.toHexString(begin), Long.toHexString(until), timeout, count);
         }
         this.until = until + INS_SIZE;
-        onUntilChanged();
+        onRunStart();
         try {
-            hypervisor.emu_start(begin);
+            interrupted = hypervisor.emu_start(begin);
         } catch (HypervisorException e) {
             throw new BackendException(e);
         }
+    }
+
+    private boolean interrupted;
+
+    @Override
+    public void emu_interrupt() {
+        hypervisor.emu_interrupt();
+    }
+
+    @Override
+    public boolean isInterrupted() {
+        return interrupted;
     }
 
     @Override

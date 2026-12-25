@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <exception>
 #include <iostream>
+#include <iterator>
+#include <map>
 #include <string>
 #include <type_traits>
 
@@ -116,6 +118,11 @@ static const Dynarmic::HaltReason EMU_STOP = Dynarmic::HaltReason::UserDefined1;
 static const Dynarmic::HaltReason STEP_CODE = Dynarmic::HaltReason::UserDefined3;
 // The halt for a pc a read or write hook wrote: run_steps writes it after the instruction, see reg_write_pc
 static const Dynarmic::HaltReason MEMORY_PC = Dynarmic::HaltReason::UserDefined4;
+// The halt of emu_interrupt, which another thread asks for: run_steps leaves where the hooks of no instruction have run
+static const Dynarmic::HaltReason INTERRUPT = Dynarmic::HaltReason::UserDefined5;
+
+// What emu_start gives for a run that left for emu_interrupt, as Dynarmic.java has it
+static const jint INTERRUPTED = 2;
 
 // The words of what reg_read_batch64 reads: x0-x30, sp, pc and pstate
 static const size_t REGISTER_WORDS = 34;
@@ -185,6 +192,8 @@ struct step_state : run_state {
     bool single_step = false;
     // Java asked the run to stop, by emu_stop, which another thread may call: see run_loop for one in an IT block
     std::atomic<bool> stop{false};
+    // Another thread asked the run to leave, by emu_interrupt, and to go on later
+    std::atomic<bool> interrupt{false};
     // The step ring of set_step_ring. Its records, ring_count of them, have the registers as each instruction saw them
     u64 *ring = NULL;
     u32 ring_capacity = 0;
@@ -241,6 +250,7 @@ struct step_state : run_state {
     void begin_run() {
         static_cast<run_state &>(*this) = run_state();
         stop = false;
+        interrupt = false;
     }
 
     bool covers(u64 pc) const {
@@ -883,6 +893,17 @@ public:
     std::unordered_set<u64> code_pages;
 };
 
+/*
+ * The host memory of the pages of one mem_map, a single mapping: one for each page takes two system calls a page, and a
+ * whole page of a host whose pages are of 16K. It is freed with the last of its pages that is mapped.
+ */
+struct host_region {
+  u64 first; // the number of its first page
+  u64 count;
+  u64 mapped;
+};
+typedef std::map<char *, host_region> host_region_map;
+
 typedef struct dynarmic {
   bool is64Bit;
   // By page number: the host memory and the permissions of each page mapped, null when not, see page_entry
@@ -893,6 +914,7 @@ typedef struct dynarmic {
   // where the permissions do not allow the access or a hook covers it, for it to go by the callbacks, see sync_jit_page.
   // The JIT takes the callbacks for the far pages.
   void **jit_page_table;
+  host_region_map *regions; // the host memory of the pages, by its address
   u64 mapped_pages;
   DynarmicCallbacks64 *cb64;
   Dynarmic::A64::Jit *jit64; // The cpu of cb64
@@ -1013,12 +1035,16 @@ static void defer_stop_in_it_block(Jit *jit, step_state &steps) {
 }
 
 /*
- * Runs one instruction, whose code MemoryReadCode then reads even where a hook covers it.
+ * Runs one instruction, whose code MemoryReadCode then reads even where a hook covers it. An interrupt that halts the
+ * step before the instruction runs waits for it, as its hooks have run.
  */
 template <typename Jit, typename Callbacks>
 static Dynarmic::HaltReason step(Jit *jit, Callbacks *cb) {
+  Dynarmic::HaltReason hr;
   cb->steps.stepping = true;
-  Dynarmic::HaltReason hr = jit->Step();
+  do {
+    hr = jit->Step();
+  } while(hr == INTERRUPT);
   cb->steps.stepping = false;
   return hr;
 }
@@ -1344,13 +1370,23 @@ static void breakpoint_stepped(JNIEnv *env, jobject callback) {
  * ring at a time: when the ring is full, before any other call into Java that the run goes on after, and when the run
  * ends. See set_step_ring. A Thumb instruction its IT block skips runs without a record, as the hooks do not see it,
  * and a stop in an IT block goes on without the ring, as above.
+ *
+ * An emu_interrupt takes effect before an instruction whose hooks have not run, and after an IT block, as a stop does.
+ * The run has lost the reservation of an exclusive load then, as after an exception: what runs before it goes on may
+ * load the same address.
+ *
+ * Gives whether the run left for an emu_interrupt.
  */
 template <typename Jit, typename Callbacks>
-static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
-  const Dynarmic::HaltReason resume = Dynarmic::HaltReason::CacheInvalidation | STEP_OVER | STEP_CODE | MEMORY_PC | Dynarmic::HaltReason::Step;
+static bool run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
+  const Dynarmic::HaltReason resume = Dynarmic::HaltReason::CacheInvalidation | STEP_OVER | STEP_CODE | MEMORY_PC | INTERRUPT | Dynarmic::HaltReason::Step;
   step_state &steps = cb->steps;
   for(;;) {
     Dynarmic::HaltReason hr;
+    if(steps.interrupt && !steps.stop && !in_it_block(jit)) {
+      jit->ClearExclusiveState();
+      return true;
+    }
     u64 pc = current_pc(jit);
     // As in unicorn, code that cannot run faults before the hooks see it: the run reaches it and stops, see
     // NoExecuteFault
@@ -1359,7 +1395,7 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
       steps.force_step = false;
       bool recorded = !skipped_by_it(jit);
       if(recorded && !record_step(env, cb, jit)) {
-        return;
+        return false;
       }
       steps.recording = recorded;
       hr = step(jit, cb);
@@ -1368,9 +1404,9 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
         steps.ring_count--;
       }
       if(steps.ring_count == steps.ring_capacity && !steps.flush(env, cb->callback)) {
-        return;
+        return false;
       }
-    } else if(hooked || steps.force_step || steps.stop) { // A stop that went on is in an IT block, which runs by steps
+    } else if(hooked || steps.force_step || steps.stop || steps.interrupt) { // The last two in an IT block, which runs by steps
       steps.force_step = false;
       steps.redo = false;
       bool lifted = false;
@@ -1382,20 +1418,20 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
           moved = take_pc_written(steps);
         }
         if(env->ExceptionCheck()) {
-          return;
+          return false;
         }
       }
       if(moved) { // The instruction does not run: on at the pc written
         if(lifted) {
           breakpoint_stepped(env, cb->callback);
           if(env->ExceptionCheck()) {
-            return;
+            return false;
           }
         }
         if(steps.stop) { // No step took the halt of the stop, which takes effect there unless in an IT block
           jit->ClearHalt(EMU_STOP);
           if(!in_it_block(jit)) {
-            return;
+            return false;
           }
         }
         continue;
@@ -1433,30 +1469,32 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
       }
     }
     if(env->ExceptionCheck() || Dynarmic::Has(hr, ~(resume | EMU_STOP))) {
-      return;
+      return false;
     }
     if(steps.stop) {
       if(!in_it_block(jit)) {
-        return;
+        return false;
       }
     } else if(!Dynarmic::Has(hr, resume) || Dynarmic::Has(hr, EMU_STOP)) {
-      return;
+      return false;
     }
   }
 }
 
 /*
  * Runs as run_steps, and has Java call the hooks for the steps recorded last before it goes on: when nothing threw, as
- * otherwise the ring is empty.
+ * otherwise the ring is empty. Gives what emu_start does.
  */
 template <typename Jit, typename Callbacks>
-static void run_loop(JNIEnv *env, Jit *jit, Callbacks *cb) {
+static jint run_loop(JNIEnv *env, Jit *jit, Callbacks *cb) {
   cb->steps.begin_run();
+  jit->ClearHalt(INTERRUPT);
   cb->steps.env = env;
-  run_steps(env, jit, cb);
+  bool interrupted = run_steps(env, jit, cb);
   if(!env->ExceptionCheck()) {
     cb->steps.flush(env, cb->callback);
   }
+  return interrupted ? INTERRUPTED : 0;
 }
 
 /*
@@ -1611,6 +1649,7 @@ static void resume_run(Callbacks *cb) {
   auto &suspended = levels.suspended.back();
   static_cast<run_state &>(cb->steps) = suspended.run;
   cb->steps.stop = suspended.stop;
+  cb->steps.interrupt = false; // One that came too late for the run that has ended
   load_thread_registers(cb, &suspended.context);
   levels.suspended.pop_back();
   cb->cpu = levels.jits[levels.suspended.size()];
@@ -1746,8 +1785,9 @@ static void set_memory_hooks(t_dynarmic dynarmic, std::vector<std::pair<u64, u64
     every |= range.first > range.second;
   }
   if(every) { // A range of every address: the pages mapped of the whole table
-    for(u64 idx = 0; idx < dynarmic->num_page_table_entries; idx++) {
-      if(dynarmic->page_table[idx] != NULL) {
+    for(const auto &region : *dynarmic->regions) {
+      u64 end = std::min<u64>(region.second.first + region.second.count, dynarmic->num_page_table_entries);
+      for(u64 idx = region.second.first; idx < end; idx++) {
         sync_jit_page(dynarmic, idx);
       }
     }
@@ -1799,20 +1839,67 @@ static bool pages_mapped(t_dynarmic dynarmic, u64 first, u64 count, bool mapped)
   return true;
 }
 
+static void free_region(char *memory, const host_region &region) {
+  if(munmap(memory, region.count * DYN_PAGE_SIZE) != 0) {
+    fprintf(stderr, "munmap failed[%s->%s:%d]: memory=%p, errno=%d\n", __FILE__, __func__, __LINE__, memory, errno);
+  }
+}
+
 /*
- * Frees the host memory of mapped pages [first, first + count) and takes them out of the page table. Each page has its
- * own host mapping: a page can be unmapped alone, which a mapping of many could not on Windows, where munmap frees a
- * whole mapping, nor on 16K page hosts, where munmap cannot free a 4K page.
+ * Gives the host back the memory of pages of a region that has others mapped still. Not with munmap: another mapping may
+ * take their place before the region is freed. Only the host's pages that lie in [memory, memory + size) whole. Windows
+ * cannot do it with a part of a mapping, there the memory stays until the region is freed.
+ */
+static void discard_memory(char *memory, u64 size) {
+#if !defined(_WIN32) && !defined(_WIN64)
+  uintptr_t mask = sysconf(_SC_PAGESIZE) - 1;
+  uintptr_t begin = ((uintptr_t) memory + mask) & ~mask;
+  uintptr_t end = ((uintptr_t) memory + size) & ~mask;
+#ifdef __APPLE__
+  int advice = MADV_FREE;
+#else
+  int advice = MADV_DONTNEED;
+#endif
+  if(begin < end && madvise((void *) begin, end - begin, advice) != 0) {
+    fprintf(stderr, "madvise failed[%s->%s:%d]: memory=%p, size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, (void *) begin, (unsigned long long) (end - begin), errno);
+  }
+#endif
+}
+
+/*
+ * Takes the mapped pages [first, first + count) out of the page table and frees their host memory, by runs of pages of
+ * one region.
  */
 static void unmap_pages(t_dynarmic dynarmic, u64 first, u64 count) {
-  for(u64 idx = first; idx < first + count; idx++) {
-    void *addr = page_at(dynarmic, idx);
-    if(munmap(addr, DYN_PAGE_SIZE) != 0) {
-      fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, errno=%d\n", __FILE__, __func__, __LINE__, addr, errno);
+  for(u64 idx = first; idx < first + count;) {
+    char *memory = (char *) page_at(dynarmic, idx);
+    auto region = std::prev(dynarmic->regions->upper_bound(memory));
+    u64 left = std::min(first + count - idx, region->second.count - ((memory - region->first) >> DYN_PAGE_BITS));
+    u64 run = 0;
+    while(run < left && page_at(dynarmic, idx + run) == memory + run * DYN_PAGE_SIZE) {
+      set_page(dynarmic, idx + run, NULL);
+      run++;
     }
-    set_page(dynarmic, idx, NULL);
+    region->second.mapped -= run;
+    if(region->second.mapped == 0) {
+      free_region(region->first, region->second);
+      dynarmic->regions->erase(region);
+    } else {
+      discard_memory(memory, run * DYN_PAGE_SIZE);
+    }
+    idx += run;
   }
   dynarmic->mapped_pages -= count;
+}
+
+static void **map_table(size_t size) {
+  void *table = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+#ifdef MADV_NOHUGEPAGE
+  if(table != MAP_FAILED) { // The few entries used are far apart: each would take 2M of memory. Kernels may not know it.
+    madvise(table, size, MADV_NOHUGEPAGE);
+  }
+#endif
+  return (void **) table;
 }
 
 /*
@@ -1830,6 +1917,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
   }
   dynarmic->is64Bit = is64Bit == JNI_TRUE;
   dynarmic->far_pages = new far_page_map();
+  dynarmic->regions = new host_region_map();
   if(dynarmic->is64Bit) {
     DynarmicCallbacks64 *callbacks = new DynarmicCallbacks64();
 
@@ -1848,8 +1936,8 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
 
     dynarmic->num_page_table_entries = 1ULL << (PAGE_TABLE_ADDRESS_SPACE_BITS - DYN_PAGE_BITS);
     size_t size = dynarmic->num_page_table_entries * sizeof(void*);
-    dynarmic->page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-    dynarmic->jit_page_table = (void **)mmap(NULL, 2 * size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+    dynarmic->page_table = map_table(size);
+    dynarmic->jit_page_table = map_table(2 * size);
     if(dynarmic->page_table == MAP_FAILED || dynarmic->jit_page_table == MAP_FAILED) {
       fprintf(stderr, "nativeInitialize mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, size, errno, strerror(errno));
       abort();
@@ -1898,8 +1986,8 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
 
     dynarmic->num_page_table_entries = Dynarmic::A32::UserConfig::NUM_PAGE_TABLE_ENTRIES;
     size_t size = dynarmic->num_page_table_entries * sizeof(void*);
-    dynarmic->page_table = (void **)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-    dynarmic->jit_page_table = (void **)mmap(NULL, 2 * size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+    dynarmic->page_table = map_table(size);
+    dynarmic->jit_page_table = map_table(2 * size);
     if(dynarmic->page_table == MAP_FAILED || dynarmic->jit_page_table == MAP_FAILED) {
       fprintf(stderr, "nativeInitialize mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, size, errno, strerror(errno));
       abort();
@@ -1940,17 +2028,8 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nativeDestroy
   (JNIEnv *env, jclass clazz, jlong handle) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  std::vector<u64> far;
-  for(auto &entry : *dynarmic->far_pages) {
-    far.push_back(entry.first);
-  }
-  for(u64 idx : far) {
-    unmap_pages(dynarmic, idx, 1);
-  }
-  for(u64 idx = 0; dynarmic->mapped_pages > 0 && idx < dynarmic->num_page_table_entries; idx++) {
-    if(dynarmic->page_table[idx] != NULL) {
-      unmap_pages(dynarmic, idx, 1);
-    }
+  for(const auto &region : *dynarmic->regions) {
+    free_region(region.first, region.second);
   }
   DynarmicCallbacks64 *cb64 = dynarmic->cb64;
   if(cb64) {
@@ -1970,6 +2049,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nati
   if(munmap(dynarmic->jit_page_table, 2 * dynarmic->num_page_table_entries * sizeof(void*)) != 0) {
     fprintf(stderr, "munmap failed[%s->%s:%d]: jit_page_table=%p, errno=%d\n", __FILE__, __func__, __LINE__, dynarmic->jit_page_table, errno);
   }
+  delete dynarmic->regions;
   delete dynarmic->far_pages;
   free(dynarmic);
 }
@@ -2036,16 +2116,16 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
     fprintf(stderr, "mem_map failed[%s->%s:%d]: address=%p, size=0x%llx, a page is mapped\n", __FILE__, __func__, __LINE__, (void*)address, (unsigned long long) size);
     return 3;
   }
-  for(u64 i = 0; i < count; i++) {
-    void *addr = mmap(NULL, DYN_PAGE_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if(addr == MAP_FAILED) {
-      fprintf(stderr, "mmap failed[%s->%s:%d]: errno=%d\n", __FILE__, __func__, __LINE__, errno);
-      unmap_pages(dynarmic, first, i);
-      return 4;
-    }
-    set_page(dynarmic, first + i, page_entry((char *) addr, perms));
-    dynarmic->mapped_pages++;
+  char *memory = (char *) mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if(memory == MAP_FAILED) {
+    fprintf(stderr, "mmap failed[%s->%s:%d]: size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, (unsigned long long) size, errno);
+    return 4;
   }
+  (*dynarmic->regions)[memory] = {first, count, count};
+  for(u64 i = 0; i < count; i++) {
+    set_page(dynarmic, first + i, page_entry(memory + i * DYN_PAGE_SIZE, perms));
+  }
+  dynarmic->mapped_pages += count;
   return 0;
 }
 
@@ -2751,11 +2831,12 @@ static jint start_run(JNIEnv *env, t_dynarmic dynarmic, jlong pc) {
   }
   t_current_dynarmic = dynarmic;
   t_jmp_set = true;
+  jint ret;
   if(dynarmic->is64Bit) {
     Dynarmic::A64::Jit *jit = dynarmic->jit64;
     if(jit) {
       jit->SetPC(pc);
-      run_loop(env, jit, dynarmic->cb64);
+      ret = run_loop(env, jit, dynarmic->cb64);
     } else {
       t_jmp_set = false;
       return 1;
@@ -2772,7 +2853,7 @@ static jint start_run(JNIEnv *env, t_dynarmic dynarmic, jlong pc) {
         jit->SetCpsr(kept | 0x000001d0); // Arm user mode, A I F masked as on unicorn
       }
       jit->Regs()[15] = (u32) (pc & ~1);
-      run_loop(env, jit, dynarmic->cb32);
+      ret = run_loop(env, jit, dynarmic->cb32);
     } else {
       t_jmp_set = false;
       return 1;
@@ -2780,7 +2861,7 @@ static jint start_run(JNIEnv *env, t_dynarmic dynarmic, jlong pc) {
   }
   t_jmp_set = false;
   t_current_dynarmic = NULL;
-  return 0;
+  return ret;
 }
 
 /*
@@ -2828,6 +2909,23 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_emu_
     }
   }
   return 0;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
+ * Method:    emu_interrupt
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_emu_1interrupt
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  t_dynarmic dynarmic = (t_dynarmic) handle;
+  if(dynarmic->is64Bit) {
+    dynarmic->cb64->steps.interrupt = true;
+    dynarmic->jit64->HaltExecution(INTERRUPT);
+  } else {
+    dynarmic->cb32->steps.interrupt = true;
+    dynarmic->jit32->HaltExecution(INTERRUPT);
+  }
 }
 
 /*
@@ -2910,28 +3008,18 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem
 #if defined(_WIN32) || defined(_WIN64)
   return (jlong) (dynarmic->mapped_pages * DYN_PAGE_SIZE);
 #else
-  long sys_page_size = sysconf(_SC_PAGESIZE);
-  size_t pages_per_dyn = DYN_PAGE_SIZE / sys_page_size;
-  if(pages_per_dyn == 0) pages_per_dyn = 1;
-  uint64_t resident = 0;
-  unsigned char vec[16];
-  std::vector<void *> pages;
-  for(auto &entry : *dynarmic->far_pages) {
-    pages.push_back(entry_memory(entry.second));
-  }
-  for(u64 idx = 0; pages.size() < dynarmic->mapped_pages && idx < dynarmic->num_page_table_entries; idx++) {
-    if(dynarmic->page_table[idx] != NULL) {
-      pages.push_back(entry_memory(dynarmic->page_table[idx]));
-    }
-  }
-  for(void *page : pages) {
+  u64 sys_page_size = sysconf(_SC_PAGESIZE);
+  u64 resident = 0;
+  for(const auto &region : *dynarmic->regions) {
+    u64 size = region.second.count * DYN_PAGE_SIZE;
+    std::vector<unsigned char> pages((size + sys_page_size - 1) / sys_page_size);
 #ifdef __APPLE__
-    if(mincore(page, DYN_PAGE_SIZE, reinterpret_cast<char *>(vec)) == 0) {
+    if(mincore(region.first, size, reinterpret_cast<char *>(pages.data())) == 0) {
 #else
-    if(mincore(page, DYN_PAGE_SIZE, vec) == 0) {
+    if(mincore(region.first, size, pages.data()) == 0) {
 #endif
-      for(size_t i = 0; i < pages_per_dyn; i++) {
-        if(vec[i] & 1) {
+      for(unsigned char page : pages) {
+        if(page & 1) {
           resident += sys_page_size;
         }
       }

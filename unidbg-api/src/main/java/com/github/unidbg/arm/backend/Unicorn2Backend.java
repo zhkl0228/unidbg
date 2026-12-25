@@ -467,7 +467,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
     @Override
     public final synchronized void emu_start(long begin, long until, long timeout, long count) throws BackendException {
         try {
-            unicorn.emu_start(begin, until, timeout, count);
+            interrupted = unicorn.emu_start(begin, until, timeout, count);
         } catch (UnicornException e) {
             if (invalidAccess != null) {
                 String msg = e.getMessage() + ": " + invalidAccess;
@@ -490,6 +490,18 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         } catch (UnicornException e) {
             throw new BackendException(e);
         }
+    }
+
+    private boolean interrupted;
+
+    @Override
+    public void emu_interrupt() {
+        unicorn.emu_interrupt();
+    }
+
+    @Override
+    public boolean isInterrupted() {
+        return interrupted;
     }
 
     @Override
@@ -529,19 +541,5 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
     @Override
     public long getMemResidentSize() {
         return unicorn.getMemResidentSize();
-    }
-
-    private Unicorn.UnHook unHook;
-
-    @Override
-    public void registerEmuCountHook(long emu_count) {
-        if (unHook != null) {
-            throw new IllegalStateException();
-        }
-        if (emu_count <= 0) {
-            throw new IllegalArgumentException();
-        } else {
-            unHook = unicorn.registerEmuCountHook(emu_count);
-        }
     }
 }

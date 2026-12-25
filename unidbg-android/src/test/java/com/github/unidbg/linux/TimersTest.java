@@ -217,6 +217,7 @@ public class TimersTest extends NativeLibraryTest {
     public void betweenCalls() throws IOException, InterruptedException {
         for (BackendFactory factory : TestBackends.of(true)) {
             try (AndroidEmulator emulator = load(factory)) {
+                emulator.getThreadDispatcher().setTimeSlice(0, TimeUnit.MILLISECONDS); // for no signal to interrupt the code
                 Module module = load(emulator);
                 module.callFunction(emulator, "set_alarm", 20);
                 assertEquals(0, module.callFunction(emulator, "count_handled").intValue());

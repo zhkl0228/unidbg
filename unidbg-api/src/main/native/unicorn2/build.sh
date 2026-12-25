@@ -6,7 +6,7 @@ RESOURCES_DIR="$SCRIPT_DIR/../../resources/natives"
 # Upstream unicorn 2.1.4 and unidbg's changes to it, a commit each, on a branch of the fork
 UNICORN_REPO="https://github.com/zhkl0228/unicorn"
 UNICORN_BRANCH="unidbg-2.1.4"
-UNICORN_COMMIT="09cf2b703ac4a1c06cd705936578074d2e3a7ed0"
+UNICORN_COMMIT="9716f21bdf19bdda67288f57a58a09d6a7874e00"
 UNICORN_HOME="${UNICORN_HOME:-$HOME/git/unicorn-2.1.4}"
 IMAGE_NAME="unidbg-unicorn2-builder"
 NPROC=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)

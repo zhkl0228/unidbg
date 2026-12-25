@@ -352,50 +352,6 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_regis
   return (jlong)nh;
 }
 
-static void hook_count_cb(uc_engine *eng, uint64_t address, uint32_t size, void *user_data) {
-  struct new_hook *nh = (struct new_hook *) user_data;
-  nh->unicorn->emu_counter++;
-
-  if (nh->unicorn->emu_counter > nh->unicorn->emu_count) {
-    uc_emu_stop(eng);
-
-    int need_detach;
-    JNIEnv *env = jni_env_attach(&need_detach);
-    (*env)->CallVoidMethod(env, nh->hook, onCode, (jlong)address, (int)size);
-    jni_env_detach(need_detach);
-  }
-}
-
-/*
- * Class:     com_github_unidbg_arm_backend_unicorn_Unicorn
- * Method:    register_emu_count_hook
- * Signature: (JJLcom/github/unidbg/arm/backend/unicorn/Unicorn/NewHook;)J
- */
-JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_register_1emu_1count_1hook
-  (JNIEnv *env, jclass cls, jlong handle, jlong emu_count, jobject hook) {
-  t_unicorn unicorn = (t_unicorn) handle;
-  unicorn->emu_count = emu_count;
-
-  if (emu_count > 0 && unicorn->count_hook == 0) {
-    struct new_hook *nh = calloc(1, sizeof(struct new_hook));
-    nh->hook = (*env)->NewGlobalRef(env, hook);
-    nh->unicorn = unicorn;
-    nh->next = NULL;
-
-    uc_err err = uc_hook_add(unicorn->uc, &unicorn->count_hook, UC_HOOK_CODE, hook_count_cb, nh, 1, 0);
-    if (err != UC_ERR_OK) {
-      (*env)->DeleteGlobalRef(env, nh->hook);
-      free(nh);
-      throwException(env, err);
-      return 0;
-    }
-    nh->hh = unicorn->count_hook;
-    track_hook(unicorn, nh);
-    return (jlong)nh;
-  }
-  return 0;
-}
-
 /*
  * Class:     com_github_unidbg_arm_backend_unicorn_Unicorn
  * Method:    registerHook
@@ -527,17 +483,18 @@ JNIEXPORT jbyteArray JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_
 /*
  * Class:     com_github_unidbg_arm_backend_unicorn_Unicorn
  * Method:    emu_start
- * Signature: (JJJJJ)V
+ * Signature: (JJJJJ)Z
  */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_emu_1start
+JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_emu_1start
   (JNIEnv *env, jclass cls, jlong handle, jlong begin, jlong until, jlong timeout, jlong count) {
   t_unicorn unicorn = (t_unicorn) handle;
   uc_engine *eng = unicorn->uc;
-  unicorn->emu_counter = 0;
   uc_err err = uc_emu_start(eng, (uint64_t)begin, (uint64_t)until, (uint64_t)timeout, (size_t)count);
   if (err != UC_ERR_OK) {
     throwException(env, err);
+    return JNI_FALSE;
   }
+  return uc_emu_interrupted(eng) ? JNI_TRUE : JNI_FALSE;
 }
 
 /*
@@ -553,6 +510,17 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_emu_1s
   if (err != UC_ERR_OK) {
     throwException(env, err);
   }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_unicorn_Unicorn
+ * Method:    emu_interrupt
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_emu_1interrupt
+  (JNIEnv *env, jclass cls, jlong handle) {
+  t_unicorn unicorn = (t_unicorn) handle;
+  uc_emu_interrupt(unicorn->uc);
 }
 
 /*

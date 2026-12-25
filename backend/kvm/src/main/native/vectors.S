@@ -25,9 +25,10 @@
  * on: at a load or store of general registers, AArch64, A32 or Thumb, neither exclusive nor atomic, a watch record of
  * the registers before it goes into the ring, and the instruction steps over the watchpoints, MDSCR_EL1.MDE off and the
  * software step on. The step exception after it records the registers after it in a post record, which hold what a load
- * read, and restores MDSCR_EL1. A watchpoint the ring does not take leaves, for the host to report the accesses and have
- * the instruction step over the watchpoints the same way, with no record after it. An instruction stepping over that
- * leaves before its step exception, by an exception of its own, has the native code restore MDSCR_EL1.
+ * read, and restores MDSCR_EL1; it leaves for an emu_interrupt that found the instruction stepping over. A watchpoint
+ * the ring does not take leaves, for the host to report the accesses and have the instruction step over the watchpoints
+ * the same way, with no record after it. An instruction stepping over that leaves before its step exception, by an
+ * exception of its own, has the native code restore MDSCR_EL1.
  *
  * SP_EL1 holds the control page, see CONTROL_* in kvm.h:
  *   0x00 x0, x1 and 0x40 x2, x3, saved while this code runs
@@ -36,7 +37,7 @@
  *   0x50 begin and 0x58 end of the window, end excluded
  *   0x60 where the next record goes, 0x68 the last address a record may start at, 0 for no ring
  *   0x70 the steps outside the window left, 0x78 what a step in the window sets them to
- *   0x80 nonzero for every step to leave
+ *   0x80 nonzero for every step to leave: the low half as KvmBackend has it, the high half, 0x84, for an emu_interrupt
  *   0x88 the last address a watch record may start at, with room for its post record after it, 0 for no watch ring
  *   0x90 nonzero while an instruction steps over the watchpoints: 1 recorded, 2 reported by the host
  *   0x98 the MDSCR_EL1 to restore after it
@@ -237,6 +238,8 @@ lower:
     ldr x1, [sp, #0x98]
     msr mdscr_el1, x1
     tbnz x1, #0, step               // the host steps: this step goes on as any other
+    ldr w0, [sp, #0x84]
+    cbnz w0, 8f                     // an emu_interrupt
     ldp x0, x1, [sp]
     ldp x2, x3, [sp, #0x40]
     eret

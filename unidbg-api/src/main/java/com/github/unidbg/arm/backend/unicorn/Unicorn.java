@@ -1,6 +1,5 @@
 package com.github.unidbg.arm.backend.unicorn;
 
-import com.github.unidbg.thread.ThreadContextSwitchException;
 import org.scijava.nativelib.NativeLibraryUtil;
 import org.scijava.nativelib.NativeLoader;
 import unicorn.UnicornConst;
@@ -248,15 +247,6 @@ public class Unicorn {
 
     private static native void reg_write(long handle, int regid, long value) throws UnicornException;
 
-    public UnHook registerEmuCountHook(long emu_count) {
-        NewHook hook = new NewHook((CodeHook) (u, address, size, user) -> {
-            throw new ThreadContextSwitchException();
-        }, null);
-        return new UnHook(register_emu_count_hook(nativeHandle, emu_count, hook));
-    }
-
-    private static native long register_emu_count_hook(long handle, long emu_count, NewHook hook);
-
     /**
      * Read memory contents.
      *
@@ -421,12 +411,13 @@ public class Unicorn {
      * @param until    Address where emulation stops (i.e when this address is hit)
      * @param timeout  Duration to emulate the code (in microseconds). When this value is 0, we will emulate the code in infinite time, until the code is finished.
      * @param count    The number of instructions to be emulated. When this value is 0, we will emulate all the code available, until the code is finished.
+     * @return whether it left for {@link #emu_interrupt()}, and is to go on at the pc
      */
-    public void emu_start(long begin, long until, long timeout, long count) throws UnicornException {
-        emu_start(nativeHandle, begin, until, timeout, count);
+    public boolean emu_start(long begin, long until, long timeout, long count) throws UnicornException {
+        return emu_start(nativeHandle, begin, until, timeout, count);
     }
 
-    private static native void emu_start(long handle, long begin, long until, long timeout, long count) throws UnicornException;
+    private static native boolean emu_start(long handle, long begin, long until, long timeout, long count) throws UnicornException;
 
     /**
      * Stop emulation (which was started by emu_start() ).
@@ -438,6 +429,16 @@ public class Unicorn {
     }
 
     private static native void emu_stop(long handle) throws UnicornException;
+
+    /**
+     * Has the emulation leave at the next block, before the hooks of its first instruction: called by another thread
+     * while it runs.
+     */
+    public void emu_interrupt() {
+        emu_interrupt(nativeHandle);
+    }
+
+    private static native void emu_interrupt(long handle);
 
     /**
      * Allocate a region that can be used with uc_context_{save,restore} to perform

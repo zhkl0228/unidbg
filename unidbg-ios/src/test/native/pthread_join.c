@@ -60,6 +60,18 @@ API long join_finished(long arg) {
   return ret ? -ret : (long) value;
 }
 
+// This thread, which makes no system call until the other is over
+API long join_spinning(long arg) {
+  pthread_t id;
+  void *value = NULL;
+  finished = 0;
+  pthread_create(&id, NULL, sleeps, (void *) arg);
+  while (!finished) {
+  }
+  int ret = pthread_join(id, &value);
+  return ret ? -ret : (long) value;
+}
+
 API long join_many(void) {
   pthread_t ids[8];
   long sum = 0;

@@ -12,14 +12,14 @@ take out what gets done, and add what a change leaves open.
 
 ### System calls
 
-- The signal of a timer comes when the guest makes a system call or its threads wait. Code that does neither until the
-  handler has run goes on for good.
 - Timers throw with `CLOCK_TAI`, `clock_gettime` with the clock of a file, and `clock_nanosleep` with one that counts the
   time the guest runs.
 - Without the thread dispatcher the signal mask of `ppoll`, `pselect6` and `epoll_pwait` has no effect.
 - `epoll_ctl` throws with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file that is not a pipe, a socket or one
   of `eventfd`, `timerfd` and `signalfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` with `exceptfds` fail with `ENOMEM`.
+- `getdents64` lists a symbolic link as what it leads to: `DT_REG` or `DT_DIR`, with the inode of that, where Linux has
+  `DT_LNK` and the inode of the link.
 - `chdir`, `symlinkat` and `linkat` are not implemented, and `getcwd` gives `.` instead of a path.
 - The permissions, the owner and the number (`st_ino`) that a file has for the guest last as long as the emulator. The file
   on the host keeps its own permissions, and the guest, which is root, may read and write every file whatever they are.

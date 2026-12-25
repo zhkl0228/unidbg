@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
@@ -73,7 +74,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     protected final Kvm kvm;
     private final int pageSize;
 
-    private int slotIndex;
+    private int slotIndex; // the slots below are in use
     private final UserMemoryRegion[] slots;
     protected final Map<Long, UserMemoryRegion> memoryRegionMap; // key is guest_phys_addr
     protected final Stage1PageTables tables;
@@ -269,78 +270,22 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
      * The memory region alone, of pages of the host, which stage 1 does not map.
      */
     private void mapRegion(long address, long size) {
+        addRegion(address, size, 0L);
+    }
+
+    /**
+     * @param hostAddress of memory that a region had before, or 0 for new memory
+     */
+    private void addRegion(long address, long size, long hostAddress) {
         int slot = allocateSlot();
-        long userspace_addr = kvm.set_user_memory_region(slot, address, size, 0L);
+        long userspace_addr = kvm.set_user_memory_region(slot, address, size, hostAddress);
         if (log.isDebugEnabled()) {
             log.debug("mem_map slot={}, address=0x{}, size=0x{}, userspace_addr=0x{}", slot, Long.toHexString(address), Long.toHexString(size), Long.toHexString(userspace_addr));
         }
         UserMemoryRegion region = new UserMemoryRegion(slot, address, size, userspace_addr);
         memoryRegionMap.put(region.guest_phys_addr, region);
-        slots[slot++] = region;
-        slotIndex = slot;
-    }
-
-    private void mem_unmap_page(long address, UserMemoryRegion region) {
-        if (pageSize == region.memory_size) { // page size region
-            if (address != region.guest_phys_addr) {
-                throw new IllegalStateException("address=0x" + Long.toHexString(address) + ", guest_phys_addr=0x" + Long.toHexString(region.guest_phys_addr));
-            }
-
-            kvm.remove_user_memory_region(region.slot, region.guest_phys_addr, region.memory_size, region.userspace_addr, 0x0);
-            slotIndex = region.slot;
-            slots[slotIndex] = null;
-            memoryRegionMap.remove(region.guest_phys_addr);
-            return;
-        }
-        if (address == region.guest_phys_addr && pageSize < region.memory_size) { // region first page
-            kvm.remove_user_memory_region(region.slot, region.guest_phys_addr, pageSize, region.userspace_addr, 0x0);
-            memoryRegionMap.remove(region.guest_phys_addr);
-
-            long userspace_addr = kvm.set_user_memory_region(region.slot, region.guest_phys_addr + pageSize, region.memory_size - pageSize, region.userspace_addr + pageSize);
-            UserMemoryRegion newRegion = new UserMemoryRegion(region.slot, region.guest_phys_addr + pageSize, region.memory_size - pageSize, userspace_addr);
-            memoryRegionMap.put(newRegion.guest_phys_addr, newRegion);
-            slots[newRegion.slot] = newRegion;
-            return;
-        }
-        if (address > region.guest_phys_addr && address + pageSize == region.guest_phys_addr + region.memory_size) { // region last page
-            long off = address - region.guest_phys_addr;
-            kvm.remove_user_memory_region(region.slot, region.guest_phys_addr, pageSize, region.userspace_addr, off);
-            memoryRegionMap.remove(region.guest_phys_addr);
-
-            long userspace_addr = kvm.set_user_memory_region(region.slot, region.guest_phys_addr, region.memory_size - pageSize, region.userspace_addr);
-            UserMemoryRegion newRegion = new UserMemoryRegion(region.slot, region.guest_phys_addr, region.memory_size - pageSize, userspace_addr);
-            memoryRegionMap.put(newRegion.guest_phys_addr, newRegion);
-            slots[newRegion.slot] = newRegion;
-            return;
-        }
-
-        // region middle page
-        if (address > region.guest_phys_addr && address + pageSize < region.guest_phys_addr + region.memory_size) { // split region
-            kvm.remove_user_memory_region(region.slot, region.guest_phys_addr, 0, region.userspace_addr, 0);
-            memoryRegionMap.remove(region.guest_phys_addr);
-
-            long first_memory_size = address - region.guest_phys_addr;
-            long second_memory_size = region.memory_size - first_memory_size;
-            long first_guest_phys_addr = region.guest_phys_addr;
-
-            long first_userspace_addr = kvm.set_user_memory_region(region.slot, first_guest_phys_addr, first_memory_size, region.userspace_addr);
-
-            UserMemoryRegion first = new UserMemoryRegion(region.slot, first_guest_phys_addr, first_memory_size, first_userspace_addr);
-            memoryRegionMap.put(first.guest_phys_addr, first);
-            slots[first.slot] = first;
-
-            int slot = allocateSlot();
-            long second_userspace_addr = kvm.set_user_memory_region(slot, address, second_memory_size, first_userspace_addr + first_memory_size);
-            UserMemoryRegion second = new UserMemoryRegion(slot, address, second_memory_size, second_userspace_addr);
-            memoryRegionMap.put(second.guest_phys_addr, second);
-            slots[slot++] = second;
-            slotIndex = slot;
-
-            unmapRegion(address, pageSize);
-            return;
-        }
-
-        throw new UnsupportedOperationException("address=0x" + Long.toHexString(address));
+        slots[slot] = region;
+        slotIndex = slot + 1;
     }
 
     @Override
@@ -348,28 +293,30 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         tables.unmap(address, size);
     }
 
+    /**
+     * Takes the range out of each region it is in, whose pages before and after it become regions of their own. Not page by
+     * page: a change of a slot costs KVM some 0.1 ms, and all pages of the slot their stage 2 mappings.
+     */
     private void unmapRegion(long address, long size) {
-        for (long i = address; i < address + size; i += pageSize) {
-            UserMemoryRegion userMemoryRegion = findUserMemoryRegion(i);
+        for (UserMemoryRegion region : new ArrayList<>(memoryRegionMap.values())) {
+            long begin = Math.max(address, region.guest_phys_addr);
+            long regionEnd = region.guest_phys_addr + region.memory_size;
+            long end = Math.min(address + size, regionEnd);
+            if (begin >= end) {
+                continue;
+            }
 
-            mem_unmap_page(i, userMemoryRegion);
-        }
-    }
-
-    private UserMemoryRegion findUserMemoryRegion(long i) {
-        UserMemoryRegion userMemoryRegion = null;
-        for (UserMemoryRegion region : memoryRegionMap.values()) {
-            long min = Math.max(i, region.guest_phys_addr);
-            long max = Math.min(i + pageSize, region.guest_phys_addr + region.memory_size);
-            if (min < max) {
-                userMemoryRegion = region;
-                break;
+            kvm.remove_user_memory_region(region.slot, region.guest_phys_addr, end - begin, region.userspace_addr, begin - region.guest_phys_addr);
+            memoryRegionMap.remove(region.guest_phys_addr);
+            slots[region.slot] = null;
+            slotIndex = Math.min(slotIndex, region.slot);
+            if (region.guest_phys_addr < begin) {
+                addRegion(region.guest_phys_addr, begin - region.guest_phys_addr, region.userspace_addr);
+            }
+            if (end < regionEnd) {
+                addRegion(end, regionEnd - end, region.userspace_addr + end - region.guest_phys_addr);
             }
         }
-        if (userMemoryRegion == null) {
-            throw new IllegalStateException("find userMemoryRegion failed: i=0x" + Long.toHexString(i));
-        }
-        return userMemoryRegion;
     }
 
     /**
@@ -492,11 +439,38 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         }
         ranStepping = stepping;
         try {
-            kvm.emu_start(begin);
+            interrupted = kvm.emu_start(begin);
         } catch (KvmException e) {
             throw new BackendException(e);
         }
+        if (interrupted) {
+            exclusiveLost = true;
+            clearExclusive();
+        }
     }
+
+    private boolean interrupted;
+
+    @Override
+    public void emu_interrupt() {
+        kvm.emu_interrupt();
+    }
+
+    @Override
+    public boolean isInterrupted() {
+        return interrupted;
+    }
+
+    /**
+     * The code left for {@link #emu_interrupt()} since its last store-exclusive that ran here: others may have run
+     * between its load-exclusive and the next one, which cannot assume that the monitor held.
+     */
+    protected boolean exclusiveLost;
+
+    /**
+     * Clears the exclusive monitor kept here, as other code may run now.
+     */
+    protected abstract void clearExclusive();
 
     @Override
     public final void emu_stop() throws BackendException {
@@ -884,7 +858,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             replayable &= hooked.replayable;
         }
         control.putLong(CONTROL_RING_LIMIT, replayable ? STEP_RING + (long) (STEP_RING_RECORDS - 1) * STEP_RECORD_SIZE : 0);
-        control.putLong(CONTROL_EVERY_STEP, everyStep ? 1 : 0);
+        control.putInt(CONTROL_EVERY_STEP, everyStep ? 1 : 0);
         if (everyStep || everywhere) {
             stepOn();
         }

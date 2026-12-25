@@ -6,6 +6,7 @@
 // The pages of Hypervisor.framework, of stage 2
 #define PAGE_BITS 14 // 16k
 #define HVF_PAGE_SIZE (1ULL << PAGE_BITS)
+#define TABLE_PART_BITS 11 // the entries of page_table in one page of the host
 #define HVF_PAGE_MASK (HVF_PAGE_SIZE-1)
 // The pages of the guest, of stage 1
 #define GUEST_PAGE_BITS 12 // 4k
@@ -68,6 +69,7 @@ static uint32_t syn_get_ec(uint64_t syn) {
 
 #define PSR_MODE_EL0t	0x00000000
 #define PSR_MODE_EL1h	0x00000005
+#define PSR_MODE_MASK	0x0000000f
 
 #define PSR_F_BIT	0x00000040
 #define PSR_I_BIT	0x00000080
@@ -100,4 +102,5 @@ typedef struct cpu_context {
   uint64_t cpacr;
   uint64_t tpidr;
   uint64_t tpidrro;
+  bool exclusive_lost; // as hypervisor_cpu has it
 } *t_cpu_context;

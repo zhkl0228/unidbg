@@ -13,6 +13,7 @@ import com.github.unidbg.memory.Memory;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.concurrent.TimeUnit;
 
 public class ThreadTest extends AbstractJni {
 
@@ -22,7 +23,7 @@ public class ThreadTest extends AbstractJni {
         emulator = AndroidEmulatorBuilder.for32Bit()
                 .addBackendFactory(new Unicorn2Factory(false))
                 .setProcessName("test").build();
-        emulator.getBackend().registerEmuCountHook(10000); // 设置执行多少条指令切换一次线程
+        emulator.getThreadDispatcher().setTimeSlice(1, TimeUnit.MILLISECONDS); // for the threads to take many turns
         final Memory memory = emulator.getMemory();
         memory.setLibraryResolver(new AndroidResolver(23));
 

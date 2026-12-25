@@ -218,7 +218,7 @@ For an IPA, override `createEmulator` in a subclass of `IpaLoader64` and return 
 
 ### Threads and dispatch queues
 
-Keep `setEnableThreadDispatcher(true)`: without it neither a thread the target starts nor a block it sends to a global queue ever runs. With it both run while the function that is called waits, as for a semaphore, and go on with the next call. Blocks sent to dispatch queues can also be steered:
+Keep `setEnableThreadDispatcher(true)`: without it neither a thread the target starts nor a block it sends to a global queue ever runs. With it both run while the function that is called waits, as for a semaphore, or in turns with it once it has run for 100 ms, and go on with the next call. Blocks sent to dispatch queues can also be steered:
 
 ```java
 HookLoader.load(emulator).hookDispatchAsync((emu, dq, fun, isBarrierAsync) -> DispatchAsyncCallback.Result.direct_run);

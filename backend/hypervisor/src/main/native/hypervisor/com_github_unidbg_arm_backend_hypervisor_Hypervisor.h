@@ -21,6 +21,8 @@ extern "C" {
 #define com_github_unidbg_arm_backend_hypervisor_Hypervisor_STAGE1_TABLES 4034920448LL
 #undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_PSTATE_00024SS
 #define com_github_unidbg_arm_backend_hypervisor_Hypervisor_PSTATE_00024SS 2097152LL
+#undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_INTERRUPTED
+#define com_github_unidbg_arm_backend_hypervisor_Hypervisor_INTERRUPTED 2L
 #undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_NOT_MAPPED
 #define com_github_unidbg_arm_backend_hypervisor_Hypervisor_NOT_MAPPED -1L
 #undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RECORD_SIZE
@@ -323,6 +325,14 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
  * Signature: (J)I
  */
 JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_emu_1stop
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    emu_interrupt
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_emu_1interrupt
   (JNIEnv *, jclass, jlong);
 
 /*

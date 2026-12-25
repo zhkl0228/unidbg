@@ -15,11 +15,15 @@
 #include "com_github_unidbg_arm_backend_hypervisor_Hypervisor.h"
 #include "com_github_unidbg_arm_backend_HypervisorFactory.h"
 
+#define NO_VCPU UINT64_MAX
+
 typedef struct hypervisor {
   bool is64Bit = false;
   // By the number of a page of the host: its memory, null when the guest has none there
   size_t num_page_table_entries = 0;
   void **page_table = nullptr;
+  // Which parts of page_table have had an entry, see next_page
+  bool table_used[1ULL << (PAGE_TABLE_ADDRESS_SPACE_BITS - PAGE_BITS - TABLE_PART_BITS)] = {};
   uint64_t mapped_pages = 0;
   // By the number of a page of the guest: PAGE_MAPPED and the permissions its stage 1 tables give EL0, 0 when it is not
   // mapped
@@ -59,6 +63,9 @@ typedef struct hypervisor {
   // iOS code reads the comm page, which the guest cannot map: answered by comm_page_read
   bool comm_page = false;
   std::atomic<bool> stop_request{false};
+  // Another thread asked the run to leave, by emu_interrupt, and to go on later; the vCPU that runs, NO_VCPU when none
+  std::atomic<bool> interrupt_request{false};
+  std::atomic<hv_vcpu_t> running_vcpu{NO_VCPU};
   uint64_t sp = 0ULL;
   uint64_t cpacr = 0ULL;
   uint64_t tpidr = 0ULL;
@@ -165,6 +172,23 @@ static bool pages_mapped(t_hypervisor hypervisor, uint64_t first, uint64_t count
 }
 
 /*
+ * The first of the host's pages mapped from idx on, or num_page_table_entries. Skips the parts of the table that never
+ * had an entry: to read them has the host map a page for each.
+ */
+static uint64_t next_page(t_hypervisor hypervisor, uint64_t idx) {
+  while(idx < hypervisor->num_page_table_entries) {
+    if(!hypervisor->table_used[idx >> TABLE_PART_BITS]) {
+      idx = ((idx >> TABLE_PART_BITS) + 1) << TABLE_PART_BITS;
+    } else if(hypervisor->page_table[idx] == nullptr) {
+      idx++;
+    } else {
+      break;
+    }
+  }
+  return idx;
+}
+
+/*
  * Frees the host memory of mapped pages [first, first + count) and takes them out of the page table: a munmap for
  * each run of pages whose host memory is contiguous.
  */
@@ -238,6 +262,11 @@ static bool step_in_window(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cp
   }
   if(get_memory(hypervisor, elr) == nullptr) {
     return false;
+  }
+  if(hypervisor->interrupt_request) { // before the code hook of the instruction runs
+    cpu->interrupted = true;
+    *handled = true;
+    return true;
   }
   if(env->CallBooleanMethod(hypervisor->callback, hypervisor->onCodeStep, (jlong) elr) == JNI_TRUE) {
     *handled = step_on(env, hypervisor, cpu, elr);
@@ -532,7 +561,8 @@ static void set_exclusive_monitor(t_hypervisor hypervisor, t_hypervisor_cpu cpu,
  * Does a store-exclusive here, which never succeeds when it runs after an exception: it succeeds when it stores
  * what the monitor holds, the address and size of the last load-exclusive and the bytes still there; with
  * assume_monitor, the load-exclusive ran unwatched and set the monitor the exception cleared, with nothing else
- * running in between. Like unicorn, a success reports a read and then a write of all the bytes, 8 at a time.
+ * running in between, unless the code left for an emu_interrupt: then it may fail, as after any exception. Like
+ * unicorn, a success reports a read and then a write of all the bytes, 8 at a time.
  */
 static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu, const t_ldst *ldst, uint64_t elr, bool assume_monitor) {
   uint64_t address = ldst_address(hypervisor, cpu, ldst);
@@ -544,9 +574,10 @@ static bool store_exclusive(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_c
     return false;
   }
   int size = ldst->size * ldst->count;
-  bool success = assume_monitor || (address == cpu->exclusive_address && size == cpu->exclusive_size &&
+  bool success = (assume_monitor && !cpu->exclusive_lost) || (address == cpu->exclusive_address && size == cpu->exclusive_size &&
                                     memcmp(data, cpu->exclusive_value, size) == 0);
   cpu->exclusive_address = UINT64_MAX;
+  cpu->exclusive_lost = false;
   if(success) {
     uint8_t bytes[16];
     general_bytes(cpu, ldst, ldst->regs[0], ldst->regs[1], bytes);
@@ -785,8 +816,9 @@ static bool drain_ring(JNIEnv *env, t_hypervisor hypervisor, uint64_t *control) 
   return true;
 }
 
-// A sequence that leaves without a store-exclusive steps this many instructions before the watchpoints come back
-#define EXCLUSIVE_MAX_STEPS 16
+// A sequence that leaves without a store-exclusive steps this many instructions before the watchpoints come back: the
+// 128 bytes the two may be apart for the architecture to have their loop end
+#define EXCLUSIVE_MAX_STEPS 32
 
 /*
  * A step through an exclusive sequence with the watchpoints off: reports the accesses of the instruction about to
@@ -1090,8 +1122,44 @@ static void invalidate_tlb(t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
   HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, HV_REG_PC, TLB_INVALIDATION));
 }
 
+/*
+ * Whether the code can leave for an emu_interrupt where the vCPU stopped, and go on there later as if it had not: not
+ * while the Java side steps, as the code hook of the instruction to run next has been called, see step_in_window, nor
+ * with an instruction half done that a watchpoint stopped. A vCPU that hv_vcpus_exit stopped in EL1, on its way in or
+ * out, has the registers of EL0 in part. ELR_EL1 and SPSR_EL1 hold the pc and pstate of EL0 after.
+ */
+static bool can_leave(t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
+  uint64_t *ring = hypervisor->step_ring;
+  if(cpu->java_step || cpu->watch_off || cpu->moved || (ring && ring[STEP_RING_IN_STEP_OVER])) {
+    return false;
+  }
+  uint64_t cpsr = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_CPSR, &cpsr));
+  if((cpsr & PSR_MODE_MASK) != PSR_MODE_EL0t) {
+    return cpu->vcpu_exit->reason != HV_EXIT_REASON_CANCELED;
+  }
+  uint64_t pc = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, HV_REG_PC, &pc));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_ELR_EL1, pc));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, HV_SYS_REG_SPSR_EL1, cpsr));
+  return true;
+}
+
+/*
+ * Has the code leave for an emu_interrupt, with the exclusive monitor lost: the others that run may store there.
+ */
+static int leave_interrupted(t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
+  hypervisor->interrupt_request = false;
+  cpu->interrupted = false;
+  cpu->exclusive_address = UINT64_MAX;
+  cpu->exclusive_lost = true;
+  return com_github_unidbg_arm_backend_hypervisor_Hypervisor_INTERRUPTED;
+}
+
 static int cpu_loop(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) {
   hypervisor->stop_request = false;
+  hypervisor->interrupt_request = false;
+  cpu->interrupted = false;
   while(true) {
     if(hypervisor->tlb_stale) {
       invalidate_tlb(hypervisor, cpu);
@@ -1103,15 +1171,19 @@ static int cpu_loop(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) 
     uint64_t *ring = hypervisor->step_ring;
     if(ring) {
       sync_sys_reg(cpu, HV_SYS_REG_SP_EL1, STEP_RING_CONTROL, &cpu->sp_el1);
-      bool take = hypervisor->step_ring_on && cpu->java_step && !cpu->watch_off && !cpu->exclusive_stepping;
+      // An emu_interrupt waits for the next step exception to leave the guest
+      bool take = hypervisor->step_ring_on && cpu->java_step && !cpu->watch_off && !cpu->exclusive_stepping && !hypervisor->interrupt_request;
       ring[STEP_RING_BEGIN] = take ? hypervisor->step_begin : 0;
       ring[STEP_RING_END] = take ? hypervisor->step_end : 0;
       ring[STEP_RING_SKIP] = hypervisor->step_skip;
-      ring[STEP_RING_WATCH_ON] = hypervisor->watch_ring_on;
+      ring[STEP_RING_WATCH_ON] = hypervisor->watch_ring_on && !hypervisor->interrupt_request;
       ring[STEP_RING_CODE_STEP] = cpu->java_step;
     }
     cpu->sys_regs_known = true;
     HYP_ASSERT_SUCCESS(hv_vcpu_run(cpu->vcpu));
+    if(cpu->vcpu_exit->reason == HV_EXIT_REASON_CANCELED && !(hypervisor->interrupt_request && can_leave(hypervisor, cpu))) {
+      continue; // The next exit, or the next emu_interrupt, may find it where it can leave
+    }
     cpu->ring_stepped_over = ring && ring[STEP_RING_IN_STEP_OVER];
     if(cpu->ring_stepped_over) {
       // The instruction a watchpoint stopped left the guest before its step exception: the watchpoints back on and
@@ -1142,6 +1214,8 @@ static int cpu_loop(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) 
           return 1;
         }
       }
+      case HV_EXIT_REASON_CANCELED:
+        return leave_interrupted(hypervisor, cpu);
       default:
         fprintf(stderr, "Unexpected VM exit reason: %d\n", cpu->vcpu_exit->reason);
         abort();
@@ -1150,6 +1224,9 @@ static int cpu_loop(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) 
 
     if(hypervisor->stop_request && !cpu->moved) { // else once the instruction ended and the pc is the one written
       break;
+    }
+    if(cpu->interrupted || (hypervisor->interrupt_request && can_leave(hypervisor, cpu))) {
+      return leave_interrupted(hypervisor, cpu);
     }
   }
   return 0;
@@ -1494,7 +1571,10 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   } else {
     abort();
   }
-  return cpu_loop(env, hypervisor, cpu);
+  hv_vcpu_t suspended = hypervisor->running_vcpu.exchange(cpu->vcpu);
+  int ret = cpu_loop(env, hypervisor, cpu);
+  hypervisor->running_vcpu = suspended;
+  return ret;
 }
 
 static void destroy_hypervisor_cpu(void *data) {
@@ -1599,11 +1679,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   (JNIEnv *env, jclass clazz, jlong handle) {
   auto hypervisor = (t_hypervisor) handle;
   // Each run of mapped pages
-  for(uint64_t idx = 0; hypervisor->mapped_pages > 0 && idx < hypervisor->num_page_table_entries;) {
-    if(hypervisor->page_table[idx] == nullptr) {
-      idx++;
-      continue;
-    }
+  for(uint64_t idx = next_page(hypervisor, 0); idx < hypervisor->num_page_table_entries; idx = next_page(hypervisor, idx)) {
     uint64_t run = idx + 1;
     while(run < hypervisor->num_page_table_entries && hypervisor->page_table[run] != nullptr) {
       run++;
@@ -1690,6 +1766,7 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   }
   for(uint64_t i = 0; i < count; i++) {
     hypervisor->page_table[first + i] = &start_addr[i << PAGE_BITS];
+    hypervisor->table_used[(first + i) >> TABLE_PART_BITS] = true;
   }
   hypervisor->mapped_pages += count;
   return 0;
@@ -2213,6 +2290,7 @@ static void save_context(t_hypervisor hypervisor, t_hypervisor_cpu cpu, t_cpu_co
   ctx->cpacr = hypervisor->cpacr;
   ctx->tpidr = hypervisor->tpidr;
   ctx->tpidrro = hypervisor->tpidrro;
+  ctx->exclusive_lost = cpu->exclusive_lost;
 }
 
 static void restore_context(t_hypervisor hypervisor, t_hypervisor_cpu cpu, t_cpu_context ctx) {
@@ -2242,6 +2320,7 @@ static void restore_context(t_hypervisor hypervisor, t_hypervisor_cpu cpu, t_cpu
   hypervisor->cpacr = ctx->cpacr;
   hypervisor->tpidr = ctx->tpidr;
   hypervisor->tpidrro = ctx->tpidrro;
+  cpu->exclusive_lost = ctx->exclusive_lost;
   cpu->sys_regs_known = false; // before macOS 27 the context copy above overwrote them in the vCPU
 }
 
@@ -2321,6 +2400,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
   if(cpu->watch_off) {
     end_step_over(hypervisor, cpu);
   }
+  cpu->exclusive_lost = false;
   return (jlong) run;
 }
 
@@ -2339,6 +2419,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   if (!cpu) return;
   restore_context(hypervisor, cpu, &run->context);
   hypervisor->stop_request = run->stop_request;
+  hypervisor->interrupt_request = false; // one that came too late for the run that has ended
   cpu->pc_written = run->pc_written;
   if(cpu->watch_off != run->watch_off) {
     set_watchpoints(hypervisor, cpu, !run->watch_off);
@@ -2400,6 +2481,21 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    emu_interrupt
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_emu_1interrupt
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  auto hypervisor = (t_hypervisor) handle;
+  hypervisor->interrupt_request = true;
+  hv_vcpu_t vcpu = hypervisor->running_vcpu;
+  if(vcpu != NO_VCPU) { // else the run has yet to begin or has ended
+    HYP_ASSERT_SUCCESS(hv_vcpus_exit(&vcpu, 1));
+  }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    mem_allocated_size
  * Signature: (J)J
  */
@@ -2422,14 +2518,8 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
   if(pages_per_hvf == 0) pages_per_hvf = 1;
   uint64_t resident = 0;
   char vec[16];
-  uint64_t seen = 0;
-  for(uint64_t idx = 0; seen < hypervisor->mapped_pages && idx < hypervisor->num_page_table_entries; idx++) {
-    void *page = hypervisor->page_table[idx];
-    if(page == nullptr) {
-      continue;
-    }
-    seen++;
-    if(mincore((caddr_t) page, HVF_PAGE_SIZE, vec) == 0) {
+  for(uint64_t idx = next_page(hypervisor, 0); idx < hypervisor->num_page_table_entries; idx = next_page(hypervisor, idx + 1)) {
+    if(mincore((caddr_t) hypervisor->page_table[idx], HVF_PAGE_SIZE, vec) == 0) {
       for(size_t i = 0; i < pages_per_hvf; i++) {
         if(vec[i] & 1) {
           resident += sys_page_size;

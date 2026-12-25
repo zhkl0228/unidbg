@@ -74,6 +74,14 @@ public class PthreadJoinTest {
     }
 
     @Test
+    public void spinUntilTheThreadIsOver() throws IOException {
+        check(() -> {
+            assertEquals(10, call("_join_spinning", 5));
+            assertEquals(12, call("_join_spinning", 6));
+        });
+    }
+
+    @Test
     public void severalThreads() throws IOException {
         check(() -> {
             assertEquals((1 + 3 + 5 + 7) * 2 + (2 + 4 + 6) * 3, call("_join_many"));

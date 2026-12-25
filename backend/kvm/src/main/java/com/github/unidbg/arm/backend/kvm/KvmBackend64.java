@@ -35,9 +35,10 @@ public class KvmBackend64 extends KvmBackend {
 
     /**
      * A load-exclusive a watchpoint stopped has this many instructions after it run by a step, unless a store-exclusive
-     * or a CLREX comes first: see {@link KvmBackend#stepExclusive(boolean)}.
+     * or a CLREX comes first: see {@link KvmBackend#stepExclusive(boolean)}. They are the 128 bytes the two may be apart
+     * for the architecture to have their loop end.
      */
-    private static final int EXCLUSIVE_MAX_STEPS = 16;
+    private static final int EXCLUSIVE_MAX_STEPS = 32;
 
     private static final long DARWIN_KERNEL_BASE = 0xffffff80001f0000L;
 
@@ -303,6 +304,11 @@ public class KvmBackend64 extends KvmBackend {
     private int exclusiveSize;
     private byte[] exclusiveValue;
 
+    @Override
+    protected void clearExclusive() {
+        exclusiveAddress = -1;
+    }
+
     /**
      * A stepped store-exclusive would always fail, the monitor cleared by the step exception after its load-exclusive,
      * and an LDXR / STXR loop retry forever: like unicorn, the monitor is kept here instead. A load-exclusive runs and
@@ -373,8 +379,9 @@ public class KvmBackend64 extends KvmBackend {
             exclusiveAddress = -1;
             return false;
         }
-        boolean success = assumeMonitor || address == exclusiveAddress && size == exclusiveSize && Arrays.equals(kvm.mem_read(address, size), exclusiveValue);
+        boolean success = assumeMonitor && !exclusiveLost || address == exclusiveAddress && size == exclusiveSize && Arrays.equals(kvm.mem_read(address, size), exclusiveValue);
         exclusiveAddress = -1;
+        exclusiveLost = false;
         if (success) {
             byte[] bytes = generalBytes(ldst, ldst.regs[0], ldst.regs[1]);
             watchpoints.report(false, address, new byte[16], size);

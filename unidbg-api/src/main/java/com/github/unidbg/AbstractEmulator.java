@@ -325,6 +325,16 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         this.timeout = timeout;
     }
 
+    /**
+     * Any thread may ask.
+     *
+     * @return whether the debugger waits for its user
+     */
+    public final boolean isDebugging() {
+        Debugger debugger = this.debugger;
+        return debugger != null && debugger.isDebugging();
+    }
+
     private boolean running;
 
     @Override
@@ -420,6 +430,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         Memory memory = getMemory();
         long spBackup = memory.getStackPoint();
         long sp = getContext().getStackPointer().peer;
+        threadDispatcher.endRun();
         Runnable resume = backend.suspendRun();
         running = false;
         try {
@@ -429,6 +440,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
             memory.setStackPoint(spBackup);
             resume.run(); // after the stack point, which is the register too
             running = true;
+            threadDispatcher.beginRun();
         }
     }
 
@@ -456,7 +468,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
     }
 
     /**
-     * @return <code>null</code>表示执行未完成，需要线程调度
+     * @return null when the code is not at its end: it waits, or others have their turn
      */
     public final Number emulate(long begin, long until) throws PopContextException {
         if (running) {
@@ -486,7 +498,15 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
                 });
                 Runtime.getRuntime().addShutdownHook(exitHook);
             }
-            backend.emu_start(begin, until, 0, 0);
+            threadDispatcher.beginRun();
+            try {
+                backend.emu_start(begin, until, 0, 0);
+            } finally {
+                threadDispatcher.endRun();
+            }
+            if (backend.isInterrupted()) {
+                return null;
+            }
             if (is64Bit()) {
                 return backend.reg_read(Arm64Const.UC_ARM64_REG_X0);
             } else {

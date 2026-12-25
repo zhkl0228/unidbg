@@ -13,6 +13,11 @@ public class Kvm implements Closeable {
 
     private static native int setKvmCallback(long handle, KvmCallback callback);
 
+    /**
+     * What emu_start returns when the run left for {@link #emu_interrupt()}.
+     */
+    public static final int INTERRUPTED = 2;
+
     public static native int getMaxSlots(long handle);
     public static native int getPageSize();
     private static native long nativeInitialize(boolean is64Bit);
@@ -58,6 +63,7 @@ public class Kvm implements Closeable {
 
     private static native int emu_start(long handle, long pc);
     private static native int emu_stop(long handle);
+    private static native void emu_interrupt(long handle);
 
     public static native void free(long context);
     private static native long context_alloc(long handle);
@@ -358,11 +364,26 @@ public class Kvm implements Closeable {
         reg_write_vector(nativeHandle, index, vector);
     }
 
-    public void emu_start(long begin) {
+    /**
+     * @return whether the run left for {@link #emu_interrupt()}, and is to go on at the pc
+     */
+    public boolean emu_start(long begin) {
         int ret = emu_start(nativeHandle, begin);
+        if (ret == INTERRUPTED) {
+            return true;
+        }
         if (ret != 0) {
             throw new KvmException("ret=" + ret);
         }
+        return false;
+    }
+
+    /**
+     * Has the run leave between two instructions, the code hooks of the next one not called yet: called by another thread
+     * while it runs.
+     */
+    public void emu_interrupt() {
+        emu_interrupt(nativeHandle);
     }
 
     public void emu_stop() {

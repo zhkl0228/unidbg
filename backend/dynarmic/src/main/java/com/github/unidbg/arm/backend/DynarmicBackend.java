@@ -105,10 +105,22 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
         }
         this.until = until + 4;
         try {
-            dynarmic.emu_start(begin);
+            interrupted = dynarmic.emu_start(begin);
         } catch (DynarmicException e) {
             throw new BackendException(e);
         }
+    }
+
+    private boolean interrupted;
+
+    @Override
+    public void emu_interrupt() {
+        dynarmic.emu_interrupt();
+    }
+
+    @Override
+    public boolean isInterrupted() {
+        return interrupted;
     }
 
     @Override

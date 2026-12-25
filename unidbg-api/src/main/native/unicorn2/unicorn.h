@@ -14,9 +14,6 @@ typedef struct unicorn {
   uc_engine *uc;
   jint singleStep;
   jboolean fastDebug;
-  uc_hook count_hook;
-  uint64_t emu_count;
-  uint64_t emu_counter;
   struct new_hook *hook_list;
   int code_callbacks; // code hook callbacks running, see cb_hookcode_new
   uint64_t code_callback_address; // the address of the innermost

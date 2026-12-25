@@ -5,6 +5,7 @@ import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.SignalTask;
 import com.github.unidbg.signal.UnixSigSet;
+import com.github.unidbg.spi.SyscallHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -20,7 +21,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
- * 抢占式调度
+ * Runs one thread at a time: until its code waits, or its time slice ends, see {@link #setTimeSlice(long, TimeUnit)}.
  */
 public class UniThreadDispatcher implements ThreadDispatcher {
 
@@ -29,8 +30,50 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     private final List<Task> taskList = new ArrayList<>();
     private final AbstractEmulator<?> emulator;
 
+    private final RunLimiter runLimiter;
+
     public UniThreadDispatcher(AbstractEmulator<?> emulator) {
         this.emulator = emulator;
+        this.runLimiter = new RunLimiter(emulator.getBackend(), emulator::isDebugging);
+    }
+
+    private long timeSliceNanos = TimeUnit.MILLISECONDS.toNanos(100);
+
+    @Override
+    public void setTimeSlice(long time, TimeUnit unit) {
+        if (time < 0) {
+            throw new IllegalArgumentException("Invalid time slice: " + time);
+        }
+        timeSliceNanos = unit.toNanos(time);
+        limitRun();
+    }
+
+    @Override
+    public void beginRun() {
+        runLimiter.begin(getRunLimit());
+    }
+
+    @Override
+    public void endRun() {
+        runLimiter.end();
+    }
+
+    @Override
+    public void limitRun() {
+        runLimiter.limit(getRunLimit());
+    }
+
+    private long getRunLimit() {
+        SyscallHandler<?> syscallHandler = emulator.getSyscallHandler();
+        if (timeSliceNanos == 0 || !syscallHandler.isPreemptible(emulator)) {
+            return RunLimiter.UNLIMITED;
+        }
+        long nextSignal = syscallHandler.getNextSignalNanos();
+        if (nextSignal >= 0) {
+            return Math.min(nextSignal, timeSliceNanos);
+        }
+        int others = taskList.size() - waitingTasks.size() + threadTaskList.size() - 1;
+        return others > 0 ? timeSliceNanos : RunLimiter.UNLIMITED;
     }
 
     private final List<ThreadTask> threadTaskList = new ArrayList<>();
@@ -44,6 +87,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             }
         }
         threadTaskList.add(task);
+        limitRun();
     }
 
     @Override

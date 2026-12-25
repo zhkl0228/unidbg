@@ -7,6 +7,8 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+#undef com_github_unidbg_arm_backend_kvm_Kvm_INTERRUPTED
+#define com_github_unidbg_arm_backend_kvm_Kvm_INTERRUPTED 2L
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
  * Method:    setKvmCallback
@@ -325,6 +327,14 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_emu_1start
  * Signature: (J)I
  */
 JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_emu_1stop
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    emu_interrupt
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_emu_1interrupt
   (JNIEnv *, jclass, jlong);
 
 /*

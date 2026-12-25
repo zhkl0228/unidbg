@@ -7,7 +7,7 @@ import java.util.function.LongSupplier;
 
 /**
  * The timers of the process that send signals: those of timer_create, and the three of setitimer. A signal comes when the
- * guest makes a system call, or its threads wait.
+ * guest makes a system call, its threads wait, or the thread that runs is interrupted for it.
  */
 public class SignalTimers {
 
@@ -92,6 +92,29 @@ public class SignalTimers {
     public boolean isRunning() {
         return realTimer.isRunning() || virtualTimer.isRunning() || profileTimer.isRunning() ||
                 timers.values().stream().anyMatch(timer -> timer.isRunning() && !timer.getEvent().isSilent());
+    }
+
+    /**
+     * @return how long until {@link #expire()} sends a signal: Long.MAX_VALUE when it does not before a handler returns,
+     * and negative when no timer runs
+     */
+    public long getNextNanos() {
+        if (!isRunning()) {
+            return -1;
+        }
+        long next = Math.min(getNextNanos(realTimer, Signals.SIGALRM),
+                Math.min(getNextNanos(virtualTimer, Signals.SIGVTALRM), getNextNanos(profileTimer, Signals.SIGPROF)));
+        for (SignalTimer timer : timers.values()) {
+            SignalEvent event = timer.getEvent();
+            if (!event.isSilent()) {
+                next = Math.min(next, getNextNanos(timer, event.signum));
+            }
+        }
+        return next;
+    }
+
+    private long getNextNanos(KernelTimer timer, int signum) {
+        return timer.isRunning() && !signals.isHandled(signum) ? timer.getRemainingNanos() : Long.MAX_VALUE;
     }
 
     /**

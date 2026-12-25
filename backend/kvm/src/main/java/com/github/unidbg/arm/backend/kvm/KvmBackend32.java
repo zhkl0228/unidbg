@@ -36,9 +36,9 @@ public class KvmBackend32 extends KvmBackend {
 
     /**
      * A load-exclusive a watchpoint stopped has this many instructions after it run by a step, unless a store-exclusive
-     * or a CLREX comes first, as on the 64-bit side.
+     * or a CLREX comes first, as on the 64-bit side: 128 bytes of Thumb.
      */
-    private static final int EXCLUSIVE_MAX_STEPS = 16;
+    private static final int EXCLUSIVE_MAX_STEPS = 64;
 
     private static final long MASK = 0xffffffffL;
 
@@ -276,6 +276,11 @@ public class KvmBackend32 extends KvmBackend {
     private int exclusiveSize;
     private byte[] exclusiveValue;
 
+    @Override
+    protected void clearExclusive() {
+        exclusiveAddress = -1;
+    }
+
     /**
      * As on the 64-bit side, see KvmBackend64: a load-exclusive runs and sets the monitor, CLREX runs and clears it, a
      * store-exclusive is done here, when it stores what the monitor holds, and skipped. One its condition skips runs.
@@ -363,8 +368,9 @@ public class KvmBackend32 extends KvmBackend {
             exclusiveAddress = -1;
             return false;
         }
-        boolean success = assumeMonitor || address == exclusiveAddress && exclusive.size == exclusiveSize && Arrays.equals(kvm.mem_read(address, exclusive.size), exclusiveValue);
+        boolean success = assumeMonitor && !exclusiveLost || address == exclusiveAddress && exclusive.size == exclusiveSize && Arrays.equals(kvm.mem_read(address, exclusive.size), exclusiveValue);
         exclusiveAddress = -1;
+        exclusiveLost = false;
         if (success) {
             ByteBuffer data = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
             data.putInt((int) kvm.reg_read64(exclusive.rt));
