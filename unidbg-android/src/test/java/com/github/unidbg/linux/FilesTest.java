@@ -157,6 +157,11 @@ public class FilesTest extends NativeLibraryTest {
         check64(11, "map_file_offset");
     }
 
+    @Test
+    public void randomNumbers() throws IOException {
+        check(11, "random_numbers");
+    }
+
     @Override
     protected FileResult<AndroidFileIO> resolve(String path, int oflags) {
         return "/data/local/tmp/memory".equals(path) ? FileResult.success(new ByteArrayFileIO(oflags, path, "bytes".getBytes())) : null;

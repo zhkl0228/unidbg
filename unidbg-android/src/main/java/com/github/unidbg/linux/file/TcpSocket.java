@@ -147,8 +147,8 @@ public class TcpSocket extends InetSocketIO implements LimitedFileIO {
 
     @Override
     public void close() {
-        if (state == State.CONNECTED) {
-            update();
+        if (state == State.CONNECTED && !inputEnded) {
+            takeInput(1); // no more: that makes space for the peer, whose write may then succeed before the reset comes
         }
         try {
             if (input.available() > 0) {
@@ -226,7 +226,7 @@ public class TcpSocket extends InetSocketIO implements LimitedFileIO {
             }
         }
         if (state == State.CONNECTED && !inputEnded) {
-            takeInput();
+            takeInput(MAX_AVAILABLE);
         }
     }
 
@@ -252,23 +252,27 @@ public class TcpSocket extends InetSocketIO implements LimitedFileIO {
         full = false;
     }
 
-    private void takeInput() {
+    /**
+     * @param size how much to have, unless less has come
+     */
+    private void takeInput(int size) {
         if (receiveBuffer == null) {
             receiveBuffer = ByteBuffer.allocate(BUFFER_SIZE);
         }
         try {
-            int size;
+            int count;
             do {
-                if (input.available() >= MAX_AVAILABLE) {
+                if (input.available() >= size) {
                     return;
                 }
                 receiveBuffer.clear();
-                size = channel.read(receiveBuffer);
-                if (size > 0) {
-                    input.add(receiveBuffer.array(), 0, size);
+                receiveBuffer.limit(Math.min(receiveBuffer.capacity(), size));
+                count = channel.read(receiveBuffer);
+                if (count > 0) {
+                    input.add(receiveBuffer.array(), 0, count);
                 }
-            } while (size > 0);
-            if (size == -1) {
+            } while (count > 0);
+            if (count == -1) {
                 inputEnded = true;
                 readShutdown = true;
                 checkBothEnded();

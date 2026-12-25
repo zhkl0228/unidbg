@@ -6,10 +6,12 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <linux/netlink.h>
+#include <linux/random.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -380,6 +382,14 @@ int map_file_offset() {
 }
 #endif
 
+int random_numbers() {
+  int fd = open("/dev/urandom", O_RDONLY);
+  int count = 0;
+  int result = ioctl(fd, RNDGETENTCNT, &count) == 0 && count > 0;
+  close(fd);
+  return result * 10 + (arc4random() != arc4random()); // which asks for the count in Android 6.0
+}
+
 #ifdef MAIN
 #define RUN(name) printf("%s %d\n", #name, name())
 static void create_memory() {
@@ -419,6 +429,7 @@ int main() {
   RUN(delete_open_file);
   RUN(change_umask);
   RUN(map_file_offset);
+  RUN(random_numbers);
   return 0;
 }
 #endif
