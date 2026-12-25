@@ -35,6 +35,8 @@ final class KvmWatchpoints {
     private boolean watching;
     private boolean watchingWrites;
 
+    private boolean reporting;
+
     KvmWatchpoints(Kvm kvm, Stage1PageTables tables, Backend backend, Listener listener) {
         this.kvm = kvm;
         this.tables = tables;
@@ -81,6 +83,13 @@ final class KvmWatchpoints {
 
     boolean watching() {
         return watching;
+    }
+
+    /**
+     * Whether a hook is being called for an access.
+     */
+    boolean reporting() {
+        return reporting;
     }
 
     /**
@@ -131,7 +140,12 @@ final class KvmWatchpoints {
         if (faults && !write) {
             return false;
         }
-        forEach(write, address, watchpoint -> watchpoint.onAccess(backend, address, size, value));
+        reporting = true;
+        try {
+            forEach(write, address, watchpoint -> watchpoint.onAccess(backend, address, size, value));
+        } finally {
+            reporting = false;
+        }
         return !faults;
     }
 

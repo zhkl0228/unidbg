@@ -41,7 +41,7 @@ jobs:
             # com.github.unidbg.file
             OpenFileTest
             # com.github.unidbg.arm
-            CallingThreadTest CounterTest FailureTest GuestBreakTest IdRegisterTest MemoryHookPcTest
+            CallingThreadTest CounterTest FailureTest GuestBreakTest IdRegisterTest MemoryHookPcTest MemoryHookTest
             OptionalInstructionsTest PatchedCodeTest SingleStepTest
             # com.github.unidbg.arm.backend
             Stage1PageTablesTest

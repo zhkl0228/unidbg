@@ -8,6 +8,8 @@ import com.github.unidbg.arm.backend.kvm.KvmCallback;
 import com.github.unidbg.arm.backend.kvm.KvmException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import unicorn.Arm64Const;
+import unicorn.ArmConst;
 import unicorn.UnicornConst;
 
 import java.io.IOException;
@@ -181,6 +183,9 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
                         " left for an exception other than its trap: esr=0x" + Long.toHexString(esr) + ", elr=0x" + Long.toHexString(elr));
             }
             return handled;
+        } catch (RuntimeException | Error e) { // the run ends, the instruction not done
+            hookedPc = null;
+            throw e;
         } finally {
             ranStepping = stepping;
             deferredStep = -1;
@@ -478,6 +483,10 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         }
 
         this.until = until + 4;
+        if (hookedPc != null) { // its hook stopped the last run too
+            hookedPc = null;
+            updateControl();
+        }
         if (stepping && windowBegin == windowEnd && singleStep == 0 && !rearming && !exclusive) { // nothing to step any more
             stepOff();
         }
@@ -694,6 +703,12 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
      */
     private boolean exclusive;
     /**
+     * The pc a read or write hook wrote, null for none: as on unicorn2, the instruction whose access it saw makes its
+     * other accesses and writes its registers first. It runs by a step, unless the backend runs it, and the code goes on
+     * at the pc written after it.
+     */
+    private Number hookedPc;
+    /**
      * The software step is on: MDSCR_EL1.SS.
      */
     private boolean stepping;
@@ -783,6 +798,28 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     }
 
     /**
+     * A read or write hook wrote the pc: see {@link #hookedPc}.
+     */
+    protected final void accessPcWritten(Number pc) {
+        hookedPc = pc;
+        updateControl();
+    }
+
+    /**
+     * The instruction whose access a hook saw ran: the code goes on at the pc the hook wrote, if it did, which takes its
+     * step exception first when the code runs by steps.
+     */
+    protected final void takeAccessPc() {
+        if (hookedPc != null) {
+            Number pc = hookedPc;
+            hookedPc = null;
+            updateControl();
+            reg_write(emulator.is64Bit() ? Arm64Const.UC_ARM64_REG_PC : ArmConst.UC_ARM_REG_PC, pc);
+            kvm.set_spsr_ss(false);
+        }
+    }
+
+    /**
      * The instruction a breakpoint was lifted from runs by a step, after which it goes back.
      */
     private void rearmAfterStep() {
@@ -841,7 +878,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
      * saw would come back by the instruction abort of its page and be seen again.
      */
     private void updateControl() {
-        boolean everyStep = singleStep > 0 || rearming || exclusive;
+        boolean everyStep = singleStep > 0 || rearming || exclusive || hookedPc != null;
         boolean replayable = !everyStep && codeHooks.length > 0 && (fastDebug || debugHook == null);
         for (HookedCode hooked : codeHooks) {
             replayable &= hooked.replayable;
@@ -878,6 +915,10 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             rearming = false;
             rearmBreakPoint();
             updateControl();
+        }
+        if (hookedPc != null) {
+            takeAccessPc();
+            return;
         }
         boolean inWindow = Long.compareUnsigned(pc, windowBegin) >= 0 && Long.compareUnsigned(pc, windowEnd) < 0;
         int size = pc != until - 4 && tables.isMapped(pc) ? codeSize(pc) : 0; // else the fetch faults

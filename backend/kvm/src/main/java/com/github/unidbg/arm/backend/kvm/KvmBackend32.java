@@ -51,8 +51,7 @@ public class KvmBackend32 extends KvmBackend {
     private final AlignmentFixup alignmentFixup;
 
     /**
-     * The read / write hooks, on the watchpoints, whose exceptions of AArch32 EL0 the guest leaves for: it records none,
-     * see vectors.S.
+     * The read / write hooks, on the watchpoints.
      */
     private final KvmWatchpoints watchpoints;
 
@@ -74,10 +73,28 @@ public class KvmBackend32 extends KvmBackend {
         }
     };
 
+    /**
+     * The registers before the instruction of the watch record being replayed, which has general registers alone.
+     */
+    private final A32LoadStore.Registers recordedRegisters = new A32LoadStore.Registers() {
+        @Override
+        public long core(int n) {
+            return recorded(n) & MASK;
+        }
+        @Override
+        public byte[] d(int n) {
+            throw new IllegalStateException("A watch record of D registers: " + replayedPc());
+        }
+        @Override
+        public boolean carry() {
+            return (recorded(RECORD_CPSR) & CPSR_C) != 0;
+        }
+    };
+
     public KvmBackend32(Emulator<?> emulator, Kvm kvm) throws BackendException {
         super(emulator, kvm);
-        this.watchpoints = new KvmWatchpoints(kvm, tables, this, (watching, replayable) -> {
-        });
+        // The guest records the accesses while every hook only looks
+        this.watchpoints = new KvmWatchpoints(kvm, tables, this, (watching, replayable) -> setWatchRing(watching && replayable));
         this.alignmentFixup = new AlignmentFixup(kvm, tables, new AlignmentFixup.Faults() {
             @Override
             public void notifyUnmapped(EventMemHook.UnmappedType type, long address, int size, long value) {
@@ -195,8 +212,8 @@ public class KvmBackend32 extends KvmBackend {
     /**
      * The load or store at pc, without a soft breakpoint there, of A32 or Thumb as the cpsr has it.
      */
-    private A32LoadStore decode(long pc) {
-        if ((kvm.reg_read_nzcv() & CPSR_T) == 0) {
+    private A32LoadStore decode(long pc, long cpsr) {
+        if ((cpsr & CPSR_T) == 0) {
             return A32LoadStore.decodeArm(littleEndian(mem_read(pc, 4)));
         }
         int hw1 = littleEndian(mem_read(pc, 2));
@@ -363,6 +380,7 @@ public class KvmBackend32 extends KvmBackend {
         kvm.reg_set_pc64(pc + 4);
         kvm.reg_set_nzcv(advanceIt(cpsr));
         kvm.set_spsr_ss(false); // the step exception of the next instruction comes first
+        takeAccessPc();
         return true;
     }
 
@@ -385,7 +403,7 @@ public class KvmBackend32 extends KvmBackend {
      * instruction step over the watchpoints, as on the 64-bit side.
      */
     private void onWatchpoint(long pc) {
-        A32LoadStore ldst = decode(pc);
+        A32LoadStore ldst = decode(pc, kvm.reg_read_nzcv());
         switch (ldst.kind) {
             case A32LoadStore.PLAIN:
                 reportPlain(ldst, pc);
@@ -435,7 +453,7 @@ public class KvmBackend32 extends KvmBackend {
         if (steppedOver() || watchpoints.noWriteHooks()) {
             return;
         }
-        A32LoadStore ldst = decode(pc);
+        A32LoadStore ldst = decode(pc, kvm.reg_read_nzcv());
         switch (ldst.kind) {
             case A32LoadStore.PLAIN:
                 if (ldst.write) {
@@ -453,12 +471,40 @@ public class KvmBackend32 extends KvmBackend {
         }
     }
 
-    /**
-     * No watch record is made of AArch32 EL0, see vectors.S.
-     */
     @Override
     protected void replayWatch(int after) {
-        throw new IllegalStateException("A watch record of 32-bit code: pc=0x" + Long.toHexString(recorded(15)));
+        long pc = recorded(RECORD_PC) & MASK;
+        A32LoadStore ldst = decode(pc, recorded(RECORD_CPSR));
+        if (ldst.kind != A32LoadStore.PLAIN) {
+            throw new UnsupportedOperationException("Read / write hooks of a load or store not decoded yet: " + ldst.describe(pc));
+        }
+        long address = ldst.address(recordedRegisters, pc);
+        for (int i = 0; i < ldst.count; i++) {
+            final long access = (address + ldst.offsets[i]) & MASK;
+            final int size = ldst.sizes[i];
+            if (ldst.write) {
+                if (!watchpoints.reportAccess(true, access, size, ldst.value(recordedRegisters, pc, i))) {
+                    break;
+                }
+            } else if (watchpoints.faults(false, access, size)) { // it faulted there, without the post record
+                break;
+            } else if (after >= 0 && ldst.loaded(i) >= 0) { // what it read is in the register after it
+                final long value = recordedAfter(after, ldst.loaded(i)) & (1L << (size * 8)) - 1;
+                watchpoints.forEach(false, access, watchpoint -> replayRead(() -> watchpoint.onAccess(this, access, size, value), access, size, value));
+            } else { // the hooks read the value: no register has it, or it faulted at an access after this one
+                watchpoints.reportAccess(false, access, size, 0);
+            }
+        }
+    }
+
+    /**
+     * What a load wrote to the register, of the post record: to the pc, whose bit 0 is the Thumb state after it.
+     */
+    private long recordedAfter(int after, int register) {
+        if (register != 15) {
+            return recordedIn(after, register);
+        }
+        return recordedIn(after, RECORD_PC) | ((recordedIn(after, RECORD_CPSR) & CPSR_T) != 0 ? 1 : 0);
     }
 
     @Override
@@ -483,12 +529,13 @@ public class KvmBackend32 extends KvmBackend {
                     // The backend runs it, where no watchpoint sees it: its accesses are reported here, unless a
                     // watchpoint stopped it first and they were
                     if (watchpoints.watching() && !steppedOver()) {
-                        A32LoadStore ldst = decode(elr);
+                        A32LoadStore ldst = decode(elr, kvm.reg_read_nzcv());
                         if (ldst.kind == A32LoadStore.PLAIN) {
                             reportPlain(ldst, elr);
                         }
                     }
                     if (alignmentFixup.run()) {
+                        takeAccessPc();
                         return true;
                     }
                 } else {
@@ -612,6 +659,10 @@ public class KvmBackend32 extends KvmBackend {
                     kvm.reg_write64(14, value.longValue() & 0xffffffffL);
                     break;
                 case ArmConst.UC_ARM_REG_PC: { // bit 0 the Thumb state, as unicorn2 has it, and out of any IT block
+                    if (watchpoints.reporting()) {
+                        accessPcWritten(value);
+                        break;
+                    }
                     long pc = value.longValue() & 0xfffffffeL;
                     long thumb = (value.longValue() & 1) != 0 ? CPSR_T : 0;
                     long cpsr = kvm.reg_read_nzcv();

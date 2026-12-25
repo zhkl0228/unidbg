@@ -149,6 +149,13 @@ final class A32LoadStore {
         return value;
     }
 
+    /**
+     * The general register the access i of a load writes, -1 for one that writes none: TBB and TBH.
+     */
+    int loaded(int i) {
+        return regs[i];
+    }
+
     String describe(long pc) {
         return (thumb ? "thumb" : "arm") + " insn=0x" + Integer.toHexString(insn) + ", pc=0x" + Long.toHexString(pc);
     }

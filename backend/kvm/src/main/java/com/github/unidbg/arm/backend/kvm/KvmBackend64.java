@@ -386,6 +386,7 @@ public class KvmBackend64 extends KvmBackend {
         }
         kvm.reg_set_pc64(pc + 4);
         kvm.set_spsr_ss(false); // the step exception of the next instruction comes first
+        takeAccessPc();
         return true;
     }
 
@@ -641,7 +642,9 @@ public class KvmBackend64 extends KvmBackend {
                     kvm.reg_set_sp64(value.longValue());
                     break;
                 case Arm64Const.UC_ARM64_REG_PC:
-                    if (value.longValue() != kvm.reg_read_pc64()) {
+                    if (watchpoints.reporting()) {
+                        accessPcWritten(value);
+                    } else if (value.longValue() != kvm.reg_read_pc64()) {
                         kvm.reg_set_pc64(value.longValue());
                         pcWritten();
                     }

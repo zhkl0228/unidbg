@@ -22,8 +22,8 @@
  * pages, with the ring full, or when the steps outside the window are used up, for the host to stop stepping.
  *
  * A watchpoint stops an instruction before its accesses. While every read / write hook only looks, the watch ring is
- * on: at an AArch64 load or store of general registers, not exclusive, ordered nor atomic, a watch record of the
- * registers before it goes into the ring, and the instruction steps over the watchpoints, MDSCR_EL1.MDE off and the
+ * on: at a load or store of general registers, AArch64, A32 or Thumb, neither exclusive nor atomic, a watch record of
+ * the registers before it goes into the ring, and the instruction steps over the watchpoints, MDSCR_EL1.MDE off and the
  * software step on. The step exception after it records the registers after it in a post record, which hold what a load
  * read, and restores MDSCR_EL1. A watchpoint the ring does not take leaves, for the host to report the accesses and have
  * the instruction step over the watchpoints the same way, with no record after it. An instruction stepping over that
@@ -187,6 +187,35 @@ sync:
 .endm
 
 /*
+ * Goes to the label when the A32 instruction in w1 is an exclusive load or store: LDREX, STREX, LDAEX, STLEX and their
+ * sizes; uses w2 and w3.
+ */
+.macro ARM_EXCLUSIVE to
+    mov w3, #0x02f0
+    movk w3, #0x0f80, lsl #16
+    and w2, w1, w3
+    mov w3, #0x0290
+    movk w3, #0x0180, lsl #16
+    cmp w2, w3
+    b.eq \to
+.endm
+
+/*
+ * As ARM_EXCLUSIVE, for the 32-bit Thumb instruction whose halfwords are in w1 and w3; uses w0 and w2.
+ */
+.macro THUMB_EXCLUSIVE to
+    and w2, w1, #0xffe0
+    mov w0, #0xe840
+    cmp w2, w0
+    b.eq \to                        // LDREX, STREX
+    mov w0, #0xe8c0
+    cmp w2, w0
+    b.ne 90f
+    tbnz w3, #6, \to                // the other sizes, LDAEX and STLEX
+90:
+.endm
+
+/*
  * A synchronous exception of EL0, x0 and x1 saved, which leaves from 9 by the entry it came in by.
  */
 lower:
@@ -235,13 +264,7 @@ step:
 4:
     tbnz x2, #5, 6f                 // Thumb
     ldr w1, [x0]
-    mov w3, #0x02f0
-    movk w3, #0x0f80, lsl #16
-    and w2, w1, w3
-    mov w3, #0x0290
-    movk w3, #0x0180, lsl #16
-    cmp w2, w3
-    b.eq 8f                         // an exclusive load or store: LDREX, STREX, LDAEX, STLEX and their sizes
+    ARM_EXCLUSIVE 8f
     mov w3, #0xf01f
     movk w3, #0xf57f, lsl #16
     cmp w1, w3
@@ -256,15 +279,7 @@ step:
     cmp x2, #0xffe
     b.eq 8f                         // its second halfword on the next page
     ldrh w3, [x0, #2]
-    and w2, w1, #0xffe0
-    mov w0, #0xe840
-    cmp w2, w0
-    b.eq 8f                         // LDREX, STREX
-    mov w0, #0xe8c0
-    cmp w2, w0
-    b.ne 7f
-    tbnz w3, #6, 8f                 // the other sizes, LDAEX and STLEX
-7:
+    THUMB_EXCLUSIVE 8f
     mov w0, #0xf3bf
     cmp w1, w0
     mov w0, #0x8f2f
@@ -310,9 +325,9 @@ watch:
     stp x2, x3, [sp, #0x40]
     ldr x2, [sp, #0x88]
     cbz x2, 8b                      // no watch ring
-    mrs x0, spsr_el1
-    tbnz x0, #4, 8b                 // AArch32: the host reports it
+    mrs x2, spsr_el1
     mrs x0, elr_el1
+    tbnz x2, #4, 2f                 // AArch32
     ldr w1, [x0]                    // the instruction the watchpoint stopped, not run yet
     tbz w1, #27, 8b                 // not a load or store: op0 is x1x0
     tbnz w1, #25, 8b
@@ -320,14 +335,45 @@ watch:
     and w0, w1, #0x3f000000
     mov w3, #0x08000000
     cmp w0, w3
-    b.eq 8b                         // exclusive and ordered
+    b.ne 1f
+    tbz w1, #23, 8b                 // exclusive
+    tbnz w1, #21, 8b                // compare and swap
+    b record                        // ordered
+1:
     mov w3, #0x0c00
     movk w3, #0x3b20, lsl #16
     and w0, w1, w3
     mov w3, #0x38200000
     cmp w0, w3
     b.eq 8b                         // atomic: it stores what it makes of the memory, which no register may keep
+    b record
+2:
+    tbnz x2, #5, 3f                 // Thumb
+    ldr w1, [x0]
+    lsr w2, w1, #28
+    cmp w2, #0xf
+    b.eq 8b                         // VLD1-VLD4 and VST1-VST4: the values are in D registers
+    ubfx w2, w1, #26, #2
+    cmp w2, #3
+    b.eq 8b                         // VFP: so are they here
+    ARM_EXCLUSIVE 8b
+    b record
+3:
+    ldrh w1, [x0]
+    lsr w2, w1, #11
+    cmp w2, #0x1d
+    b.lo record                     // 16-bit
+    tbnz w1, #10, 8b                // VFP
+    ldrh w3, [x0, #2]
+    lsr w2, w1, #8
+    cmp w2, #0xf9
+    b.ne 4f
+    tbz w1, #4, 8b                  // VLD1-VLD4 and VST1-VST4, among the loads of signed bytes and halfwords
+4:
+    THUMB_EXCLUSIVE 8b
+record:
     ldr x1, [sp, #0x60]
+    ldr x2, [sp, #0x88]
     cmp x1, x2
     b.hi 8b                         // no room for it and its post record
     RECORD 1, 1

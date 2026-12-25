@@ -281,7 +281,17 @@ int many_messages() {
         set_message(&messages[i], &buffers[i], data[i], 4, &from[i]);
     }
     CHECK(receive_messages(server, messages, 0, 0, NULL) == 0);
-    CHECK(receive_messages(server, messages, 5, MSG_DONTWAIT, NULL) == 3);
+    int count = 0;
+    for (int i = 0; count < 3 && i < 1000; i++) { // the loopback may deliver a message after the call that sent it, 12 ms at times
+        int received = receive_messages(server, messages + count, 5 - count, MSG_DONTWAIT, NULL);
+        CHECK(received > 0 || errno == EAGAIN);
+        if (received > 0) {
+            count += received;
+        } else {
+            usleep(1000);
+        }
+    }
+    CHECK(count == 3);
     CHECK(messages[0].length == 3 && memcmp(data[0], "one", 3) == 0 && is_same(&from[0], &client_address));
     CHECK(messages[1].length == 0 && is_same(&from[1], &client_address));
     CHECK(messages[2].length == 4 && memcmp(data[2], "thre", 4) == 0 && messages[2].header.msg_flags == MSG_TRUNC);
