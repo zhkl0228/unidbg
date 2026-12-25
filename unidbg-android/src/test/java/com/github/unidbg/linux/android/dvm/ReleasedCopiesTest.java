@@ -32,9 +32,9 @@ public class ReleasedCopiesTest {
             for (int i = 0; i < 100; i++) {
                 getAndRelease(emulator, vm, new byte[4]);
             }
-            assertEquals(mapped + 15L * emulator.getPageAlign(), getMappedSize(emulator));
+            assertEquals(mapped + 15L * emulator.getPageSize(), getMappedSize(emulator));
             getAndRelease(emulator, vm, new byte[0x200000]);
-            assertEquals(mapped - emulator.getPageAlign() + 0x200000, getMappedSize(emulator));
+            assertEquals(mapped - emulator.getPageSize() + 0x200000, getMappedSize(emulator));
         }
     }
 

@@ -716,7 +716,7 @@ public class AndroidServer extends AbstractDebugServer {
         SvcMemory svcMemory = emulator.getSvcMemory();
         regions.add(new long[]{svcMemory.getBase(), svcMemory.getSize(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC});
         names.add("[svc]");
-        regions.add(new long[]{emulator.getReturnAddress(), emulator.getPageAlign(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC});
+        regions.add(new long[]{emulator.getReturnAddress(), emulator.getPageSize(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC});
         names.add("");
 
         Integer[] order = new Integer[regions.size()];

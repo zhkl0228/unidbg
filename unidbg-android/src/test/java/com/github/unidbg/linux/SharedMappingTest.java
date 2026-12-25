@@ -48,7 +48,7 @@ public class SharedMappingTest {
             memory.load(new File("src/test/native/android/libs/" + abi + "/libfiles.so"));
             Module libc = memory.findModule("libc.so");
             int fd = libc.callFunction(emulator, "open", "/data/local/tmp/shared", IOConstants.O_RDWR).intValue();
-            Number address = libc.callFunction(emulator, "mmap", 0, emulator.getPageAlign(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE, MAP_SHARED, fd, 0);
+            Number address = libc.callFunction(emulator, "mmap", 0, emulator.getPageSize(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE, MAP_SHARED, fd, 0);
             UnidbgPointer pointer = UnidbgPointer.pointer(emulator, address);
             pointer.setString(2, "new");
             pointer.setByte(5, (byte) '5');

@@ -561,7 +561,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         Pointer ptr = context.getPointerArg(1);
         if (resource == RLIMIT_STACK) {
             RLimit64 rlimit64 = new RLimit64(ptr);
-            long size = (long) Memory.STACK_SIZE_OF_PAGE * emulator.getPageAlign();
+            long size = (long) Memory.STACK_SIZE_OF_PAGE * emulator.getPageSize();
             rlimit64.rlim_cur = size;
             rlimit64.rlim_max = size;
             rlimit64.pack();
@@ -714,7 +714,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         if (offset < 0) {
             return -UnixEmulator.EOVERFLOW;
         }
-        if (offset % emulator.getPageAlign() != 0) {
+        if (offset % emulator.getPageSize() != 0) {
             throw new IllegalArgumentException("offset=0x" + Long.toHexString(offset));
         }
 

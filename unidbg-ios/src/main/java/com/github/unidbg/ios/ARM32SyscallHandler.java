@@ -1520,7 +1520,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                             bufferSize.setInt(0, 4);
                         }
                         if (buffer != null) {
-                            buffer.setInt(0, emulator.getPageAlign());
+                            buffer.setInt(0, emulator.getPageSize());
                         }
                         return 0;
                     case HW_CPU_TYPE:
@@ -2906,10 +2906,11 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         long address = backend.reg_read(ArmConst.UC_ARM_REG_R0).intValue() & 0xffffffffL;
         long length = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue();
         int prot = backend.reg_read(ArmConst.UC_ARM_REG_R2).intValue();
-        long alignedAddress = address / ARMEmulator.PAGE_ALIGN * ARMEmulator.PAGE_ALIGN; // >> 12 << 12;
+        long pageSize = emulator.getPageSize();
+        long alignedAddress = address / pageSize * pageSize;
         long offset = address - alignedAddress;
 
-        long alignedLength = ARM.alignSize(length + offset, emulator.getPageAlign());
+        long alignedLength = ARM.alignSize(length + offset, pageSize);
         if (log.isDebugEnabled()) {
             log.debug("mprotect address=0x{}, alignedAddress=0x{}, offset={}, length={}, alignedLength={}, prot=0x{}", Long.toHexString(address), Long.toHexString(alignedAddress), offset, length, alignedLength, Integer.toHexString(prot));
         }

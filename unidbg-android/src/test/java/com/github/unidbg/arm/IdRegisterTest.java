@@ -5,11 +5,7 @@ import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.CodeHook;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.HypervisorFactory;
-import com.github.unidbg.arm.backend.KvmFactory;
 import com.github.unidbg.arm.backend.UnHook;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.debugger.Breaker;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.linux.ARM64SyscallHandler;
@@ -55,22 +51,11 @@ public class IdRegisterTest {
         }
     };
 
-    private static List<BackendFactory> factories() {
-        List<BackendFactory> factories = new ArrayList<>(Arrays.asList(new Unicorn2Factory(false), new DynarmicFactory(false)));
-        if (Boolean.getBoolean("test.hypervisor")) { // see JniNestedCallTest
-            factories.add(new HypervisorFactory(false));
-        }
-        if (Boolean.getBoolean("test.kvm")) {
-            factories.add(new KvmFactory(false));
-        }
-        return factories;
-    }
-
     private static void check(Check check) throws IOException {
-        for (BackendFactory factory : factories()) {
+        for (BackendFactory factory : TestBackends.of(true)) {
             try (AndroidEmulator emulator = AndroidEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
                 emulator.getSyscallHandler().setBreaker(NO_DEBUGGER);
-                check.check(emulator, emulator.getMemory().mmap(emulator.getPageAlign(), UnicornConst.UC_PROT_ALL));
+                check.check(emulator, emulator.getMemory().mmap(emulator.getPageSize(), UnicornConst.UC_PROT_ALL));
             }
         }
     }
@@ -162,7 +147,7 @@ public class IdRegisterTest {
 
     @Test
     public void ofAnotherDevice() throws IOException {
-        for (BackendFactory factory : factories()) {
+        for (BackendFactory factory : TestBackends.of(true)) {
             try (AndroidEmulator emulator = new AndroidARM64Emulator("test", null, Collections.singleton(factory)) {
                 @Override
                 protected UnixSyscallHandler<AndroidFileIO> createSyscallHandler(SvcMemory svcMemory) {
@@ -174,7 +159,7 @@ public class IdRegisterTest {
                     };
                 }
             }) {
-                UnidbgPointer code = emulator.getMemory().mmap(emulator.getPageAlign(), UnicornConst.UC_PROT_ALL);
+                UnidbgPointer code = emulator.getMemory().mmap(emulator.getPageSize(), UnicornConst.UC_PROT_ALL);
                 assertEquals(0x511f8020, run(emulator, code, mrs(0, 0, 0)));
                 assertTrue(run(emulator, code, mrs(6, 0, 0)) != 0);
             }

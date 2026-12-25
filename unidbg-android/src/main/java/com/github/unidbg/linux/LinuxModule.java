@@ -49,7 +49,7 @@ public class LinuxModule extends Module {
         list.sort((o1, o2) -> (int) (o1.peer - o2.peer));
         UnidbgPointer first = list.get(0);
         UnidbgPointer last = list.get(list.size() - 1);
-        Alignment alignment = ARM.align(first.peer, last.peer - first.peer, emulator.getPageAlign());
+        Alignment alignment = ARM.align(first.peer, last.peer - first.peer, emulator.getPageSize());
         final long base = alignment.address;
         final long size = alignment.size;
 

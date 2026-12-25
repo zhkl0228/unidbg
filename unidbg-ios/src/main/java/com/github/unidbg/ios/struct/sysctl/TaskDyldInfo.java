@@ -45,10 +45,10 @@ public class TaskDyldInfo extends UnidbgStructure {
             dyldVersion = svcMemory.writeStackString(DYLD_VERSION);
         }
         if (infoArrayBlock == null) {
-            infoArrayBlock = loader.malloc(emulator.getPageAlign(), true);
+            infoArrayBlock = loader.malloc(emulator.getPageSize(), true);
         }
         if (dyldAllImageInfosAddressBlock == null) {
-            dyldAllImageInfosAddressBlock = loader.malloc(emulator.getPageAlign(), true);
+            dyldAllImageInfosAddressBlock = loader.malloc(emulator.getPageSize(), true);
         }
 
         if (emulator.getSyscallHandler().isVerbose()) {

@@ -2,9 +2,8 @@ package com.github.unidbg.linux;
 
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
+import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.memory.Memory;
@@ -34,8 +33,10 @@ public class BlockingIoTest {
     private String environment;
 
     private void check(Runnable check) throws IOException {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
+        for (BackendFactory factory : TestBackends.of(true)) {
             check(AndroidEmulatorBuilder.for64Bit(), factory, 23, "arm64-v8a", check);
+        }
+        for (BackendFactory factory : TestBackends.of(false)) {
             check(AndroidEmulatorBuilder.for32Bit(), factory, 23, "armeabi-v7a", check);
             check(AndroidEmulatorBuilder.for32Bit(), factory, 19, "armeabi-v7a", check);
         }

@@ -4,11 +4,9 @@ import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.HypervisorFactory;
+import com.github.unidbg.arm.backend.KvmFactory;
 import com.github.unidbg.arm.backend.ReadHook;
 import com.github.unidbg.arm.backend.UnHook;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.pointer.UnidbgPointer;
 import org.junit.Test;
@@ -61,10 +59,10 @@ public class MemoryHookPcTest {
     }
 
     private void check(boolean is64Bit, int insn) throws IOException {
-        check(new Unicorn2Factory(false), is64Bit, insn);
-        check(new DynarmicFactory(false), is64Bit, insn);
-        if (is64Bit && Boolean.getBoolean("test.hypervisor")) { // see JniNestedCallTest
-            check(new HypervisorFactory(false), true, insn);
+        for (BackendFactory factory : TestBackends.of(is64Bit)) {
+            if (!(factory instanceof KvmFactory)) { // see backend/kvm/TODO.md
+                check(factory, is64Bit, insn);
+            }
         }
     }
 

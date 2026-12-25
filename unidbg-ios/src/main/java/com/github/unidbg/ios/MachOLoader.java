@@ -78,7 +78,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     MachOLoader(Emulator<DarwinFileIO> emulator, UnixSyscallHandler<DarwinFileIO> syscallHandler, String[] envs) {
         super(emulator, syscallHandler);
 
-        stackSize = STACK_SIZE_OF_PAGE * emulator.getPageAlign();
+        stackSize = STACK_SIZE_OF_PAGE * emulator.getPageSize();
         backend.mem_map(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
 
         setStackPoint(STACK_BASE);
@@ -585,16 +585,16 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         if (layout.finalSegment) {
             throw new IllegalStateException("finalSegment");
         }
-        if (((vmaddr + vmsize) % emulator.getPageAlign()) != 0) {
+        if (((vmaddr + vmsize) % emulator.getPageSize()) != 0) {
             layout.finalSegment = true;
         }
-        if (vmaddr % emulator.getPageAlign() != 0) {
+        if (vmaddr % emulator.getPageSize() != 0) {
             throw new IllegalArgumentException("vmaddr not page aligned");
         }
         if (vmsize == 0) {
             return;
         }
-        long high = vmaddr + ARM.alignSize(vmsize, emulator.getPageAlign());
+        long high = vmaddr + ARM.alignSize(vmsize, emulator.getPageSize());
         if (layout.size < high) {
             layout.size = high;
         }
@@ -755,7 +755,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         if (image.machHeader == -1 && "__TEXT".equals(segname)) {
             image.machHeader = begin;
         }
-        Alignment alignment = this.mem_map(begin, segment.vmSize, prot, image.dyId, emulator.getPageAlign());
+        Alignment alignment = this.mem_map(begin, segment.vmSize, prot, image.dyId, emulator.getPageSize());
         if (log.isDebugEnabled()) {
             log.debug("mem_map address=0x{}, size=0x{}", Long.toHexString(alignment.address), Long.toHexString(alignment.size));
         }
@@ -2359,7 +2359,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     @Override
     public long mmap2(long start, int length, int prot, int flags, int fd, long offset) {
-        int aligned = (int) ARM.alignSize(length, emulator.getPageAlign());
+        int aligned = (int) ARM.alignSize(length, emulator.getPageSize());
 
         boolean isAnonymous = ((flags & com.github.unidbg.ios.MachO.MAP_ANONYMOUS) != 0) || (start == 0 && fd <= 0 && offset == 0);
         if ((flags & MAP_FIXED) != 0 && isAnonymous) {

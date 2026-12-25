@@ -1,6 +1,7 @@
 package com.github.unidbg.arm.backend.kvm;
 
 import com.github.unidbg.arm.backend.EventMemHook;
+import com.github.unidbg.arm.backend.Stage1PageTables;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

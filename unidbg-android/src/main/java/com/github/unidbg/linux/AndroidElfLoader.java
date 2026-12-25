@@ -76,7 +76,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         this.threadLocals = new ThreadLocals(emulator);
 
         // init stack
-        stackSize = STACK_SIZE_OF_PAGE * emulator.getPageAlign();
+        stackSize = STACK_SIZE_OF_PAGE * emulator.getPageSize();
         backend.mem_map(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
 
         setStackPoint(STACK_BASE);
@@ -127,7 +127,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         auxv.setPointer(emulator.getPointerSize(), __stack_chk_guard);
         final int AT_PAGESZ = 6;
         auxv.setPointer(emulator.getPointerSize() * 2L, UnidbgPointer.pointer(emulator, AT_PAGESZ));
-        auxv.setPointer(emulator.getPointerSize() * 3L, UnidbgPointer.pointer(emulator, ARMEmulator.PAGE_ALIGN));
+        auxv.setPointer(emulator.getPointerSize() * 3L, UnidbgPointer.pointer(emulator, emulator.getPageSize()));
 
         List<String> envList = new ArrayList<>();
         for (String env : envs) {
@@ -354,7 +354,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
         ElfDynamicStructure dynamicStructure = null;
 
-        final long baseAlign = Math.max(emulator.getPageAlign(), align);
+        final long baseAlign = Math.max(emulator.getPageSize(), align);
         final long load_base = ((mmapBaseAddress - 1) / baseAlign + 1) * baseAlign;
         long load_virtual_address = 0;
         long size = ARM.align(0, bound_high, baseAlign).size;
@@ -505,7 +505,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         final long begin = load_base + ph.virtual_address;
         final long end = begin + ph.mem_size;
 
-        Alignment check = ARM.align(begin, ph.mem_size, Math.max(emulator.getPageAlign(), ph.alignment));
+        Alignment check = ARM.align(begin, ph.mem_size, Math.max(emulator.getPageSize(), ph.alignment));
         final int regionSize = regions.size();
         MemRegion last = regionSize == 0 ? null : regions.get(regionSize - 1);
         MemRegion overall = null;
@@ -520,12 +520,12 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             }
             backend.mem_protect(check.address, overallSize, perms);
             if (end > overall.end) {
-                Alignment alignment = this.mem_map(overall.end, end - overall.end, prot, libraryFile.getName(), Math.max(emulator.getPageAlign(), ph.alignment));
+                Alignment alignment = this.mem_map(overall.end, end - overall.end, prot, libraryFile.getName(), Math.max(emulator.getPageSize(), ph.alignment));
                 regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, libraryFile, ph.virtual_address));
                 lastAlignment = alignment;
             }
         } else {
-            Alignment alignment = this.mem_map(begin, ph.mem_size, prot, libraryFile.getName(), Math.max(emulator.getPageAlign(), ph.alignment));
+            Alignment alignment = this.mem_map(begin, ph.mem_size, prot, libraryFile.getName(), Math.max(emulator.getPageSize(), ph.alignment));
             regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, libraryFile, ph.virtual_address));
             if (lastAlignment != null) {
                 long base = lastAlignment.address + lastAlignment.size;
@@ -551,7 +551,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         if (overall != null && (prot & UnicornConst.UC_PROT_WRITE) != 0) {
             // as the linker does: what the segment before left behind the data here reads as zero
             long dataEnd = begin + loadData.getDataSize();
-            int left = (int) (Math.min(ARM.alignSize(end, emulator.getPageAlign()), overall.end) - dataEnd);
+            int left = (int) (Math.min(ARM.alignSize(end, emulator.getPageSize()), overall.end) - dataEnd);
             if (left > 0) {
                 pointer(dataEnd).write(0, new byte[left], 0, left);
             }
@@ -890,7 +890,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             return (int) this.brk;
         }
 
-        if (address % emulator.getPageAlign() != 0) {
+        if (address % emulator.getPageSize() != 0) {
             throw new UnsupportedOperationException();
         }
 
@@ -917,7 +917,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
     @Override
     public long mmap2(long start, int length, int prot, int flags, int fd, long offset) {
-        int aligned = (int) ARM.alignSize(length, emulator.getPageAlign());
+        int aligned = (int) ARM.alignSize(length, emulator.getPageSize());
         if (log.isDebugEnabled()) {
             log.debug("mmap2: start=0x{}, length=0x{}, prot=0x{}, fd={}, offset=0x{}", Long.toHexString(start), Integer.toHexString(length), Integer.toHexString(prot), fd, Long.toHexString(offset));
         }
@@ -930,7 +930,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             throw new AbstractMethodError("mmap2 " + msg);
         }
 
-        boolean isAligned = start % emulator.getPageAlign() == 0;
+        boolean isAligned = start % emulator.getPageSize() == 0;
         final long addr;
         if ((flags & MAP_FIXED) != 0) {
             if (!isAligned) {

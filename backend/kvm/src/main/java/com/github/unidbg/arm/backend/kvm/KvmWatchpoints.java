@@ -2,6 +2,7 @@ package com.github.unidbg.arm.backend.kvm;
 
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.Detachable;
+import com.github.unidbg.arm.backend.Stage1PageTables;
 
 import java.util.function.Consumer;
 

@@ -1,4 +1,4 @@
-package com.github.unidbg.arm.backend.kvm;
+package com.github.unidbg.arm.backend;
 
 import unicorn.UnicornConst;
 
@@ -13,11 +13,15 @@ import java.util.Set;
 import java.util.function.LongUnaryOperator;
 
 /**
- * The stage 1 translation tables of the guest, for the TCR_EL1 of create_kvm_cpu, a 4 KB granule and a T0SZ of 28: a level
- * 1 table of the 36-bit addresses, and under it a level 2 table for each 1 GB and a level 3 table for each 2 MB where a
- * page is mapped. A page maps to itself, Normal memory of attribute 0 of MAIR_EL1, with the permissions its mapping gives
- * EL0. An access to a page nothing maps, or that its permissions do not allow, is an abort the guest's EL1 takes with the
- * address in FAR_EL1, whatever the instruction.
+ * The pages of the guest of a hardware backend, by its stage 1 translation tables, for a TCR_EL1 with a 4 KB granule and a
+ * T0SZ of 28: a level 1 table of the 36-bit addresses, and under it a level 2 table for each 1 GB and a level 3 table for
+ * each 2 MB where a page is mapped. A page maps to itself, Normal memory of attribute 0 of MAIR_EL1, with the permissions
+ * its mapping gives EL0. An access to a page nothing maps, or that its permissions do not allow, is an abort the guest's
+ * EL1 takes with the address in FAR_EL1, whatever the instruction.
+ * <p>
+ * The host gives the guest its memory in pages of its own, which may be larger: the 16 KB ones of an Apple Silicon Mac, or
+ * up to 64 KB with Linux. One is there as long as a page of mem_map is on it, whatever the permissions, which the tables
+ * alone tell: pages of 4 KB with different permissions, or with none mapped between them, share it.
  * <p>
  * An executable page that code run by steps is on is closed while the code does not run by steps: EL0 takes an
  * instruction abort fetching from it, which opens it, see {@link #setClosing(long[])}.
@@ -28,13 +32,18 @@ import java.util.function.LongUnaryOperator;
 public class Stage1PageTables {
 
     /**
-     * Where the tables live, which EL0 does not see, and how the guest learns of a stale TLB.
+     * The memory the host gives the guest, by pages of the host, and how the guest learns of a stale TLB.
      */
-    public interface TableMemory {
+    public interface HostMemory {
         /**
-         * Maps size bytes at address for tables.
+         * Gives the guest size bytes at address, all zero.
          */
         void map(long address, long size);
+        void unmap(long address, long size);
+        /**
+         * Writes to memory that {@link #map(long, long)} gave, in one page of the host, whether a page of mem_map is
+         * there or not.
+         */
         void write(long address, byte[] bytes);
         void invalidateTlb();
     }
@@ -63,7 +72,8 @@ public class Stage1PageTables {
         }
     }
 
-    private final TableMemory memory;
+    private final HostMemory memory;
+    private final int hostPageSize;
     private final Table level1;
     private final Map<Long, Table> level2 = new HashMap<>(); // by the address >> 30
     private final Map<Long, Table> level3 = new HashMap<>(); // by the address >> 21
@@ -81,10 +91,12 @@ public class Stage1PageTables {
     private final Set<Long> opened = new HashSet<>();
 
     /**
-     * @param address the level 1 table, which TTBR0_EL1 holds, with the memory of the others after it
+     * @param hostPageSize the size of the host's pages
+     * @param address      the level 1 table, which TTBR0_EL1 holds, with the memory of the others after it
      */
-    public Stage1PageTables(TableMemory memory, long address) {
+    public Stage1PageTables(HostMemory memory, int hostPageSize, long address) {
         this.memory = memory;
+        this.hostPageSize = hostPageSize;
         this.next = address;
         this.end = address;
         this.level1 = allocate();
@@ -126,7 +138,7 @@ public class Stage1PageTables {
 
     private static void checkRange(long address, long size) {
         if ((address & (GRANULE - 1)) != 0 || (size & (GRANULE - 1)) != 0 || size <= 0 || address < 0 || address + size > ADDRESS_SPACE) {
-            throw new IllegalArgumentException("Not pages of the 36-bit addresses: address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size));
+            throw new BackendException("Not pages of the 36-bit addresses: address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size));
         }
     }
 
@@ -147,8 +159,41 @@ public class Stage1PageTables {
         return entry;
     }
 
+    /**
+     * Maps pages of mem_map, all zero.
+     */
     public void map(long address, long size, int perms) {
+        checkNotMapped(address, size);
+        long[] hostPages = freeHostPages(address, size);
+        if (hostPages[0] < hostPages[1]) {
+            memory.map(hostPages[0], hostPages[1] - hostPages[0]);
+        }
         mapPages(address, size, page -> closed(page, el0Page(page, perms)));
+    }
+
+    /**
+     * The pages of the host that [address, address + size) is on and no page of mem_map: where they begin and end, the end
+     * not above the beginning when there are none. Only the first and the last may hold pages beside the range.
+     */
+    private long[] freeHostPages(long address, long size) {
+        long begin = address & -hostPageSize;
+        long end = (address + size + hostPageSize - 1) & -hostPageSize;
+        if (holdsPage(begin)) {
+            begin += hostPageSize;
+        }
+        if (begin < end && holdsPage(end - hostPageSize)) {
+            end -= hostPageSize;
+        }
+        return new long[]{begin, end};
+    }
+
+    private boolean holdsPage(long hostPage) {
+        for (long page = hostPage; page < hostPage + hostPageSize; page += GRANULE) {
+            if (isMapped(page)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -228,51 +273,73 @@ public class Stage1PageTables {
     }
 
     /**
-     * Maps pages only EL1 reaches: the exception vectors, which it runs, or the page of the trap's store, which no memory
-     * region maps.
+     * Maps pages only EL1 reaches, code or data, in memory the caller has the host give the guest, or in none for a page
+     * whose accesses are to leave the guest.
      */
     public void mapEl1(long address, long size, boolean code) {
+        checkNotMapped(address, size);
         mapPages(address, size, page -> page | NORMAL | UXN | (code ? AP_EL1_READ : PXN) | VALID);
     }
 
-    private void mapPages(long address, long size, LongUnaryOperator entryOf) {
+    private void checkNotMapped(long address, long size) {
         checkRange(address, size);
         for (long page = address; page < address + size; page += GRANULE) {
-            Table table = level3(page);
-            int index = (int) (page >>> 12) & (ENTRIES - 1);
-            if (table.entries[index] != 0) {
-                throw new IllegalStateException("Page mapped already: address=0x" + Long.toHexString(page) + ", entry=0x" + Long.toHexString(table.entries[index]));
+            if (entry(page) != 0) {
+                throw new BackendException("Page mapped already: address=0x" + Long.toHexString(page) + ", entry=0x" + Long.toHexString(entry(page)));
             }
-            table.entries[index] = entryOf.applyAsLong(page);
+        }
+    }
+
+    private void mapPages(long address, long size, LongUnaryOperator entryOf) {
+        for (long page = address; page < address + size; page += GRANULE) {
+            Table table = level3(page);
+            table.entries[(int) (page >>> 12) & (ENTRIES - 1)] = entryOf.applyAsLong(page);
             table.dirty = true;
         }
         flush();
     }
 
-    private Table mappedTable(long page) {
-        Table table = level3.get(page >>> 21);
-        if (table == null || (table.entries[(int) (page >>> 12) & (ENTRIES - 1)] & EL0_MAPPING) == 0) {
-            throw new IllegalStateException("Page not mapped: address=0x" + Long.toHexString(page));
-        }
-        return table;
-    }
-
-    public void unmap(long address, long size) {
+    private void checkMapped(long address, long size) {
         checkRange(address, size);
         for (long page = address; page < address + size; page += GRANULE) {
-            Table table = mappedTable(page);
+            if (!isMapped(page)) {
+                throw new BackendException("Page not mapped: address=0x" + Long.toHexString(page));
+            }
+        }
+    }
+
+    /**
+     * Unmaps pages of mem_map. Those whose page of the host stays, for the ones beside them, are cleared, for another
+     * mapping to find them zero.
+     */
+    public void unmap(long address, long size) {
+        checkMapped(address, size);
+        for (long page = address; page < address + size; page += GRANULE) {
+            Table table = level3.get(page >>> 21);
             table.entries[(int) (page >>> 12) & (ENTRIES - 1)] = 0;
             table.dirty = true;
             opened.remove(page);
         }
         tlbStale = true;
         flush();
+        long[] hostPages = freeHostPages(address, size);
+        if (hostPages[0] < hostPages[1]) {
+            memory.unmap(hostPages[0], hostPages[1] - hostPages[0]);
+        }
+        clear(address, Math.min(hostPages[0], address + size));
+        clear(Math.max(hostPages[1], address), address + size);
+    }
+
+    private void clear(long begin, long end) {
+        if (begin < end) {
+            memory.write(begin, new byte[(int) (end - begin)]);
+        }
     }
 
     public void protect(long address, long size, int perms) {
-        checkRange(address, size);
+        checkMapped(address, size);
         for (long page = address; page < address + size; page += GRANULE) {
-            Table table = mappedTable(page);
+            Table table = level3.get(page >>> 21);
             table.entries[(int) (page >>> 12) & (ENTRIES - 1)] = closed(page, el0Page(page, perms));
             table.dirty = true;
             opened.remove(page);
@@ -287,6 +354,15 @@ public class Stage1PageTables {
      */
     public boolean isMapped(long address) {
         return (entry(address) & EL0_MAPPING) != 0;
+    }
+
+    public boolean isMapped(long address, long size) {
+        for (long page = address & -GRANULE; page < address + size; page += GRANULE) {
+            if (!isMapped(page)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

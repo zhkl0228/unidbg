@@ -4,7 +4,7 @@ KVM-based ARM64 emulator backend for Linux ARM64 hosts (e.g. Raspberry Pi 4B). U
 
 It needs neither a kernel module nor a patched kernel: any ARM64 Linux kernel with KVM (`/dev/kvm`) runs it.
 
-The guest's own page tables map each page with the permissions unidbg gives it, so a write to read-only memory or a jump into memory that is not executable stops the run as it does with unicorn, and an access to unmapped memory reports its address, size and value to the memory hooks on every kernel.
+The guest's own page tables map memory by pages of 4 KB, on a host with pages of 16 or 64 KB too, each with the permissions unidbg gives it, so a write to read-only memory or a jump into memory that is not executable stops the run as it does with unicorn, and an access to unmapped memory reports its address, size and value to the memory hooks on every kernel.
 
 In 32-bit code an LDRD, STRD, LDM or STM of an address that is not word aligned, which the CPU faults on, runs as it does with unicorn: the backend runs it in place of the CPU, as 32-bit Linux fixes it up.
 

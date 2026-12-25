@@ -96,7 +96,7 @@ public class DarwinARM64Emulator extends AbstractARM64Emulator<DarwinFileIO> {
     }
 
     @Override
-    protected int getPageAlignInternal() {
+    public int getPageSize() {
         return 0x4000;
     }
 

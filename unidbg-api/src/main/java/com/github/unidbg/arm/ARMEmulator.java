@@ -10,17 +10,12 @@ import com.github.unidbg.file.NewFileIO;
 
 public interface ARMEmulator<T extends NewFileIO> extends Emulator<T> {
 
-    // From http://infocenter.arm.com/help/topic/com.arm.doc.ihi0044f/IHI0044F_aaelf.pdf
-
     /**
-     * 用户模式
+     * User mode
      */
     int USR_MODE = 0b10000;
 
-    /**
-     * 管理模式
-     */
-    int SVC_MODE = 0b10011;
+    // From http://infocenter.arm.com/help/topic/com.arm.doc.ihi0044f/IHI0044F_aaelf.pdf
 
     int R_ARM_ABS32 = 2;
     int R_ARM_REL32 = 3;
@@ -46,8 +41,6 @@ public interface ARMEmulator<T extends NewFileIO> extends Emulator<T> {
     int R_AARCH64_TLS_TPREL64 = 1030;
     int R_AARCH64_TLSDESC = 1031;
     int R_AARCH64_IRELATIVE = 1032;
-
-    int PAGE_ALIGN = 0x1000; // 4k
 
     int EXCP_UDEF = 1; /* undefined instruction */
     int EXCP_SWI = 2; /* software interrupt */

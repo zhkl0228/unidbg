@@ -6,7 +6,6 @@ import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.kvm.Kvm;
 import com.github.unidbg.arm.backend.kvm.KvmCallback;
 import com.github.unidbg.arm.backend.kvm.KvmException;
-import com.github.unidbg.arm.backend.kvm.Stage1PageTables;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.UnicornConst;
@@ -94,10 +93,14 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
 
         // The stage 1 tables of the vCPU, see create_kvm_cpu: 8 MB past the vector table, beyond EL1's other pages, and
         // from the first mem_map on, which comes before onInitialize
-        this.tables = new Stage1PageTables(new Stage1PageTables.TableMemory() {
+        this.tables = new Stage1PageTables(new Stage1PageTables.HostMemory() {
             @Override
             public void map(long address, long size) {
                 mapRegion(address, size);
+            }
+            @Override
+            public void unmap(long address, long size) {
+                unmapRegion(address, size);
             }
             @Override
             public void write(long address, byte[] bytes) {
@@ -107,7 +110,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             public void invalidateTlb() {
                 kvm.invalidate_tlb();
             }
-        }, STAGE1_TABLES);
+        }, pageSize, STAGE1_TABLES);
         // The page the trap's store goes to, which no region maps
         this.tables.mapEl1(MMIO_TRAP_ADDRESS & -Stage1PageTables.GRANULE, Stage1PageTables.GRANULE, false);
     }
@@ -238,21 +241,13 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
 
     @Override
     public void mem_map(long address, long size, int perms) throws BackendException {
-        mapRegion(address, size);
         tables.map(address, size, perms);
     }
 
     /**
-     * The memory region alone, which stage 1 does not map.
+     * The memory region alone, of pages of the host, which stage 1 does not map.
      */
     private void mapRegion(long address, long size) {
-        if ((address & (pageSize - 1)) != 0) {
-            throw new IllegalArgumentException("mem_map address=0x" + Long.toHexString(address));
-        }
-        if ((size & (pageSize - 1)) != 0) {
-            throw new IllegalArgumentException("mem_map size=0x" + Long.toHexString(size));
-        }
-
         int slot = allocateSlot();
         long userspace_addr = kvm.set_user_memory_region(slot, address, size, 0L);
         if (log.isDebugEnabled()) {
@@ -329,15 +324,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
 
     @Override
     public final void mem_unmap(long address, long size) throws BackendException {
-        if ((address & (pageSize - 1)) != 0) {
-            throw new IllegalArgumentException("mem_unmap address=0x" + Long.toHexString(address));
-        }
-        if ((size & (pageSize - 1)) != 0) {
-            throw new IllegalArgumentException("mem_unmap size=0x" + Long.toHexString(size));
-        }
-
         tables.unmap(address, size);
-        unmapRegion(address, size);
     }
 
     private void unmapRegion(long address, long size) {
@@ -383,6 +370,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     @Override
     protected final void writeMemory(long address, byte[] bytes) throws BackendException {
         checkNotReplaying("mem_write address=0x" + Long.toHexString(address));
+        checkMapped("mem_write", address, bytes.length);
         try {
             kvm.mem_write(address, bytes);
         } catch (KvmException e) {
@@ -402,10 +390,21 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             }
             return bytes;
         }
+        checkMapped("mem_read", address, size);
         try {
             return hideBreakPoints(address, kvm.mem_read(address, (int) size));
         } catch (KvmException e) {
             throw new BackendException(e);
+        }
+    }
+
+    /**
+     * The native code tells memory the host did not give: a page of the host larger than those of the guest also has some
+     * that no page of mem_map is on.
+     */
+    private void checkMapped(String what, long address, long size) {
+        if (pageSize > Stage1PageTables.GRANULE && !tables.isMapped(address, size)) {
+            throw new BackendException(what + " of memory not mapped: address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size));
         }
     }
 
@@ -482,11 +481,6 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         } catch (KvmException e) {
             throw new BackendException(e);
         }
-    }
-
-    @Override
-    public int getPageSize() {
-        return pageSize;
     }
 
     @Override

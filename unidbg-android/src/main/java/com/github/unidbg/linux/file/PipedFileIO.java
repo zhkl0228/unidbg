@@ -36,7 +36,7 @@ abstract class PipedFileIO extends BaseAndroidFileIO implements AndroidFileIO {
         stat.st_gid = 0;
         stat.st_rdev = 0;
         stat.st_size = 0;
-        stat.st_blksize = emulator.getPageAlign();
+        stat.st_blksize = emulator.getPageSize();
         stat.st_blocks = 0;
         stat.pack();
         return 0;

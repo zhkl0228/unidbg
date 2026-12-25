@@ -1,5 +1,6 @@
 package com.github.unidbg.arm.backend.hypervisor;
 
+import com.github.unidbg.arm.backend.Stage1PageTables;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,7 +12,17 @@ public class Hypervisor implements Closeable {
 
     private static final Logger log = LoggerFactory.getLogger(Hypervisor.class);
 
+    /**
+     * What only EL1 reaches: the vector page, with the code at TLB_INVALIDATION, then the step ring's control block and its
+     * records, see {@link #step_ring_buffer()}, and the stage 1 tables, the level 1 table first.
+     */
     public static final long REG_VBAR_EL1 = 0xf0000000L;
+    public static final int TLB_INVALIDATION = 0x600;
+    public static final long STEP_RING_CONTROL = REG_VBAR_EL1 + 0x4000;
+    public static final int STEP_RING_CONTROL_SIZE = 0x10000;
+    public static final int STEP_RING_SIZE = 0x400000;
+    public static final long STAGE1_TABLES = REG_VBAR_EL1 + 0x800000;
+
     public static final long PSTATE$SS = 1 << 21;
 
     private static native int setHypervisorCallback(long handle, HypervisorCallback callback);
@@ -20,9 +31,10 @@ public class Hypervisor implements Closeable {
     private static native void nativeDestroy(long handle);
 
     private static native int mem_unmap(long handle, long address, long size);
-    private static native int mem_map(long handle, long address, long size, int perms);
-    private static native int mem_protect(long handle, long address, long size, int perms);
-    private static native boolean mem_mapped(long handle, long address);
+    private static native int mem_map(long handle, long address, long size);
+    private static native void set_page_perms(long handle, long address, long size, int perms);
+    private static native void host_write(long handle, long address, byte[] bytes);
+    private static native void invalidate_tlb(long handle);
 
     private static native int reg_write(long handle, int index, long value);
     private static native int reg_set_sp64(long handle, long value);
@@ -109,6 +121,9 @@ public class Hypervisor implements Closeable {
         install_hw_breakpoint(nativeHandle, n, address);
     }
     private static native void install_hw_breakpoint(long handle, int n, long address);
+    /**
+     * As {@link #set_page_perms(long, long, int)} told them.
+     */
     public int get_page_perms(long address) {
         return get_page_perms(nativeHandle, address);
     }
@@ -180,29 +195,45 @@ public class Hypervisor implements Closeable {
         checkReturnCode(ret);
     }
 
-    public void mem_map(long address, long size, int perms) {
+    /**
+     * Gives the guest memory by whole pages of the host, for its stage 1 tables to map: see {@link Stage1PageTables}.
+     */
+    public void mem_map(long address, long size) {
         long start = log.isTraceEnabled() ? System.currentTimeMillis() : 0;
-        int ret = mem_map(nativeHandle, address, size, perms);
+        int ret = mem_map(nativeHandle, address, size);
         if (log.isTraceEnabled()) {
-            log.trace("mem_map address=0x{}, size=0x{}, perms=0b{}, offset={}ms", Long.toHexString(address), Long.toHexString(size), Integer.toBinaryString(perms), System.currentTimeMillis() - start);
+            log.trace("mem_map address=0x{}, size=0x{}, offset={}ms", Long.toHexString(address), Long.toHexString(size), System.currentTimeMillis() - start);
         }
         checkReturnCode(ret);
     }
 
     /**
-     * Whether a page maps the address, of whatever permissions.
+     * The permissions of pages that are not mapped.
      */
-    public boolean mem_mapped(long address) {
-        return mem_mapped(nativeHandle, address);
+    public static final int NOT_MAPPED = -1;
+
+    /**
+     * Tells the native code the permissions the stage 1 tables give EL0 on pages of the guest, or {@link #NOT_MAPPED}.
+     */
+    public void set_page_perms(long address, long size, int perms) {
+        if (log.isTraceEnabled()) {
+            log.trace("set_page_perms address=0x{}, size=0x{}, perms={}", Long.toHexString(address), Long.toHexString(size), perms);
+        }
+        set_page_perms(nativeHandle, address, size, perms);
     }
 
-    public void mem_protect(long address, long size, int perms) {
-        long start = log.isTraceEnabled() ? System.currentTimeMillis() : 0;
-        int ret = mem_protect(nativeHandle, address, size, perms);
-        if (log.isTraceEnabled()) {
-            log.trace("mem_protect address=0x{}, size=0x{}, perms=0b{}, offset={}ms", Long.toHexString(address), Long.toHexString(size), Integer.toBinaryString(perms), System.currentTimeMillis() - start);
-        }
-        checkReturnCode(ret);
+    /**
+     * Writes to memory of {@link #mem_map(long, long)}, in one page of the host, whatever the pages of the guest.
+     */
+    public void host_write(long address, byte[] bytes) {
+        host_write(nativeHandle, address, bytes);
+    }
+
+    /**
+     * The stage 1 tables changed an entry the TLB may hold: the guest invalidates it before it goes on.
+     */
+    public void invalidate_tlb() {
+        invalidate_tlb(nativeHandle);
     }
 
     public void mem_unmap(long address, long size) {
@@ -363,7 +394,8 @@ public class Hypervisor implements Closeable {
     /**
      * Turns on or off taking the steps of {@link #set_step_window(long, long, long)} in the guest: it records the
      * registers each instruction sees into the step ring, and every VM exit first hands the steps recorded to
-     * {@link HypervisorCallback#onStepRing(int, int)}. The first call maps the ring after the vector page.
+     * {@link HypervisorCallback#onStepRing(int, int)}. The first call installs the handler, with the ring's memory mapped
+     * at {@link #STEP_RING_CONTROL}.
      */
     public void set_step_ring(boolean on) {
         set_step_ring(nativeHandle, on);
@@ -398,8 +430,8 @@ public class Hypervisor implements Closeable {
     }
 
     /**
-     * The step ring's memory, native order: a page of control block, then the records, {@link #STEP_RECORD_SIZE}
-     * bytes each.
+     * The step ring's memory, native order: a control block of {@link #STEP_RING_CONTROL_SIZE} bytes, then the records,
+     * {@link #STEP_RECORD_SIZE} bytes each.
      */
     public ByteBuffer step_ring_buffer() {
         return step_ring_buffer(nativeHandle);

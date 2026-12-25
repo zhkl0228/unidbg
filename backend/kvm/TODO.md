@@ -7,6 +7,8 @@ Thumb EL0.
 ## Hooks and breakpoints: what still differs
 
 - A `BKPT` of the guest's own in an IT block goes on with the IT state of the `BKPT`, not advanced past it.
+- A read or write hook that writes the pc moves the code at once: the load or store does not run. unicorn2 takes the pc once
+  the instruction ran. `MemoryHookPcTest` tests it on the other backends.
 
 ## Read and write hooks in 32-bit code: what still differs
 

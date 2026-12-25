@@ -207,7 +207,7 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        int blockSize = emulator.getPageAlign();
+        int blockSize = emulator.getPageSize();
         long length = getFileLength();
         int st_mode;
         if (IO.STDOUT.equals(file.getName())) {

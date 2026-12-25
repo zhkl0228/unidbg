@@ -5,8 +5,6 @@ import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.debugger.Debugger;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -44,7 +42,7 @@ public class PatchedCodeTest {
         Code(AndroidEmulator emulator) {
             this.emulator = emulator;
             this.backend = emulator.getBackend();
-            UnidbgPointer pointer = emulator.getMemory().mmap(emulator.getPageAlign(), UnicornConst.UC_PROT_ALL);
+            UnidbgPointer pointer = emulator.getMemory().mmap(emulator.getPageSize(), UnicornConst.UC_PROT_ALL);
             this.address = pointer.peer;
             backend.mem_write(address, function(5));
         }
@@ -81,10 +79,12 @@ public class PatchedCodeTest {
     }
 
     private static void check(Check check) throws Exception {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
+        for (BackendFactory factory : TestBackends.of(true)) {
             try (AndroidEmulator emulator = AndroidEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
                 check.run(emulator, new Code(emulator));
             }
+        }
+        for (BackendFactory factory : TestBackends.of(false)) {
             try (AndroidEmulator emulator = AndroidEmulatorBuilder.for32Bit().addBackendFactory(factory).build()) {
                 check.run(emulator, new Code(emulator));
             }

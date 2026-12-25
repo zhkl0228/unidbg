@@ -6,7 +6,6 @@ import com.github.unidbg.LibraryResolver;
 import com.github.unidbg.Module;
 import com.github.unidbg.ModuleListener;
 import com.github.unidbg.arm.ARM;
-import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.hook.HookListener;
@@ -76,8 +75,8 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
         if(!threadStackMap[index]) {
             throw new UnsupportedOperationException("Your ThreadStackIndex doesn't exist, it must come from allocateThreadIndex(), index = " + index);
         }
-        long threadStackBase = Memory.STACK_BASE - (long) Memory.STACK_SIZE_OF_MAIN_PAGE * emulator.getPageAlign();
-        long address = threadStackBase - (long) BaseTask.THREAD_STACK_PAGE * index * emulator.getPageAlign();
+        long threadStackBase = Memory.STACK_BASE - (long) Memory.STACK_SIZE_OF_MAIN_PAGE * emulator.getPageSize();
+        long address = threadStackBase - (long) BaseTask.THREAD_STACK_PAGE * index * emulator.getPageSize();
         if (log.isDebugEnabled()) {
             log.debug("allocateThreadStackAddress=0x{}", Long.toHexString(address));
         }
@@ -117,18 +116,12 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
 
     @Override
     public final UnidbgPointer mmap(int length, int prot) {
-        int aligned = (int) ARM.alignSize(length, emulator.getPageAlign());
+        int aligned = (int) ARM.alignSize(length, emulator.getPageSize());
         long addr = mmap2(0, aligned, prot, 0, -1, 0);
         UnidbgPointer pointer = UnidbgPointer.pointer(emulator, addr);
         assert pointer != null;
         return pointer.setSize(aligned);
     }
-
-//    private static final int MAP_SHARED =	0x01;		/* Share changes */
-//    private static final int MAP_PRIVATE =	0x02;		/* Changes are private */
-//    private static final int MAP_TYPE =	0x0f;		/* Mask for type of mapping */
-//    private static final int MAP_FIXED =	0x10;		/* Interpret addr exactly */
-//    private static final int MAP_ANONYMOUS =	0x20;		/* don't use a file */
 
     protected final long allocateMapAddress(long mask, long length) {
         Map.Entry<Long, MemoryMap> lastEntry = null;
@@ -169,7 +162,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
 
     private long alignMapAddress(long addr, long mask) {
         while ((addr & mask) != 0) {
-            addr += emulator.getPageAlign();
+            addr += emulator.getPageSize();
         }
         return addr;
     }
@@ -182,7 +175,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
 
     @Override
     public final int munmap(long start, int length) {
-        long end = start + ARM.alignSize(length, emulator.getPageAlign());
+        long end = start + ARM.alignSize(length, emulator.getPageSize());
         int prot = 0;
         boolean unmapped = false;
         // The range may lie over several mappings, as mprotect splits them, and over holes between them
@@ -225,12 +218,12 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
 
     @Override
     public final int mprotect(long address, int length, int prot) {
-        if (address % ARMEmulator.PAGE_ALIGN != 0) {
+        if (address % emulator.getPageSize() != 0) {
             setErrno(UnixEmulator.EINVAL);
             return -1;
         }
 
-        int aligned = (int) ARM.alignSize(length, emulator.getPageAlign());
+        int aligned = (int) ARM.alignSize(length, emulator.getPageSize());
         if (mMapListener != null) {
             prot = mMapListener.onProtect(address, aligned, prot);
         }
@@ -322,7 +315,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     @Override
     public final UnidbgPointer allocateStack(int size) {
         long newAddr = sp - size;
-        long threadStackBase = Memory.STACK_BASE - (long) Memory.STACK_SIZE_OF_MAIN_PAGE * emulator.getPageAlign();
+        long threadStackBase = Memory.STACK_BASE - (long) Memory.STACK_SIZE_OF_MAIN_PAGE * emulator.getPageSize();
         // The stack point is that of another thread while Java code the thread called calls the guest
         if(sp > threadStackBase && newAddr <= threadStackBase){
             throw new IllegalStateException("Error! main thread stack point too large. sp=0x" + Long.toHexString(sp) + ", threadStackBase=0x" + Long.toHexString(threadStackBase));
@@ -401,10 +394,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
         try (OutputStream outputStream = Files.newOutputStream(outFile.toPath())) {
             int dump = 0;
             while (dump < size) {
-                long read = size - dump;
-                if (read > ARMEmulator.PAGE_ALIGN) {
-                    read = ARMEmulator.PAGE_ALIGN;
-                }
+                long read = Math.min(size - dump, emulator.getPageSize());
                 byte[] data = pointer.getByteArray(dump, (int) read);
                 outputStream.write(data);
                 dump += (int) read;

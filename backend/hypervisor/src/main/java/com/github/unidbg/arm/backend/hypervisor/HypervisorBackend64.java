@@ -56,6 +56,13 @@ public class HypervisorBackend64 extends HypervisorBackend {
         onMemoryChanged(address, size);
     }
 
+    /**
+     * The permissions a page has while the code hook closes it, or again its own: no change of the guest's memory.
+     */
+    private void protectPages(long address, long size, int perms) {
+        super.mem_protect(address, size, perms);
+    }
+
     private void onMemoryChanged(long address, long size) {
         if (steppingHandler instanceof CodeHookEscaper) {
             ((CodeHookEscaper) steppingHandler).onMemoryChanged(address, size);
@@ -185,7 +192,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
     public boolean onStepRing(int first, int count) {
         CodeHookEscaper escaper = (CodeHookEscaper) steppingHandler;
         try {
-            int record = getPageSize() + first * Hypervisor.STEP_RECORD_SIZE;
+            int record = Hypervisor.STEP_RING_CONTROL_SIZE + first * Hypervisor.STEP_RECORD_SIZE;
             for (int i = 0; i < count && steppingHandler == escaper; i++, record += Hypervisor.STEP_RECORD_SIZE) {
                 replayRecord = record;
                 long pc = stepRing.getLong(record + Hypervisor.STEP_RECORD_PC);
@@ -205,7 +212,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
     public boolean onRingAccess(int record, int slot, long address, int size, long value, boolean known) {
         HypervisorWatchpoint watchpoint = watchpoints[slot];
         try {
-            replayRecord = getPageSize() + record * Hypervisor.STEP_RECORD_SIZE;
+            replayRecord = Hypervisor.STEP_RING_CONTROL_SIZE + record * Hypervisor.STEP_RECORD_SIZE;
             if (!watchpoint.isWrite() && known) {
                 readAddress = address;
                 readSize = size;
@@ -366,7 +373,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 onInstruction(ARMEmulator.EXCP_UDEF, 0, cpsr);
                 return true;
             case EC_INSNABORT:
-                if (steppingHandler instanceof CodeHookEscaper && ((CodeHookEscaper) steppingHandler).onInsnAbort(elr)) {
+                if (steppingHandler instanceof CodeHookEscaper && ((CodeHookEscaper) steppingHandler).onInsnAbort(elr, cpsr)) {
                     return true;
                 }
                 throw handleAbort(ec, esr, far, elr);
@@ -513,15 +520,14 @@ public class HypervisorBackend64 extends HypervisorBackend {
     /**
      * An abort of an access EL0 made at far, to memory no page maps, which is reported as unicorn reports an access to
      * unmapped memory, to the {@link EventMemHook}, or to a page whose permissions do not allow it, which unicorn reports
-     * to no such hook. Gives the exception to throw, the run stopped at the instruction. Either is a translation fault at
-     * stage 2, the permissions hv_vm_protect leaves included, or a permission fault at stage 1 at the vector page, which
-     * only EL1 reaches and unidbg does not map.
+     * to no such hook. Gives the exception to throw, the run stopped at the instruction.
      */
     private HypervisorException handleAbort(int ec, long esr, long far, long pc) {
         int fsc = (int) (esr & 0x3c); // the fault status code, without the level
-        if (fsc != FSC_TRANSLATION && fsc != FSC_PERMISSION) {
+        boolean mapped = tables.isMapped(far); // a permission fault at a page EL1 alone reaches is one of unmapped memory
+        if (fsc != FSC_TRANSLATION && fsc != FSC_PERMISSION || mapped && fsc == FSC_TRANSLATION) {
             throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +
-                    ", far=0x" + Long.toHexString(far) + ", pc=0x" + Long.toHexString(pc));
+                    ", far=0x" + Long.toHexString(far) + ", mapped=" + mapped + ", pc=0x" + Long.toHexString(pc));
         }
         EventMemHook.UnmappedType type;
         if (ec == EC_INSNABORT) {
@@ -529,8 +535,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
         } else {
             type = ((esr >> 6) & 1) != 0 ? EventMemHook.UnmappedType.Write : EventMemHook.UnmappedType.Read; // ISS.WnR
         }
-        boolean vectorPage = far >= Hypervisor.REG_VBAR_EL1 && far < Hypervisor.REG_VBAR_EL1 + getPageSize();
-        if (hypervisor.mem_mapped(far) && !vectorPage) {
+        if (mapped) {
             String where = ": address=0x" + Long.toHexString(far) + ", pc=0x" + Long.toHexString(pc);
             switch (type) {
                 case Read:
@@ -636,6 +641,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
 
     private void installStepRing() {
         if (stepRing == null) {
+            mapEl1(Hypervisor.STEP_RING_CONTROL, Hypervisor.STEP_RING_CONTROL_SIZE + Hypervisor.STEP_RING_SIZE, false);
             hypervisor.set_step_ring(false);
             stepRing = hypervisor.step_ring_buffer().order(ByteOrder.LITTLE_ENDIAN);
         }
@@ -704,7 +710,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
          */
         private final boolean afterDebugger = debugCallback != null;
         private int reentrySlot = -1;
-        private final int pageSize = getPageSize();
+        private final int pageSize = Stage1PageTables.GRANULE;
         private final long pageMask = pageSize - 1L;
         /**
          * The range's pages that lie in it whole, [interiorBegin, interiorEnd): only these can lose execute
@@ -716,8 +722,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
          * The executable interior pages, to their permissions. While the hook is on they have no execute
          * permission except the open ones, so code entering the range from outside, returning or called back,
          * stops with an instruction abort; a page opens when stepping reaches it, and the open pages close again
-         * when the code leaves the range. hv_vm_protect costs grow with the pages, so this protects the few pages
-         * run between two exits instead of the whole range.
+         * when the code leaves the range: the few pages run between two exits instead of the whole range.
          */
         private final TreeMap<Long, Integer> pagePerms = new TreeMap<>();
         private final TreeSet<Long> openPages = new TreeSet<>();
@@ -746,7 +751,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 this.interiorBegin = (begin + pageMask) & ~pageMask;
                 this.interiorEnd = (end + 1) & ~pageMask;
                 this.mapBase = begin & ~pageMask;
-                this.mapped = ((end & ~pageMask) - mapBase) / pageSize < pageSize - STEP_RING_MAP;
+                this.mapped = ((end & ~pageMask) - mapBase) / pageSize < Hypervisor.STEP_RING_CONTROL_SIZE - STEP_RING_MAP;
             }
         }
         private void setMapped(long page, boolean open) {
@@ -771,8 +776,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
             }
         }
         /**
-         * Gives the pages, sorted, their permissions with or without execute: one hv_vm_protect per run of
-         * adjacent pages alike.
+         * Gives the pages, sorted, their permissions with or without execute, by runs of adjacent pages alike.
          */
         private void protect(Collection<Long> pages, boolean executable) {
             long runBegin = -1;
@@ -782,7 +786,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 int perms = pagePerms.get(page);
                 if (page != runEnd || perms != runPerms) {
                     if (runBegin >= 0) {
-                        hypervisor.mem_protect(runBegin, runEnd - runBegin, executable ? runPerms : runPerms & ~UnicornConst.UC_PROT_EXEC);
+                        protectPages(runBegin, runEnd - runBegin, executable ? runPerms : runPerms & ~UnicornConst.UC_PROT_EXEC);
                     }
                     runBegin = page;
                     runPerms = perms;
@@ -790,13 +794,13 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 runEnd = page + pageSize;
             }
             if (runBegin >= 0) {
-                hypervisor.mem_protect(runBegin, runEnd - runBegin, executable ? runPerms : runPerms & ~UnicornConst.UC_PROT_EXEC);
+                protectPages(runBegin, runEnd - runBegin, executable ? runPerms : runPerms & ~UnicornConst.UC_PROT_EXEC);
             }
         }
         private void openPage(long page) {
             Integer perms = pagePerms.get(page);
             if (perms != null && openPages.add(page)) {
-                hypervisor.mem_protect(page, pageSize, perms);
+                protectPages(page, pageSize, perms);
                 setMapped(page, true);
             }
         }
@@ -823,7 +827,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 boolean closed = perms >= 0 && (perms & UnicornConst.UC_PROT_EXEC) != 0;
                 if (closed) {
                     pagePerms.put(page, perms);
-                    hypervisor.mem_protect(page, pageSize, perms & ~UnicornConst.UC_PROT_EXEC);
+                    protectPages(page, pageSize, perms & ~UnicornConst.UC_PROT_EXEC);
                 }
                 setMapped(page, !closed);
             }
@@ -987,11 +991,12 @@ public class HypervisorBackend64 extends HypervisorBackend {
             }
         }
         /**
-         * An instruction fetch from a closed page: code coming into the range from outside, either returning or
-         * called back. The stage-2 fault resumes the guest directly with PSTATE.SS clear, so the step exception
-         * comes before the instruction runs and reports it.
+         * An instruction fetch from a closed page. It is code coming into the range from outside, either returning or
+         * called back, which ran without steps: with PSTATE.SS clear the step exception comes before the instruction
+         * runs and reports it. Or a run that a callback started closed the page the code runs by steps in: with
+         * PSTATE.SS still set the instruction, which was reported, runs first.
          */
-        boolean onInsnAbort(long address) {
+        boolean onInsnAbort(long address, long spsr) {
             long page = address & ~pageMask;
             if (!pagePerms.containsKey(page) || openPages.contains(page)) {
                 return false;
@@ -999,6 +1004,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
             endFastForward();
             openPage(page);
             step();
+            hypervisor.reg_set_spsr_el1(spsr);
             return true;
         }
         @Override

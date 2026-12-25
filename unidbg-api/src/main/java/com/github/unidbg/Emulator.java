@@ -38,7 +38,11 @@ public interface Emulator<T extends NewFileIO> extends Closeable, ArmDisassemble
     boolean is64Bit();
     boolean is32Bit();
 
-    int getPageAlign();
+    /**
+     * The size of a page as on a device: memory is mapped, protected and unmapped by whole pages of it on every backend. 4 KB,
+     * and 16 KB for 64-bit iOS.
+     */
+    int getPageSize();
 
     /**
      * trace memory read

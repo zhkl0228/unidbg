@@ -244,8 +244,8 @@ public abstract class AbstractARMEmulator<T extends NewFileIO> extends AbstractE
     }
 
     @Override
-    protected int getPageAlignInternal() {
-        return PAGE_ALIGN;
+    public int getPageSize() {
+        return 0x1000;
     }
 
     @Override

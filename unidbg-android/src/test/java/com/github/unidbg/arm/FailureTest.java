@@ -3,8 +3,6 @@ package com.github.unidbg.arm;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.android.dvm.AbstractJni;
@@ -32,22 +30,27 @@ public class FailureTest {
     private static final int[] STORE32 = {0xe5801000, 0xe12fff1e}; // str r1, [r0]; bx lr
 
     @Test
-    public void testUnicorn2() throws IOException {
-        invalidAccess(new Unicorn2Factory(false));
-        jniOnLoad(new Unicorn2Factory(false));
+    public void invalidAccess64() throws IOException {
+        invalidAccess(true);
     }
 
     @Test
-    public void testDynarmic() throws IOException {
-        invalidAccess(new DynarmicFactory(false));
-        jniOnLoad(new DynarmicFactory(false));
+    public void invalidAccess32() throws IOException {
+        invalidAccess(false);
     }
 
-    private void invalidAccess(BackendFactory factory) throws IOException {
-        for (boolean is64Bit : new boolean[]{true, false}) {
+    @Test
+    public void jniOnLoad() throws IOException {
+        for (BackendFactory factory : TestBackends.of(true)) {
+            jniOnLoad(factory);
+        }
+    }
+
+    private void invalidAccess(boolean is64Bit) throws IOException {
+        for (BackendFactory factory : TestBackends.of(is64Bit)) {
             AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
             try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
-                int page = emulator.getPageAlign();
+                int page = emulator.getPageSize();
                 UnidbgPointer code = emulator.getMemory().mmap(page, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC);
                 UnidbgPointer data = emulator.getMemory().mmap(page, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
                 code.write(0, is64Bit ? STORE64 : STORE32, 0, 2);

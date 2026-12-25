@@ -333,14 +333,6 @@ public interface Backend {
     void context_free(long context);
 
     /**
-     * Returns the memory page size used by this backend.
-     * Typically 4KB (dynarmic/kvm) or 16KB (hypervisor on Apple Silicon).
-     *
-     * @return page size in bytes
-     */
-    int getPageSize();
-
-    /**
      * Registers a hook that stops emulation after the specified number of instructions
      * have been executed. Used for instruction counting and preemptive scheduling.
      *

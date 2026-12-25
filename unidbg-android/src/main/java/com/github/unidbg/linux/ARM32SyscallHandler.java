@@ -882,7 +882,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         long timeInMillis = System.currentTimeMillis();
         long start = backend.reg_read(ArmConst.UC_ARM_REG_R0).intValue() & 0xffffffffL;
         int length = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue();
-        if (start % emulator.getPageAlign() != 0) {
+        if (start % emulator.getPageSize() != 0) {
             emulator.getMemory().setErrno(UnixEmulator.EINVAL);
             return -1;
         }

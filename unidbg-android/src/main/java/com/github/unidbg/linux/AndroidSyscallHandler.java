@@ -4,7 +4,6 @@ import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARM;
-import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.RegisterContext;
@@ -143,7 +142,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
      * would give all of it the protection of its first mapping. Not seen yet: logged with the mappings, for a sample.
      */
     private boolean mremapSpansProtections(Emulator<?> emulator, long address, int size) {
-        long end = address + ARM.alignSize(size, emulator.getPageAlign());
+        long end = address + ARM.alignSize(size, emulator.getPageSize());
         int prot = -1;
         boolean mixed = false;
         StringBuilder maps = new StringBuilder();
@@ -183,7 +182,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         }
         Memory memory = emulator.getMemory();
         byte[] data = old_address.getByteArray(0, old_size);
-        SharedMappings.Moved shared = sharedMappings.move(old_address.toUIntPeer(), old_address.toUIntPeer() + ARM.alignSize(old_size, emulator.getPageAlign()));
+        SharedMappings.Moved shared = sharedMappings.move(old_address.toUIntPeer(), old_address.toUIntPeer() + ARM.alignSize(old_size, emulator.getPageSize()));
         int prot = memory.munmap(old_address.toUIntPeer(), old_size);
         final long address;
         if (fixed) {
@@ -195,7 +194,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         assert pointer != null;
         pointer.write(0, data, 0, data.length);
         if (shared != null) {
-            shared.to(pointer.toUIntPeer(), (int) ARM.alignSize(new_size, emulator.getPageAlign()));
+            shared.to(pointer.toUIntPeer(), (int) ARM.alignSize(new_size, emulator.getPageSize()));
         }
         return pointer.toUIntPeer();
     }
@@ -1916,7 +1915,8 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     protected final int madvise(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         UnidbgPointer address = context.getPointerArg(0);
-        long size = (context.getLongArg(1) + ARMEmulator.PAGE_ALIGN - 1) & -ARMEmulator.PAGE_ALIGN;
+        int pageSize = emulator.getPageSize();
+        long size = (context.getLongArg(1) + pageSize - 1) & -pageSize;
         int advice = context.getIntArg(2);
         if (log.isDebugEnabled()) {
             log.debug("madvise address={}, size=0x{}, advice={}", address, Long.toHexString(size), advice);
@@ -3004,11 +3004,11 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     }
 
     protected final int mprotect(Emulator<?> emulator, long address, int length, int prot) {
-        long pageAlign = emulator.getPageAlign();
-        long alignedAddress = address / pageAlign * pageAlign;
+        long pageSize = emulator.getPageSize();
+        long alignedAddress = address / pageSize * pageSize;
         long offset = address - alignedAddress;
 
-        long alignedLength = ARM.alignSize(length + offset, emulator.getPageAlign());
+        long alignedLength = ARM.alignSize(length + offset, pageSize);
         if (log.isDebugEnabled()) {
             log.debug("mprotect address=0x{}, alignedAddress=0x{}, offset={}, length={}, alignedLength={}, prot=0x{}", Long.toHexString(address), Long.toHexString(alignedAddress), offset, length, alignedLength, Integer.toHexString(prot));
         }

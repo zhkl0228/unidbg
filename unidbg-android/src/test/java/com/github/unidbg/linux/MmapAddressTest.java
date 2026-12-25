@@ -30,7 +30,7 @@ public class MmapAddressTest {
         AndroidResolver resolver = new AndroidResolver(23);
         try (AndroidEmulator emulator = create(resolver)) {
             Memory memory = emulator.getMemory();
-            int page = emulator.getPageAlign();
+            int page = emulator.getPageSize();
             memory.mmap(page, PROT);
             memory.mmap2(0xc0000000L, page, PROT, FIXED, -1, 0);
             UnidbgPointer pointer = memory.mmap(8 * page, PROT);
@@ -44,7 +44,7 @@ public class MmapAddressTest {
     public void mmapAroundFixedMapping() throws Exception {
         try (AndroidEmulator emulator = create(new AndroidResolver(23))) {
             Memory memory = emulator.getMemory();
-            int page = emulator.getPageAlign();
+            int page = emulator.getPageSize();
             memory.mmap(page, PROT);
             memory.mmap2(Memory.MMAP_BASE + 3L * page, page, PROT, FIXED, -1, 0);
             assertEquals(Memory.MMAP_BASE + page, memory.mmap(page, PROT).peer);

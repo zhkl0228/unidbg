@@ -817,7 +817,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         RegisterContext context = emulator.getContext();
         Pointer start_address = context.getPointerArg(0);
         if (shared_region == null) {
-            shared_region = emulator.getMemory().mmap(emulator.getPageAlign(), UnicornConst.UC_PROT_READ);
+            shared_region = emulator.getMemory().mmap(emulator.getPageSize(), UnicornConst.UC_PROT_READ);
             DyldCacheHeader dyldCacheHeader = new DyldCacheHeader(shared_region);
             dyldCacheHeader.pack();
         }
@@ -2121,7 +2121,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                             bufferSize.setLong(0, 4);
                         }
                         if (buffer != null) {
-                            buffer.setInt(0, emulator.getPageAlign());
+                            buffer.setInt(0, emulator.getPageSize());
                         }
                         return 0;
                     case HW_CPU_TYPE:
@@ -2586,11 +2586,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         long size = context.getLongArg(2);
         int set_maximum = context.getIntArg(3);
         int new_protection = context.getIntArg(4);
-        long alignedLength = ARM.alignSize(size, emulator.getPageAlign());
+        long alignedLength = ARM.alignSize(size, emulator.getPageSize());
         if (log.isDebugEnabled()) {
             log.debug("_kernelrpc_mach_vm_protect_trap target={}, address=0x{}, size=0x{}, set_maximum={}, new_protection=0x{}", target, Long.toHexString(address), Long.toHexString(size), set_maximum, Integer.toHexString(new_protection));
         }
-        if (address % emulator.getPageAlign() != 0) {
+        if (address % emulator.getPageSize() != 0) {
             throw new UnsupportedOperationException("address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size));
         }
         return emulator.getMemory().mprotect(address, (int) alignedLength, new_protection);
@@ -3572,7 +3572,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     reply.task_info_outCnt = UnidbgStructure.calculateSize(TaskVmInfo64.class) / 4;
                     reply.vmInfo.virtual_size = 0x100000000L;
                     reply.vmInfo.region_count = emulator.getMemory().getMemoryMap().size();
-                    reply.vmInfo.page_size = emulator.getPageAlign();
+                    reply.vmInfo.page_size = emulator.getPageSize();
                     reply.pack();
 
                     if (log.isDebugEnabled()) {
@@ -4229,10 +4229,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         long address = backend.reg_read(Arm64Const.UC_ARM64_REG_X0).longValue();
         long length = backend.reg_read(Arm64Const.UC_ARM64_REG_X1).longValue();
         int prot = backend.reg_read(Arm64Const.UC_ARM64_REG_X2).intValue();
-        long alignedAddress = address / ARMEmulator.PAGE_ALIGN * ARMEmulator.PAGE_ALIGN; // >> 12 << 12;
+        long pageSize = emulator.getPageSize();
+        long alignedAddress = address / pageSize * pageSize;
         long offset = address - alignedAddress;
 
-        long alignedLength = ARM.alignSize(length + offset, emulator.getPageAlign());
+        long alignedLength = ARM.alignSize(length + offset, pageSize);
         if (log.isDebugEnabled()) {
             log.debug("mprotect address=0x{}, alignedAddress=0x{}, offset={}, length={}, alignedLength={}, prot=0x{}", Long.toHexString(address), Long.toHexString(alignedAddress), offset, length, alignedLength, Integer.toHexString(prot));
         }

@@ -880,7 +880,7 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
             }
 
             int stackSize = (int) stack.toUIntPeer();
-            int pageSize = emulator.getPageAlign();
+            int pageSize = emulator.getPageSize();
             MemoryBlock memoryBlock = emulator.getMemory().malloc(pageSize + stackSize + pthreadSize, true);
             thread = memoryBlock.getPointer().share(pageSize + stackSize, 0);
 

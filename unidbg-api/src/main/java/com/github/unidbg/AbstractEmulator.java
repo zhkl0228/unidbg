@@ -114,17 +114,6 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
     }
 
     @Override
-    public final int getPageAlign() {
-        int pageSize = backend.getPageSize();
-        if (pageSize == 0) {
-            pageSize = getPageAlignInternal();
-        }
-        return pageSize;
-    }
-
-    protected abstract int getPageAlignInternal();
-
-    @Override
     public Family getFamily() {
         return family;
     }

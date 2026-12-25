@@ -29,8 +29,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assume.assumeTrue;
 
 /**
- * Java code that native code calls calls native code again, as on a device. On an Apple Silicon Mac whose java is signed
- * for it, see backend/hypervisor/README.md, -Dtest.hypervisor=true tests that backend too, in 64-bit code.
+ * Java code that native code calls calls native code again, as on a device. -Dtest.hypervisor=true tests that backend too,
+ * see {@link com.github.unidbg.arm.TestBackends}, while KVM cannot do it.
  */
 @RunWith(Parameterized.class)
 public class JniNestedCallTest extends JniGuestCode {
@@ -152,8 +152,12 @@ public class JniNestedCallTest extends JniGuestCode {
         assertEquals("a reference of the leaf, after it", VM.JNIInvalidRefType, leafType.get());
     }
 
-    /** Hooks call a function that changes the registers and the flags another one uses. */
-    private void checkHooks(boolean is64Bit) {
+    /**
+     * Hooks call a function that changes the registers and the flags another one uses.
+     *
+     * @param traced whether a code hook is on the other one, and not on the function the hooks call
+     */
+    private void checkHooks(boolean is64Bit, boolean traced) {
         createWithJavaMethod(is64Bit);
         Code clobber = new Code();
         for (int i = 0; i < 4; i++) {
@@ -182,6 +186,21 @@ public class JniNestedCallTest extends JniGuestCode {
             return Module.emulateFunction(emulator, clobberCode.peer, 0, 0, 0).intValue();
         };
         Backend backend = emulator.getBackend();
+        List<Long> trace = new ArrayList<>();
+        if (traced) {
+            backend.hook_add_new(new CodeHook() {
+                @Override
+                public void hook(Backend backend, long address, int size, Object user) {
+                    trace.add(address - function.peer);
+                }
+                @Override
+                public void onAttach(UnHook unHook) {
+                }
+                @Override
+                public void detach() {
+                }
+            }, function.peer, function.peer + 0xfff, null);
+        }
         backend.hook_add_new(new ReadHook() {
             @Override
             public void hook(Backend backend, long address, int size, Object user) {
@@ -220,6 +239,11 @@ public class JniNestedCallTest extends JniGuestCode {
             for (int hit : hits) {
                 assertEquals(i, hit);
             }
+            assertEquals(traced, !trace.isEmpty());
+            for (int k = 0; k < trace.size(); k++) {
+                assertEquals("each instruction once", k * 4L, (long) trace.get(k));
+            }
+            trace.clear();
         }
     }
 
@@ -495,12 +519,22 @@ public class JniNestedCallTest extends JniGuestCode {
 
     @Test
     public void hooks32() {
-        checkHooks(false);
+        checkHooks(false, false);
     }
 
     @Test
     public void hooks64() {
-        checkHooks(true);
+        checkHooks(true, false);
+    }
+
+    @Test
+    public void tracedHooks32() {
+        checkHooks(false, true);
+    }
+
+    @Test
+    public void tracedHooks64() {
+        checkHooks(true, true);
     }
 
 }

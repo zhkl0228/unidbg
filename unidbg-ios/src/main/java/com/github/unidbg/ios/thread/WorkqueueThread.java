@@ -35,7 +35,7 @@ public class WorkqueueThread extends ThreadTask {
      */
     public WorkqueueThread(Emulator<?> emulator, int tid, UnidbgPointer start, int pthreadSize, int request) {
         super(tid, emulator.getReturnAddress());
-        int guardSize = emulator.getPageAlign();
+        int guardSize = emulator.getPageSize();
         MemoryBlock block = emulator.getMemory().malloc(guardSize + STACK_SIZE + pthreadSize, true);
         this.start = start;
         this.stack = block.getPointer().share(guardSize, 0);

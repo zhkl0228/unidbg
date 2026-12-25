@@ -128,7 +128,7 @@ public class JarEntryFileIO extends BaseDarwinFileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        int blockSize = emulator.getPageAlign();
+        int blockSize = emulator.getPageSize();
         stat.st_dev = 1;
         stat.st_mode = (short) (IO.S_IFREG | 0x777);
         stat.setSize(entry.getSize());

@@ -9,8 +9,26 @@ extern "C" {
 #endif
 #undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1
 #define com_github_unidbg_arm_backend_hypervisor_Hypervisor_REG_VBAR_EL1 4026531840LL
+#undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_TLB_INVALIDATION
+#define com_github_unidbg_arm_backend_hypervisor_Hypervisor_TLB_INVALIDATION 1536L
+#undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RING_CONTROL
+#define com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RING_CONTROL 4026548224LL
+#undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RING_CONTROL_SIZE
+#define com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RING_CONTROL_SIZE 65536L
+#undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RING_SIZE
+#define com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RING_SIZE 4194304L
+#undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_STAGE1_TABLES
+#define com_github_unidbg_arm_backend_hypervisor_Hypervisor_STAGE1_TABLES 4034920448LL
 #undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_PSTATE_00024SS
 #define com_github_unidbg_arm_backend_hypervisor_Hypervisor_PSTATE_00024SS 2097152LL
+#undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_NOT_MAPPED
+#define com_github_unidbg_arm_backend_hypervisor_Hypervisor_NOT_MAPPED -1L
+#undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RECORD_SIZE
+#define com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RECORD_SIZE 288L
+#undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RECORD_PC
+#define com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RECORD_PC 256L
+#undef com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RECORD_SPSR
+#define com_github_unidbg_arm_backend_hypervisor_Hypervisor_STEP_RECORD_SPSR 264L
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    setHypervisorCallback
@@ -46,26 +64,34 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    mem_map
- * Signature: (JJJI)I
+ * Signature: (JJJ)I
  */
 JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1map
+  (JNIEnv *, jclass, jlong, jlong, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    set_page_perms
+ * Signature: (JJJI)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1page_1perms
   (JNIEnv *, jclass, jlong, jlong, jlong, jint);
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    mem_mapped
- * Signature: (JJ)Z
+ * Method:    host_write
+ * Signature: (JJ[B)V
  */
-JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1mapped
-  (JNIEnv *, jclass, jlong, jlong);
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_host_1write
+  (JNIEnv *, jclass, jlong, jlong, jbyteArray);
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    mem_protect
- * Signature: (JJJI)I
+ * Method:    invalidate_tlb
+ * Signature: (J)V
  */
-JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1protect
-  (JNIEnv *, jclass, jlong, jlong, jlong, jint);
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_invalidate_1tlb
+  (JNIEnv *, jclass, jlong);
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
@@ -189,14 +215,6 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    mem_read_value
- * Signature: (JJI)J
- */
-JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1read_1value
-  (JNIEnv *, jclass, jlong, jlong, jint);
-
-/*
- * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    reg_read
  * Signature: (JI)J
  */
@@ -205,43 +223,11 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    set_step_ring
- * Signature: (JZ)V
+ * Method:    reg_read_x
+ * Signature: (J[J)V
  */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1step_1ring
-  (JNIEnv *, jclass, jlong, jboolean);
-
-/*
- * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    step_on
- * Signature: (J)V
- */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_step_1on
-  (JNIEnv *, jclass, jlong);
-
-/*
- * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    enable_comm_page
- * Signature: (J)V
- */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_enable_1comm_1page
-  (JNIEnv *, jclass, jlong);
-
-/*
- * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    set_watch_ring
- * Signature: (JZ)V
- */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1watch_1ring
-  (JNIEnv *, jclass, jlong, jboolean);
-
-/*
- * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    step_ring_buffer
- * Signature: (J)Ljava/nio/ByteBuffer;
- */
-JNIEXPORT jobject JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_step_1ring_1buffer
-  (JNIEnv *, jclass, jlong);
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_reg_1read_1x
+  (JNIEnv *, jclass, jlong, jlongArray);
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
@@ -253,11 +239,43 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    reg_read_x
- * Signature: (J[J)V
+ * Method:    set_step_ring
+ * Signature: (JZ)V
  */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_reg_1read_1x
-  (JNIEnv *, jclass, jlong, jlongArray);
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1step_1ring
+  (JNIEnv *, jclass, jlong, jboolean);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    set_watch_ring
+ * Signature: (JZ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1watch_1ring
+  (JNIEnv *, jclass, jlong, jboolean);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    enable_comm_page
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_enable_1comm_1page
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    step_on
+ * Signature: (J)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_step_1on
+  (JNIEnv *, jclass, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    step_ring_buffer
+ * Signature: (J)Ljava/nio/ByteBuffer;
+ */
+JNIEXPORT jobject JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_step_1ring_1buffer
+  (JNIEnv *, jclass, jlong);
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
@@ -421,6 +439,14 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    get_page_perms
+ * Signature: (JJ)I
+ */
+JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_get_1page_1perms
+  (JNIEnv *, jclass, jlong, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    disable_hw_breakpoint
  * Signature: (JI)V
  */
@@ -445,11 +471,11 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
- * Method:    get_page_perms
- * Signature: (JJ)I
+ * Method:    mem_read_value
+ * Signature: (JJI)J
  */
-JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_get_1page_1perms
-  (JNIEnv *, jclass, jlong, jlong);
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1read_1value
+  (JNIEnv *, jclass, jlong, jlong, jint);
 
 #ifdef __cplusplus
 }

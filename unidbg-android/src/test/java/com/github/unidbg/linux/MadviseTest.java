@@ -2,9 +2,8 @@ package com.github.unidbg.linux;
 
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
+import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
@@ -36,7 +35,7 @@ public class MadviseTest {
     }
 
     private void check(boolean is64Bit, Check check) throws IOException {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
+        for (BackendFactory factory : TestBackends.of(is64Bit)) {
             AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
             try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
                 this.emulator = emulator;
@@ -90,7 +89,7 @@ public class MadviseTest {
     @Test
     public void pages() throws IOException {
         check(true, () -> {
-            int page = emulator.getPageAlign();
+            int page = emulator.getPageSize();
             UnidbgPointer data = emulator.getMemory().mmap(5 * page, PROT);
             data.write(filled(5 * page, 0x11));
             assertEquals(0, libc.callFunction(emulator, "mprotect", data.share(2L * page), page, UnicornConst.UC_PROT_READ).intValue());
@@ -108,7 +107,7 @@ public class MadviseTest {
     public void file() throws IOException {
         check(true, () -> {
             String path = "/data/local/tmp/madvise";
-            int page = emulator.getPageAlign();
+            int page = emulator.getPageSize();
             emulator.getSyscallHandler().addIOResolver((emulator, pathname, oflags) -> path.equals(pathname) ?
                     FileResult.success(new ByteArrayFileIO(oflags, pathname, filled(2 * page, 0x22))) : null);
             int fd = libc.callFunction(emulator, "open", path, 0).intValue();

@@ -43,6 +43,8 @@ jobs:
             # com.github.unidbg.arm
             CallingThreadTest CounterTest FailureTest GuestBreakTest IdRegisterTest MemoryHookPcTest PatchedCodeTest
             SingleStepTest
+            # com.github.unidbg.arm.backend
+            Stage1PageTablesTest
             # com.github.unidbg.linux
             BlockingIoTest DlfcnTest DnsTest EventFilesTest FileSystemTest FilesTest MadviseTest MmapAddressTest
             NetworkInterfaceTest OverlappingSegmentsTest ProgramsTest RegisterSymbolTest RelocationsTest

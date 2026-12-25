@@ -287,7 +287,7 @@ public final class LldbServer extends GdbRemoteServer {
         }
         // The main stack, and the page a call made by unidbg returns to, are mapped apart from the maps
         regions.add(new long[]{Memory.STACK_BASE - memory.getStackSize(), memory.getStackSize(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE});
-        regions.add(new long[]{emulator.getReturnAddress(), emulator.getPageAlign(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC});
+        regions.add(new long[]{emulator.getReturnAddress(), emulator.getPageSize(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC});
         regions.sort((r1, r2) -> Long.compareUnsigned(r1[0], r2[0]));
 
         long gapStart = 0;

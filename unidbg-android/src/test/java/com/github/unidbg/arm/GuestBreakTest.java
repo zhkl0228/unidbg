@@ -5,9 +5,7 @@ import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.CodeHook;
-import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.UnHook;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.pointer.UnidbgPointer;
 import org.junit.After;
@@ -42,25 +40,30 @@ public class GuestBreakTest {
     }
 
     @Test
-    public void testUnicorn2() throws IOException {
-        run(new Unicorn2Factory(false));
+    public void a64() throws IOException {
+        run(true, CODE64, 0, 4);
     }
 
     @Test
-    public void testDynarmic() throws IOException {
-        run(new DynarmicFactory(false));
+    public void arm() throws IOException {
+        run(false, ARM, 0, 4);
     }
 
-    private void run(BackendFactory factory) throws IOException {
-        run(factory, true, CODE64, 0, 4);
-        run(factory, false, ARM, 0, 4);
-        run(factory, false, THUMB, 1, 2);
+    @Test
+    public void thumb() throws IOException {
+        run(false, THUMB, 1, 2);
+    }
+
+    private void run(boolean is64Bit, int[] code, int thumb, int size) throws IOException {
+        for (BackendFactory factory : TestBackends.of(is64Bit)) {
+            run(factory, is64Bit, code, thumb, size);
+        }
     }
 
     private void run(BackendFactory factory, boolean is64Bit, int[] code, int thumb, int size) throws IOException {
         AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
         try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
-            UnidbgPointer pointer = emulator.getMemory().mmap(emulator.getPageAlign(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC);
+            UnidbgPointer pointer = emulator.getMemory().mmap(emulator.getPageSize(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC);
             pointer.write(0, code, 0, code.length);
             List<Long> executed = new ArrayList<>();
             emulator.getBackend().hook_add_new(new CodeHook() {

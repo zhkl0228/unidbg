@@ -65,7 +65,7 @@ public class SingleStepTest {
 
     private void check(int[] hooked, String... expected) throws IOException {
         check(new Unicorn2Factory(false), hooked, expected);
-        if (Boolean.getBoolean("test.hypervisor")) { // see JniNestedCallTest
+        if (Boolean.getBoolean("test.hypervisor")) { // see TestBackends
             check(new HypervisorFactory(false), hooked, expected);
         }
     }

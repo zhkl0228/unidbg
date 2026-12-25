@@ -2,9 +2,8 @@ package com.github.unidbg.linux.android.dvm;
 
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.arm.NestedRun;
+import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.android.dvm.jni.ProxyClassFactory;
@@ -13,7 +12,6 @@ import com.test.JniFunctions;
 import org.junit.Test;
 
 import java.io.File;
-import java.io.IOException;
 import java.lang.reflect.Array;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -44,9 +42,11 @@ public class JniFunctionsTest {
 
     /** With a Jni that gets every call, and with the classes of the host. */
     private void run(Check check) throws Exception {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
-            for (boolean proxy : new boolean[]{false, true}) {
+        for (boolean proxy : new boolean[]{false, true}) {
+            for (BackendFactory factory : TestBackends.of(true)) {
                 run(check, AndroidEmulatorBuilder.for64Bit(), factory, 23, "arm64-v8a", proxy);
+            }
+            for (BackendFactory factory : TestBackends.of(false)) {
                 run(check, AndroidEmulatorBuilder.for32Bit(), factory, 23, "armeabi-v7a", proxy);
                 run(check, AndroidEmulatorBuilder.for32Bit(), factory, 19, "armeabi-v7a", proxy);
             }

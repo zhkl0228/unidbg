@@ -20,10 +20,10 @@
  *   0x00 x0, x1 and 0x10 x2, x3 saved while the handler runs
  *   0x20 begin, 0x28 end, 0x30 skip: the window
  *   0x38 cur: where the next record goes; 0x40 limit: the last address a record may start at
- *   0x48 the page number (address >> 14) of the page map's first byte; 0x50 nonzero to check the page map
+ *   0x48 the page number (address >> 12) of the page map's first byte; 0x50 nonzero to check the page map
  *   0x58 nonzero to take watchpoints; 0x60 nonzero while the code hook steps; 0x68 nonzero between a watch record
  *        and its post record
- *   0x100 the page map: a byte per 16K page from that one, nonzero when open
+ *   0x100 the page map: a byte per 4K page from that one, nonzero when open
  * A record is 36 words: x0-x30, sp_el0, pc, spsr_el1, the kind (0 step, 1 watch, 2 post), far_el1 of a watch.
  */
 
@@ -107,7 +107,7 @@ _step_ring_handler:
     ldr x1, [sp, #0x50]
     cbz x1, 3f
     ldr x1, [sp, #0x48]
-    lsr x2, x0, #14
+    lsr x2, x0, #12
     sub x2, x2, x1
     add x2, x2, #0x100
     ldrb w2, [sp, x2]

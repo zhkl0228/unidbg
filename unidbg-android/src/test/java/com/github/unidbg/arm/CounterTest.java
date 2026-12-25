@@ -26,7 +26,7 @@ import static org.junit.Assert.assertTrue;
  */
 public class CounterTest {
 
-    private static final int FREQUENCY = 62500000;
+    private static final int EMULATED_FREQUENCY = 62500000;
 
     private static long run(AndroidEmulator emulator, UnidbgPointer code, String instruction) {
         boolean is64Bit = emulator.is64Bit();
@@ -41,18 +41,21 @@ public class CounterTest {
     }
 
     private static void check(boolean is64Bit, String frequency, String... counters) throws IOException, InterruptedException {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
+        for (BackendFactory factory : TestBackends.of(is64Bit)) {
             AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
             try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
-                UnidbgPointer code = emulator.getMemory().mmap(emulator.getPageAlign(), 7);
-                assertEquals(FREQUENCY, run(emulator, code, frequency));
+                UnidbgPointer code = emulator.getMemory().mmap(emulator.getPageSize(), 7);
+                long ticksPerSecond = run(emulator, code, frequency);
+                if (factory instanceof Unicorn2Factory || factory instanceof DynarmicFactory) { // others have the timer of the machine
+                    assertEquals(EMULATED_FREQUENCY, ticksPerSecond);
+                }
                 for (String counter : counters) {
                     long before = System.nanoTime();
                     long start = run(emulator, code, counter);
                     TimeUnit.MILLISECONDS.sleep(20);
                     long ticks = run(emulator, code, counter) - start;
-                    long most = (System.nanoTime() - before) / 16;
-                    assertTrue(counter + ": " + ticks, ticks >= FREQUENCY / 50 && ticks <= most);
+                    double seconds = (System.nanoTime() - before) / 1e9;
+                    assertTrue(counter + ": " + ticks, ticks >= ticksPerSecond / 50 && ticks <= seconds * ticksPerSecond + 1);
                 }
             }
         }

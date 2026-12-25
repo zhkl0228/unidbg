@@ -138,7 +138,7 @@ public class DriverFileIO extends BaseAndroidFileIO implements NewFileIO, Androi
     @Override
     public int fstat(Emulator<?> emulator, com.github.unidbg.file.linux.StatStructure stat) {
         stat.st_mode = IO.S_IFCHR | 0x1b6; // rw-rw-rw-
-        stat.st_blksize = emulator.getPageAlign();
+        stat.st_blksize = emulator.getPageSize();
         stat.pack();
         return 0;
     }

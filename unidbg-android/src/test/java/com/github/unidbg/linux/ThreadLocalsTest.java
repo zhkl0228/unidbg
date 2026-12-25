@@ -3,9 +3,8 @@ package com.github.unidbg.linux;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.Symbol;
+import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.memory.MemoryMap;
@@ -71,8 +70,8 @@ public class ThreadLocalsTest extends NativeLibraryTest {
     }
 
     private static void check(Check check) throws IOException {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
-            for (boolean is64Bit : new boolean[]{true, false}) {
+        for (boolean is64Bit : new boolean[]{true, false}) {
+            for (BackendFactory factory : TestBackends.of(is64Bit)) {
                 AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
                 try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
                     emulator.getMemory().setLibraryResolver(new AndroidResolver(23));
@@ -97,7 +96,7 @@ public class ThreadLocalsTest extends NativeLibraryTest {
     /** The libc.so of Android 4.4 has other data there */
     @Test
     public void programOnKitKat() throws IOException {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
+        for (BackendFactory factory : TestBackends.of(false)) {
             try (AndroidEmulator emulator = AndroidEmulatorBuilder.for32Bit().addBackendFactory(factory).build()) {
                 emulator.getMemory().setLibraryResolver(new AndroidResolver(19));
                 UnsupportedOperationException e = assertThrows(UnsupportedOperationException.class,

@@ -8,9 +8,8 @@ import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.ArmHook;
 import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.arm.HookStatus;
+import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.android.SystemPropertyHook;
@@ -38,8 +37,9 @@ public class RelocationsTest {
     }
 
     private void check(Check check) throws IOException {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
-            for (AndroidEmulatorBuilder builder : new AndroidEmulatorBuilder[]{AndroidEmulatorBuilder.for64Bit(), AndroidEmulatorBuilder.for32Bit()}) {
+        for (boolean is64Bit : new boolean[]{true, false}) {
+            for (BackendFactory factory : TestBackends.of(is64Bit)) {
+                AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
                 try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
                     this.emulator = emulator;
                     emulator.getMemory().setLibraryResolver(new AndroidResolver(23));
