@@ -12,10 +12,10 @@ import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.ios.file.DirectoryFileIO;
-import com.github.unidbg.ios.file.PairedSocket;
+import com.github.unidbg.ios.file.LocalSocket;
 import com.github.unidbg.ios.file.PipedFileIO;
+import com.github.unidbg.ios.file.SimpleFileIO;
 import com.github.unidbg.ios.file.SocketIO;
-import com.github.unidbg.ios.file.TcpSocket;
 import com.github.unidbg.ios.kevent.KQueue;
 import com.github.unidbg.ios.signal.SigAction;
 import com.github.unidbg.ios.signal.Signals;
@@ -317,20 +317,36 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (!file.isSocket()) {
             return -UnixEmulator.ENOTSOCK;
         }
-        if (!(file instanceof TcpSocket)) {
-            return ((SocketIO) file).hasMessages() ? -UnixEmulator.EOPNOTSUPP : -UnixEmulator.EINVAL;
+        SocketIO socket = (SocketIO) file;
+        if (!socket.isListening()) {
+            return socket.hasMessages() ? -UnixEmulator.EOPNOTSUPP : -UnixEmulator.EINVAL;
         }
-        TcpSocket socket = (TcpSocket) file;
-        return waitToAccept(emulator, socket, 0, () -> { // SO_RCVTIMEO means nothing for it
-            TcpSocket connection = socket.accept(addr, addrlen);
+        return waitToRead(emulator, socket, 0, socket::canAccept, 0, () -> { // SO_RCVTIMEO means nothing for it
+            SocketIO connection = socket.accept(addr, addrlen);
             if (connection == null) {
-                return socket.isListening() ? -UnixEmulator.EAGAIN : -UnixEmulator.EINVAL;
+                return socket.isListening() ? -UnixEmulator.EAGAIN : -UnixEmulator.ECONNABORTED; // another thread closed it
             }
             return addFileIO(connection);
         });
     }
 
-    protected final int socketpair(Emulator<?> emulator) {
+    /**
+     * @return 0, or a negative errno
+     */
+    private static int checkLocalSocket(int type, int protocol) {
+        boolean known = (type == SocketIO.SOCK_STREAM || type == SocketIO.SOCK_DGRAM) && protocol == 0;
+        return known ? 0 : -UnixEmulator.EPROTONOSUPPORT;
+    }
+
+    /**
+     * socket for AF_UNIX
+     */
+    protected final int localSocket(Emulator<DarwinFileIO> emulator, int type, int protocol) {
+        int ret = checkLocalSocket(type, protocol);
+        return ret == 0 ? addFileIO(new LocalSocket(emulator, type == SocketIO.SOCK_DGRAM)) : ret;
+    }
+
+    protected final int socketpair(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int domain = context.getIntArg(0);
         int type = context.getIntArg(1);
@@ -342,10 +358,11 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (domain != SocketIO.AF_LOCAL) {
             return -UnixEmulator.EOPNOTSUPP;
         }
-        if (type != SocketIO.SOCK_STREAM && type != SocketIO.SOCK_DGRAM || protocol != 0) {
-            return -UnixEmulator.EPROTONOSUPPORT;
+        int ret = checkLocalSocket(type, protocol);
+        if (ret != 0) {
+            return ret;
         }
-        PairedSocket[] pair = PairedSocket.createPair(type == SocketIO.SOCK_DGRAM);
+        LocalSocket[] pair = LocalSocket.createPair(emulator, type == SocketIO.SOCK_DGRAM);
         for (int i = 0; i < pair.length; i++) {
             sv.setInt(i * 4L, addFileIO(pair[i]));
         }
@@ -384,6 +401,11 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         String oldPath = context.getPointerArg(0).getString(0);
         String newPath = context.getPointerArg(1).getString(0);
         return toResult(emulator, "rename oldPath=" + oldPath + ", newPath=" + newPath, emulator.getFileSystem().rename(oldPath, newPath));
+    }
+
+    @Override
+    protected final int checkOpen(Emulator<DarwinFileIO> emulator, DarwinFileIO file) {
+        return file instanceof SimpleFileIO && file.getInode(emulator).isSocket() ? DarwinSyscall.EOPNOTSUPP : 0;
     }
 
     /**

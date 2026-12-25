@@ -84,6 +84,7 @@ import com.github.unidbg.unix.BlockingSyscallHandler;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.LimitedFileIO;
+import com.github.unidbg.unix.file.StreamSocket;
 import com.github.unidbg.unix.struct.TimeSpec;
 import com.github.unidbg.unix.thread.MaskedPollWaiter;
 import com.github.unidbg.unix.thread.PollWaiter;
@@ -1887,7 +1888,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (!file.isSocket()) {
             return -UnixEmulator.ENOTSOCK;
         }
-        return waitToAccept(emulator, file, file.getReceiveTimeout(), () -> {
+        BooleanSupplier canAccept = file instanceof StreamSocket ? ((StreamSocket) file)::canAccept : file::canRead;
+        return waitToRead(emulator, file, 0, canAccept, file.getReceiveTimeout(), () -> {
             AndroidFileIO newIO = file.accept(addr, addrlen);
             if (newIO == null) {
                 return -1;

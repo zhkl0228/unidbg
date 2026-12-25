@@ -29,6 +29,8 @@ public final class DarwinErrno {
                 return 39;
             case UnixEmulator.EMSGSIZE:
                 return 40;
+            case UnixEmulator.EPROTOTYPE:
+                return 41;
             case UnixEmulator.EPROTONOSUPPORT:
                 return 43;
             case UnixEmulator.EAFNOSUPPORT:
@@ -53,6 +55,8 @@ public final class DarwinErrno {
                 return DarwinSyscall.ETIMEDOUT;
             case UnixEmulator.ECONNREFUSED:
                 return DarwinSyscall.ECONNREFUSED;
+            case UnixEmulator.ENAMETOOLONG:
+                return 63;
             case UnixEmulator.EHOSTUNREACH:
                 return 65;
             case UnixEmulator.ENOTEMPTY:

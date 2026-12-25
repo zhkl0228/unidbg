@@ -501,7 +501,9 @@ API int tcp_waits() {
   later(&action, do_connect, fd, 0);
   accepted = accept(listener, NULL, NULL);
   CHECK(accepted > 0 && finish(&action) == 0);
-  close(listener);
+  later(&action, do_close, listener, 0);
+  EXPECT(-ECONNABORTED, accept(listener, NULL, NULL));
+  finish(&action);
 
   later(&action, do_write, fd, 0);
   EXPECT(5, read(accepted, buffer, 10));
@@ -613,6 +615,7 @@ API int options() {
     CHECK(option_of(fd, SOL_SOCKET, flags[i]) == flags[i]);
   }
   CHECK(option_of(fd, SOL_SOCKET, SO_TYPE) == SOCK_STREAM);
+  CHECK(option_of(fd, SOL_SOCKET, SO_DEFUNCTOK) == 1 && option_of(fd, SOL_SOCKET, SO_ISDEFUNCT) == 0);
   CHECK(option_of(fd, SOL_SOCKET, SO_SNDBUF) == 131072 && option_of(fd, SOL_SOCKET, SO_RCVBUF) == 131072);
   EXPECT(0, set_option(fd, SOL_SOCKET, SO_SNDBUF, 5000));
   CHECK(option_of(fd, SOL_SOCKET, SO_SNDBUF) == 5000);

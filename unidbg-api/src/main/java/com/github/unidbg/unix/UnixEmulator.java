@@ -24,12 +24,14 @@ public interface UnixEmulator {
     int ESPIPE = 29; /* Illegal seek */
     int EPIPE = 32; /* Broken pipe */
     int ERANGE = 34; /* Math result not representable */
+    int ENAMETOOLONG = 36; /* File name too long */
     int ENOSYS = 38; /* Function not implemented */
     int ENOTEMPTY = 39; /* Directory not empty */
     int EOVERFLOW = 75; /* Value too large for defined data type */
     int ENOTSOCK = 88; /* Socket operation on non-socket */
     int EDESTADDRREQ = 89; /* Destination address required */
     int EMSGSIZE = 90; /* Message too long */
+    int EPROTOTYPE = 91; /* Protocol wrong type for socket */
     int EPROTONOSUPPORT = 93; /* Protocol not supported */
     int ENOATTR = 93; /* Attribute not found: only Darwin has it, this is the number there */
     int EOPNOTSUPP = 95; /* Operation not supported on transport endpoint */

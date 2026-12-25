@@ -174,6 +174,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     }
 
     /**
+     * @param canRead       whether the call has something to give at once: data, a connection or an error
      * @param timeoutMillis 0 to wait without a limit
      */
     protected final int waitToRead(Emulator<?> emulator, NewFileIO file, int flags, BooleanSupplier canRead, long timeoutMillis, IntSupplier call) {
@@ -254,16 +255,6 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
             return socket.waitForConnection() ? socket.getConnectResult() : ret;
         }
         return waitFor(emulator, new ReadWaiter(() -> !socket.isConnecting(), socket::getConnectResult, socket.getSendTimeout(), -ret));
-    }
-
-    /**
-     * Makes an accept, once there is a connection.
-     *
-     * @param timeoutMillis 0 to wait without a limit
-     */
-    protected final int waitToAccept(Emulator<?> emulator, NewFileIO file, long timeoutMillis, IntSupplier call) {
-        BooleanSupplier canAccept = file instanceof StreamSocket ? ((StreamSocket) file)::canAccept : file::canRead;
-        return waitToRead(emulator, file, 0, canAccept, timeoutMillis, call);
     }
 
     private static final int F_DUPFD = 0;

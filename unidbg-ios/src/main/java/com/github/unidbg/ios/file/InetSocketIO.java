@@ -27,6 +27,7 @@ public abstract class InetSocketIO extends SocketIO {
     protected InetSocketIO(short family, int sendBufferSize, int receiveBufferSize) {
         super(sendBufferSize, receiveBufferSize);
         this.family = family;
+        setDefunctOk();
     }
 
     protected interface AddressCall {

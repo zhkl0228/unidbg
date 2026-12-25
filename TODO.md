@@ -90,7 +90,8 @@ take out what gets done, and add what a change leaves open.
   set last as long as the emulator. The permissions, the owner, the flags and the extended attributes are kept in a file
   next to it on the host. The file itself keeps the permissions of the host, and the guest, which is root, may read and
   write every file whatever they are.
-- As on Android `mkdir`, `rename` and `open` with `O_CREAT` make the parents of the path too.
+- As on Android `mkdir`, `rename` and `open` with `O_CREAT` make the parents of the path too, and so does `bind` for the
+  file of a socket.
 - The flags that `chflags` sets are only told by `stat`: a file with `UF_IMMUTABLE` can be written and deleted.
 - `fstat` tells of standard output and standard error as regular files, where a device has a terminal or `/dev/null`.
 - `symlink`, `link` and `lchown` are not implemented. Links that the host made are followed, and `lstat`, `readlink` and
@@ -100,15 +101,17 @@ take out what gets done, and add what a change leaves open.
 
 ### Pipes and sockets, 64-bit
 
-- A socket for `AF_UNIX` can be made by `socketpair` only: one of `SOCK_STREAM` fails with `EACCES`, and one of
-  `SOCK_DGRAM` does not connect to a path. Raw sockets and those for `IPPROTO_ICMP` throw.
+- Raw sockets and those for `IPPROTO_ICMP` or `AF_SYSTEM` throw. `getaddrinfo` makes one of the latter for an address like
+  `127.0.0.1`, so that the call is given up.
+- `getaddrinfo` resolves no names, as there is no `mDNSResponder`: a connection to it ends at once.
+- A read that waits gives the end when another thread closes its descriptor, where a device fails with `EBADF`.
 - `sendmsg` throws with control data, such as the descriptors of `SCM_RIGHTS`, and `recvmsg` never gives any.
 - The flags of `send` and `recv` that throw are among others `MSG_WAITALL` and `MSG_OOB`, and `getsockopt` throws for an
   option that is not known. `setsockopt` logs it and succeeds, where a device fails with `ENOPROTOOPT`.
 - When the other side has ended a TCP connection and then resets it, only the next write tells: a poll and a kqueue still
   report the end alone, as on Android.
-- `EVFILT_READ` gives the size of the next datagram for a UDP socket, where a device gives that of all, and 1 for a socket
-  that listens, however many connections wait.
+- `EVFILT_READ` gives the size of the next datagram for a UDP socket, where a device gives that of all, and 1 for a TCP
+  socket that listens, however many connections wait.
 
 ### Libdispatch and system services
 

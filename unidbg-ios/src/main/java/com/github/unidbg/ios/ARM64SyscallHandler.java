@@ -21,7 +21,6 @@ import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.ios.file.ByteArrayFileIO;
 import com.github.unidbg.ios.file.DriverFileIO;
-import com.github.unidbg.ios.file.LocalDarwinUdpSocket;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.file.TcpSocket;
 import com.github.unidbg.ios.file.UdpSocket;
@@ -3714,7 +3713,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return base;
     }
 
-    private int socket(Emulator<?> emulator, int offset) {
+    private int socket(Emulator<DarwinFileIO> emulator, int offset) {
         RegisterContext context = emulator.getContext();
         int domain = context.getIntArg(offset);
         int type = context.getIntArg(offset + 1) & 0x7ffff;
@@ -3723,6 +3722,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             log.debug("socket domain={}, type={}, protocol={}", domain, type, protocol);
         }
 
+        if (domain == SocketIO.AF_LOCAL) {
+            return localSocket(emulator, type, protocol);
+        }
         if (protocol == SocketIO.IPPROTO_ICMP) {
             throw new UnsupportedOperationException();
         }
@@ -3730,12 +3732,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         switch (domain) {
             case SocketIO.AF_UNSPEC:
                 throw new UnsupportedOperationException();
-            case SocketIO.AF_LOCAL:
-                if (type == SocketIO.SOCK_DGRAM) {
-                    return addFileIO(new LocalDarwinUdpSocket(emulator));
-                }
-                emulator.getMemory().setErrno(UnixEmulator.EACCES);
-                return -1;
             case AF_INET:
             case SocketIO.AF_INET6:
                 switch (type) {

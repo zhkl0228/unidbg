@@ -57,6 +57,8 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
     private static final int SO_NREAD = 0x1020;
     private static final int SO_NOSIGPIPE = 0x1022;
     private static final int SO_NWRITE = 0x1024;
+    private static final int SO_DEFUNCTOK = 0x1100;
+    private static final int SO_ISDEFUNCT = 0x1101;
 
     private static final int TCP_NODELAY = 1;
     private static final int TCP_MAXSEG = 2;
@@ -82,7 +84,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
 
     protected SocketIO(int sendBufferSize, int receiveBufferSize) {
         super(IOConstants.O_RDWR);
-        for (int option : new int[]{SO_REUSEADDR, SO_KEEPALIVE, SO_DONTROUTE, SO_BROADCAST, SO_REUSEPORT, SO_NOSIGPIPE}) {
+        for (int option : new int[]{SO_REUSEADDR, SO_KEEPALIVE, SO_DONTROUTE, SO_BROADCAST, SO_REUSEPORT, SO_NOSIGPIPE, SO_DEFUNCTOK}) {
             options.put(option, 0);
         }
         options.put(SO_SNDBUF, sendBufferSize);
@@ -94,6 +96,13 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
         tcpOptions.put(TCP_KEEPINTVL, 75);
         tcpOptions.put(TCP_KEEPCNT, 8);
         tcpOptions.put(TCP_NOTSENT_LOWAT, 0);
+    }
+
+    /**
+     * The kernel may take it from a process that is suspended, as it is by default for the internet.
+     */
+    protected final void setDefunctOk() {
+        options.put(SO_DEFUNCTOK, 1);
     }
 
     /**
@@ -229,6 +238,28 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
         return hasMessages() ? -UnixEmulator.EOPNOTSUPP : -UnixEmulator.EINVAL;
     }
 
+    /**
+     * @return whether it takes connections
+     */
+    public boolean isListening() {
+        return false;
+    }
+
+    /**
+     * @return whether an accept has something to give at once: a connection or an error
+     */
+    public boolean canAccept() {
+        return true;
+    }
+
+    /**
+     * @param addr gets where the connection is from, unless it is null
+     * @return null when there is none: the socket does not listen, or does not wait
+     */
+    public SocketIO accept(Pointer addr, Pointer addrlen) {
+        return null;
+    }
+
     @Override
     public int shutdown(int how) {
         if (how < TcpChannel.SHUT_RD || how > TcpChannel.SHUT_RDWR) {
@@ -329,7 +360,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
         return TimeUnit.SECONDS.toMicros(timeval.getLong(0)) + timeval.getInt(8);
     }
 
-    private static ByteBuffer allocate(int size) {
+    protected static ByteBuffer allocate(int size) {
         return ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
     }
 
@@ -349,6 +380,10 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
         if (value == null) {
             throw new AbstractMethodError("getsockopt " + this + ", level=0x" + Integer.toHexString(level) + ", optname=0x" + Integer.toHexString(optname) + ", optlen=" + optlen.getInt(0));
         }
+        return writeOption(value, optval, optlen);
+    }
+
+    protected static int writeOption(ByteBuffer value, Pointer optval, Pointer optlen) {
         int size = Math.min(optlen.getInt(0), value.capacity());
         optval.write(0, value.array(), 0, size);
         optlen.setInt(0, size);
@@ -364,6 +399,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
             case SO_NREAD:
                 return allocate(4).putInt(getNextSize());
             case SO_NWRITE:
+            case SO_ISDEFUNCT:
                 return allocate(4).putInt(0);
             case SO_LINGER:
                 return allocate(8).putLong(lingerOption);
@@ -372,6 +408,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
             case SO_SNDTIMEO:
                 return toTimeval(sendTimeoutMicros);
             case SO_NOSIGPIPE:
+            case SO_DEFUNCTOK:
                 return allocate(4).putInt(options.get(optname) == 0 ? 0 : 1);
             case SO_SNDBUF:
             case SO_RCVBUF:

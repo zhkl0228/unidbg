@@ -9,6 +9,7 @@ import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.UnidbgFileFilter;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.IOConstants;
+import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.struct.Dirent;
 import com.github.unidbg.ios.struct.kernel.Stat64;
 import com.github.unidbg.memory.Memory;
@@ -200,6 +201,34 @@ public class DarwinFileSystemTest {
             assertArrayEquals(new String[]{UnidbgFileFilter.UNIDBG_PREFIX + ".json"}, getAttributeFiles(directory));
             assertEquals(0, call("_rmdir", "/tmp/directory/new"));
             assertEquals(0, call("_rmdir", "/tmp/directory"));
+        });
+    }
+
+    /** The file of a socket is still one for the next emulator, but nobody answers there. */
+    @Test
+    public void keptSocket() throws IOException {
+        File rootDir = folder.newFolder();
+        byte[] address = "\0\1/tmp/socket".getBytes(StandardCharsets.UTF_8); // a sockaddr_un
+        check(new Unicorn2Factory(false), rootDir, () -> {
+            int server = call("_socket", SocketIO.AF_LOCAL, SocketIO.SOCK_STREAM, 0);
+            assertEquals(0, call("_bind", server, address, address.length));
+            assertEquals(0, call("_listen", server, 1));
+            assertEquals(0, call("_connect", call("_socket", SocketIO.AF_LOCAL, SocketIO.SOCK_STREAM, 0), address, address.length));
+            assertEquals(0, call("_chmod", "/tmp/socket", 0600));
+            checkStat("/tmp/socket", IO.S_IFSOCK | 0600, 0, 0, 0);
+        });
+        check(new DynarmicFactory(false), rootDir, () -> {
+            checkStat("/tmp/socket", IO.S_IFSOCK | 0600, 0, 0, 0);
+            int fd = call("_socket", SocketIO.AF_LOCAL, SocketIO.SOCK_STREAM, 0);
+            failed(DarwinSyscall.ECONNREFUSED, "_connect", fd, address, address.length);
+            failed(DarwinSyscall.EADDRINUSE, "_bind", fd, address, address.length);
+            failed(DarwinSyscall.EOPNOTSUPP, "_open", "/tmp/socket", IOConstants.O_RDWR);
+            assertEquals(0, call("_unlink", "/tmp/socket"));
+            assertEquals(0, call("_bind", fd, address, address.length));
+            create("/tmp/file", "content");
+            assertEquals(0, call("_rename", "/tmp/file", "/tmp/socket"));
+            assertEquals(IO.S_IFREG, stat("_stat", "/tmp/socket").st_mode & 0xf000);
+            failed(38, "_connect", fd, address, address.length); // ENOTSOCK
         });
     }
 

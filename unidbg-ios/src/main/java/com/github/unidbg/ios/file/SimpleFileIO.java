@@ -220,6 +220,11 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
     }
 
     @Override
+    protected vtype getType(Emulator<?> emulator) {
+        return getInode(emulator).isSocket() ? vtype.VSOCK : vtype.VREG;
+    }
+
+    @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
         getInode(emulator).stat(stat, IO.S_IFREG, 1, getFileLength());
         return 0;

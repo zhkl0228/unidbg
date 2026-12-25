@@ -3,6 +3,7 @@ package com.github.unidbg.file.ios;
 import com.alibaba.fastjson.JSON;
 import com.github.unidbg.file.BaseInode;
 import com.github.unidbg.file.UnidbgFileFilter;
+import com.github.unidbg.ios.file.LocalSocket;
 import com.github.unidbg.unix.IO;
 import org.apache.commons.io.FileUtils;
 
@@ -34,6 +35,8 @@ public final class DarwinInode extends BaseInode {
     private int flags;
     private Map<String, byte[]> xattr = new HashMap<>();
     private FileTime birthTime; // null as long as nobody asked for it
+    private boolean socketFile;
+    private LocalSocket socket; // null once it is closed
 
     DarwinInode(long number, File file) {
         super(number, file);
@@ -64,6 +67,7 @@ public final class DarwinInode extends BaseInode {
         try {
             DarwinFileAttr attr = JSON.parseObject(FileUtils.readFileToString(attrFile, StandardCharsets.UTF_8), DarwinFileAttr.class);
             restore(attr.mode == 0 ? null : (Integer) (attr.mode & 07777), attr.uid, attr.gid);
+            socketFile = (attr.mode & ~07777) == IO.S_IFSOCK;
             flags = attr.flags;
             xattr = attr.xattr == null ? new HashMap<>() : attr.xattr;
         } catch (IOException e) {
@@ -79,7 +83,8 @@ public final class DarwinInode extends BaseInode {
         }
         Integer mode = getMode();
         DarwinFileAttr attr = new DarwinFileAttr();
-        attr.mode = mode == null ? 0 : mode | (isDirectory(file) ? IO.S_IFDIR : IO.S_IFREG); // so that it is not 0 without permissions
+        int type = isDirectory(file) ? IO.S_IFDIR : socketFile ? IO.S_IFSOCK : IO.S_IFREG;
+        attr.mode = mode == null ? 0 : mode | type; // so that it is not 0 without permissions
         attr.uid = getUid();
         attr.gid = getGid();
         attr.flags = flags;
@@ -101,6 +106,36 @@ public final class DarwinInode extends BaseInode {
         this.flags = flags;
         setChanged();
         save();
+    }
+
+    /**
+     * Gives the file that was just made to a socket, for others to find it by.
+     *
+     * @param mode the permission bits
+     */
+    public void makeSocket(LocalSocket socket, int mode) {
+        this.socket = socket;
+        socketFile = true;
+        setMode(mode);
+    }
+
+    /**
+     * @return also when the socket is closed
+     */
+    public boolean isSocket() {
+        load();
+        return socketFile;
+    }
+
+    /**
+     * @return null when it is closed
+     */
+    public LocalSocket getSocket() {
+        return socket;
+    }
+
+    public void onSocketClosed() {
+        socket = null;
     }
 
     /**
@@ -169,10 +204,11 @@ public final class DarwinInode extends BaseInode {
     }
 
     /**
-     * @param type S_IFREG, S_IFDIR, S_IFLNK or S_IFCHR
+     * @param hostType S_IFREG, S_IFDIR, S_IFLNK or S_IFCHR
      */
-    public void stat(StatStructure stat, int type, int links, long size) {
+    public void stat(StatStructure stat, int hostType, int links, long size) {
         load();
+        int type = socketFile ? IO.S_IFSOCK : hostType;
         stat.st_dev = 1;
         stat.st_ino = getNumber();
         stat.st_mode = (short) getMode(type, 0755);

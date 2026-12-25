@@ -152,7 +152,7 @@ public abstract class BaseInode {
     }
 
     /**
-     * @param type     S_IFREG, S_IFDIR, S_IFLNK or S_IFCHR
+     * @param type     S_IFREG, S_IFSOCK, S_IFDIR, S_IFLNK or S_IFCHR
      * @param linkMode the permission bits of a symbolic link, which nothing changes
      * @return the type with the permission bits
      */
@@ -161,6 +161,7 @@ public abstract class BaseInode {
             case IO.S_IFLNK:
                 return type | linkMode;
             case IO.S_IFREG:
+            case IO.S_IFSOCK:
                 return type | (mode == null ? FILE_MODE : mode);
             case IO.S_IFDIR:
                 return type | (mode == null ? DIRECTORY_MODE : mode);

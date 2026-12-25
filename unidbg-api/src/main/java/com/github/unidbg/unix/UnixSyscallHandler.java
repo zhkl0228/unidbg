@@ -257,7 +257,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     /**
      * For a call that takes a path and does not open it: finds a device as well.
      */
-    protected final FileResult<T> lookup(Emulator<T> emulator, String path) {
+    public final FileResult<T> lookup(Emulator<T> emulator, String path) {
         FileResult<T> result = resolve(emulator, path, O_RDONLY);
         if (result != null && result.isSuccess()) {
             return result;
@@ -400,11 +400,22 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         }
     }
 
+    /**
+     * @return 0, or the errno of why the guest cannot open what the path leads to
+     */
+    protected int checkOpen(Emulator<T> emulator, T file) {
+        return 0;
+    }
+
     @Override
     public final int open(Emulator<T> emulator, String pathname, int oflags) {
         int minFd = this.getMinFd();
 
         FileResult<T> resolveResult = resolve(emulator, pathname, oflags);
+        int refused = resolveResult != null && resolveResult.isSuccess() ? checkOpen(emulator, resolveResult.io) : 0;
+        if (refused != 0) {
+            resolveResult = FileResult.failed(refused);
+        }
         if (resolveResult != null && resolveResult.isSuccess()) {
             emulator.getMemory().setErrno(0);
             resolveResult.io.onOpen(emulator);
@@ -451,7 +462,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     /**
      * @return the permission bits of a file that the guest makes with the mode
      */
-    protected final int applyMask(int mode) {
+    public final int applyMask(int mode) {
         return mode & ~mask;
     }
 

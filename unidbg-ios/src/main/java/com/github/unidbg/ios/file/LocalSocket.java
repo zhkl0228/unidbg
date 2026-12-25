@@ -1,0 +1,612 @@
+package com.github.unidbg.ios.file;
+
+import com.github.unidbg.Emulator;
+import com.github.unidbg.file.FileResult;
+import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.file.ios.DarwinInode;
+import com.github.unidbg.file.ios.IOConstants;
+import com.github.unidbg.ios.DarwinSyscallHandler;
+import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.file.DataQueue;
+import com.github.unidbg.utils.Inspector;
+import com.sun.jna.Pointer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.net.SocketOption;
+import java.net.StandardSocketOptions;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.List;
+import java.util.function.ToIntFunction;
+
+/**
+ * A socket for AF_UNIX: one of a socketpair, or one that others find by a path. All of them are in the guest.
+ */
+public final class LocalSocket extends SocketIO {
+
+    private static final Logger log = LoggerFactory.getLogger(LocalSocket.class);
+
+    private static final int STREAM_SIZE = 8192;
+    private static final int STREAM_LOW_WATER = 2048;
+    private static final int MAX_MESSAGE_SIZE = 2048;
+    private static final int MESSAGES_SIZE = 4096;
+    private static final int MAX_MESSAGES = 32;
+
+    private static final int LOCAL_PEERCRED = 1;
+    private static final int LOCAL_PEERPID = 2;
+    private static final int LOCAL_PEEREPID = 3;
+    private static final int LOCAL_PEERUUID = 4;
+    private static final int LOCAL_PEEREUUID = 5;
+
+    private static final int SOMAXCONN = 128;
+
+    /**
+     * Where getaddrinfo asks. A device always has this service, so that the library waits for seconds when there is none.
+     */
+    private static final String DNS_SERVICE = "/var/run/mDNSResponder";
+
+    private static final int PATH_OFFSET = 2; // in a sockaddr_un, behind the size and the family
+    private static final int MAX_ADDRESS_SIZE = 255;
+    private static final byte[] NO_NAME = new byte[16]; // a sockaddr_un without a path
+
+    static {
+        NO_NAME[0] = (byte) NO_NAME.length;
+        NO_NAME[1] = AF_LOCAL;
+    }
+
+    /**
+     * @param messages true for SOCK_DGRAM, false for SOCK_STREAM
+     */
+    public static LocalSocket[] createPair(Emulator<DarwinFileIO> emulator, boolean messages) {
+        LocalSocket first = new LocalSocket(emulator, messages);
+        LocalSocket second = new LocalSocket(emulator, messages);
+        first.connectTo(second);
+        return new LocalSocket[]{first, second};
+    }
+
+    private final Emulator<DarwinFileIO> emulator;
+    private final boolean messages;
+    private final DataQueue incoming = new DataQueue();
+    private final Deque<byte[]> senders = new ArrayDeque<>(); // the name for each message
+    private byte[] name = NO_NAME;
+    private DarwinInode file; // which others find it by
+    private LocalSocket peer; // null without a connection, and once the other one is closed
+    private boolean connected; // for connections: there is or was one
+    private final List<LocalSocket> connectedSockets = new ArrayList<>(); // for messages: those that have this one as the peer
+    private int backlog; // 0 when it does not listen
+    private final Deque<LocalSocket> connections = new ArrayDeque<>(); // that were not accepted yet
+    private boolean inputEnded, outputEnded;
+    private int error;
+    private int sendSize;
+    private long totalReceived; // the number of writes, or of connections
+
+    /**
+     * @param messages true for SOCK_DGRAM, false for SOCK_STREAM
+     */
+    public LocalSocket(Emulator<DarwinFileIO> emulator, boolean messages) {
+        super(messages ? MAX_MESSAGE_SIZE : STREAM_SIZE, messages ? MESSAGES_SIZE : STREAM_SIZE);
+        this.emulator = emulator;
+        this.messages = messages;
+        this.sendSize = messages ? MAX_MESSAGE_SIZE : STREAM_SIZE;
+    }
+
+    private void setPeer(LocalSocket peer) {
+        this.peer = peer;
+        if (messages) {
+            peer.connectedSockets.add(this);
+        } else {
+            connected = true;
+        }
+    }
+
+    @Override
+    public void close() {
+        if (file != null) {
+            file.onSocketClosed();
+        }
+        for (LocalSocket connection : connections) {
+            connection.close();
+        }
+        connections.clear();
+        backlog = 0;
+        LocalSocket peer = this.peer;
+        disconnect();
+        if (peer != null && !messages) {
+            peer.onPeerClosed();
+        }
+        for (LocalSocket socket : connectedSockets) {
+            socket.onPeerClosed();
+        }
+        connectedSockets.clear();
+        inputEnded = true;
+        outputEnded = true;
+    }
+
+    private void disconnect() {
+        if (peer != null) {
+            peer.connectedSockets.remove(this);
+            peer = null;
+        }
+    }
+
+    private void onPeerClosed() {
+        peer = null;
+        if (messages) {
+            error = UnixEmulator.ECONNRESET;
+        } else {
+            inputEnded = true;
+            outputEnded = true;
+        }
+    }
+
+    @Override
+    public boolean hasMessages() {
+        return messages;
+    }
+
+    @Override
+    protected boolean isConnected() {
+        return peer != null;
+    }
+
+    @Override
+    protected boolean isInputEnded() {
+        return inputEnded;
+    }
+
+    @Override
+    protected boolean isOutputEnded() {
+        return outputEnded;
+    }
+
+    @Override
+    protected void endInput() {
+        incoming.clear();
+        senders.clear();
+        inputEnded = true;
+    }
+
+    @Override
+    protected void endOutput() {
+        outputEnded = true;
+        if (!messages) {
+            peer.inputEnded = true;
+        }
+    }
+
+    @Override
+    protected int takeError() {
+        int error = this.error;
+        this.error = 0;
+        return error;
+    }
+
+    /**
+     * @return 0, or a negative errno
+     */
+    private static int checkAddress(Pointer addr, int addrlen) {
+        if (addrlen > MAX_ADDRESS_SIZE) {
+            return -UnixEmulator.ENAMETOOLONG;
+        }
+        if (addrlen < PATH_OFFSET) {
+            return -UnixEmulator.EINVAL;
+        }
+        short family = getFamily(addr);
+        return family == AF_UNSPEC || family == AF_LOCAL ? 0 : -UnixEmulator.EAFNOSUPPORT;
+    }
+
+    /**
+     * @return what is before the first zero, which need not be there
+     */
+    private static String getPath(byte[] address) {
+        int end = PATH_OFFSET;
+        while (end < address.length && address[end] != 0) {
+            end++;
+        }
+        return new String(address, PATH_OFFSET, end - PATH_OFFSET, StandardCharsets.UTF_8);
+    }
+
+    private DarwinSyscallHandler getSyscallHandler() {
+        return (DarwinSyscallHandler) emulator.getSyscallHandler();
+    }
+
+    @Override
+    public int bind(Pointer addr, int addrlen) {
+        int ret = checkAddress(addr, addrlen);
+        if (ret != 0) {
+            return ret;
+        }
+        if (file != null || addrlen == PATH_OFFSET) {
+            return -UnixEmulator.EINVAL;
+        }
+        byte[] address = addr.getByteArray(0, addrlen);
+        address[0] = (byte) addrlen; // whatever the guest has there
+        String path = getPath(address);
+        log.debug("bind path={}, {}", path, this);
+        FileResult<DarwinFileIO> result = emulator.getFileSystem().open(path, IOConstants.O_RDWR | IOConstants.O_CREAT | IOConstants.O_EXCL);
+        if (!result.isSuccess()) {
+            return result.errno == UnixEmulator.EEXIST ? -UnixEmulator.EADDRINUSE : -result.errno;
+        }
+        file = result.io.getInode(emulator);
+        file.makeSocket(this, getSyscallHandler().applyMask(0777));
+        name = address;
+        return 0;
+    }
+
+    /**
+     * @param call is made with the socket that has the address
+     * @return what the call returns, or the negative errno of why there is none
+     */
+    private int find(Pointer addr, int addrlen, ToIntFunction<LocalSocket> call) {
+        int ret = checkAddress(addr, addrlen);
+        if (ret != 0) {
+            return ret;
+        }
+        if (addrlen == PATH_OFFSET) {
+            return -UnixEmulator.EINVAL;
+        }
+        String path = getPath(addr.getByteArray(0, addrlen));
+        log.debug("find path={}, {}", path, this);
+        FileResult<DarwinFileIO> result = getSyscallHandler().lookup(emulator, path);
+        if (!result.isSuccess()) {
+            return -result.errno;
+        }
+        if (!(result.io instanceof SimpleFileIO) || !result.io.getInode(emulator).isSocket()) {
+            return -UnixEmulator.ENOTSOCK;
+        }
+        LocalSocket socket = result.io.getInode(emulator).getSocket();
+        if (socket == null) {
+            return -UnixEmulator.ECONNREFUSED;
+        }
+        return socket.messages == messages ? call.applyAsInt(socket) : -UnixEmulator.EPROTOTYPE;
+    }
+
+    @Override
+    public int connect(Pointer addr, int addrlen) {
+        if (isListening()) {
+            return -UnixEmulator.EOPNOTSUPP;
+        }
+        if (connected) {
+            return -UnixEmulator.EISCONN;
+        }
+        disconnect(); // also when it does not find another peer
+        int ret = find(addr, addrlen, socket -> {
+            if (messages) {
+                setPeer(socket);
+                return 0;
+            }
+            return socket.addConnection(this);
+        });
+        if (ret == -UnixEmulator.ENOENT && !messages && DNS_SERVICE.equals(getPath(addr.getByteArray(0, addrlen)))) {
+            log.info("The names of hosts are not resolved: there is no {}", DNS_SERVICE);
+            LocalSocket service = new LocalSocket(emulator, false);
+            connectTo(service);
+            service.close();
+            return 0;
+        }
+        return ret;
+    }
+
+    private void connectTo(LocalSocket socket) {
+        setPeer(socket);
+        socket.setPeer(this);
+    }
+
+    /**
+     * Data can be sent on the connection before this accepts it.
+     */
+    private int addConnection(LocalSocket client) {
+        if (connections.size() >= backlog) { // 0 when it does not listen
+            return -UnixEmulator.ECONNREFUSED;
+        }
+        LocalSocket connection = new LocalSocket(emulator, false);
+        connection.inheritOptions(this);
+        connection.sendSize = sendSize;
+        connection.name = name;
+        client.connectTo(connection);
+        connections.add(connection);
+        totalReceived++;
+        return 0;
+    }
+
+    @Override
+    public int listen(int backlog) {
+        if (messages || file == null || connected) {
+            return super.listen(backlog);
+        }
+        this.backlog = backlog <= 0 || backlog > SOMAXCONN ? SOMAXCONN : backlog;
+        return 0;
+    }
+
+    @Override
+    public boolean isListening() {
+        return backlog != 0;
+    }
+
+    @Override
+    public boolean canAccept() {
+        return !isListening() || !connections.isEmpty();
+    }
+
+    @Override
+    public SocketIO accept(Pointer addr, Pointer addrlen) {
+        if (!canAccept()) { // it did not wait, as it only does with the thread dispatcher
+            throw new IllegalStateException("No connection yet, and only another thread of the guest can make one: call setEnableThreadDispatcher(true)");
+        }
+        LocalSocket connection = connections.poll();
+        if (connection == null) {
+            return null;
+        }
+        connection.oflags = oflags; // the other options are those from when it was made
+        if (addr != null) {
+            writeAddress(connection.getPeerName(), addr, addrlen);
+        }
+        return connection;
+    }
+
+    private byte[] getPeerName() {
+        return peer == null ? NO_NAME : peer.name;
+    }
+
+    @Override
+    protected boolean hasSpace() {
+        if (messages) {
+            return peer == null || peer.canTakeMessage(0); // without a peer there is an error, or an address
+        }
+        return peer != null && !peer.inputEnded && getStreamSpace() >= Math.min(STREAM_LOW_WATER, sendSize);
+    }
+
+    private int getStreamSpace() {
+        return sendSize - peer.incoming.available();
+    }
+
+    /**
+     * How much is taken: a message has the name of the sender in front of it.
+     */
+    private int getQueueSize() {
+        int size = incoming.available();
+        for (byte[] sender : senders) {
+            size += sender.length;
+        }
+        return size;
+    }
+
+    /**
+     * @param size with the name of the sender, 0 to ask for any message
+     */
+    private boolean canTakeMessage(int size) {
+        int queueSize = getQueueSize();
+        return incoming.count() < MAX_MESSAGES && queueSize < MESSAGES_SIZE && queueSize + size <= MESSAGES_SIZE;
+    }
+
+    @Override
+    protected int send(byte[] data, boolean dontWait, Pointer dest_addr, int addrlen) {
+        if (log.isDebugEnabled()) {
+            log.debug(Inspector.inspectString(data, "write " + this));
+        }
+        if (outputEnded) {
+            return -UnixEmulator.EPIPE;
+        }
+        if (messages) {
+            return sendMessage(data, dest_addr, addrlen);
+        }
+        if (peer == null) {
+            return -UnixEmulator.ENOTCONN;
+        }
+        if (peer.inputEnded) {
+            return data.length; // nobody gets it
+        }
+        int length = dontWait ? Math.min(data.length, getStreamSpace()) : data.length;
+        if (length < data.length && length < Math.min(STREAM_LOW_WATER, sendSize)) {
+            return -UnixEmulator.EAGAIN;
+        }
+        peer.totalReceived++;
+        peer.incoming.add(data, 0, length);
+        return length;
+    }
+
+    /**
+     * It never waits for space.
+     */
+    private int sendMessage(byte[] data, Pointer dest_addr, int addrlen) {
+        if (error != 0) {
+            return -takeError();
+        }
+        if (peer == null && dest_addr == null) {
+            return -UnixEmulator.EDESTADDRREQ;
+        }
+        if (data.length > sendSize) {
+            return -UnixEmulator.EMSGSIZE;
+        }
+        if (dest_addr == null) {
+            return peer.addMessage(data, name);
+        }
+        return peer != null ? -UnixEmulator.EISCONN : find(dest_addr, addrlen, socket -> socket.addMessage(data, name));
+    }
+
+    private int addMessage(byte[] data, byte[] sender) {
+        if (inputEnded) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (!canTakeMessage(data.length + sender.length)) {
+            return -UnixEmulator.ENOBUFS;
+        }
+        totalReceived++;
+        incoming.add(data, 0, data.length);
+        senders.add(sender);
+        return data.length;
+    }
+
+    @Override
+    protected int receive(Pointer buf, int len, boolean peek, Pointer src_addr, Pointer addrlen) {
+        if (messages) {
+            return receiveMessage(buf, len, peek, src_addr, addrlen);
+        }
+        if (!connected) {
+            return -UnixEmulator.ENOTCONN;
+        }
+        if (len == 0) {
+            return 0;
+        }
+        checkInput();
+        byte[] data = incoming.read(len, peek);
+        writeData(buf, data);
+        writeNoAddress(addrlen); // a connection does not tell where the data is from
+        return data.length;
+    }
+
+    /**
+     * @return the size of the message, also when that is more
+     */
+    private int receiveMessage(Pointer buf, int len, boolean peek, Pointer src_addr, Pointer addrlen) {
+        checkInput();
+        if (error != 0 && incoming.count() == 0) {
+            return -takeError();
+        }
+        if (incoming.count() == 0) {
+            writeNoAddress(addrlen);
+            return 0; // the end
+        }
+        int size = incoming.getFirstSize();
+        writeData(buf, incoming.read(Math.min(len, size), true));
+        if (src_addr != null) {
+            writeAddress(senders.element(), src_addr, addrlen);
+        }
+        if (!peek) {
+            incoming.removeFirst();
+            senders.remove();
+        }
+        return size;
+    }
+
+    private static void writeNoAddress(Pointer addrlen) {
+        if (addrlen != null) {
+            addrlen.setInt(0, 0);
+        }
+    }
+
+    private void writeData(Pointer buf, byte[] data) {
+        buf.write(0, data, 0, data.length);
+        if (log.isDebugEnabled()) {
+            log.debug(Inspector.inspectString(data, "read " + this));
+        }
+    }
+
+    @Override
+    public boolean canRead() {
+        return hasInput() || inputEnded || !messages && !connected; // which gives an error
+    }
+
+    @Override
+    protected boolean hasInput() {
+        if (isListening()) {
+            return !connections.isEmpty();
+        }
+        return messages ? incoming.count() > 0 || error != 0 : incoming.available() > 0; // a write of nothing is no input
+    }
+
+    @Override
+    protected int available() {
+        return messages ? getQueueSize() : incoming.available();
+    }
+
+    @Override
+    protected int getNextSize() {
+        return messages ? Math.max(incoming.getFirstSize(), 0) : incoming.available();
+    }
+
+    @Override
+    public long getInputSize() {
+        return isListening() ? connections.size() : incoming.available(); // of all messages
+    }
+
+    @Override
+    public long getOutputSpace() {
+        return messages || peer == null ? sendSize : getStreamSpace();
+    }
+
+    @Override
+    public int getPendingError() {
+        return error;
+    }
+
+    @Override
+    public long getTotalInput() {
+        return totalReceived;
+    }
+
+    @Override
+    public long getTotalSpace() {
+        return peer == null ? 0 : peer.incoming.getTotalWritten() - peer.incoming.available();
+    }
+
+    @Override
+    protected int getBlockSize() {
+        return sendSize;
+    }
+
+    @Override
+    protected <V> void setHostOption(SocketOption<V> option, V value) {
+        if (option == StandardSocketOptions.SO_SNDBUF) {
+            sendSize = (Integer) value;
+        }
+    }
+
+    @Override
+    public int setsockopt(int level, int optname, Pointer optval, int optlen) {
+        return level == SOL_SOCKET ? super.setsockopt(level, optname, optval, optlen) : -UnixEmulator.EOPNOTSUPP;
+    }
+
+    /**
+     * Any level but SOL_SOCKET has those of SOL_LOCAL.
+     */
+    @Override
+    public int getsockopt(int level, int optname, Pointer optval, Pointer optlen) {
+        if (level == SOL_SOCKET) {
+            return super.getsockopt(level, optname, optval, optlen);
+        }
+        switch (optname) {
+            case LOCAL_PEERCRED:
+                if (!connected) {
+                    return messages ? -UnixEmulator.EINVAL : -UnixEmulator.ENOTCONN;
+                }
+                // a struct xucred: the version, the user, and the number of groups of the 16 that follow
+                return writeOption(allocate(76).putInt(0).putInt(0).putInt(1), optval, optlen);
+            case LOCAL_PEERPID:
+            case LOCAL_PEEREPID:
+                return peer == null ? -UnixEmulator.ENOTCONN : writeOption(allocate(4).putInt(emulator.getPid()), optval, optlen);
+            case LOCAL_PEERUUID:
+            case LOCAL_PEEREUUID:
+                return super.getsockopt(level, optname, optval, optlen); // throws
+            default:
+                return -UnixEmulator.EOPNOTSUPP;
+        }
+    }
+
+    @Override
+    public int getsockname(Pointer addr, Pointer addrlen) {
+        writeAddress(name, addr, addrlen);
+        return 0;
+    }
+
+    @Override
+    public int getpeername(Pointer addr, Pointer addrlen) {
+        if (inputEnded && outputEnded) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (peer == null) {
+            return -UnixEmulator.ENOTCONN;
+        }
+        writeAddress(peer.name, addr, addrlen);
+        return 0;
+    }
+
+    @Override
+    public String toString() {
+        return "LocalSocket@" + Integer.toHexString(hashCode()) + (name == NO_NAME ? "" : "[" + getPath(name) + "]");
+    }
+
+}

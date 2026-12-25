@@ -95,10 +95,7 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
         return channel.canAccept();
     }
 
-    /**
-     * @param addr gets where the connection is from, unless it is null
-     * @return null when there is none: the socket does not listen, or does not wait
-     */
+    @Override
     public TcpSocket accept(Pointer addr, Pointer addrlen) {
         if (!channel.isListening()) {
             return null;
@@ -119,6 +116,7 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
         }
     }
 
+    @Override
     public boolean isListening() {
         return channel.isListening();
     }

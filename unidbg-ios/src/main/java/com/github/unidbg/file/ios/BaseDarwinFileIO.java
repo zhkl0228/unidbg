@@ -73,6 +73,10 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         throw new UnsupportedOperationException(getClass().getName() + " path=" + getPath());
     }
 
+    protected vtype getType(Emulator<?> emulator) {
+        return vtype.VREG;
+    }
+
     @Override
     public int getattrlist(Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize) {
         if (attrList.bitmapcount != ATTR_BIT_MAP_COUNT) {
@@ -124,7 +128,7 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         }
         if((attributeSet.commonattr & ATTR_CMN_OBJTYPE) != 0) {
             ObjType objType = new ObjType(pointer);
-            objType.type = this instanceof DirectoryFileIO ? vtype.VDIR.ordinal() : vtype.VREG.ordinal();
+            objType.type = getType(emulator).ordinal();
             pointer = pointer.share(objType.size());
             list.add(objType);
             attributeSet.commonattr &= ~ATTR_CMN_OBJTYPE;

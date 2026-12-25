@@ -84,6 +84,14 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
         return (entry.type == Dirent.DT_LNK ? fileSystem.getLinkInode(entry.file) : fileSystem.getInode(entry.file)).getNumber();
     }
 
+    /**
+     * The file of a socket is a regular one on the host. It may be gone since the directory was opened.
+     */
+    private byte getEntryType(DirectoryEntry entry) {
+        boolean file = entry.type == Dirent.DT_REG && entry.file != null && entry.file.exists();
+        return file && fileSystem.getInode(entry.file).isSocket() ? Dirent.DT_SOCK : entry.type;
+    }
+
     public DirectoryFileIO(int oflags, String path, File dir) {
         this(oflags, path, dir, createEntries(dir));
     }
@@ -113,6 +121,11 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
     @Override
     public int fstatfs(StatFS statFS) {
         return 0;
+    }
+
+    @Override
+    protected vtype getType(Emulator<?> emulator) {
+        return vtype.VDIR;
     }
 
     @Override
@@ -188,7 +201,7 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
             Dirent dirent = new Dirent(buf.share(offset));
             dirent.d_fileno = getInodeNumber(entry);
             dirent.d_reclen = (short) d_reclen;
-            dirent.d_type = entry.type;
+            dirent.d_type = getEntryType(entry);
             dirent.d_namlen = (short) (data.length);
             dirent.d_name = Arrays.copyOf(data, data.length + 1);
             dirent.pack();

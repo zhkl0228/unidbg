@@ -17,6 +17,10 @@
 #define CALL(call) (errno = 0, result_of(call)) // the result, or the negative errno
 #define EXPECT(expected, call) CHECK(CALL(call) == (expected))
 
+// From the private part of sys/socket.h: whether the kernel may take the socket away, and whether it did
+#define SO_DEFUNCTOK 0x1100
+#define SO_ISDEFUNCT 0x1101
+
 #define MAX_SIZE (1 << 20)
 #define ALL_INPUT (POLLIN | POLLRDNORM | POLLPRI | POLLRDBAND)
 
