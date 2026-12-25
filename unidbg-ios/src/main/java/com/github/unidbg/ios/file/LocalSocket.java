@@ -43,10 +43,7 @@ public final class LocalSocket extends SocketIO {
 
     private static final int SOMAXCONN = 128;
 
-    /**
-     * Where getaddrinfo asks. A device always has this service, so that the library waits for seconds when there is none.
-     */
-    private static final String DNS_SERVICE = "/var/run/mDNSResponder";
+    private static final String NAME_SERVICE = "/var/run/mDNSResponder";
 
     private static final int PATH_OFFSET = 2; // in a sockaddr_un, behind the size and the family
     private static final int MAX_ADDRESS_SIZE = 255;
@@ -74,6 +71,7 @@ public final class LocalSocket extends SocketIO {
     private byte[] name = NO_NAME;
     private DarwinInode file; // which others find it by
     private LocalSocket peer; // null without a connection, and once the other one is closed
+    private NameService service; // which has this end instead of the guest
     private boolean connected; // for connections: there is or was one
     private final List<LocalSocket> connectedSockets = new ArrayList<>(); // for messages: those that have this one as the peer
     private int backlog; // 0 when it does not listen
@@ -280,11 +278,10 @@ public final class LocalSocket extends SocketIO {
             }
             return socket.addConnection(this);
         });
-        if (ret == -UnixEmulator.ENOENT && !messages && DNS_SERVICE.equals(getPath(addr.getByteArray(0, addrlen)))) {
-            log.info("The names of hosts are not resolved: there is no {}", DNS_SERVICE);
-            LocalSocket service = new LocalSocket(emulator, false);
-            connectTo(service);
-            service.close();
+        if (ret == -UnixEmulator.ENOENT && !messages && NAME_SERVICE.equals(getPath(addr.getByteArray(0, addrlen)))) {
+            LocalSocket connection = new LocalSocket(emulator, false);
+            connection.service = new NameService(connection);
+            connectTo(connection);
             return 0;
         }
         return ret;
@@ -405,7 +402,19 @@ public final class LocalSocket extends SocketIO {
         }
         peer.totalReceived++;
         peer.incoming.add(data, 0, length);
+        if (peer.service != null) {
+            peer.service.onInput(peer.incoming);
+        }
         return length;
+    }
+
+    @Override
+    public void passFile(DarwinFileIO file) {
+        if (peer == null || peer.service == null) {
+            super.passFile(file);
+        } else {
+            peer.service.setResultSocket((LocalSocket) file);
+        }
     }
 
     /**

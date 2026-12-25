@@ -31,6 +31,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
     public static final short AF_INET6 = 30;
     public static final short AF_ROUTE = 17;		/* Internal Routing Protocol */
     public static final short AF_LINK =		18;		/* Link layer interface */
+    public static final short AF_SYSTEM = 32;
 
     public static final int SOCK_STREAM = 1;
     public static final int SOCK_DGRAM = 2;
@@ -40,7 +41,8 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
     public static final int IPPROTO_ICMP = 1;
     public static final int IPPROTO_TCP = 6;
 
-    protected static final int SOL_SOCKET = 0xffff;
+    public static final int SOL_SOCKET = 0xffff;
+    public static final int SCM_RIGHTS = 1;
 
     private static final int SO_REUSEADDR = 0x4;
     private static final int SO_KEEPALIVE = 0x8;
@@ -177,6 +179,13 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
             throw new AbstractMethodError(Inspector.inspectString(data, "sendto " + this + ", flags=0x" + Integer.toHexString(flags) + ", dest_addr=" + dest_addr + ", addrlen=" + addrlen));
         }
         return send(data, (flags & MSG_DONTWAIT) != 0, dest_addr, addrlen);
+    }
+
+    /**
+     * Has the other end get a file of this one with what is sent next.
+     */
+    public void passFile(DarwinFileIO file) {
+        throw new UnsupportedOperationException("Pass " + file + " with " + this);
     }
 
     @Override

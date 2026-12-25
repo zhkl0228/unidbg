@@ -8,6 +8,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.PortUnreachableException;
 import java.net.SocketOption;
@@ -74,6 +76,21 @@ public final class UdpChannel {
                 buffer.write(0, data, 0, size);
             }
             return size;
+        }
+    }
+
+    private static final int DISCARD_PORT = 9;
+
+    /**
+     * @return the address of the host that a datagram to the destination would come from, null when there is no way to it
+     */
+    public static InetAddress getSource(InetAddress destination) {
+        try (DatagramChannel channel = DatagramChannel.open(destination instanceof Inet6Address ? StandardProtocolFamily.INET6 : StandardProtocolFamily.INET)) {
+            channel.connect(new InetSocketAddress(destination, DISCARD_PORT)); // which sends nothing
+            return ((InetSocketAddress) channel.getLocalAddress()).getAddress();
+        } catch (IOException | UnsupportedOperationException e) { // the latter when the host has no IPv6
+            log.debug("getSource destination={}", destination, e);
+            return null;
         }
     }
 

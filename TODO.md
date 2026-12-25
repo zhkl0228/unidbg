@@ -101,11 +101,16 @@ take out what gets done, and add what a change leaves open.
 
 ### Pipes and sockets, 64-bit
 
-- Raw sockets and those for `IPPROTO_ICMP` or `AF_SYSTEM` throw. `getaddrinfo` makes one of the latter for an address like
-  `127.0.0.1`, so that the call is given up.
-- `getaddrinfo` resolves no names, as there is no `mDNSResponder`: a connection to it ends at once.
+- Raw sockets and those for `IPPROTO_ICMP` throw, and so do those for `AF_SYSTEM`, except the one that knows
+  `com.apple.netsrc`, by which `getaddrinfo` puts addresses in order.
+- `NameService` stands in for `mDNSResponder`, and has Java ask the host for `A`, `AAAA` and `PTR` records. The other types,
+  a query for one interface, and browsing for or registering services throw. A record is always valid for 60 seconds, a
+  `CNAME` is not told of, and the other threads wait for the host meanwhile. The guest's `/etc/hosts` is only asked, by
+  the library, for a name that the host does not have.
+- `getaddrinfo_async_start` fails, as it needs a mach port.
 - A read that waits gives the end when another thread closes its descriptor, where a device fails with `EBADF`.
-- `sendmsg` throws with control data, such as the descriptors of `SCM_RIGHTS`, and `recvmsg` never gives any.
+- `sendmsg` throws with control data, such as the descriptors of `SCM_RIGHTS`, unless it is for `mDNSResponder`, and
+  `recvmsg` never gives any.
 - The flags of `send` and `recv` that throw are among others `MSG_WAITALL` and `MSG_OOB`, and `getsockopt` throws for an
   option that is not known. `setsockopt` logs it and succeeds, where a device fails with `ENOPROTOOPT`.
 - When the other side has ended a TCP connection and then resets it, only the next write tells: a poll and a kqueue still

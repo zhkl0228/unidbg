@@ -20,6 +20,7 @@ import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.ios.file.ByteArrayFileIO;
+import com.github.unidbg.ios.file.ControlSocket;
 import com.github.unidbg.ios.file.DriverFileIO;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.file.TcpSocket;
@@ -3585,7 +3586,15 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             if (controllen < CMSGHDR_SIZE) {
                 return -UnixEmulator.EINVAL;
             }
-            throw new UnsupportedOperationException("sendmsg file=" + file + ", control=" + Hex.encodeHexString(control.getByteArray(0, controllen)));
+            // one struct cmsghdr with one descriptor
+            if (controllen != CMSGHDR_SIZE + 4 || control.getInt(0) != controllen || control.getInt(4) != SocketIO.SOL_SOCKET || control.getInt(8) != SocketIO.SCM_RIGHTS) {
+                throw new UnsupportedOperationException("sendmsg file=" + file + ", control=" + Hex.encodeHexString(control.getByteArray(0, controllen)));
+            }
+            DarwinFileIO passed = fdMap.get(control.getInt(CMSGHDR_SIZE));
+            if (passed == null) {
+                return -UnixEmulator.EBADF;
+            }
+            ((SocketIO) file).passFile(passed);
         }
         return sendto(emulator, file, data, flags, msg.getPointer(MSG_NAME), msg.getInt(MSG_NAMELEN));
     }
@@ -3724,6 +3733,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
         if (domain == SocketIO.AF_LOCAL) {
             return localSocket(emulator, type, protocol);
+        }
+        if (domain == SocketIO.AF_SYSTEM && type == SocketIO.SOCK_DGRAM && protocol == ControlSocket.SYSPROTO_CONTROL) {
+            return addFileIO(new ControlSocket());
         }
         if (protocol == SocketIO.IPPROTO_ICMP) {
             throw new UnsupportedOperationException();
