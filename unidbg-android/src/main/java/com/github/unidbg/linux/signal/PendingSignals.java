@@ -12,29 +12,28 @@ import java.util.Queue;
  */
 class PendingSignals extends UnixSigSet {
 
-    private static final int FIRST_REAL_TIME = 32;
-
     PendingSignals() {
         super(0);
     }
 
-    private final Map<Integer, Queue<byte[]>> infos = new HashMap<>();
+    private final Map<Integer, Queue<SignalInfo>> infos = new HashMap<>();
 
     /**
-     * Adds a signal, unless it waits already and is not a real-time signal.
+     * Adds a signal, unless it waits already and is not one of which each is kept.
      */
-    boolean add(int signum, byte[] info) {
-        Queue<byte[]> queue = infos.computeIfAbsent(signum, key -> new ArrayDeque<>());
-        if (!queue.isEmpty() && signum < FIRST_REAL_TIME) {
+    boolean add(SignalInfo info) {
+        int signum = info.getSignum();
+        Queue<SignalInfo> queue = infos.computeIfAbsent(signum, key -> new ArrayDeque<>());
+        if (!queue.isEmpty() && !info.isQueued()) {
             return false;
         }
         addSigNumber(signum);
         return queue.add(info);
     }
 
-    byte[] take(int signum) {
-        Queue<byte[]> queue = infos.get(signum);
-        byte[] info = queue.remove();
+    SignalInfo remove(int signum) {
+        Queue<SignalInfo> queue = infos.get(signum);
+        SignalInfo info = queue.remove();
         if (queue.isEmpty()) {
             removeSigNumber(signum);
         }

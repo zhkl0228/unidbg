@@ -1,9 +1,13 @@
 // Sends signals to the process itself, for SignalsTest: each function returns what Linux gives.
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/epoll.h>
+#include <sys/select.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <time.h>
@@ -353,4 +357,185 @@ long wait_interrupted() {
   long result = error(wait_for(SIGUSR2, NULL, -1));
   pthread_join(id, NULL);
   return result * 100 + handled;
+}
+
+static volatile int handler_thread;
+
+static void thread_handler(int signo) {
+  handled++;
+  handler_thread = syscall(__NR_gettid);
+}
+
+static void *kills(void *arg) {
+  kill(getpid(), SIGUSR1);
+  return NULL;
+}
+
+// The main thread handles what is for the process, also when another one sends it.
+long kill_from_thread() {
+  handle(SIGUSR1, thread_handler);
+  pthread_t id;
+  pthread_create(&id, NULL, kills, NULL);
+  for (int i = 0; i < 1000 && !handled; i++) {
+    usleep(1000);
+  }
+  pthread_join(id, NULL);
+  return handled * 10 + (handler_thread == getpid());
+}
+
+static uint64_t all_but(int signo) {
+  return ~(1ULL << (signo - 1));
+}
+
+static int waits_with_mask(int call, int fd, uint64_t set, int millis) {
+  struct timespec timeout = {millis / 1000, millis % 1000 * 1000000L};
+  if (call == 0) {
+    struct pollfd file = {fd, POLLIN, 0};
+    return syscall(__NR_ppoll, &file, 1, &timeout, &set, sizeof(set));
+  }
+  if (call == 1) {
+    fd_set files;
+    FD_ZERO(&files);
+    FD_SET(fd, &files);
+    struct {
+      uint64_t *set;
+      size_t size;
+    } mask = {&set, sizeof(set)};
+    return syscall(__NR_pselect6, fd + 1, &files, NULL, NULL, &timeout, &mask);
+  }
+  int epoll = epoll_create(1);
+  struct epoll_event event = {EPOLLIN}, ready;
+  epoll_ctl(epoll, EPOLL_CTL_ADD, fd, &event);
+  int result = syscall(__NR_epoll_pwait, epoll, &ready, 1, millis, &set, sizeof(set));
+  int code = errno;
+  close(epoll);
+  errno = code;
+  return result;
+}
+
+// The signal is blocked but for the wait, which it ends at once, or not at all when a file is ready.
+static long wait_unblocks(int call) {
+  handle(SIGUSR1, handler);
+  mask(SIG_BLOCK, SIGUSR1);
+  int fds[2];
+  pipe(fds);
+  kill(getpid(), SIGUSR1);
+  write(fds[1], "a", 1);
+  int ready = waits_with_mask(call, fds[0], all_but(SIGUSR1), 5000);
+  int before = handled;
+  char data;
+  read(fds[0], &data, 1);
+  int interrupted = waits_with_mask(call, fds[0], all_but(SIGUSR1), 5000) == -1 && errno == EINTR;
+  int once = handled == SIGUSR1;
+  kill(getpid(), SIGUSR1);
+  int blocked = handled == SIGUSR1 && pending(SIGUSR1);
+  mask(SIG_UNBLOCK, SIGUSR1);
+  close(fds[0]);
+  close(fds[1]);
+  return ready * 100000 + before * 10000 + interrupted * 1000 + once * 100 + blocked * 10 + (handled == 2 * SIGUSR1);
+}
+
+long poll_unblocks() {
+  return wait_unblocks(0);
+}
+
+long select_unblocks() {
+  return wait_unblocks(1);
+}
+
+long epoll_unblocks() {
+  return wait_unblocks(2);
+}
+
+// The signal is blocked during the wait only, and comes after it.
+static long wait_blocks(int call) {
+  handle(SIGUSR1, handler);
+  int fds[2];
+  pipe(fds);
+  main_thread = pthread_self();
+  pthread_t id;
+  pthread_create(&id, NULL, interrupts, NULL);
+  int result = waits_with_mask(call, fds[0], 1ULL << (SIGUSR1 - 1), 100);
+  int after = handled == SIGUSR1;
+  pthread_join(id, NULL);
+  int waiting = pending(SIGUSR1);
+  close(fds[0]);
+  close(fds[1]);
+  return 1000 + result * 100 + after * 10 + waiting;
+}
+
+long poll_blocks() {
+  return wait_blocks(0);
+}
+
+long select_blocks() {
+  return wait_blocks(1);
+}
+
+long epoll_blocks() {
+  return wait_blocks(2);
+}
+
+static sigjmp_buf jump;
+
+static void jump_handler(int signo) {
+  handled++;
+  siglongjmp(jump, handled);
+}
+
+// The handler does not return, what follows is no longer part of it.
+long jump_from_handler() {
+  handle(SIGUSR1, jump_handler);
+  volatile int before = 0, after = 0;
+  int jumped = sigsetjmp(jump, 1);
+  if (jumped < 3) {
+    before++;
+    kill(getpid(), SIGUSR1);
+    after++;
+  }
+  sigset_t set;
+  sigprocmask(SIG_BLOCK, NULL, &set);
+  return jumped * 1000 + before * 100 + after * 10 + sigismember(&set, SIGUSR1);
+}
+
+static void *jumps(void *arg) {
+  int jumped = sigsetjmp(jump, 1);
+  if (jumped == 0) {
+    pthread_kill(pthread_self(), SIGUSR1);
+    return NULL;
+  }
+  usleep(10000);
+  return (void *) (long) jumped;
+}
+
+long jump_in_thread() {
+  handle(SIGUSR1, jump_handler);
+  pthread_t id;
+  pthread_create(&id, NULL, jumps, NULL);
+  void *result = NULL;
+  pthread_join(id, &result);
+  return (long) result * 10 + handled;
+}
+
+static void jumping_back(int signo) {
+  siglongjmp(jump, 1);
+}
+
+static void jumped_to(int signo) {
+  handled++;
+  if (sigsetjmp(jump, 1) == 0) {
+    raise(SIGUSR2);
+    handled += 100;
+  }
+}
+
+// It returns as any other handler then.
+long jump_to_handler() {
+  handle(SIGUSR2, jumping_back);
+  handle(SIGUSR1, jumped_to);
+  raise(SIGUSR1);
+  raise(SIGUSR1);
+  sigset_t set;
+  sigprocmask(SIG_BLOCK, NULL, &set);
+  return handled * 100 + sigismember(&set, SIGUSR1) * 10 + sigismember(&set, SIGUSR2);
 }

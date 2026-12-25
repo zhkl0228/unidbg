@@ -36,6 +36,12 @@ public interface SyscallHandler<T extends NewFileIO> extends InterruptHook, Seri
 
     MainTask createSignalHandlerTask(Emulator<?> emulator, int sig);
 
+    /**
+     * The thread dispatcher calls it again and again, each time before it looks which threads can run.
+     */
+    default void onDispatch(Emulator<?> emulator) {
+    }
+
     FileIO getFileIO(int fd);
 
     void closeFileIO(int fd);

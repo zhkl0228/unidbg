@@ -48,9 +48,10 @@ abstract class AbstractTask extends BaseTask implements Task {
 
     @Override
     public final void addSignalTask(SignalTask task) {
+        RunnableTask interrupted = signalTaskList.isEmpty() ? this : signalTaskList.get(signalTaskList.size() - 1);
         signalTaskList.add(task);
 
-        Waiter waiter = getWaiter();
+        Waiter waiter = interrupted.getWaiter();
         if (waiter != null) {
             waiter.onSignal(task);
         }
@@ -63,7 +64,7 @@ abstract class AbstractTask extends BaseTask implements Task {
 
     @Override
     public List<SignalTask> getSignalTaskList() {
-        return signalTaskList.isEmpty() ? Collections.<SignalTask>emptyList() : new ArrayList<>(signalTaskList);
+        return signalTaskList.isEmpty() ? Collections.emptyList() : new ArrayList<>(signalTaskList);
     }
 
     @Override

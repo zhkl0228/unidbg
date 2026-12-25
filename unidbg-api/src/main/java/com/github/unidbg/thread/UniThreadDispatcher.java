@@ -164,7 +164,50 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         }
     }
 
+    /**
+     * The task whose time runs, null while all of them wait.
+     */
+    private Task timedTask;
+    private long timedSince;
+    private long runNanos;
+    private long mainThreadRunNanos;
+
+    /**
+     * Adds the time since the last call to that of the task that has run.
+     *
+     * @param next the task that runs from now on, or null
+     */
+    private void countRunTime(Task next) {
+        long now = System.nanoTime();
+        if (timedTask != null) {
+            long nanos = now - timedSince;
+            runNanos += nanos;
+            Task thread = getThread(timedTask);
+            if (thread.isMainThread()) {
+                mainThreadRunNanos += nanos;
+            } else {
+                ((ThreadTask) thread).addRunNanos(nanos);
+            }
+        }
+        timedTask = next;
+        timedSince = now;
+    }
+
+    @Override
+    public long getRunNanos() {
+        countRunTime(timedTask);
+        return runNanos;
+    }
+
+    @Override
+    public long getRunNanos(Task task) {
+        countRunTime(timedTask);
+        Task thread = getThread(task);
+        return thread.isMainThread() ? mainThreadRunNanos : ((ThreadTask) thread).getRunNanos();
+    }
+
     private void setRunning(Task task, RunnableTask running) {
+        countRunTime(task);
         this.runs++;
         this.dispatchedTask = task;
         this.runningTask = running;
@@ -228,24 +271,98 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             }
             setRunning(task, task);
             task.restoreContext(emulator);
+            long interrupted = emulator.getContext().getStackPointer().peer;
             log.debug("Start run signalTask={}", signalTask);
             try {
                 this.runningTask = signalTask;
                 Number ret = signalTask.callHandler(getSignalOps(task), emulator);
+                countRunTime(null);
                 log.debug("End run signalTask={}, ret={}", signalTask, ret);
+                RunnableTask left = getInterruptedTask(task, signalTask, interrupted);
+                if (left != null) {
+                    leaveHandler(task, signalTask, left);
+                    if (ret == null) {
+                        left.saveContext(emulator);
+                    } else if (left == task) {
+                        finish(task, ret);
+                        return false;
+                    } else {
+                        ((SignalTask) left).onReturn(emulator);
+                        finish(task, (SignalTask) left, ret);
+                    }
+                    if (task.isFinish()) {
+                        return false;
+                    }
+                    continue;
+                }
                 if (ret == null) {
                     signalTask.saveContext(emulator);
                     return false;
                 }
-                signalTask.setResult(emulator, ret);
-                signalTask.destroy(emulator);
-                task.removeSignalTask(signalTask);
+                finish(task, signalTask, ret);
             } catch (PopContextException e) {
                 this.runningTask.popContext(emulator);
                 return false;
             }
         }
         return true;
+    }
+
+    /**
+     * A handler may jump to the code it interrupted, with siglongjmp, and never return.
+     *
+     * @param interrupted the stack pointer of the task when the signal came: the code that is left to jump to is above
+     * @return the task whose code it runs since, null when it is still that of the handler
+     */
+    private RunnableTask getInterruptedTask(Task task, SignalTask signalTask, long interrupted) {
+        long sp = emulator.getContext().getStackPointer().peer;
+        if (((BaseTask) signalTask).isOnStack(emulator, sp)) {
+            return null;
+        }
+        for (SignalTask former : task.getSignalTaskList()) {
+            if (((BaseTask) former).isOnStack(emulator, sp)) {
+                return former;
+            }
+        }
+        return sp >= interrupted ? task : null;
+    }
+
+    /**
+     * Has the task whose code a handler jumped to go on where the handler is, which is none any more, nor are those it
+     * interrupted in between.
+     */
+    private void leaveHandler(Task task, SignalTask signalTask, RunnableTask left) {
+        left.setWaiter(emulator, signalTask.getWaiter());
+        boolean later = true; // those that came since then are still to run
+        List<SignalTask> signalTasks = task.getSignalTaskList();
+        Collections.reverse(signalTasks);
+        for (SignalTask former : signalTasks) {
+            if (former == left) {
+                break;
+            }
+            if (former == signalTask) {
+                later = false;
+            }
+            if (!later) {
+                former.destroy(emulator);
+                task.removeSignalTask(former);
+            }
+        }
+    }
+
+    private void finish(Task task, SignalTask signalTask, Number ret) {
+        signalTask.setResult(emulator, ret);
+        signalTask.destroy(emulator);
+        task.removeSignalTask(signalTask);
+    }
+
+    private void finish(Task task, Number ret) {
+        task.setResult(emulator, ret);
+        task.destroy(emulator);
+        taskList.remove(task);
+        if (task.isMainThread()) {
+            results.put(task, ret);
+        }
     }
 
     /**
@@ -262,11 +379,15 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 if (taskList.isEmpty()) {
                     throw new IllegalStateException();
                 }
+                emulator.getSyscallHandler().onDispatch(emulator);
                 for (Task task : new ArrayList<>(taskList)) { // a run that Java code of a task starts changes the list
                     if (task.isFinish() || waitingTasks.contains(task) || !taskList.contains(task)) {
                         continue;
                     }
                     if (!runSignalHandlers(task)) {
+                        if (results.containsKey(main)) { // a handler left for the rest of its code
+                            return results.remove(main);
+                        }
                         continue;
                     }
                     if (task.canDispatch()) {
@@ -275,14 +396,10 @@ public class UniThreadDispatcher implements ThreadDispatcher {
 
                         try {
                             Number ret = task.dispatch(emulator);
+                            countRunTime(null);
                             log.debug("End dispatch task={}, ret={}", task, ret);
                             if (ret != null) {
-                                task.setResult(emulator, ret);
-                                task.destroy(emulator);
-                                taskList.remove(task);
-                                if (task.isMainThread()) {
-                                    results.put(task, ret);
-                                }
+                                finish(task, ret);
                             } else {
                                 task.saveContext(emulator);
                             }

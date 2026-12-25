@@ -395,6 +395,8 @@ public List<NetworkIF> getNetworkIFs() throws IOException {    // com.github.uni
 
 A thread the target starts (`pthread_create`) never runs unless the thread dispatcher is on: `emulator.getSyscallHandler().setEnableThreadDispatcher(true)`, before `loadLibrary`. Turn it on when the target waits for a thread it started, or the result is computed in one: a run that hangs after the warning `The guest waits for another thread, which never runs because the thread dispatcher is off` is such a one. A `read`, `recv`, `accept`, `poll`, `select` or `epoll_wait` that waits then lets the other threads run; without it, one that waits for another thread never returns.
 
+A timer of the target (`setitimer`, `alarm`, `timer_create`) sends its signal when the target makes a system call or its threads wait, so a loop that does neither until the handler has run never ends. The function of a `SIGEV_THREAD` timer runs in a thread, which needs the thread dispatcher. When a timer only checks for a debugger or reports to a server, override `setitimer(emulator)` or `timer_settime(emulator)` in the handler to return 0: it then never expires.
+
 ## Virtual modules
 
 Some system libraries are provided in Java rather than loaded: `libandroid.so` (`AndroidModule`, the asset manager), `libjnigraphics.so` (`JniGraphics`, bitmaps) and `libmediandk.so` (`MediaNdkModule`, `AMediaDrm`). Register the ones the target calls, after `createDalvikVM` and before `loadLibrary`:

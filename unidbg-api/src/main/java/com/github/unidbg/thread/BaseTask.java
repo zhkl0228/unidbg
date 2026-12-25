@@ -6,8 +6,8 @@ import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.FunctionCall;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.pointer.UnidbgPointer;
-import org.apache.commons.collections4.Bag;
-import org.apache.commons.collections4.bag.HashBag;
+import org.apache.commons.collections4.MultiSet;
+import org.apache.commons.collections4.multiset.HashMultiSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -132,6 +132,17 @@ public abstract class BaseTask implements RunnableTask {
         return emulator.getMemory().allocateThreadStack(stackSpaceAllocIndex);
     }
 
+    /**
+     * @return whether the address is on the stack that {@link #allocateStack} made for the task
+     */
+    protected final boolean isOnStack(Emulator<?> emulator, long address) {
+        if (stackSpaceAllocIndex == -1) {
+            return false;
+        }
+        long top = allocateStack(emulator).peer;
+        return address <= top && address > top - (long) THREAD_STACK_PAGE * emulator.getPageSize();
+    }
+
     @Override
     public void setResult(Emulator<?> emulator, Number ret) {
     }
@@ -144,21 +155,21 @@ public abstract class BaseTask implements RunnableTask {
     }
 
     private final Stack<FunctionCall> stack = new Stack<>();
-    private final Bag<Long> bag = new HashBag<>();
+    private final MultiSet<Long> returnAddresses = new HashMultiSet<>();
 
     @Override
     public void pushFunction(Emulator<?> emulator, FunctionCall call) {
         stack.push(call);
-        bag.add(call.returnAddress, 1);
+        returnAddresses.add(call.returnAddress, 1);
 
         if (log.isDebugEnabled()) {
-            log.debug("pushFunction call={}, bagCount={}", call.toReadableString(emulator), bag.getCount(call.returnAddress));
+            log.debug("pushFunction call={}, count={}", call.toReadableString(emulator), returnAddresses.getCount(call.returnAddress));
         }
     }
 
     @Override
     public FunctionCall popFunction(Emulator<?> emulator, long address) {
-        if (!bag.contains(address)) {
+        if (!returnAddresses.contains(address)) {
             return null;
         }
 
@@ -170,19 +181,19 @@ public abstract class BaseTask implements RunnableTask {
                 return null;
             }
 
-            bag.remove(address, 1);
+            returnAddresses.remove(address, 1);
             stack.pop();
         } else {
-            bag.remove(address, 1);
+            returnAddresses.remove(address, 1);
             call = stack.pop();
         }
 
         if (log.isDebugEnabled()) {
-            log.debug("popFunction call={}, address={}, stackSize={}, bagCount={}", call.toReadableString(emulator), UnidbgPointer.pointer(emulator, address), stack.size(), bag.getCount(address));
+            log.debug("popFunction call={}, address={}, stackSize={}, count={}", call.toReadableString(emulator), UnidbgPointer.pointer(emulator, address), stack.size(), returnAddresses.getCount(address));
         }
         if (call.returnAddress != address) {
             for (FunctionCall fc : stack) {
-                log.warn("stackCall call={}, bagCount={}", fc.toReadableString(emulator), bag.getCount(fc.returnAddress));
+                log.warn("stackCall call={}, count={}", fc.toReadableString(emulator), returnAddresses.getCount(fc.returnAddress));
             }
         }
         return call;

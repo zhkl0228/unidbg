@@ -3,7 +3,9 @@ package com.github.unidbg.linux;
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
+import com.github.unidbg.StopEmulatorException;
 import com.github.unidbg.arm.ARM;
+import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.RegisterContext;
@@ -39,8 +41,13 @@ import com.github.unidbg.linux.file.SocketIO;
 import com.github.unidbg.linux.file.TcpSocket;
 import com.github.unidbg.linux.file.TimerFD;
 import com.github.unidbg.linux.file.UdpSocket;
+import com.github.unidbg.linux.signal.KernelTimer;
 import com.github.unidbg.linux.signal.SigAction;
+import com.github.unidbg.linux.signal.SignalEvent;
 import com.github.unidbg.linux.signal.SignalFunction;
+import com.github.unidbg.linux.signal.SignalInfo;
+import com.github.unidbg.linux.signal.SignalTimer;
+import com.github.unidbg.linux.signal.SignalTimers;
 import com.github.unidbg.linux.signal.Signals;
 import com.github.unidbg.linux.struct.Stat32;
 import com.github.unidbg.linux.struct.Stat64;
@@ -54,6 +61,7 @@ import com.github.unidbg.linux.thread.FutexNanoSleepWaiter;
 import com.github.unidbg.linux.thread.FutexWaiter;
 import com.github.unidbg.linux.thread.KitKatThread;
 import com.github.unidbg.linux.thread.MarshmallowThread;
+import com.github.unidbg.linux.thread.MaskedPollWaiter;
 import com.github.unidbg.linux.thread.MessagesWaiter;
 import com.github.unidbg.linux.thread.NanoSleepWaiter;
 import com.github.unidbg.linux.thread.PollWaiter;
@@ -73,6 +81,7 @@ import com.github.unidbg.thread.MainTask;
 import com.github.unidbg.thread.RunnableTask;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
+import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.thread.ThreadTask;
 import com.github.unidbg.thread.Waiter;
 import com.github.unidbg.unix.IO;
@@ -110,6 +119,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
+import java.util.function.LongSupplier;
 import java.util.function.ToIntFunction;
 import java.util.stream.IntStream;
 
@@ -340,7 +350,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (nanos == 0) {
             timer.stop(interval.toNanos());
         } else {
-            timer.start((flags & TFD_TIMER_ABSTIME) == 0 ? nanos : nanos - getClockNanos(timer.getClock()), interval.toNanos());
+            timer.start((flags & TFD_TIMER_ABSTIME) == 0 ? nanos : nanos - getClockNanos(emulator, timer.getClock()), interval.toNanos());
         }
         return 0;
     }
@@ -360,11 +370,15 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         return 0;
     }
 
+    private static void getTimer(Emulator<?> emulator, TimerFD timer, Pointer pointer) {
+        setTimerSpec(emulator, pointer, timer.getIntervalNanos(), timer.getRemainingNanos());
+    }
+
     /**
      * Writes a struct itimerspec, the interval and the time that is left.
      */
-    private static void getTimer(Emulator<?> emulator, TimerFD timer, Pointer pointer) {
-        for (long nanos : new long[]{timer.getIntervalNanos(), timer.getRemainingNanos()}) {
+    private static void setTimerSpec(Emulator<?> emulator, Pointer pointer, long intervalNanos, long remainingNanos) {
+        for (long nanos : new long[]{intervalNanos, remainingNanos}) {
             TimeSpec time = TimeSpec.createTimeSpec(emulator, pointer);
             time.setNanos(nanos);
             time.pack();
@@ -531,7 +545,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
      */
     private boolean raisePipeSignal(Emulator<?> emulator, Task thread) {
         Signals signals = getSignals(emulator);
-        return signals.send(emulator.getThreadDispatcher().getTask(thread.getId()), Signals.SIGPIPE, signals.createInfo(Signals.SIGPIPE, Signals.SI_USER));
+        return signals.send(emulator.getThreadDispatcher().getTask(thread.getId()), signals.createInfo(Signals.SIGPIPE, Signals.SI_USER));
     }
 
     /**
@@ -696,7 +710,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (ready.getAsBoolean() || waitMillis == 0) {
             return take.getAsInt();
         }
-        if (canWait(emulator) && (waitMillis > 0 || emulator.getThreadDispatcher().getTaskCount() > 1)) { // else none can come
+        if (canWait(emulator) && (waitMillis > 0 || emulator.getThreadDispatcher().getTaskCount() > 1 || signals.getTimers().isRunning())) { // else none can come
             emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new SignalWaiter(sigSet, ready, take, waitMillis));
             throw new ThreadContextSwitchException();
         }
@@ -718,13 +732,13 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         }
         byte[] data = info.getByteArray(0, Signals.SIGINFO_SIZE);
         ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putInt(sig); // si_signo
-        return sendToProcess(emulator, tgid, sig, data);
+        return sendToProcess(emulator, tgid, sig, new SignalInfo(data));
     }
 
     /**
      * Sends a signal to the process with the pid, which for the guest is the only one there is.
      */
-    private int sendToProcess(Emulator<?> emulator, int pid, int sig, byte[] info) {
+    private int sendToProcess(Emulator<?> emulator, int pid, int sig, SignalInfo info) {
         if (sig < 0 || sig > 64) {
             return -UnixEmulator.EINVAL;
         }
@@ -734,8 +748,259 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (sig == 0) { // only checks that the process is there
             return 0;
         }
+        return handleSignal(getSignals(emulator).sendToProcess(info));
+    }
+
+    protected int setitimer(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int which = context.getIntArg(0);
+        Pointer new_value = context.getPointerArg(1);
+        Pointer old_value = context.getPointerArg(2);
+        long interval = new_value == null ? 0 : getMicros(emulator, new_value);
+        long value = new_value == null ? 0 : getMicros(emulator, new_value.share(emulator.getPointerSize() * 2L));
+        if (log.isDebugEnabled()) {
+            log.debug("setitimer which={}, interval={}us, value={}us, old_value={}, LR={}", which, interval, value, old_value, context.getLRPointer());
+        }
+        KernelTimer timer = getSignals(emulator).getTimers().getIntervalTimer(which);
+        if (timer == null || interval < 0 || value < 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (old_value != null) {
+            setTimerValue(emulator, timer, old_value);
+        }
+        if (value == 0) {
+            timer.stop(0);
+        } else {
+            timer.start(TimeUnit.MICROSECONDS.toNanos(value), TimeUnit.MICROSECONDS.toNanos(interval));
+        }
+        return 0;
+    }
+
+    protected int getitimer(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int which = context.getIntArg(0);
+        Pointer value = context.getPointerArg(1);
+        if (log.isDebugEnabled()) {
+            log.debug("getitimer which={}, value={}", which, value);
+        }
+        KernelTimer timer = getSignals(emulator).getTimers().getIntervalTimer(which);
+        if (timer == null) {
+            return -UnixEmulator.EINVAL;
+        }
+        setTimerValue(emulator, timer, value);
+        return 0;
+    }
+
+    private static final int MICROS_PER_SECOND = 1000000;
+
+    /**
+     * @return the microseconds of a struct timeval, negative for one that Linux does not take
+     */
+    private static long getMicros(Emulator<?> emulator, Pointer time) {
+        long seconds = emulator.is64Bit() ? time.getLong(0) : time.getInt(0);
+        long micros = emulator.is64Bit() ? time.getLong(8) : time.getInt(4);
+        return seconds < 0 || micros < 0 || micros >= MICROS_PER_SECOND ? -1 : TimeUnit.SECONDS.toMicros(seconds) + micros;
+    }
+
+    /**
+     * Writes a struct itimerval, the interval and the time that is left.
+     */
+    private static void setTimerValue(Emulator<?> emulator, KernelTimer timer, Pointer pointer) {
+        int size = emulator.getPointerSize();
+        long offset = 0;
+        for (long nanos : new long[]{timer.getIntervalNanos(), timer.getRemainingNanos()}) {
+            long micros = nanos == 0 ? 0 : Math.max(TimeUnit.NANOSECONDS.toMicros(nanos), 1); // 0 is for one that does not run
+            for (long field : new long[]{micros / MICROS_PER_SECOND, micros % MICROS_PER_SECOND}) {
+                if (size == 4) {
+                    pointer.setInt(offset, (int) field);
+                } else {
+                    pointer.setLong(offset, field);
+                }
+                offset += size;
+            }
+        }
+    }
+
+    protected int timer_create(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int clock = context.getIntArg(0);
+        Pointer sevp = context.getPointerArg(1);
+        Pointer timer_id = context.getPointerArg(2);
+        SignalEvent event = sevp == null ? null : new SignalEvent(emulator, sevp);
+        if (log.isDebugEnabled()) {
+            log.debug("timer_create clock={}, event={}, timer_id={}, LR={}", clock, event, timer_id, context.getLRPointer());
+        }
+        int error = checkTimerClock(emulator, clock);
+        if (error != 0) {
+            return error;
+        }
+        if (event != null && !(event.isValid() && isThread(emulator, event.getThread()))) {
+            return -UnixEmulator.EINVAL;
+        }
+        LongSupplier runClock = getRunClock(emulator, clock);
+        SignalTimers timers = getSignals(emulator).getTimers();
+        SignalTimer timer = runClock == null ? timers.create(event, System::nanoTime, () -> getClockNanos(emulator, clock)) : timers.create(event, runClock, runClock);
+        timer_id.setInt(0, timer.getId());
+        return 0;
+    }
+
+    /**
+     * Without the thread dispatcher the guest gets the ids of threads that never run.
+     *
+     * @param tid 0 for the main thread
+     */
+    private boolean isThread(Emulator<?> emulator, int tid) {
+        return !threadDispatcherEnabled || emulator.getThreadDispatcher().getTask(tid) != null;
+    }
+
+    private static final int TIMER_ABSTIME = 1;
+
+    protected int timer_settime(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int id = context.getIntArg(0);
+        int flags = context.getIntArg(1);
+        Pointer newTime = context.getPointerArg(2);
+        Pointer oldTime = context.getPointerArg(3);
+        TimeSpec interval = TimeSpec.createTimeSpec(emulator, newTime);
+        TimeSpec value = TimeSpec.createTimeSpec(emulator, newTime.share(interval.size()));
+        SignalTimer timer = getSignals(emulator).getTimers().get(id);
+        if (log.isDebugEnabled()) {
+            log.debug("timer_settime id={}, flags=0x{}, interval={}, value={}, oldTime={}, timer={}", id, Integer.toHexString(flags), interval.toNanos(), value.toNanos(), oldTime, timer);
+        }
+        if (timer == null || !interval.isValid() || !value.isValid()) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (oldTime != null) {
+            setTimerSpec(emulator, oldTime, timer.getIntervalNanos(), timer.getTimeLeft());
+        }
+        long nanos = value.toNanos();
+        if (nanos == 0) {
+            timer.stop(0);
+        } else if ((flags & TIMER_ABSTIME) == 0) {
+            timer.start(nanos, interval.toNanos());
+        } else {
+            timer.startAt(nanos, interval.toNanos());
+        }
+        return 0;
+    }
+
+    protected int timer_gettime(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int id = context.getIntArg(0);
+        Pointer time = context.getPointerArg(1);
+        SignalTimer timer = getSignals(emulator).getTimers().get(id);
+        if (log.isDebugEnabled()) {
+            log.debug("timer_gettime id={}, time={}, timer={}", id, time, timer);
+        }
+        if (timer == null) {
+            return -UnixEmulator.EINVAL;
+        }
+        setTimerSpec(emulator, time, timer.getIntervalNanos(), timer.getTimeLeft());
+        return 0;
+    }
+
+    protected int timer_getoverrun(Emulator<?> emulator) {
+        int id = emulator.getContext().getIntArg(0);
+        SignalTimer timer = getSignals(emulator).getTimers().get(id);
+        if (log.isDebugEnabled()) {
+            log.debug("timer_getoverrun id={}, timer={}", id, timer);
+        }
+        return timer == null ? -UnixEmulator.EINVAL : timer.getOverrun();
+    }
+
+    protected int timer_delete(Emulator<?> emulator) {
+        int id = emulator.getContext().getIntArg(0);
+        SignalTimer timer = getSignals(emulator).getTimers().get(id);
+        if (log.isDebugEnabled()) {
+            log.debug("timer_delete id={}, timer={}", id, timer);
+        }
+        if (timer == null) {
+            return -UnixEmulator.EINVAL;
+        }
+        getSignals(emulator).getTimers().delete(timer);
+        return 0;
+    }
+
+    /**
+     * A system call, a function of Java or a breakpoint.
+     */
+    @SuppressWarnings("unchecked")
+    @Override
+    public void hook(Backend backend, int intno, int swi, Object user) {
+        Emulator<AndroidFileIO> emulator = (Emulator<AndroidFileIO>) user;
+        try {
+            handleInterrupt(emulator, backend, intno, swi);
+        } catch (StopEmulatorException e) {
+            return;
+        }
+        if (intno == ARMEmulator.EXCP_SWI && swi == 0) {
+            handleTimers(emulator);
+        }
+    }
+
+    protected abstract void handleInterrupt(Emulator<AndroidFileIO> emulator, Backend backend, int intno, int swi);
+
+    /**
+     * Sends the signals of the timers that have expired while the threads wait. One that has only been started runs
+     * first: its handler could not run before its code does.
+     */
+    @Override
+    public void onDispatch(Emulator<?> emulator) {
+        Task main = emulator.getThreadDispatcher().getTask(0);
+        if (main == null || main.isContextSaved()) {
+            expireTimers(emulator);
+        }
+    }
+
+    /**
+     * A child runs as the thread of its parent, which gets its signals once the child has ended.
+     *
+     * @return whether a signal was sent
+     */
+    private boolean expireTimers(Emulator<?> emulator) {
+        return signals != null && !childProcesses.isChild(emulator) && signals.getTimers().expire();
+    }
+
+    /**
+     * Sends the signals of the timers that have expired, after a system call, whose result the guest has. The threads
+     * that get one run first.
+     */
+    private void handleTimers(Emulator<?> emulator) {
+        if (expireTimers(emulator)) {
+            emulator.getBackend().emu_stop();
+            throw new ThreadContextSwitchException();
+        }
+    }
+
+    protected int pause(Emulator<?> emulator) {
+        if (log.isDebugEnabled()) {
+            log.debug("pause LR={}", emulator.getContext().getLRPointer());
+        }
+        return waitFor(emulator, new PollWaiter(() -> false, () -> -UnixEmulator.EINTR, -1));
+    }
+
+    protected int rt_sigsuspend(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        return sigsuspend(emulator, context.getPointerArg(0).getLong(0));
+    }
+
+    /**
+     * Waits for a signal with another mask.
+     */
+    protected final int sigsuspend(Emulator<?> emulator, long mask) {
+        if (log.isDebugEnabled()) {
+            log.debug("sigsuspend mask={}, LR={}", new UnixSigSet(mask), emulator.getContext().getLRPointer());
+        }
+        return waitWithMask(emulator, mask, () -> false, () -> -UnixEmulator.EINTR, -1);
+    }
+
+    private int waitWithMask(Emulator<?> emulator, long mask, BooleanSupplier ready, IntSupplier call, long waitMillis) {
+        Signals signals = getSignals(emulator);
         Task task = emulator.get(Task.TASK_KEY);
-        return handleSignal(getSignals(emulator).sendToProcess(task, sig, info));
+        Task thread = emulator.getThreadDispatcher().getTask(task.getId());
+        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new MaskedPollWaiter(signals, thread, ready, call, waitMillis));
+        signals.setMask(thread, mask); // which can end the wait at once
+        throw new ThreadContextSwitchException();
     }
 
     @Override
@@ -1154,6 +1419,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             threadTask.setExitStatus(status);
             throw new ThreadContextSwitchException().setReturnValue(0);
         }
+        getSignals(emulator).getTimers().clear();
         System.out.println("exit status=" + status);
         if (LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
             emulator.attach().debug("exit status=" + status);
@@ -1235,7 +1501,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             return sig == 0 ? 0 : -UnixEmulator.EINVAL;
         }
         Task task = threadDispatcherEnabled ? emulator.getThreadDispatcher().getTask(tid) : null;
-        return handleSignal(task != null && getSignals(emulator).send(task, sig, getSignals(emulator).createInfo(sig, Signals.SI_TKILL)));
+        return handleSignal(task != null && getSignals(emulator).send(task, getSignals(emulator).createInfo(sig, Signals.SI_TKILL)));
     }
 
     protected int set_tid_address(Emulator<AndroidFileIO> emulator) {
@@ -1269,17 +1535,48 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (log.isDebugEnabled()) {
             log.debug("nanosleep req={}, rem={}, timeSpec={}", req, rem, timeSpec);
         }
-        RunnableTask runningTask = emulator.getThreadDispatcher().getRunningTask();
-        if (threadDispatcherEnabled && runningTask != null) {
-            runningTask.setWaiter(emulator, new NanoSleepWaiter(emulator, rem, timeSpec));
-            throw new ThreadContextSwitchException().setReturnValue(0);
-        } else {
-            try {
-                TimeUnit.MILLISECONDS.sleep(timeSpec.toMillis());
-            } catch (InterruptedException ignored) {
-            }
-            return 0;
+        return timeSpec.isValid() ? sleep(emulator, timeSpec.toNanos(), rem) : -UnixEmulator.EINVAL;
+    }
+
+    protected int clock_nanosleep(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int clock = context.getIntArg(0);
+        int flags = context.getIntArg(1);
+        TimeSpec timeSpec = TimeSpec.createTimeSpec(emulator, context.getPointerArg(2));
+        Pointer rem = context.getPointerArg(3);
+        if (log.isDebugEnabled()) {
+            log.debug("clock_nanosleep clock={}, flags=0x{}, timeSpec={}, rem={}", clock, Integer.toHexString(flags), timeSpec, rem);
         }
+        int error = checkTimerClock(emulator, clock);
+        if (error != 0 || !timeSpec.isValid()) {
+            return error == 0 ? -UnixEmulator.EINVAL : error;
+        }
+        if (getRunClock(emulator, clock) != null) {
+            throw new UnsupportedOperationException("clock_nanosleep clock=" + clock);
+        }
+        if ((flags & TIMER_ABSTIME) != 0) {
+            return sleep(emulator, Math.max(timeSpec.toNanos() - getClockNanos(emulator, clock), 0), null);
+        }
+        return sleep(emulator, timeSpec.toNanos(), rem);
+    }
+
+    /**
+     * Also without the thread dispatcher the signal of a timer ends the wait.
+     *
+     * @param rem gets the time that is left when a signal comes, null for none
+     */
+    private int sleep(Emulator<?> emulator, long nanos, Pointer rem) {
+        RunnableTask runningTask = emulator.getThreadDispatcher().getRunningTask();
+        if (runningTask != null && (threadDispatcherEnabled || getSignals(emulator).getTimers().isRunning())) {
+            runningTask.setWaiter(emulator, new NanoSleepWaiter(emulator, rem, nanos));
+            throw new ThreadContextSwitchException().setReturnValue(0);
+        }
+        try {
+            TimeUnit.NANOSECONDS.sleep(nanos);
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        return 0;
     }
 
     /**
@@ -1334,7 +1631,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
      *
      * @param waitMillis negative to wait without a limit
      */
-    final int select(Emulator<?> emulator, String call, int nfds, Pointer readfds, Pointer writefds, Pointer exceptfds, long waitMillis) {
+    final int select(Emulator<?> emulator, String call, int nfds, Pointer readfds, Pointer writefds, Pointer exceptfds, long waitMillis, Pointer sigmask) {
         int size = (nfds - 1) / 8 + 1;
         UnidbgPointer lr = emulator.getContext().getLRPointer();
         if (log.isDebugEnabled()) {
@@ -1362,7 +1659,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         BooleanSupplier ready = () -> !getReadyFds(write, writable).isEmpty() || !getReadyFds(read, readable).isEmpty();
         IntSupplier result = () -> setReadyFds(readfds, getReadyFds(read, readable), nfds) + setReadyFds(writefds, getReadyFds(write, writable), nfds);
         if (canWait(emulator)) {
-            return waitForFiles(emulator, ready, result, waitMillis);
+            return waitForFiles(emulator, ready, result, waitMillis, sigmask);
         }
         if (IntStream.concat(read.stream(), write.stream()).anyMatch(this::mayStayUnready)) {
             waitInJava(call, ready, waitMillis);
@@ -1431,12 +1728,24 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     /**
      * Makes a poll or a select, once a file is ready or the time is up.
+     *
+     * @param sigmask the signals that the thread blocks while it waits, null for those it blocks anyway
      */
-    private int waitForFiles(Emulator<?> emulator, BooleanSupplier ready, IntSupplier call, long waitMillis) {
+    private int waitForFiles(Emulator<?> emulator, BooleanSupplier ready, IntSupplier call, long waitMillis, Pointer sigmask) {
         if (ready.getAsBoolean()) {
             return call.getAsInt();
         }
+        if (sigmask != null) {
+            return waitWithMask(emulator, sigmask.getLong(0), askInThread(emulator, ready), call, waitMillis);
+        }
         return waitFor(emulator, new PollWaiter(askInThread(emulator, ready), call, waitMillis));
+    }
+
+    /**
+     * @param data the last argument of pselect6: a struct with the mask of the signals and its size
+     */
+    static Pointer getSelectMask(Pointer data) {
+        return data == null ? null : data.getPointer(0);
     }
 
     /**
@@ -1542,6 +1851,9 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (count == 0 && (file instanceof SocketIO || file instanceof PipedReadFileIO)) {
             return 0; // it does not wait for that
         }
+        if (count < file.getLeastReadSize()) {
+            return -UnixEmulator.EINVAL;
+        }
         sharedMappings.writeToFile(emulator, file);
         return waitToRead(emulator, file, () -> super.read(emulator, fd, buffer, count));
     }
@@ -1631,7 +1943,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (log.isDebugEnabled()) {
             log.debug("ppoll fds={}, nfds={}, tmo_p={}, sigmask={}", fds, nfds, tmo_p, sigmask);
         }
-        return poll(emulator, fds, nfds, toMillis(TimeSpec.createTimeSpec(emulator, tmo_p)));
+        return poll(emulator, fds, nfds, toMillis(TimeSpec.createTimeSpec(emulator, tmo_p)), sigmask);
     }
 
     /**
@@ -1639,9 +1951,9 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
      *
      * @param waitMillis negative to wait without a limit
      */
-    final int poll(Emulator<?> emulator, Pointer fds, int nfds, long waitMillis) {
+    final int poll(Emulator<?> emulator, Pointer fds, int nfds, long waitMillis, Pointer sigmask) {
         if (canWait(emulator)) {
-            return waitForFiles(emulator, () -> poll(fds, nfds, true) > 0, () -> poll(fds, nfds, true), waitMillis);
+            return waitForFiles(emulator, () -> poll(fds, nfds, true) > 0, () -> poll(fds, nfds, true), waitMillis, sigmask);
         }
         if (IntStream.range(0, nfds).map(i -> fds.getInt(i * 8L)).anyMatch(this::mayStayUnready)) {
             waitInJava("poll", () -> poll(fds, nfds, true) > 0, waitMillis);
@@ -1726,9 +2038,6 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (log.isDebugEnabled()) {
             log.debug("epoll_wait epfd={}, events={}, maxevents={}, timeout={}, sigmask={}, epoll={}", epfd, events, maxevents, timeout, sigmask, epoll);
         }
-        if (sigmask != null) {
-            throw new UnsupportedOperationException("epoll_pwait sigmask=0x" + Long.toHexString(sigmask.getLong(0)));
-        }
         if (epoll == null) {
             return -UnixEmulator.EBADF;
         }
@@ -1736,7 +2045,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             waitInJava(epoll, epoll::canRead, timeout);
             return epoll.getEvents(events, maxevents);
         }
-        return waitForFiles(emulator, epoll::canRead, () -> epoll.getEvents(events, maxevents), timeout);
+        return waitForFiles(emulator, epoll::canRead, () -> epoll.getEvents(events, maxevents), timeout, sigmask);
     }
 
     /**
@@ -2028,6 +2337,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (isExitOfChild(emulator, status)) {
             return;
         }
+        getSignals(emulator).getTimers().clear();
         if (log.isDebugEnabled()) {
             log.debug("exit with code: {}", status, new Exception("exit_group status=" + status));
         } else {
@@ -2748,7 +3058,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (log.isDebugEnabled()) {
             log.debug("child {} exits with {}", pid, status);
         }
-        if (signals.sendToProcess(emulator.get(Task.TASK_KEY), Signals.SIGCHLD, signals.createChildInfo(pid, status))) {
+        if (signals.sendToProcess(new SignalInfo(signals.createChildInfo(pid, status)))) {
             throw new ThreadContextSwitchException().setReturnValue(pid);
         }
         return pid;
@@ -3101,46 +3411,101 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     private static final int CLOCK_BOOTTIME = 7;
     private static final int CLOCK_REALTIME_ALARM = 8; // the same as the one without ALARM, but wakes a device that sleeps
     private static final int CLOCK_BOOTTIME_ALARM = 9;
+    private static final int CLOCK_SGI_CYCLE = 10; // Linux no longer has it
+    private static final int CLOCK_TAI = 11;
 
     private final long nanoTime = System.nanoTime();
 
-    private long getClockNanos(int clk_id) {
+    private long getClockNanos(Emulator<?> emulator, int clk_id) {
+        LongSupplier runClock = getRunClock(emulator, clk_id);
+        if (runClock != null) {
+            return runClock.getAsLong();
+        }
         boolean isTimeOfDay = clk_id == CLOCK_REALTIME || clk_id == CLOCK_REALTIME_COARSE || clk_id == CLOCK_REALTIME_ALARM;
         return isTimeOfDay ? currentTimeMillis() * 1000000L : System.nanoTime() - nanoTime;
     }
 
+    private static final int CPUCLOCK_PERTHREAD_MASK = 4;
+    private static final int CPUCLOCK_WHICH_MASK = 3;
+    private static final int CLOCKFD = 3;
+
+    /**
+     * One of those that go while code of the guest runs: that of the process, or of a thread. A negative one has the id of a
+     * process or a thread in it, as those of clock_getcpuclockid and pthread_getcpuclockid.
+     *
+     * @return null for another clock, or without such a thread
+     */
+    private LongSupplier getRunClock(Emulator<?> emulator, int clk_id) {
+        ThreadDispatcher dispatcher = emulator.getThreadDispatcher();
+        Task task = emulator.get(Task.TASK_KEY);
+        if (clk_id == CLOCK_PROCESS_CPUTIME_ID) {
+            return dispatcher::getRunNanos;
+        }
+        if (clk_id == CLOCK_THREAD_CPUTIME_ID) {
+            return () -> dispatcher.getRunNanos(task);
+        }
+        if (clk_id >= 0) {
+            return null;
+        }
+        if ((clk_id & CPUCLOCK_WHICH_MASK) == CLOCKFD) {
+            throw new UnsupportedOperationException("Clock of a file: clk_id=0x" + Integer.toHexString(clk_id));
+        }
+        int id = ~(clk_id >> 3);
+        if ((clk_id & CPUCLOCK_PERTHREAD_MASK) == 0) {
+            return id == 0 || id == emulator.getPid() ? dispatcher::getRunNanos : null;
+        }
+        Task thread = id == 0 ? task : dispatcher.getTask(id);
+        return thread == null ? null : () -> dispatcher.getRunNanos(thread);
+    }
+
+    /**
+     * @return 0 for a clock that a timer can have, else the error
+     */
+    private int checkTimerClock(Emulator<?> emulator, int clk_id) {
+        if (clk_id < 0) {
+            return getRunClock(emulator, clk_id) == null ? -UnixEmulator.EINVAL : 0;
+        }
+        switch (clk_id) {
+            case CLOCK_MONOTONIC_RAW:
+            case CLOCK_REALTIME_COARSE:
+            case CLOCK_MONOTONIC_COARSE:
+                return -UnixEmulator.EOPNOTSUPP;
+            case CLOCK_TAI:
+                throw new UnsupportedOperationException("Timer of CLOCK_TAI");
+            default:
+                return clk_id > CLOCK_TAI || clk_id == CLOCK_SGI_CYCLE ? -UnixEmulator.EINVAL : 0;
+        }
+    }
+
+    protected int clock_gettime(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        return clock_gettime(emulator, context.getIntArg(0), context.getPointerArg(1));
+    }
+
     protected final int clock_gettime(Emulator<?> emulator, int clk_id, Pointer tp) {
-        long offset = getClockNanos(clk_id);
+        if (clk_id < 0 && getRunClock(emulator, clk_id) == null) {
+            return -UnixEmulator.EINVAL;
+        }
+        long offset = getClockNanos(emulator, clk_id);
         long tv_sec = offset / 1000000000L;
         long tv_nsec = offset % 1000000000L;
         if (log.isDebugEnabled()) {
             log.debug("clock_gettime clk_id={}, tp={}, offset={}, tv_sec={}, tv_nsec={}", clk_id, tp, offset, tv_sec, tv_nsec);
         }
-        switch (clk_id) {
-            case CLOCK_REALTIME:
-            case CLOCK_MONOTONIC:
-            case CLOCK_PROCESS_CPUTIME_ID:
-            case CLOCK_THREAD_CPUTIME_ID:
-            case CLOCK_MONOTONIC_RAW:
-            case CLOCK_REALTIME_COARSE:
-            case CLOCK_MONOTONIC_COARSE:
-            case CLOCK_BOOTTIME:
-                if (emulator.is64Bit()) {
-                    tp.setLong(0, tv_sec);
-                    tp.setLong(8, tv_nsec);
-                } else if (clk_id == CLOCK_THREAD_CPUTIME_ID) {
-                    tp.setInt(0, 0);
-                    tp.setInt(4, 1);
-                } else {
-                    tp.setInt(0, (int) tv_sec);
-                    tp.setInt(4, (int) tv_nsec);
-                }
-                return 0;
+        if (clk_id > CLOCK_BOOTTIME_ALARM) {
+            if (emulator.is64Bit() && log.isDebugEnabled()) {
+                emulator.attach().debug("Unsupported clock_gettime clk_id=" + clk_id);
+            }
+            throw new UnsupportedOperationException("clk_id=" + clk_id);
         }
-        if (emulator.is64Bit() && log.isDebugEnabled()) {
-            emulator.attach().debug("Unsupported clock_gettime clk_id=" + clk_id);
+        if (emulator.is64Bit()) {
+            tp.setLong(0, tv_sec);
+            tp.setLong(8, tv_nsec);
+        } else {
+            tp.setInt(0, (int) tv_sec);
+            tp.setInt(4, (int) tv_nsec);
         }
-        throw new UnsupportedOperationException("clk_id=" + clk_id);
+        return 0;
     }
 
     protected final int mprotect(Emulator<?> emulator, long address, int length, int prot) {

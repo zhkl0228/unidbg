@@ -8,25 +8,22 @@ import com.sun.jna.Pointer;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
-import java.util.concurrent.TimeUnit;
-
+/**
+ * Waits until the time is up, or a signal ends the wait.
+ */
 public class NanoSleepWaiter extends AndroidWaiter {
 
     private final Emulator<?> emulator;
     private final Pointer rem;
-    private final long waitMillis;
-    private final long startNanos;
+    private final long endNanos; // of System.nanoTime
 
-    public NanoSleepWaiter(Emulator<?> emulator, Pointer rem, TimeSpec timeSpec) {
+    /**
+     * @param rem gets the time that is left when a signal comes, null for none
+     */
+    public NanoSleepWaiter(Emulator<?> emulator, Pointer rem, long waitNanos) {
         this.emulator = emulator;
         this.rem = rem;
-
-        this.waitMillis = timeSpec.toMillis();
-        this.startNanos = System.nanoTime();
-
-        if (this.waitMillis <= 0) {
-            throw new IllegalStateException();
-        }
+        this.endNanos = System.nanoTime() + waitNanos;
     }
 
     private boolean onSignal;
@@ -35,12 +32,15 @@ public class NanoSleepWaiter extends AndroidWaiter {
     public void onSignal(SignalTask task) {
         super.onSignal(task);
 
+        if (onSignal) {
+            return;
+        }
         onSignal = true;
 
         if (rem != null) {
             TimeSpec timeSpec = TimeSpec.createTimeSpec(emulator, rem);
-            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-            timeSpec.setMillis(waitMillis - elapsed);
+            timeSpec.setNanos(Math.max(endNanos - System.nanoTime(), 0));
+            timeSpec.pack();
         }
     }
 
@@ -55,10 +55,7 @@ public class NanoSleepWaiter extends AndroidWaiter {
 
     @Override
     public boolean canDispatch() {
-        if (onSignal) {
-            return true;
-        }
-        if (TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos) >= waitMillis) {
+        if (onSignal || System.nanoTime() - endNanos >= 0) {
             return true;
         }
         Thread.yield();

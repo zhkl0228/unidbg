@@ -28,10 +28,12 @@ public class EventFD extends BaseAndroidFileIO implements NewFileIO {
     }
 
     @Override
+    public int getLeastReadSize() {
+        return COUNTER_SIZE;
+    }
+
+    @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        if (count < COUNTER_SIZE) {
-            return -UnixEmulator.EINVAL;
-        }
         if (counter == 0) {
             if ((oflags & IOConstants.O_NONBLOCK) != 0) {
                 return -UnixEmulator.EAGAIN;

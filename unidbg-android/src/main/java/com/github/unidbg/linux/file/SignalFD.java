@@ -50,10 +50,12 @@ public class SignalFD extends BaseAndroidFileIO {
     }
 
     @Override
+    public int getLeastReadSize() {
+        return Signals.SIGINFO_SIZE;
+    }
+
+    @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        if (count < Signals.SIGINFO_SIZE) {
-            return -UnixEmulator.EINVAL;
-        }
         int size = 0;
         while (size + Signals.SIGINFO_SIZE <= count && canRead()) {
             byte[] info = signals.toFileInfo(signals.take(getThread(), mask));

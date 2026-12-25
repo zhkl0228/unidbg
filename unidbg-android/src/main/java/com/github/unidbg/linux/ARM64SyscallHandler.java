@@ -111,10 +111,8 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         return backend.hasCryptoInstructions() ? hwcap | HWCAP_AES | HWCAP_PMULL | HWCAP_SHA1 | HWCAP_SHA2 : hwcap;
     }
 
-    @SuppressWarnings("unchecked")
     @Override
-    public void hook(Backend backend, int intno, int swi, Object user) {
-        Emulator<AndroidFileIO> emulator = (Emulator<AndroidFileIO>) user;
+    protected void handleInterrupt(Emulator<AndroidFileIO> emulator, Backend backend, int intno, int swi) {
         UnidbgPointer pc = UnidbgPointer.register(emulator, Arm64Const.UC_ARM64_REG_PC);
 
         if (intno == ARMEmulator.EXCP_BKPT) { // brk
@@ -294,6 +292,9 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 46:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, ftruncate(emulator));
                     return;
+                case 133:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, rt_sigsuspend(emulator));
+                    return;
                 case 134:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sigaction(emulator));
                     return;
@@ -384,6 +385,30 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                     return;
                 case 101:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, nanosleep(emulator));
+                    return;
+                case 102:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getitimer(emulator));
+                    return;
+                case 103:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setitimer(emulator));
+                    return;
+                case 107:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, timer_create(emulator));
+                    return;
+                case 108:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, timer_gettime(emulator));
+                    return;
+                case 109:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, timer_getoverrun(emulator));
+                    return;
+                case 110:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, timer_settime(emulator));
+                    return;
+                case 111:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, timer_delete(emulator));
+                    return;
+                case 115:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, clock_nanosleep(emulator));
                     return;
                 case 119:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sched_setscheduler(emulator));
@@ -543,10 +568,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, faccessat(emulator));
                     return;
             }
-        } catch (StopEmulatorException e) {
-            backend.emu_stop();
-            return;
-        } catch (LongJumpException e) {
+        } catch (StopEmulatorException | LongJumpException e) {
             backend.emu_stop();
             throw e;
         } catch (Throwable e) {
@@ -616,7 +638,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
 
     private int pselect6(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        return select(emulator, "pselect6", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), toMillis(TimeSpec.createTimeSpec(emulator, context.getPointerArg(4))));
+        return select(emulator, "pselect6", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), toMillis(TimeSpec.createTimeSpec(emulator, context.getPointerArg(4))), getSelectMask(context.getPointerArg(5)));
     }
 
     private int recvfrom(Emulator<?> emulator) {
@@ -685,11 +707,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
     private int prctl(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         return prctl(emulator, context.getIntArg(0), context.getLongArg(1), context.getPointerArg(2), context.getIntArg(3), context.getPointerArg(4));
-    }
-
-    protected int clock_gettime(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        return clock_gettime(emulator, context.getIntArg(0) & 0x7, context.getPointerArg(1));
     }
 
     protected long ptrace(Emulator<?> emulator) {

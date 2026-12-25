@@ -3,6 +3,7 @@ package com.github.unidbg.linux.file;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
+import com.github.unidbg.linux.signal.KernelTimer;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 
@@ -17,9 +18,7 @@ public class TimerFD extends BaseAndroidFileIO {
     private static final int COUNT_SIZE = 8;
 
     private final int clock;
-    private long intervalNanos;
-    private long expiryNanos; // of System.nanoTime
-    private boolean running;
+    private final KernelTimer timer = new KernelTimer(System::nanoTime);
     private long expirations; // since it was read or set
     private long totalStops;
 
@@ -39,21 +38,17 @@ public class TimerFD extends BaseAndroidFileIO {
      * @param nanos how long until it expires the first time, negative when that has passed
      */
     public void start(long nanos, long intervalNanos) {
-        this.expiryNanos = System.nanoTime() + nanos;
-        this.intervalNanos = intervalNanos;
-        this.running = true;
+        timer.start(nanos, intervalNanos);
         this.expirations = 0;
     }
 
     public void stop(long intervalNanos) {
-        this.intervalNanos = intervalNanos;
-        this.running = false;
+        timer.stop(intervalNanos);
         this.expirations = 0;
     }
 
     private void expire() {
-        if (running && System.nanoTime() - expiryNanos >= 0) {
-            running = false;
+        if (timer.expire()) {
             expirations++;
             totalStops++;
         }
@@ -64,16 +59,11 @@ public class TimerFD extends BaseAndroidFileIO {
      */
     private void goOn() {
         expire();
-        if (!running && expirations > 0 && intervalNanos > 0) {
-            long missed = (System.nanoTime() - expiryNanos) / intervalNanos;
-            expirations += missed;
-            expiryNanos += (missed + 1) * intervalNanos;
-            running = true;
-        }
+        expirations += timer.goOn();
     }
 
     public long getIntervalNanos() {
-        return intervalNanos;
+        return timer.getIntervalNanos();
     }
 
     /**
@@ -81,7 +71,7 @@ public class TimerFD extends BaseAndroidFileIO {
      */
     public long getRemainingNanos() {
         goOn();
-        return running ? Math.max(expiryNanos - System.nanoTime(), 1) : 0;
+        return timer.getRemainingNanos();
     }
 
     @Override
@@ -101,23 +91,26 @@ public class TimerFD extends BaseAndroidFileIO {
         return totalStops;
     }
 
+    @Override
+    public int getLeastReadSize() {
+        return COUNT_SIZE;
+    }
+
     /**
      * Waits in Java, when the caller has not already waited.
      */
     @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        if (count < COUNT_SIZE) {
-            return -UnixEmulator.EINVAL;
-        }
         while (!canRead()) {
             if ((oflags & IOConstants.O_NONBLOCK) != 0) {
                 return -UnixEmulator.EAGAIN;
             }
-            if (!running) {
+            long nanos = timer.getRemainingNanos();
+            if (nanos == 0) {
                 throw new UnsupportedOperationException("The guest reads a timer that is not set, and no other thread of it runs meanwhile that could set it");
             }
             try {
-                TimeUnit.NANOSECONDS.sleep(expiryNanos - System.nanoTime());
+                TimeUnit.NANOSECONDS.sleep(nanos);
             } catch (InterruptedException e) {
                 throw new IllegalStateException(e);
             }

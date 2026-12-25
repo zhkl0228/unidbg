@@ -16,6 +16,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -27,10 +28,13 @@ public class Signals {
 
     public static final int SIGKILL = 9;
     public static final int SIGPIPE = 13;
+    public static final int SIGALRM = 14;
     public static final int SIGCHLD = 17;
     private static final int SIGCONT = 18;
     public static final int SIGSTOP = 19;
     private static final int SIGURG = 23;
+    static final int SIGVTALRM = 26;
+    static final int SIGPROF = 27;
     private static final int SIGWINCH = 28;
 
     /** The si_code of a kill and of a tgkill. */
@@ -38,6 +42,10 @@ public class Signals {
     public static final int SI_TKILL = -6;
     /** The si_code of a sigqueue. */
     private static final int SI_QUEUE = -1;
+    /** The si_code of a timer of timer_create. */
+    private static final int SI_TIMER = -2;
+    /** The si_code of a signal that no process sent. */
+    private static final int SI_KERNEL = 0x80;
     /** The si_code of the SIGCHLD of a child that called _exit. */
     private static final int CLD_EXITED = 1;
 
@@ -50,9 +58,15 @@ public class Signals {
     private final Emulator<?> emulator;
     private final Map<Integer, SigAction> actions = new HashMap<>();
     private final PendingSignals processPending = new PendingSignals();
+    private final SignalTimers timers;
 
     public Signals(Emulator<?> emulator) {
         this.emulator = emulator;
+        this.timers = new SignalTimers(this, () -> emulator.getThreadDispatcher().getRunNanos());
+    }
+
+    public SignalTimers getTimers() {
+        return timers;
     }
 
     public SigAction getAction(int signum) {
@@ -79,16 +93,30 @@ public class Signals {
      * @return the siginfo of the SIGCHLD that the parent of a child gets when it exits
      */
     public byte[] createChildInfo(int pid, int status) {
-        ByteBuffer buffer = ByteBuffer.wrap(createInfo(SIGCHLD, CLD_EXITED)).order(ByteOrder.LITTLE_ENDIAN);
-        buffer.position(getInfoOffset());
+        ByteBuffer buffer = createBuffer(SIGCHLD, CLD_EXITED);
         buffer.putInt(pid).putInt(0).putInt(status); // si_pid, si_uid and si_status
         return buffer.array();
+    }
+
+    byte[] createTimerInfo(int signum, int id, long value) {
+        ByteBuffer buffer = createBuffer(signum, SI_TIMER);
+        buffer.putInt(id).putInt(0); // si_timerid and si_overrun
+        if (emulator.is64Bit()) {
+            buffer.putLong(value);
+        } else {
+            buffer.putInt((int) value);
+        }
+        return buffer.array();
+    }
+
+    SignalInfo createKernelInfo(int signum) {
+        return new SignalInfo(createBuffer(signum, SI_KERNEL).array());
     }
 
     /**
      * @return where what is particular to the kind of signal starts in a siginfo, which may have pointers
      */
-    private int getInfoOffset() {
+    int getInfoOffset() {
         return emulator.is64Bit() ? 16 : 12;
     }
 
@@ -110,24 +138,39 @@ public class Signals {
         buffer.putInt(signum).putInt(errno).putInt(code).putInt(from.getInt()).putInt(from.getInt()); // up to ssi_pid and ssi_uid
         if (signum == SIGCHLD && code == CLD_EXITED) {
             buffer.putInt(40, from.getInt()); // ssi_status
+        } else if (code == SI_TIMER) {
+            buffer.putLong(12, 0); // it has no ssi_pid and ssi_uid
+            from.position(getInfoOffset());
+            buffer.putInt(24, from.getInt()).putInt(32, from.getInt()); // ssi_tid and ssi_overrun
+            putValue(buffer, from);
         } else if (code == SI_QUEUE || code == SI_TKILL) {
-            int value = from.getInt(from.position());
-            buffer.putInt(44, value); // ssi_int
-            buffer.putLong(48, emulator.is64Bit() ? from.getLong() : value & 0xffffffffL); // ssi_ptr, of the same union
-        } else if (code != SI_USER) {
+            putValue(buffer, from);
+        } else if (code != SI_USER && code != SI_KERNEL) {
             throw new UnsupportedOperationException("signalfd signum=" + signum + ", code=" + code + ", info=" + Hex.encodeHexString(info));
         }
         return buffer.array();
     }
 
-    public byte[] createInfo(int signum, int code) {
+    private void putValue(ByteBuffer buffer, ByteBuffer from) {
+        int value = from.getInt(from.position());
+        buffer.putInt(44, value); // ssi_int
+        buffer.putLong(48, emulator.is64Bit() ? from.getLong() : value & 0xffffffffL); // ssi_ptr, of the same union
+    }
+
+    /**
+     * @return a siginfo, at the position of what is particular to the kind of signal
+     */
+    private ByteBuffer createBuffer(int signum, int code) {
         ByteBuffer buffer = ByteBuffer.allocate(SIGINFO_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         buffer.putInt(signum).putInt(0).putInt(code); // si_signo, si_errno and si_code
-        if (emulator.is64Bit()) {
-            buffer.putInt(0); // what follows has pointers
-        }
+        buffer.position(getInfoOffset());
+        return buffer;
+    }
+
+    public SignalInfo createInfo(int signum, int code) {
+        ByteBuffer buffer = createBuffer(signum, code);
         buffer.putInt(emulator.getPid()).putInt(0); // si_pid and si_uid, getuid gives 0 too
-        return buffer.array();
+        return new SignalInfo(buffer.array());
     }
 
     private PendingSignals getPending(SignalOps signalOps) {
@@ -148,7 +191,8 @@ public class Signals {
      * @return the signals the thread waits for in rt_sigtimedwait, which takes them before any handler.
      */
     private static SigSet getAwaited(Task task) {
-        Waiter waiter = task.getWaiter();
+        List<com.github.unidbg.signal.SignalTask> handlers = task.getSignalTaskList();
+        Waiter waiter = handlers.isEmpty() ? task.getWaiter() : handlers.get(handlers.size() - 1).getWaiter();
         return waiter instanceof SignalWaiter ? ((SignalWaiter) waiter).getSignals() : new UnixSigSet(0);
     }
 
@@ -157,56 +201,77 @@ public class Signals {
      *
      * @return whether a handler is to run
      */
-    public boolean send(Task task, int signum, byte[] info) {
+    public boolean send(Task task, SignalInfo info) {
+        int signum = info.getSignum();
         SignalOps signalOps = emulator.getThreadDispatcher().getSignalOps(task);
         if (getAwaited(task).containsSigNumber(signum) || isBlocked(signalOps, signum)) {
-            addPending(getPending(signalOps), signum, info);
+            addPending(getPending(signalOps), info);
             return false;
         }
         SigAction action = actions.get(signum);
         if (action != null && action.hasHandler()) {
-            task.addSignalTask(new SignalTask(signum, action, info, this));
+            task.addSignalTask(new SignalTask(signum, action, take(info), this));
             return true;
         }
         if ((action == null || !action.isIgnored()) &&
                 signum != SIGPIPE && // which the VM blocks in the threads of an app
                 signum != SIGCHLD && signum != SIGCONT && signum != SIGURG && signum != SIGWINCH) {
             log.warn("Signal {} has no handler, on a device it ends or stops the process. It goes on, LR={}", signum, emulator.getContext().getLRPointer());
+        } else {
+            timers.onIgnored(signum);
+            info.onIgnored();
         }
         return false;
     }
 
     /**
-     * Sends a signal to the process, for one of its threads: the one that waits for it, else the one that sends it, else
-     * another one that does not block it. When all of them do it waits for the first that takes it.
+     * Sends a signal to the process, for one of its threads: the main thread, unless it blocks it, else another one that
+     * does not or that waits for it. When all of them block it, it waits for the first that takes it.
      *
      * @return whether a handler is to run
      */
-    public boolean sendToProcess(Task sender, int signum, byte[] info) {
+    public boolean sendToProcess(SignalInfo info) {
         ThreadDispatcher dispatcher = emulator.getThreadDispatcher();
         Map<SignalOps, Task> threads = new LinkedHashMap<>();
-        threads.put(dispatcher.getSignalOps(sender), dispatcher.getTask(sender.getId()));
+        Task main = getThread(0);
+        if (main != null) {
+            threads.put(dispatcher.getSignalOps(main), main);
+        }
         for (Task task : dispatcher.getTaskList()) {
-            threads.putIfAbsent(dispatcher.getSignalOps(task), task);
-        }
-        for (Task task : threads.values()) {
-            if (getAwaited(task).containsSigNumber(signum)) {
-                return send(task, signum, info);
+            if (!task.isFinish()) {
+                threads.putIfAbsent(dispatcher.getSignalOps(task), task);
             }
         }
+        int signum = info.getSignum();
         for (Map.Entry<SignalOps, Task> entry : threads.entrySet()) {
-            if (!isBlocked(entry.getKey(), signum)) {
-                return send(entry.getValue(), signum, info);
+            if (!isBlocked(entry.getKey(), signum) || getAwaited(entry.getValue()).containsSigNumber(signum)) {
+                return send(entry.getValue(), info);
             }
         }
-        addPending(processPending, signum, info);
+        addPending(processPending, info);
         return false;
+    }
+
+    /**
+     * @param tid 0 for the main thread
+     * @return null without such a thread
+     */
+    final Task getThread(int tid) {
+        return emulator.getThreadDispatcher().getTask(tid);
+    }
+
+    /**
+     * @return whether a handler of the signal is to run or has not returned yet
+     */
+    final boolean isHandled(int signum) {
+        return emulator.getThreadDispatcher().getTaskList().stream().flatMap(task -> task.getSignalTaskList().stream())
+                .anyMatch(task -> ((SignalTask) task).getSignum() == signum);
     }
 
     private long totalPending;
 
-    private void addPending(PendingSignals pending, int signum, byte[] info) {
-        if (pending.add(signum, info)) {
+    private void addPending(PendingSignals pending, SignalInfo info) {
+        if (pending.add(info)) {
             totalPending++;
         }
     }
@@ -230,12 +295,30 @@ public class Signals {
      * without one.
      */
     public byte[] take(SignalOps signalOps, long set) {
+        SignalInfo info = removePending(signalOps, set);
+        return info == null ? null : take(info);
+    }
+
+    private byte[] take(SignalInfo info) {
+        timers.onTaken(info.getSignum());
+        return info.take();
+    }
+
+    private SignalInfo removePending(SignalOps signalOps, long set) {
         for (PendingSignals pending : new PendingSignals[]{getPending(signalOps), processPending}) {
             for (int signum : new UnixSigSet(pending.getMask() & set)) {
-                return pending.take(signum);
+                return pending.remove(signum);
             }
         }
         return null;
+    }
+
+    /**
+     * @return the signals that the thread blocks
+     */
+    public long getMask(Task task) {
+        SigSet mask = emulator.getThreadDispatcher().getSignalOps(task).getSigMaskSet();
+        return mask == null ? 0 : mask.getMask();
     }
 
     /**
@@ -248,9 +331,9 @@ public class Signals {
         SigSet sigMaskSet = new UnixSigSet(mask & ~(bit(SIGKILL) | bit(SIGSTOP)));
         signalOps.setSigMaskSet(sigMaskSet);
         boolean handled = false;
-        byte[] info;
-        while ((info = take(signalOps, ~(sigMaskSet.getMask() | getAwaited(task).getMask()))) != null) {
-            handled |= send(task, ByteBuffer.wrap(info).order(ByteOrder.LITTLE_ENDIAN).getInt(), info);
+        SignalInfo info;
+        while ((info = removePending(signalOps, ~(sigMaskSet.getMask() | getAwaited(task).getMask()))) != null) {
+            handled |= send(task, info);
         }
         return handled;
     }

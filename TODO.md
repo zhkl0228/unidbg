@@ -12,10 +12,14 @@ take out what gets done, and add what a change leaves open.
 
 ### System calls
 
-- `timer_create` is not implemented, nor is `setitimer` in 64-bit code. In 32-bit code it returns 0, but the signal never
-  comes.
-- `epoll_pwait` throws with a signal mask, `epoll_ctl` with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file
-  that is not a pipe, a socket or one of `eventfd`, `timerfd` and `signalfd`. `EPOLLPRI` is accepted and never reported.
+- The signal of a timer comes when the guest makes a system call or its threads wait. Code that does neither until the
+  handler has run goes on for good.
+- Timers throw with `CLOCK_TAI`, `clock_gettime` with the clock of a file, and `clock_nanosleep` with one that counts the
+  time the guest runs.
+- Without the thread dispatcher the signal mask of `ppoll`, `pselect6` and `epoll_pwait` has no effect.
+- `/proc/self/task/<tid>/comm` does not exist, so `pthread_setname_np` fails for a thread that is not the one that calls.
+- `epoll_ctl` throws with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file that is not a pipe, a socket or one
+  of `eventfd`, `timerfd` and `signalfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` with `exceptfds` fail with `ENOMEM`.
 - `chdir`, `symlinkat` and `linkat` are not implemented, and `getcwd` gives `.` instead of a path.
 - The permissions, the owner and the number (`st_ino`) that a file has for the guest last as long as the emulator. The file

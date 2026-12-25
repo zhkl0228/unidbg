@@ -129,4 +129,54 @@ public class SignalsTest extends NativeLibraryTest {
         check(410, "wait_interrupted");
     }
 
+    @Test
+    public void killFromThread() throws IOException {
+        check(11, "kill_from_thread");
+    }
+
+    @Test
+    public void pollUnblocks() throws IOException {
+        check(101111, "poll_unblocks");
+    }
+
+    @Test
+    public void selectUnblocks() throws IOException {
+        check(101111, "select_unblocks");
+    }
+
+    @Test
+    public void epollUnblocks() throws IOException {
+        check(101111, "epoll_unblocks");
+    }
+
+    @Test
+    public void pollBlocks() throws IOException {
+        check(1010, "poll_blocks");
+    }
+
+    @Test
+    public void selectBlocks() throws IOException {
+        check(1010, "select_blocks");
+    }
+
+    @Test
+    public void epollBlocks() throws IOException {
+        check(1010, "epoll_blocks");
+    }
+
+    @Test
+    public void jumpFromHandler() throws IOException {
+        check(3300, "jump_from_handler");
+    }
+
+    @Test
+    public void jumpInThread() throws IOException {
+        check(11, "jump_in_thread");
+    }
+
+    @Test
+    public void jumpToHandler() throws IOException {
+        check(200, "jump_to_handler");
+    }
+
 }

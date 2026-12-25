@@ -53,6 +53,13 @@ public interface AndroidFileIO extends NewFileIO {
     }
 
     /**
+     * @return how many bytes a read has to ask for: with less it fails with EINVAL, and does not wait
+     */
+    default int getLeastReadSize() {
+        return 0;
+    }
+
+    /**
      * @return how many milliseconds a read may wait, SO_RCVTIMEO of a socket, 0 for no limit.
      */
     default long getReceiveTimeout() {

@@ -23,6 +23,16 @@ public abstract class ThreadTask extends AbstractTask implements Task {
         return finished;
     }
 
+    private long runNanos;
+
+    final void addRunNanos(long nanos) {
+        this.runNanos += nanos;
+    }
+
+    final long getRunNanos() {
+        return runNanos;
+    }
+
     protected int exitStatus;
 
     public void setExitStatus(int status) {

@@ -35,8 +35,19 @@ public class SignalTask extends AbstractSignalTask {
         return action.isRestart();
     }
 
+    int getSignum() {
+        return signum;
+    }
+
+    /**
+     * For a call that has a mask of its own while it waits: the handler returns to that from before the call.
+     */
+    public void setReturnMask(long mask) {
+        this.returnMask = mask;
+    }
+
     private UnidbgPointer stack;
-    private long interruptedMask; // the mask of the thread before the handler
+    private Long returnMask; // the mask of the thread after the handler, null for the one before it
 
     @Override
     public Number callHandler(SignalOps signalOps, AbstractEmulator<?> emulator) {
@@ -45,15 +56,23 @@ public class SignalTask extends AbstractSignalTask {
             ret = continueRun(emulator, emulator.getReturnAddress());
         } else {
             SigSet sigSet = signalOps.getSigMaskSet();
-            interruptedMask = sigSet == null ? 0 : sigSet.getMask();
+            long interruptedMask = sigSet == null ? 0 : sigSet.getMask();
+            if (returnMask == null) {
+                returnMask = interruptedMask;
+            }
             signalOps.setSigMaskSet(new UnixSigSet(interruptedMask | action.getHandlerMask(signum)));
             ret = runHandler(emulator);
         }
-        if (ret != null) {
-            Task thread = emulator.get(Task.TASK_KEY);
-            signals.setMask(emulator.getThreadDispatcher().getTask(thread.getId()), interruptedMask);
+        if (ret != null && isOnStack(emulator, emulator.getContext().getStackPointer().peer)) { // it has not left by siglongjmp
+            onReturn(emulator);
         }
         return ret;
+    }
+
+    @Override
+    public void onReturn(AbstractEmulator<?> emulator) {
+        Task thread = emulator.get(Task.TASK_KEY);
+        signals.setMask(emulator.getThreadDispatcher().getTask(thread.getId()), returnMask);
     }
 
     private MemoryBlock ucontext;

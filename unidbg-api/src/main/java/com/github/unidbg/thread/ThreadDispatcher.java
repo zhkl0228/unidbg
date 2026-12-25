@@ -40,4 +40,14 @@ public interface ThreadDispatcher extends SignalOps {
 
     RunnableTask getRunningTask();
 
+    /**
+     * @return how long the code of the guest has run so far, what it had Java do included, but not the time it waited
+     */
+    long getRunNanos();
+
+    /**
+     * @return how long the thread that a task runs on has run so far
+     */
+    long getRunNanos(Task task);
+
 }

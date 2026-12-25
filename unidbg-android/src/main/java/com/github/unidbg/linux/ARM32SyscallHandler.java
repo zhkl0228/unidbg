@@ -70,10 +70,8 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 HWCAP_VFPv4 | HWCAP_IDIVA | HWCAP_IDIVT | HWCAP_VFPD32 | HWCAP_LPAE | HWCAP_EVTSTRM;
     }
 
-    @SuppressWarnings("unchecked")
     @Override
-    public void hook(Backend backend, int intno, int swi, Object user) {
-        Emulator<AndroidFileIO> emulator = (Emulator<AndroidFileIO>) user;
+    protected void handleInterrupt(Emulator<AndroidFileIO> emulator, Backend backend, int intno, int swi) {
         UnidbgPointer pc = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_PC);
         if (intno == ARMEmulator.EXCP_BKPT) { // bkpt
             final int bkpt;
@@ -182,6 +180,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     Task task = emulator.get(Task.TASK_KEY);
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, task == null ? 0 : task.getId());
                     return;
+                case 29:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, pause(emulator));
+                    return;
                 case 33:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, withPath(emulator, path -> faccessat(emulator, path, emulator.getContext().getIntArg(1))));
                     return;
@@ -226,6 +227,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 67:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, sigaction(emulator));
                     return;
+                case 72:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, sigsuspend(emulator));
+                    return;
                 case 73:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, sigpending(emulator, 4));
                     return;
@@ -261,6 +265,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     return;
                 case 104:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, setitimer(emulator));
+                    return;
+                case 105:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, getitimer(emulator));
                     return;
                 case 116:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, sysinfo(emulator));
@@ -352,6 +359,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     return;
                 case 178:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, rt_sigqueue(emulator));
+                    return;
+                case 179:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, rt_sigsuspend(emulator));
                     return;
                 case 180:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, pread64(emulator));
@@ -446,6 +456,24 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     return;
                 case 256:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, set_tid_address(emulator));
+                    return;
+                case 257:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, timer_create(emulator));
+                    return;
+                case 258:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, timer_settime(emulator));
+                    return;
+                case 259:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, timer_gettime(emulator));
+                    return;
+                case 260:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, timer_getoverrun(emulator));
+                    return;
+                case 261:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, timer_delete(emulator));
+                    return;
+                case 265:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, clock_nanosleep(emulator));
                     return;
                 case 263:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, clock_gettime(emulator));
@@ -619,10 +647,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, set_tls(backend, emulator));
                     return;
             }
-        } catch (StopEmulatorException e) {
-            backend.emu_stop();
-            return;
-        } catch (LongJumpException e) {
+        } catch (StopEmulatorException | LongJumpException e) {
             backend.emu_stop();
             throw e;
         } catch (Throwable e) {
@@ -798,12 +823,12 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         Arm32RegisterContext context = emulator.getContext();
         Pointer timeout = context.getR4Pointer(); // a timeval
         long waitMillis = timeout == null ? -1 : timeout.getInt(0) * 1000L + timeout.getInt(4) / 1000;
-        return select(emulator, "newselect", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), waitMillis);
+        return select(emulator, "newselect", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), waitMillis, null);
     }
 
     protected int pselect6(Emulator<?> emulator) {
         Arm32RegisterContext context = emulator.getContext();
-        return select(emulator, "pselect6", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), toMillis(TimeSpec.createTimeSpec(emulator, context.getR4Pointer())));
+        return select(emulator, "pselect6", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), toMillis(TimeSpec.createTimeSpec(emulator, context.getR4Pointer())), getSelectMask(context.getR5Pointer()));
     }
 
     private int poll(Emulator<?> emulator) {
@@ -814,7 +839,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("poll fds={}, nfds={}, timeout={}", fds, nfds, timeout);
         }
-        return poll(emulator, fds, nfds, timeout);
+        return poll(emulator, fds, nfds, timeout, null);
     }
 
     private int syslog(Backend backend, Emulator<?> emulator) {
@@ -850,15 +875,11 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         return -1;
     }
 
-    private int setitimer(Emulator<?> emulator) {
-        Arm32RegisterContext context = emulator.getContext();
-        int which = context.getR0Int();
-        Pointer new_value = context.getR1Pointer();
-        Pointer old_value = context.getR2Pointer();
-        if (log.isDebugEnabled()) {
-            log.debug("setitimer which={}, new_value={}, old_value={}", which, new_value, old_value);
-        }
-        return 0;
+    /**
+     * The older call, whose mask has the first 32 signals and comes after two arguments without a use.
+     */
+    private int sigsuspend(Emulator<?> emulator) {
+        return sigsuspend(emulator, emulator.getContext().getIntArg(2) & 0xffffffffL);
     }
 
     private int recvfrom(Emulator<?> emulator) {
@@ -920,11 +941,6 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
     private int prctl(Emulator<?> emulator) {
         Arm32RegisterContext context = emulator.getContext();
         return prctl(emulator, context.getR0Int(), context.getR1Long(), context.getR2Pointer(), context.getR3Int(), context.getR4Pointer());
-    }
-
-    protected int clock_gettime(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        return clock_gettime(emulator, context.getIntArg(0), context.getPointerArg(1));
     }
 
     private int fcntl(Backend backend, Emulator<?> emulator) {
