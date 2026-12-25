@@ -153,8 +153,8 @@ public class IdRegisterTest {
                 protected UnixSyscallHandler<AndroidFileIO> createSyscallHandler(SvcMemory svcMemory) {
                     return new ARM64SyscallHandler(svcMemory) {
                         @Override
-                        protected long readIdRegister(int crm, int op2) {
-                            return crm == 0 && op2 == 0 ? 0x511f8020 : super.readIdRegister(crm, op2);
+                        protected long readIdRegister(Backend backend, int crm, int op2) {
+                            return crm == 0 && op2 == 0 ? 0x511f8020 : super.readIdRegister(backend, crm, op2);
                         }
                     };
                 }

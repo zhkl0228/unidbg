@@ -4,7 +4,9 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.file.BaseFileSystem;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.FileSystem;
+import com.github.unidbg.linux.AndroidElfLoader;
 import com.github.unidbg.linux.android.LogCatHandler;
+import com.github.unidbg.linux.file.ByteArrayFileIO;
 import com.github.unidbg.linux.file.DirectoryFileIO;
 import com.github.unidbg.linux.file.MapsFileIO;
 import com.github.unidbg.linux.file.NullFileIO;
@@ -148,6 +150,9 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO> implements Fi
         if ("/proc/self/maps".equals(pathname) || ("/proc/" + emulator.getPid() + "/maps").equals(pathname) ||
                 ("/proc/self/task/" + emulator.getPid() + "/maps").equals(pathname)) {
             return FileResult.<AndroidFileIO>success(new MapsFileIO(emulator, oflags, pathname, emulator.getMemory().getLoadedModules()));
+        }
+        if ("/proc/self/auxv".equals(pathname) || ("/proc/" + emulator.getPid() + "/auxv").equals(pathname)) {
+            return FileResult.<AndroidFileIO>success(new ByteArrayFileIO(oflags, pathname, ((AndroidElfLoader) emulator.getMemory()).getAuxv()));
         }
 
         return super.open(pathname, oflags);

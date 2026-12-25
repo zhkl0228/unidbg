@@ -316,13 +316,14 @@ public class LinuxModule extends Module {
             argc++;
         }
 
-        if (argc % 2 != 0) { // alignment sp
+        if (argc % 2 == 0) { // alignment sp
             memory.allocateStack(emulator.getPointerSize());
         }
 
-        Pointer auxvPointer = memory.allocateStack(emulator.getPointerSize());
+        byte[] auxv = ((AndroidElfLoader) memory).getAuxv(); // pairs
+        Pointer auxvPointer = memory.allocateStack(auxv.length);
         assert auxvPointer != null;
-        auxvPointer.setPointer(0, null);
+        auxvPointer.write(0, auxv, 0, auxv.length);
 
         Pointer envPointer = memory.allocateStack(emulator.getPointerSize());
         assert envPointer != null;

@@ -46,6 +46,30 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         this.svcMemory = svcMemory;
     }
 
+    private static final int HWCAP_HALF = 1 << 1;
+    private static final int HWCAP_THUMB = 1 << 2;
+    private static final int HWCAP_FAST_MULT = 1 << 4;
+    private static final int HWCAP_VFP = 1 << 6;
+    private static final int HWCAP_EDSP = 1 << 7;
+    private static final int HWCAP_NEON = 1 << 12;
+    private static final int HWCAP_VFPv3 = 1 << 13;
+    private static final int HWCAP_TLS = 1 << 15;
+    private static final int HWCAP_VFPv4 = 1 << 16;
+    private static final int HWCAP_IDIVA = 1 << 17;
+    private static final int HWCAP_IDIVT = 1 << 18;
+    private static final int HWCAP_VFPD32 = 1 << 19;
+    private static final int HWCAP_LPAE = 1 << 20;
+    private static final int HWCAP_EVTSTRM = 1 << 21;
+
+    /**
+     * Those of a Cortex-A15, the CPU that unicorn2 emulates: ARMv7, without instructions for AES, SHA1, SHA256 and CRC32.
+     */
+    @Override
+    protected long getHwcap(Backend backend) {
+        return HWCAP_HALF | HWCAP_THUMB | HWCAP_FAST_MULT | HWCAP_VFP | HWCAP_EDSP | HWCAP_NEON | HWCAP_VFPv3 | HWCAP_TLS |
+                HWCAP_VFPv4 | HWCAP_IDIVA | HWCAP_IDIVT | HWCAP_VFPD32 | HWCAP_LPAE | HWCAP_EVTSTRM;
+    }
+
     @SuppressWarnings("unchecked")
     @Override
     public void hook(Backend backend, int intno, int swi, Object user) {

@@ -10,7 +10,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.UnicornConst;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
@@ -113,6 +116,19 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         }, pageSize, STAGE1_TABLES);
         // The page the trap's store goes to, which no region maps
         this.tables.mapEl1(MMIO_TRAP_ADDRESS & -Stage1PageTables.GRANULE, Stage1PageTables.GRANULE, false);
+    }
+
+    /**
+     * As the kernel of the host tells: the CPU of a Raspberry Pi 4 has none.
+     */
+    @Override
+    public boolean hasCryptoInstructions() {
+        try {
+            return Files.readAllLines(Paths.get("/proc/cpuinfo")).stream()
+                    .anyMatch(line -> line.startsWith("Features") && Arrays.asList(line.split(" ")).contains("aes"));
+        } catch (IOException e) {
+            throw new BackendException(e);
+        }
     }
 
     /**

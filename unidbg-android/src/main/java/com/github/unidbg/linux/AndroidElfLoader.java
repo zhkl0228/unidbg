@@ -49,6 +49,8 @@ import unicorn.UnicornConst;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -112,7 +114,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         pThread.tid = emulator.getPid();
         pThread.pack();
 
-        final Pointer __stack_chk_guard = allocateStack(emulator.getPointerSize());
+        final UnidbgPointer __stack_chk_guard = allocateStack(emulator.getPointerSize());
 
         final Pointer programName = writeStackString(emulator.getProcessName());
 
@@ -120,14 +122,10 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         assert programNamePointer != null;
         programNamePointer.setPointer(0, programName);
 
-        final Pointer auxv = allocateStack(0x100);
-        assert auxv != null;
-        final int AT_RANDOM = 25; // AT_RANDOM is a pointer to 16 bytes of randomness on the stack.
-        auxv.setPointer(0, UnidbgPointer.pointer(emulator, AT_RANDOM));
-        auxv.setPointer(emulator.getPointerSize(), __stack_chk_guard);
-        final int AT_PAGESZ = 6;
-        auxv.setPointer(emulator.getPointerSize() * 2L, UnidbgPointer.pointer(emulator, AT_PAGESZ));
-        auxv.setPointer(emulator.getPointerSize() * 3L, UnidbgPointer.pointer(emulator, emulator.getPageSize()));
+        this.auxv = createAuxv(__stack_chk_guard);
+        final Pointer auxvPointer = allocateStack(0x100);
+        assert auxvPointer != null;
+        auxvPointer.write(0, auxv, 0, auxv.length);
 
         List<String> envList = new ArrayList<>();
         for (String env : envs) {
@@ -150,7 +148,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         assert argv != null;
         argv.setPointer(emulator.getPointerSize(), programNamePointer);
         argv.setPointer(2L * emulator.getPointerSize(), environ);
-        argv.setPointer(3L * emulator.getPointerSize(), auxv);
+        argv.setPointer(3L * emulator.getPointerSize(), auxvPointer);
 
         final UnidbgPointer tls = allocateStack(0x80 * 4); // tls size
         assert tls != null;
@@ -163,9 +161,42 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         setStackPoint(sp);
 
         if (log.isDebugEnabled()) {
-            log.debug("initializeTLS tls={}, argv={}, auxv={}, thread={}, environ={}, sp=0x{}", tls, argv, auxv, thread, environ, Long.toHexString(getStackPoint()));
+            log.debug("initializeTLS tls={}, argv={}, auxv={}, thread={}, environ={}, sp=0x{}", tls, argv, auxvPointer, thread, environ, Long.toHexString(getStackPoint()));
         }
         return argv.share(2L * emulator.getPointerSize(), 0);
+    }
+
+    private static final int AT_NULL = 0;
+    private static final int AT_PAGESZ = 6;
+    private static final int AT_HWCAP = 16;
+    private static final int AT_RANDOM = 25; // a pointer to 16 bytes of randomness on the stack
+    private static final int AT_HWCAP2 = 26;
+
+    private byte[] createAuxv(UnidbgPointer random) {
+        AndroidSyscallHandler handler = (AndroidSyscallHandler) syscallHandler;
+        this.hwcap = handler.getHwcap(backend);
+        this.hwcap2 = handler.getHwcap2();
+        long[] values = {AT_HWCAP, hwcap, AT_PAGESZ, emulator.getPageSize(), AT_RANDOM, random.peer, AT_HWCAP2, hwcap2, AT_NULL, 0};
+        ByteBuffer buffer = ByteBuffer.allocate(values.length * emulator.getPointerSize()).order(ByteOrder.LITTLE_ENDIAN);
+        for (long value : values) {
+            if (emulator.is64Bit()) {
+                buffer.putLong(value);
+            } else {
+                buffer.putInt((int) value);
+            }
+        }
+        return buffer.array();
+    }
+
+    private byte[] auxv;
+    private long hwcap;
+    private long hwcap2;
+
+    /**
+     * @return the auxiliary vector, with which the kernel tells a program of the CPU and of itself: /proc/self/auxv
+     */
+    public byte[] getAuxv() {
+        return auxv;
     }
 
     private void setThreadPointer(UnidbgPointer threadPointer) {
@@ -828,7 +859,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     private static final long IFUNC_ARG_HWCAP = 1L << 62; // 64-bit code gets a second argument
 
     /**
-     * Calls the resolver of a function as the linker does, with the features of the CPU, AT_HWCAP: getauxval gives none.
+     * Calls the resolver of a function as the linker does, with the features of the CPU.
      */
     final long callResolver(LinuxModule module, long resolver) {
         Number function;
@@ -837,10 +868,12 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 int size = 3 * 8; // its size, AT_HWCAP and AT_HWCAP2
                 resolverArgument = emulator.getSvcMemory().allocate(size, "__ifunc_arg_t");
                 resolverArgument.setLong(0, size);
+                resolverArgument.setLong(8, hwcap);
+                resolverArgument.setLong(16, hwcap2);
             }
-            function = module.callFunction(emulator, resolver, IFUNC_ARG_HWCAP, resolverArgument);
+            function = module.callFunction(emulator, resolver, hwcap | IFUNC_ARG_HWCAP, resolverArgument);
         } else {
-            function = module.callFunction(emulator, resolver, 0);
+            function = module.callFunction(emulator, resolver, (int) hwcap);
         }
         if (emulator.getFailure() != null) {
             throw new IllegalStateException("The resolver of a function failed: " + module.name + " 0x" + Long.toHexString(resolver), emulator.getFailure());

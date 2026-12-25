@@ -793,19 +793,17 @@ public:
             cpu->HaltExecution(STEP_CODE);
             return;
         }
-        bool isBrk = false;
         switch (exception) {
             case Dynarmic::A64::Exception::Yield:
-                return;
-            case Dynarmic::A64::Exception::Breakpoint: // brk
-                isBrk = true;
             case Dynarmic::A64::Exception::WaitForInterrupt:
             case Dynarmic::A64::Exception::WaitForEvent:
             case Dynarmic::A64::Exception::SendEvent:
             case Dynarmic::A64::Exception::SendEventLocal:
+                return; // A hint, which the A64 translator raises whatever hook_hint_instructions is: on after it, as on A32
             default:
                 break;
         }
+        bool isBrk = exception == Dynarmic::A64::Exception::Breakpoint;
         cpu->SetPC(pc);
         JNIEnv *env;
         cachedJVM->AttachCurrentThread((void **)&env, NULL);

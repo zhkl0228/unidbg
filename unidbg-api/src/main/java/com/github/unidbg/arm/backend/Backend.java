@@ -293,6 +293,14 @@ public interface Backend {
     void emu_stop() throws BackendException;
 
     /**
+     * @return whether 64-bit code can use the instructions for AES, SHA1 and SHA256, which not every CPU has that runs the
+     * code itself
+     */
+    default boolean hasCryptoInstructions() {
+        return true;
+    }
+
+    /**
      * Releases all resources associated with this backend, including the underlying
      * engine, mapped memory, and registered hooks. The backend must not be used after this call.
      *

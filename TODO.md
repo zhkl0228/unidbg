@@ -70,9 +70,10 @@ take out what gets done, and add what a change leaves open.
 - An `InitFunctionListener` is not told about the init functions that run because native code calls `dlopen`.
 - `dlclose` neither calls the destructors of a library nor lets go of the libraries that it needed.
 - `dl_iterate_phdr` does not tell where the thread local variables of a library are (`dlpi_tls_modid`, `dlpi_tls_data`).
-- The resolver of a function (`STT_GNU_IFUNC`) is told of no feature of the CPU, as `getauxval(AT_HWCAP)` gives none, so it
-  picks the plain function. When native code calls `dlopen` for a library with such functions the KVM backend throws: it
-  does not run a call inside a call.
+- When native code calls `dlopen` for a library with functions that a resolver picks (`STT_GNU_IFUNC`) the KVM backend
+  throws: it does not run a call inside a call.
+- The auxiliary vector has `AT_HWCAP`, `AT_HWCAP2`, `AT_PAGESZ` and `AT_RANDOM` only.
+- A program that is linked statically does not load, as it has no dynamic section.
 - System libraries newer than those of Android 6.0. The `libc.so` of Android 13 maps, and all of its relocations are
   known, so that a function like `strlen` runs, but it does not start. It needs what the linker does for it: the
   functions of `ld-android.so`, `__loader_shared_globals`, and the thread structures of the main thread with the TLS

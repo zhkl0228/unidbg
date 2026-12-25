@@ -54,7 +54,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         if ((insn & 0xfffff000) != 0xd5380000 || !(crm == 0 ? op2 == 0 || op2 == 5 || op2 == 6 : crm >= 2 && crm <= 7)) {
             return false;
         }
-        long value = readIdRegister(crm, op2);
+        long value = readIdRegister(backend, crm, op2);
         int rt = insn & 0x1f;
         if (log.isDebugEnabled()) {
             log.debug("MRS of S3_0_C0_C{}_{} at {}: 0x{}", crm, op2, pc, Long.toHexString(value));
@@ -70,10 +70,10 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
 
     /**
      * What the kernel tells user code of the ID register S3_0_C0_C&lt;crm&gt;_&lt;op2&gt;, here of a Cortex-A53. It gives
-     * the fields that matter to user code only, the others as if the CPU had nothing. Override it for another device, or
-     * for a host whose CPU has no cryptography extension on the KVM backend.
+     * the fields that matter to user code only, the others as if the CPU had nothing. Override it for another device,
+     * together with {@link #getHwcap(Backend)}, which tells of the same features.
      */
-    protected long readIdRegister(int crm, int op2) {
+    protected long readIdRegister(Backend backend, int crm, int op2) {
         switch (crm << 4 | op2) {
             case 0x00: // MIDR_EL1: r0p4
                 return 0x410fd034;
@@ -84,12 +84,31 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
             case 0x50: // ID_AA64DFR0_EL1
                 return 6;
             case 0x60: // ID_AA64ISAR0_EL1: AES, PMULL, SHA1, SHA256, CRC32
-                return 0x11120;
+                return backend.hasCryptoInstructions() ? 0x11120 : 0x10000;
             case 0x70: // ID_AA64MMFR0_EL1
                 return 0xff000000L;
             default:
                 return 0;
         }
+    }
+
+    private static final int HWCAP_FP = 1;
+    private static final int HWCAP_ASIMD = 1 << 1;
+    private static final int HWCAP_EVTSTRM = 1 << 2;
+    private static final int HWCAP_AES = 1 << 3;
+    private static final int HWCAP_PMULL = 1 << 4;
+    private static final int HWCAP_SHA1 = 1 << 5;
+    private static final int HWCAP_SHA2 = 1 << 6;
+    private static final int HWCAP_CRC32 = 1 << 7;
+    private static final int HWCAP_CPUID = 1 << 11; // the kernel answers reads of the ID registers
+
+    /**
+     * Those of the CPU that {@link #readIdRegister} describes.
+     */
+    @Override
+    protected long getHwcap(Backend backend) {
+        int hwcap = HWCAP_FP | HWCAP_ASIMD | HWCAP_EVTSTRM | HWCAP_CRC32 | HWCAP_CPUID;
+        return backend.hasCryptoInstructions() ? hwcap | HWCAP_AES | HWCAP_PMULL | HWCAP_SHA1 | HWCAP_SHA2 : hwcap;
     }
 
     @SuppressWarnings("unchecked")

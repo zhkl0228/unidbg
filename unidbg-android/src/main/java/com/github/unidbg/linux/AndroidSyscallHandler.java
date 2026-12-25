@@ -170,6 +170,20 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     private static final int MREMAP_MAYMOVE = 1;
     private static final int MREMAP_FIXED = 2;
 
+    /**
+     * AT_HWCAP, the features of the CPU that the kernel tells programs of: HWCAP_* in asm/hwcap.h of Linux. A library
+     * picks its code by them, so override it for another device, or to have it use the code for any CPU. It is asked once,
+     * when the emulator is built.
+     */
+    protected abstract long getHwcap(Backend backend);
+
+    /**
+     * AT_HWCAP2, the features that AT_HWCAP has no room for: HWCAP2_* in asm/hwcap.h of Linux.
+     */
+    protected long getHwcap2() {
+        return 0;
+    }
+
     protected final long mremap(Emulator<?> emulator, UnidbgPointer old_address, int old_size, int new_size, int flags, UnidbgPointer new_address) {
         if (log.isDebugEnabled()) {
             log.debug("mremap old_address={}, old_size={}, new_size={}, flags={}, new_address={}", old_address, old_size, new_size, flags, new_address);

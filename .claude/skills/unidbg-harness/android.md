@@ -376,7 +376,9 @@ A syscall that is implemented but answers wrongly (a clock it does not know, a `
 
 TCP and UDP sockets of the target are real ones of the host: what it sends leaves the machine, and an answer has to come from the peer. To keep a connection from being made, answer the syscall in `handleSyscall` (`connect` is 203 on arm64 and 283 on arm32), for example with `-UnixEmulator.ECONNREFUSED` in `x0`.
 
-64-bit code that reads an ID register of the CPU (`mrs x0, midr_el1`, `mrs x0, id_aa64isar0_el1`) gets what Linux gives user code, here on a Cortex-A53. When the result depends on the model of the device, override `readIdRegister(crm, op2)` in the handler: `MIDR_EL1` is `(0, 0)`, `ID_AA64PFR0_EL1` `(4, 0)`, `ID_AA64ISAR0_EL1` `(6, 0)`. Return `super.readIdRegister(crm, op2)` for the others.
+64-bit code that reads an ID register of the CPU (`mrs x0, midr_el1`, `mrs x0, id_aa64isar0_el1`) gets what Linux gives user code, here on a Cortex-A53. When the result depends on the model of the device, override `readIdRegister(backend, crm, op2)` in the handler: `MIDR_EL1` is `(0, 0)`, `ID_AA64PFR0_EL1` `(4, 0)`, `ID_AA64ISAR0_EL1` `(6, 0)`. Return `super.readIdRegister(backend, crm, op2)` for the others.
+
+`getauxval(AT_HWCAP)` and `/proc/self/auxv` tell of the same features, on arm32 of those of an ARMv7 CPU with NEON. A crypto library picks its code by them: OpenSSL and BoringSSL run AES with the `aese` instruction instead of their tables. Override `getHwcap(backend)` and `getHwcap2()` in the handler for another device, or return 0 from `getHwcap` to have a library use the code for any CPU, which is easier to trace. `/proc/cpuinfo` is not there: give the one of the device with an `IOResolver`.
 
 The network interfaces the target sees with `ioctl` and netlink are those of the host, without a MAC address: `SIOCGIFHWADDR` fails with `EACCES`, as for an app since Android 6. When it wants others (WARN `No network interface wlan0 among [eth0, lo]`), or gets a MAC address on the device (the last argument of a longer `NetworkIF` constructor), override `getNetworkIFs()` in the handler:
 
