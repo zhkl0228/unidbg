@@ -167,9 +167,8 @@ struct run_state {
     bool recording = false;
     // The next step runs without a record, with Java called before it: see ExceptionRaised
     bool redo = false;
-    // Java wrote the pc, which was pc_written_from, as pc_value has them: see take_pc_written
+    // Java wrote the pc: see take_pc_written
     bool pc_written = false;
-    u64 pc_written_from = 0;
     // Java lifted a soft breakpoint the run hit, whose instruction it steps: see run_steps
     bool step_over = false;
 };
@@ -588,8 +587,6 @@ public:
         } else if(cpu->Regs()[15] == pc) { // A BKPT of the guest's own: on after it, unless the hooks moved the PC
             cpu->Regs()[15] = next;
             cpu->SetCpsr(advance_it(cpu->Cpsr()));
-        } else { // Out of any IT block, as unicorn leaves it for a pc a callback wrote
-            cpu->SetCpsr(cpu->Cpsr() & ~CPSR_IT_MASK);
         }
     }
 
@@ -951,50 +948,33 @@ static int instruction_size(DynarmicCallbacks32 *cb, Dynarmic::A32::Jit *jit, u6
 }
 
 /*
- * The pc as unicorn reads it: on A32 with the T bit in bit 0.
- */
-static u64 pc_value(Dynarmic::A64::Jit *jit) {
-  return jit->GetPC();
-}
-
-static u64 pc_value(Dynarmic::A32::Jit *jit) {
-  return jit->Regs()[15] | ((jit->Cpsr() >> 5) & 1);
-}
-
-/*
- * Writes the pc as unicorn does: on A32 its bit 0 sets the T bit.
+ * Writes the pc as unicorn does: on A32 its bit 0 sets the T bit, and one that moves leaves any IT block. Java may put
+ * the code in one after, by the cpsr.
  */
 static void write_pc(Dynarmic::A64::Jit *jit, u64 value) {
   jit->SetPC(value);
 }
 
 static void write_pc(Dynarmic::A32::Jit *jit, u64 value) {
-  jit->SetCpsr((jit->Cpsr() & ~0x20u) | (u32) ((value & 1) << 5));
-  jit->Regs()[15] = (u32) (value & ~1ULL);
+  if(value != (jit->Regs()[15] | ((jit->Cpsr() >> 5) & 1))) {
+    jit->SetCpsr((jit->Cpsr() & ~(0x20u | CPSR_IT_MASK)) | (u32) ((value & 1) << 5));
+    jit->Regs()[15] = (u32) (value & ~1ULL);
+  }
 }
 
 /*
  * Whether Java wrote the pc in the callbacks since pc_written was cleared: as on unicorn, the instruction they were
  * for then does not run, and the run goes on at the pc written, with its hooks called again if it is that
- * instruction's; else out of any IT block, as unicorn leaves it for a pc a callback wrote.
+ * instruction's.
  */
-template <typename Jit>
-static bool take_pc_written(Jit *jit, step_state &steps) {
-  if(!steps.pc_written) {
-    return false;
-  }
+static bool take_pc_written(step_state &steps) {
+  bool written = steps.pc_written;
   steps.pc_written = false;
-  if constexpr (std::is_same_v<Jit, Dynarmic::A32::Jit>) {
-    if(pc_value(jit) != steps.pc_written_from) {
-      jit->SetCpsr(jit->Cpsr() & ~CPSR_IT_MASK);
-    }
-  }
-  return true;
+  return written;
 }
 
 /*
- * Writes the pc a read or write hook wrote, after the instruction whose access it saw: out of any IT block when it
- * moved, as take_pc_written leaves it.
+ * Writes the pc a read or write hook wrote, after the instruction whose access it saw.
  */
 template <typename Jit>
 static void take_memory_pc(Jit *jit, step_state &steps) {
@@ -1002,13 +982,7 @@ static void take_memory_pc(Jit *jit, step_state &steps) {
     return;
   }
   steps.memory_pc_written = false;
-  u64 next = pc_value(jit);
   write_pc(jit, steps.memory_pc);
-  if constexpr (std::is_same_v<Jit, Dynarmic::A32::Jit>) {
-    if(pc_value(jit) != next) {
-      jit->SetCpsr(jit->Cpsr() & ~CPSR_IT_MASK);
-    }
-  }
 }
 
 static bool in_it_block(Dynarmic::A64::Jit *) {
@@ -1397,7 +1371,7 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
         if(steps.flush(env, cb->callback)) { // The hooks see the steps recorded before this one
           steps.pc_written = false;
           lifted = env->CallBooleanMethod(cb->callback, onStep, (jlong) pc, (jint) instruction_size(cb, jit, pc)) == JNI_TRUE;
-          moved = take_pc_written(jit, steps);
+          moved = take_pc_written(steps);
         }
         if(env->ExceptionCheck()) {
           return;
@@ -1432,12 +1406,12 @@ static void run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
     if(steps.step_over) { // A soft breakpoint the run or the step hit, which Java lifted
       steps.step_over = false;
       // The breakpoint's callback moved the pc, or the code hooks did: the instruction does not run, as for a step
-      bool moved = take_pc_written(jit, steps);
+      bool moved = take_pc_written(steps);
       if(!moved && !Dynarmic::Has(hr, ~resume)) {
         pc = current_pc(jit);
         if(steps.covers(pc) && !skipped_by_it(jit)) { // Hooked while stopped at the breakpoint: only the code hooks see it
           env->CallVoidMethod(cb->callback, hookCode, (jlong) pc, (jint) instruction_size(cb, jit, pc));
-          moved = take_pc_written(jit, steps);
+          moved = take_pc_written(steps);
         }
         if(!moved && !env->ExceptionCheck()) {
           defer_stop_in_it_block(jit, steps);
@@ -2606,27 +2580,18 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_reg_1write_1pc
   (JNIEnv *env, jclass clazz, jlong handle, jlong value) {
   t_dynarmic dynarmic = (t_dynarmic) handle;
-  step_state &hooked = dynarmic->is64Bit ? dynarmic->cb64->steps : dynarmic->cb32->steps;
-  if(hooked.in_memory_hook) { // The block runs on to the end of the instruction, then the pc goes: see take_memory_pc
-    hooked.memory_pc_written = true;
-    hooked.memory_pc = (u64) value;
+  step_state &steps = dynarmic->is64Bit ? dynarmic->cb64->steps : dynarmic->cb32->steps;
+  if(steps.in_memory_hook) { // The block runs on to the end of the instruction, then the pc goes: see take_memory_pc
+    steps.memory_pc_written = true;
+    steps.memory_pc = (u64) value;
     return;
   }
   if(dynarmic->is64Bit) {
-    step_state &steps = dynarmic->cb64->steps;
-    if(!steps.pc_written) {
-      steps.pc_written = true;
-      steps.pc_written_from = pc_value(dynarmic->jit64);
-    }
     write_pc(dynarmic->jit64, (u64) value);
   } else {
-    step_state &steps = dynarmic->cb32->steps;
-    if(!steps.pc_written) {
-      steps.pc_written = true;
-      steps.pc_written_from = pc_value(dynarmic->jit32);
-    }
     write_pc(dynarmic->jit32, (u64) value);
   }
+  steps.pc_written = true;
 }
 
 /*
