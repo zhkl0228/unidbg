@@ -54,6 +54,25 @@ public class GuestBreakTest {
         run(false, THUMB, 1, 2);
     }
 
+    /** The breakpoint runs whatever its condition is, and the instruction behind it is still one of the IT block. */
+    @Test
+    public void itBlock() throws IOException {
+        int[] code = {0xbf042801, 0x2007be05, 0xbf004770}; // cmp r0, #1; itt eq; bkpt #5; moveq r0, #7; bx lr
+        for (BackendFactory factory : TestBackends.of(false)) {
+            try (AndroidEmulator emulator = AndroidEmulatorBuilder.for32Bit().addBackendFactory(factory).build()) {
+                UnidbgPointer pointer = emulator.getMemory().mmap(emulator.getPageSize(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC);
+                pointer.write(0, code, 0, code.length);
+                String name = emulator.getBackend().getClass().getSimpleName();
+                for (String commands : new String[]{"c\n", "s\nc\n"}) {
+                    System.setIn(new ByteArrayInputStream(commands.getBytes(StandardCharsets.UTF_8)));
+                    assertEquals(name, 7, Module.emulateFunction(emulator, pointer.peer + 1, 1).intValue());
+                    System.setIn(new ByteArrayInputStream(commands.getBytes(StandardCharsets.UTF_8)));
+                    assertEquals(name, 3, Module.emulateFunction(emulator, pointer.peer + 1, 3).intValue());
+                }
+            }
+        }
+    }
+
     private void run(boolean is64Bit, int[] code, int thumb, int size) throws IOException {
         for (BackendFactory factory : TestBackends.of(is64Bit)) {
             run(factory, is64Bit, code, thumb, size);

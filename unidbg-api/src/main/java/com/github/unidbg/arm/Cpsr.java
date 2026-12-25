@@ -87,7 +87,7 @@ public class Cpsr {
     private static final int CARRY_BIT = 29;
 
     /**
-     * 进位或借位
+     * Carry or borrow
      */
     public boolean hasCarry() {
         return hasBit(value, CARRY_BIT);
@@ -113,6 +113,34 @@ public class Cpsr {
         } else {
             clearBit(OVERFLOW_BIT);
         }
+    }
+
+    /**
+     * ITSTATE: IT[7:2] in bits 15:10 and IT[1:0] in bits 26:25
+     */
+    private static final int IT_MASK = 0x0600fc00;
+
+    private void setItState(int it) {
+        int state = value & ~IT_MASK | (it & 0xfc) << 8 | (it & 3) << 25;
+        if (state != value) {
+            value = state;
+            backend.reg_write(regId, value);
+        }
+    }
+
+    /**
+     * The instruction ran: its IT block goes on with the next one, or ends, as ITAdvance() of the Arm ARM has it.
+     */
+    void advanceIt() {
+        int it = (value >> 8) & 0xfc | (value >> 25) & 3;
+        setItState((it & 7) == 0 ? 0 : it & 0xe0 | (it << 1) & 0x1f);
+    }
+
+    /**
+     * The code goes on elsewhere, out of any IT block.
+     */
+    void leaveIt() {
+        setItState(0);
     }
 
     private static final int MODE_MASK = 0x1f;

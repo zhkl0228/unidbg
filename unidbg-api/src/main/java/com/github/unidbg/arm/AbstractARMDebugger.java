@@ -1508,8 +1508,19 @@ public abstract class AbstractARMDebugger implements Debugger {
             log.warn("debug failed", e);
         }
         int pcReg = emulator.is64Bit() ? Arm64Const.UC_ARM64_REG_PC : ArmConst.UC_ARM_REG_PC;
-        if (pc.equals(UnidbgPointer.register(emulator, pcReg))) {
-            backend.reg_write(pcReg, thumb ? pc.peer + size | 1 : pc.peer + size);
+        boolean moved = !pc.equals(UnidbgPointer.register(emulator, pcReg));
+        if (!thumb) {
+            if (!moved) {
+                backend.reg_write(pcReg, pc.peer + size);
+            }
+            return;
+        }
+        Cpsr cpsr = Cpsr.getArm(backend); // before the write of the pc, which leaves the IT block on some backends
+        if (moved) {
+            cpsr.leaveIt();
+        } else {
+            backend.reg_write(pcReg, pc.peer + size | 1);
+            cpsr.advanceIt();
         }
     }
 
