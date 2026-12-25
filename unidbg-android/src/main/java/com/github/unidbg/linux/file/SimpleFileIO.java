@@ -4,6 +4,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.Utils;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.NewFileIO;
+import com.github.unidbg.file.OpenFile;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.file.linux.StatStructure;
@@ -21,7 +22,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.RandomAccessFile;
 import java.nio.file.Files;
 
 public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
@@ -30,19 +30,19 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
 
     protected final File file;
     protected final String path;
-    private RandomAccessFile _randomAccessFile;
+    private OpenFile _openFile;
 
-    private synchronized RandomAccessFile checkOpenFile() {
+    private synchronized OpenFile checkOpenFile() {
         try {
-            if (_randomAccessFile == null) {
+            if (_openFile == null) {
                 FileUtils.forceMkdir(file.getParentFile());
                 if (!file.exists() && !file.createNewFile()) {
                     throw new IOException("createNewFile failed: " + file);
                 }
-                _randomAccessFile = new RandomAccessFile(file, "rws");
-                onFileOpened(_randomAccessFile);
+                _openFile = OpenFile.open(file, "rws");
+                onFileOpened(_openFile);
             }
-            return _randomAccessFile;
+            return _openFile;
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -68,12 +68,12 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
         return file;
     }
 
-    void onFileOpened(RandomAccessFile randomAccessFile) throws IOException {
+    void onFileOpened(OpenFile openFile) throws IOException {
     }
 
     @Override
     public void close() {
-        IOUtils.closeQuietly(_randomAccessFile);
+        IOUtils.closeQuietly(_openFile);
 
         if (debugStream != null) {
             try {
@@ -83,6 +83,7 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
         }
     }
 
+    @SuppressWarnings("resource")
     @Override
     public int write(byte[] data) {
         try {
@@ -95,11 +96,11 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
                 Inspector.inspect(data, "write");
             }
 
-            RandomAccessFile randomAccessFile = checkOpenFile();
+            OpenFile openFile = checkOpenFile();
             if ((oflags & IOConstants.O_APPEND) != 0) {
-                randomAccessFile.seek(randomAccessFile.length());
+                openFile.seek(openFile.length());
             }
-            randomAccessFile.write(data);
+            openFile.write(data, 0, data.length);
             return data.length;
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -114,19 +115,30 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
 
     @Override
     public int read(Backend backend, Pointer pointer, final int _count) {
-        RandomAccessFile randomAccessFile = checkOpenFile();
-        return Utils.readFile(randomAccessFile, pointer, _count);
+        OpenFile openFile = checkOpenFile();
+        return Utils.readFile(openFile, pointer, _count);
     }
 
     @Override
     public int pread(Backend backend, Pointer buffer, int count, long offset) {
         try {
-            RandomAccessFile randomAccessFile = checkOpenFile();
-            long position = randomAccessFile.getFilePointer();
-            randomAccessFile.seek(offset);
-            int read = Utils.readFile(randomAccessFile, buffer, count);
-            randomAccessFile.seek(position);
+            OpenFile openFile = checkOpenFile();
+            long position = openFile.getFilePointer();
+            openFile.seek(offset);
+            int read = Utils.readFile(openFile, buffer, count);
+            openFile.seek(position);
             return read;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Not by the name, which the guest may have changed or deleted since it opened the file.
+     */
+    private long getFileLength() {
+        try {
+            return _openFile == null ? file.length() : _openFile.length();
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -146,10 +158,10 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
         stat.st_mode = st_mode;
         stat.st_uid = 0;
         stat.st_gid = 0;
-        stat.st_size = file.length();
+        stat.st_size = getFileLength();
         stat.st_blksize = emulator.getPageAlign();
         stat.st_ino = 1;
-        stat.st_blocks = ((file.length() + emulator.getPageAlign() - 1) / emulator.getPageAlign());
+        stat.st_blocks = ((stat.st_size + emulator.getPageAlign() - 1) / emulator.getPageAlign());
         stat.setLastModification(file.lastModified());
         stat.pack();
         return 0;
@@ -163,7 +175,7 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
             super(capacity);
         }
 
-        void readFrom(RandomAccessFile file, int length) throws IOException {
+        void readFrom(OpenFile file, int length) throws IOException {
             byte[] overflow = null;
             while (true) {
                 int remaining = length - count;
@@ -200,11 +212,11 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
 
     @Override
     protected byte[] getMmapData(long addr, int offset, int length) throws IOException {
-        RandomAccessFile randomAccessFile = checkOpenFile();
-        randomAccessFile.seek(offset);
-        int remaining = (int) (randomAccessFile.length() - randomAccessFile.getFilePointer());
+        OpenFile openFile = checkOpenFile();
+        openFile.seek(offset);
+        int remaining = (int) (openFile.length() - openFile.getFilePointer());
         MmapBuffer baos = remaining <= 0 ? new MmapBuffer() : new MmapBuffer(Math.min(length, remaining));
-        baos.readFrom(randomAccessFile, length);
+        baos.readFrom(openFile, length);
         return baos.finish();
     }
 
@@ -229,19 +241,20 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
         return (int) seek(offset, whence);
     }
 
+    @SuppressWarnings("resource")
     private long seek(long offset, int whence) {
         try {
-            RandomAccessFile randomAccessFile = checkOpenFile();
+            OpenFile openFile = checkOpenFile();
             long position;
             switch (whence) {
                 case SEEK_SET:
                     position = offset;
                     break;
                 case SEEK_CUR:
-                    position = randomAccessFile.getFilePointer() + offset;
+                    position = openFile.getFilePointer() + offset;
                     break;
                 case SEEK_END:
-                    position = randomAccessFile.length() + offset;
+                    position = openFile.length() + offset;
                     break;
                 default:
                     return super.lseek((int) offset, whence);
@@ -249,7 +262,7 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
             if (position < 0) {
                 return -UnixEmulator.EINVAL;
             }
-            randomAccessFile.seek(position);
+            openFile.seek(position);
             return position;
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -266,10 +279,11 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
         return 0;
     }
 
+    @SuppressWarnings("resource")
     @Override
     public int ftruncate(int length) {
-        try (RandomAccessFile truncated = new RandomAccessFile(file, "rw")) {
-            truncated.setLength(length);
+        try {
+            checkOpenFile().setLength(length);
             return 0;
         } catch (IOException e) {
             log.debug("ftruncate failed", e);

@@ -1,6 +1,7 @@
 package com.github.unidbg.linux.file;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.file.OpenFile;
 import com.github.unidbg.file.linux.LinuxFileSystem;
 import com.github.unidbg.linux.android.LogCatHandler;
 import com.github.unidbg.linux.android.LogCatLevel;
@@ -10,7 +11,6 @@ import org.slf4j.LoggerFactory;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 
 public class LogCatFileIO extends SimpleFileIO {
 
@@ -32,10 +32,10 @@ public class LogCatFileIO extends SimpleFileIO {
     }
 
     @Override
-    void onFileOpened(RandomAccessFile randomAccessFile) throws IOException {
-        super.onFileOpened(randomAccessFile);
+    void onFileOpened(OpenFile openFile) throws IOException {
+        super.onFileOpened(openFile);
 
-        randomAccessFile.getChannel().truncate(0);
+        openFile.setLength(0);
     }
 
     private final ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();

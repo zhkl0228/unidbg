@@ -2,12 +2,11 @@ package com.github.unidbg.linux;
 
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.FileIO;
+import com.github.unidbg.file.OpenFile;
 import com.github.unidbg.linux.file.SimpleFileIO;
 
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -25,7 +24,7 @@ final class SharedMappings {
         /**
          * Open as long as the file is mapped, which it stays when the guest unlinks or renames it.
          */
-        final RandomAccessFile io;
+        final OpenFile io;
         final long offset;
         final long base;
         final int size;
@@ -34,7 +33,7 @@ final class SharedMappings {
          */
         byte[] content;
 
-        Mapping(Backend backend, File file, RandomAccessFile io, long offset, long base, int size, byte[] content) {
+        Mapping(Backend backend, File file, OpenFile io, long offset, long base, int size, byte[] content) {
             this.backend = backend;
             this.file = file;
             this.io = io;
@@ -139,8 +138,8 @@ final class SharedMappings {
         if (io instanceof SimpleFileIO) {
             File file = ((SimpleFileIO) io).getHostFile();
             try {
-                mappings.add(new Mapping(backend, file, new RandomAccessFile(file, writable ? "rw" : "r"), offset, base, size, writable ? backend.mem_read(base, size) : null));
-            } catch (FileNotFoundException e) {
+                mappings.add(new Mapping(backend, file, OpenFile.open(file, writable ? "rw" : "r"), offset, base, size, writable ? backend.mem_read(base, size) : null));
+            } catch (IOException e) {
                 throw new IllegalStateException(e);
             }
         }

@@ -5,6 +5,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.Utils;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.FileIO;
+import com.github.unidbg.file.OpenFile;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.file.ios.StatStructure;
@@ -20,11 +21,8 @@ import org.slf4j.LoggerFactory;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.RandomAccessFile;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 
 public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
@@ -33,18 +31,18 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
 
     protected final File file;
     protected final String path;
-    private RandomAccessFile _randomAccessFile;
+    private OpenFile _openFile;
 
-    private synchronized RandomAccessFile checkOpenFile() {
+    private synchronized OpenFile checkOpenFile() {
         try {
-            if (_randomAccessFile == null) {
+            if (_openFile == null) {
                 FileUtils.forceMkdir(file.getParentFile());
                 if (!file.exists() && !file.createNewFile()) {
                     throw new IOException("createNewFile failed: " + file);
                 }
-                _randomAccessFile = new RandomAccessFile(file, "rws");
+                _openFile = OpenFile.open(file, "rws");
             }
-            return _randomAccessFile;
+            return _openFile;
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -78,7 +76,7 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
 
     @Override
     public void close() {
-        IOUtils.close(_randomAccessFile);
+        IOUtils.close(_openFile);
 
         if (debugStream != null) {
             try {
@@ -88,6 +86,7 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
         }
     }
 
+    @SuppressWarnings("resource")
     @Override
     public int write(byte[] data) {
         try {
@@ -100,11 +99,11 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
                 Inspector.inspect(data, "write");
             }
 
-            RandomAccessFile randomAccessFile = checkOpenFile();
+            OpenFile openFile = checkOpenFile();
             if ((oflags & IOConstants.O_APPEND) != 0) {
-                randomAccessFile.seek(randomAccessFile.length());
+                openFile.seek(openFile.length());
             }
-            randomAccessFile.write(data);
+            openFile.write(data, 0, data.length);
             return data.length;
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -119,15 +118,16 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
 
     @Override
     public int read(Backend backend, Pointer pointer, final int _count) {
-        RandomAccessFile randomAccessFile = checkOpenFile();
-        return Utils.readFile(randomAccessFile, pointer, _count);
+        OpenFile openFile = checkOpenFile();
+        return Utils.readFile(openFile, pointer, _count);
     }
 
+    @SuppressWarnings("resource")
     @Override
     protected byte[] getMmapData(long addr, int offset, int length) throws IOException {
-        RandomAccessFile randomAccessFile = checkOpenFile();
-        randomAccessFile.seek(offset);
-        int remaining = (int) (randomAccessFile.length() - randomAccessFile.getFilePointer());
+        OpenFile openFile = checkOpenFile();
+        openFile.seek(offset);
+        int remaining = (int) (openFile.length() - openFile.getFilePointer());
         ByteArrayOutputStream baos = remaining <= 0 ? new ByteArrayOutputStream() : new ByteArrayOutputStream(Math.min(length, remaining));
         byte[] buf = new byte[1024];
         do {
@@ -140,7 +140,7 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
                 count = buf.length;
             }
 
-            int read = randomAccessFile.read(buf, 0, count);
+            int read = openFile.read(buf, 0, count);
             if (read == -1) {
                 break;
             }
@@ -164,20 +164,21 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
         return super.ioctl(emulator, request, argp);
     }
 
+    @SuppressWarnings("resource")
     @Override
     public int lseek(int offset, int whence) {
         try {
-            RandomAccessFile randomAccessFile = checkOpenFile();
+            OpenFile openFile = checkOpenFile();
             switch (whence) {
                 case SEEK_SET:
-                    randomAccessFile.seek(offset);
-                    return (int) randomAccessFile.getFilePointer();
+                    openFile.seek(offset);
+                    return (int) openFile.getFilePointer();
                 case SEEK_CUR:
-                    randomAccessFile.seek(randomAccessFile.getFilePointer() + offset);
-                    return (int) randomAccessFile.getFilePointer();
+                    openFile.seek(openFile.getFilePointer() + offset);
+                    return (int) openFile.getFilePointer();
                 case SEEK_END:
-                    randomAccessFile.seek(randomAccessFile.length() + offset);
-                    return (int) randomAccessFile.getFilePointer();
+                    openFile.seek(openFile.length() + offset);
+                    return (int) openFile.getFilePointer();
             }
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -186,18 +187,19 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
         return super.lseek(offset, whence);
     }
 
+    @SuppressWarnings("resource")
     @Override
     public int llseek(long offset, Pointer result, int whence) {
         try {
-            RandomAccessFile randomAccessFile = checkOpenFile();
+            OpenFile openFile = checkOpenFile();
             switch (whence) {
                 case SEEK_SET:
-                    randomAccessFile.seek(offset);
-                    result.setLong(0, randomAccessFile.getFilePointer());
+                    openFile.seek(offset);
+                    result.setLong(0, openFile.getFilePointer());
                     return 0;
                 case SEEK_END:
-                    randomAccessFile.seek(randomAccessFile.length() - offset);
-                    result.setLong(0, randomAccessFile.getFilePointer());
+                    openFile.seek(openFile.length() - offset);
+                    result.setLong(0, openFile.getFilePointer());
                     return 0;
             }
         } catch (IOException e) {
@@ -207,9 +209,21 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
         return super.llseek(offset, result, whence);
     }
 
+    /**
+     * Not by the name, which the guest may have changed or deleted since it opened the file.
+     */
+    private long getFileLength() {
+        try {
+            return _openFile == null ? file.length() : _openFile.length();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
         int blockSize = emulator.getPageAlign();
+        long length = getFileLength();
         int st_mode;
         if (IO.STDOUT.equals(file.getName())) {
             st_mode = IO.S_IFCHR | 0x777;
@@ -220,8 +234,8 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
         }
         stat.st_dev = 1;
         stat.st_mode = (short) (st_mode);
-        stat.setSize(file.length());
-        stat.setBlockCount((file.length() + blockSize - 1) / blockSize);
+        stat.setSize(length);
+        stat.setBlockCount((length + blockSize - 1) / blockSize);
         stat.st_blksize = blockSize;
         stat.st_ino = 7;
         stat.st_uid = 0;
@@ -231,11 +245,11 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
         return 0;
     }
 
+    @SuppressWarnings("resource")
     @Override
     public int ftruncate(int length) {
-        try (FileOutputStream outputStream = new FileOutputStream(file, true);
-             FileChannel channel = outputStream.getChannel()) {
-            channel.truncate(length);
+        try {
+            checkOpenFile().setLength(length);
             return 0;
         } catch (IOException e) {
             log.debug("ftruncate failed", e);

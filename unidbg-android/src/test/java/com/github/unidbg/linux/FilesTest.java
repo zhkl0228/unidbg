@@ -138,6 +138,16 @@ public class FilesTest extends NativeLibraryTest {
     }
 
     @Test
+    public void renameOpenFile() throws IOException {
+        check(1111111, "rename_open_file");
+    }
+
+    @Test
+    public void deleteOpenFile() throws IOException {
+        check(111111, "delete_open_file");
+    }
+
+    @Test
     public void changeUmask() throws IOException {
         check(11, "change_umask");
     }

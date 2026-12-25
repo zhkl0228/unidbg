@@ -1,5 +1,6 @@
 package com.github.unidbg;
 
+import com.github.unidbg.file.OpenFile;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -8,7 +9,6 @@ import org.slf4j.LoggerFactory;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -86,10 +86,10 @@ public class Utils {
         }
     }
 
-    public static int readFile(RandomAccessFile randomAccessFile, Pointer buffer, final int _count) {
+    public static int readFile(OpenFile openFile, Pointer buffer, final int _count) {
         try {
             int count = _count;
-            long remaining = randomAccessFile.length() - randomAccessFile.getFilePointer();
+            long remaining = openFile.length() - openFile.getFilePointer();
             if (count > remaining) {
                 count = (int) remaining;
 
@@ -101,7 +101,7 @@ public class Utils {
                  *        the gap.
                  */
                 if (count < 0) {
-                    log.warn("read path={}, fp={}, _count={}, length={}, buffer={}", randomAccessFile, randomAccessFile.getFilePointer(), _count, randomAccessFile.length(), buffer);
+                    log.warn("read path={}, fp={}, _count={}, length={}, buffer={}", openFile, openFile.getFilePointer(), _count, openFile.length(), buffer);
                     return 0;
                 }
             }
@@ -110,23 +110,23 @@ public class Utils {
             byte[] buf = new byte[Math.min(0x1000, count)];
             Pointer pointer = buffer;
             while (total < count) {
-                int read = randomAccessFile.read(buf, 0, Math.min(buf.length, count - total));
+                int read = openFile.read(buf, 0, Math.min(buf.length, count - total));
                 if (read <= 0) {
                     if (log.isDebugEnabled()) {
-                        log.debug("read path={}, fp={}, read={}, length={}, buffer={}", randomAccessFile, randomAccessFile.getFilePointer(), read, randomAccessFile.length(), buffer);
+                        log.debug("read path={}, fp={}, read={}, length={}, buffer={}", openFile, openFile.getFilePointer(), read, openFile.length(), buffer);
                     }
                     return total;
                 }
 
-                if (randomAccessFile.getFilePointer() > randomAccessFile.length()) {
-                    throw new IllegalStateException("fp=" + randomAccessFile.getFilePointer() + ", length=" + randomAccessFile.length());
+                if (openFile.getFilePointer() > openFile.length()) {
+                    throw new IllegalStateException("fp=" + openFile.getFilePointer() + ", length=" + openFile.length());
                 }
 
                 if(read > buf.length) {
                     throw new IllegalStateException("count=" + buf.length + ", read=" + read);
                 }
                 if (log.isDebugEnabled()) {
-                    Inspector.inspect(buf, "read path=" + randomAccessFile + ", fp=" + randomAccessFile.getFilePointer() + ", read=" + read + ", length=" + randomAccessFile.length() + ", buffer=" + buffer);
+                    Inspector.inspect(buf, "read path=" + openFile + ", fp=" + openFile.getFilePointer() + ", read=" + read + ", length=" + openFile.length() + ", buffer=" + buffer);
                 }
                 pointer.write(0, buf, 0, read);
                 total += read;

@@ -1,0 +1,212 @@
+package com.github.unidbg.file;
+
+import com.sun.jna.Platform;
+
+import java.io.Closeable;
+import java.io.EOFException;
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.file.OpenOption;
+import java.nio.file.StandardOpenOption;
+
+/**
+ * A file of the host that the guest has open, and may rename or delete meanwhile. Windows refuses both for a file that a
+ * {@link RandomAccessFile} has open, but not for one of a {@link FileChannel}. Only Windows gets the channel, as an
+ * interrupt of the thread closes it.
+ */
+public abstract class OpenFile implements Closeable {
+
+    /**
+     * @param mode r, rw or rws as {@link RandomAccessFile} has them
+     */
+    public static OpenFile open(File file, String mode) throws IOException {
+        return Platform.isWindows() ? new Channel(file, mode) : new RandomAccess(file, mode);
+    }
+
+    private final File file;
+
+    private OpenFile(File file) {
+        this.file = file;
+    }
+
+    /**
+     * @return the number of bytes, or -1 at the end of the file
+     */
+    public abstract int read(byte[] buffer, int offset, int length) throws IOException;
+
+    public abstract void write(byte[] buffer, int offset, int length) throws IOException;
+
+    public abstract long getFilePointer() throws IOException;
+
+    public abstract void seek(long position) throws IOException;
+
+    public abstract long length() throws IOException;
+
+    /**
+     * Does not move the file pointer.
+     */
+    public abstract void setLength(long length) throws IOException;
+
+    public final void readFully(byte[] buffer, int offset, int length) throws IOException {
+        for (int total = 0; total < length; ) {
+            int read = read(buffer, offset + total, length - total);
+            if (read == -1) {
+                throw new EOFException("read " + total + " of " + length + " bytes of " + file);
+            }
+            total += read;
+        }
+    }
+
+    /**
+     * @return what its name was when it was opened
+     */
+    @Override
+    public final String toString() {
+        return file.toString();
+    }
+
+    private static final class RandomAccess extends OpenFile {
+        private final RandomAccessFile file;
+
+        RandomAccess(File file, String mode) throws IOException {
+            super(file);
+            this.file = new RandomAccessFile(file, mode);
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            return file.read(buffer, offset, length);
+        }
+
+        @Override
+        public void write(byte[] buffer, int offset, int length) throws IOException {
+            file.write(buffer, offset, length);
+        }
+
+        @Override
+        public long getFilePointer() throws IOException {
+            return file.getFilePointer();
+        }
+
+        @Override
+        public void seek(long position) throws IOException {
+            file.seek(position);
+        }
+
+        @Override
+        public long length() throws IOException {
+            return file.length();
+        }
+
+        @Override
+        public void setLength(long length) throws IOException {
+            long position = file.getFilePointer();
+            file.setLength(length);
+            file.seek(position);
+        }
+
+        @Override
+        public void close() throws IOException {
+            file.close();
+        }
+    }
+
+    /**
+     * A thread that is interrupted already closes the channel with its next call, so the calls hide that from it. What is
+     * left is an interrupt at the very moment of a call.
+     */
+    static final class Channel extends OpenFile {
+        private interface Call {
+            long run() throws IOException;
+        }
+
+        private final FileChannel channel;
+        private long position;
+
+        Channel(File file, String mode) throws IOException {
+            super(file);
+            this.channel = FileChannel.open(file.toPath(), getOptions(mode));
+        }
+
+        private static OpenOption[] getOptions(String mode) {
+            switch (mode) {
+                case "r":
+                    return new OpenOption[]{StandardOpenOption.READ};
+                case "rw":
+                    return new OpenOption[]{StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE};
+                case "rws":
+                    return new OpenOption[]{StandardOpenOption.READ, StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.SYNC};
+                default:
+                    throw new IllegalArgumentException("mode=" + mode);
+            }
+        }
+
+        private static long call(Call call) throws IOException {
+            boolean interrupted = Thread.interrupted();
+            try {
+                return call.run();
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+
+        private void write(ByteBuffer data, long position) throws IOException {
+            long start = position - data.position();
+            while (data.hasRemaining()) {
+                call(() -> channel.write(data, start + data.position()));
+            }
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            int read = (int) call(() -> channel.read(ByteBuffer.wrap(buffer, offset, length), position));
+            if (read > 0) {
+                position += read;
+            }
+            return read;
+        }
+
+        @Override
+        public void write(byte[] buffer, int offset, int length) throws IOException {
+            write(ByteBuffer.wrap(buffer, offset, length), position);
+            position += length;
+        }
+
+        @Override
+        public long getFilePointer() {
+            return position;
+        }
+
+        @Override
+        public void seek(long position) throws IOException {
+            if (position < 0) {
+                throw new IOException("Negative seek offset: " + position);
+            }
+            this.position = position;
+        }
+
+        @Override
+        public long length() throws IOException {
+            return call(channel::size);
+        }
+
+        @Override
+        public void setLength(long length) throws IOException {
+            if (length > length()) {
+                write(ByteBuffer.allocate(1), length - 1); // the bytes before it are 0 too
+            } else {
+                call(() -> channel.truncate(length).size());
+            }
+        }
+
+        @Override
+        public void close() throws IOException {
+            channel.close();
+        }
+    }
+}

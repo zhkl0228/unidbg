@@ -334,6 +334,38 @@ int unlink_shared_file() {
   return result * 10 + (pread(fd, buffer, 4, 0) == 4 && memcmp(buffer, "xyza", 4) == 0);
 }
 
+// An open file is the same one when it is renamed, replaced or deleted.
+int rename_open_file() {
+  int fd = create(TMP "open_file");
+  int replaced = create(TMP "replaced_file");
+  pwrite(replaced, "old", 3, 0);
+  char buffer[4];
+  int result = pread(fd, buffer, 1, 0) == 1 && rename(TMP "open_file", TMP "replaced_file") == 0;
+  result = result * 10 + (access(TMP "open_file", F_OK) == -1);
+  result = result * 10 + (pread(replaced, buffer, 4, 0) == 4 && memcmp(buffer, "olda", 4) == 0);
+  close(replaced);
+  struct stat st;
+  result = result * 10 + (ftruncate(fd, 5) == 0 && fstat(fd, &st) == 0 && st.st_size == 5);
+  result = result * 10 + (lseek(fd, 3, SEEK_SET) == 3 && ftruncate(fd, 6) == 0 && read(fd, buffer, 4) == 3 && memcmp(buffer, "aa", 3) == 0);
+  result = result * 10 + (stat(TMP "replaced_file", &st) == 0 && st.st_size == 6);
+  return result * 10 + (unlink(TMP "replaced_file") == 0 && access(TMP "replaced_file", F_OK) == -1);
+}
+
+int delete_open_file() {
+  int fd = create(TMP "deleted_file");
+  char buffer[4];
+  int result = pread(fd, buffer, 1, 0) == 1 && unlink(TMP "deleted_file") == 0;
+  int next = open(TMP "deleted_file", O_RDWR | O_CREAT | O_EXCL, 0600);
+  result = result * 10 + (next != -1 && write(next, "next", 4) == 4);
+  result = result * 10 + (pwrite(fd, "b", 1, 1) == 1 && pread(fd, buffer, 4, 0) == 4 && memcmp(buffer, "abaa", 4) == 0);
+  struct stat st;
+  result = result * 10 + (fstat(fd, &st) == 0 && st.st_size == 3 * PAGE);
+  result = result * 10 + (pread(next, buffer, 4, 0) == 4 && memcmp(buffer, "next", 4) == 0);
+  close(fd);
+  close(next);
+  return result * 10 + (unlink(TMP "deleted_file") == 0 && access(TMP "deleted_file", F_OK) == -1);
+}
+
 int change_umask() {
   umask(022);
   return (umask(077) == 022) * 10 + (umask(022) == 077);
@@ -383,6 +415,8 @@ int main() {
   RUN(share_file);
   RUN(move_shared_file);
   RUN(unlink_shared_file);
+  RUN(rename_open_file);
+  RUN(delete_open_file);
   RUN(change_umask);
   RUN(map_file_offset);
   return 0;
