@@ -90,6 +90,19 @@ take out what gets done, and add what a change leaves open.
 - `stat` gives neither the permissions, the owner nor the flags that `chmod`, `chown` and `chflags` keep of a file, counts
   `st_blocks` in pages where they are of 512 bytes, and gives all files the same `st_ino`.
 
+### Libdispatch and system services
+
+- Without the thread dispatcher no thread runs the blocks of a global queue. With it nothing limits how many threads there
+  are at a time: the kernel has a limit.
+- `dispatch_sync` does not wait for the blocks that are on the queue before it: `LibDispatchPatcher` makes every queue
+  look empty to it.
+- A kqueue takes of the timers only those of libdispatch, no signal, and never reports a mach port, so that a dispatch
+  source for one stays silent.
+- Launchd knows the notification center and the system log only, and of these nothing but the messages in
+  `mach_msg_trap`. `NSFileCoordinator` does nothing, by a default in `.GlobalPreferences.plist`, as there is no
+  `filecoordinationd`.
+- All mach ports have the same name, 0x88, except those of `mach_port_construct`.
+
 ### Threads
 
 - A read of a TCP socket waits in Java, with the thread dispatcher too, and no other thread of the guest runs meanwhile.

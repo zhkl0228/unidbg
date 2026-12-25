@@ -18,6 +18,7 @@ import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.apache.commons.codec.DecoderException;
 import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.io.FileUtils;
 
 import java.io.File;
 
@@ -81,6 +82,7 @@ public class Substrate64Test extends EmulatorTest<ARMEmulator<DarwinFileIO>> imp
     protected void setUp() throws Exception {
         super.setUp();
 
+        FileUtils.forceMkdir(new File(emulator.getFileSystem().getRootDir(), "var/mobile/Documents/WechatPrivate"));
         emulator.getSyscallHandler().setEnableThreadDispatcher(true);
         emulator.getSyscallHandler().setVerbose(false);
         emulator.getMemory().addHookListener(new SymbolResolver(emulator));

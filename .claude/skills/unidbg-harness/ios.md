@@ -218,13 +218,15 @@ For an IPA, override `createEmulator` in a subclass of `IpaLoader64` and return 
 
 ### Threads and dispatch queues
 
-Keep `setEnableThreadDispatcher(true)`: without it a thread the target starts never runs. Blocks sent to dispatch queues can be steered:
+Keep `setEnableThreadDispatcher(true)`: without it neither a thread the target starts nor a block it sends to a global queue ever runs. With it both run while the function that is called waits, as for a semaphore, and go on with the next call. Blocks sent to dispatch queues can also be steered:
 
 ```java
 HookLoader.load(emulator).hookDispatchAsync((emu, dq, fun, isBarrierAsync) -> DispatchAsyncCallback.Result.direct_run);
 ```
 
 `direct_run` runs the block at once, `thread_run` on a thread of its own, `skip` drops it (a timer, analytics, networking the target does not need for the result).
+
+There are no system daemons: an XPC connection to one becomes invalid, logged as `No such service: <name>`, and the target gets the error. Hook the function that asks the daemon if the result needs its answer.
 
 ## Capturing values with Frida
 

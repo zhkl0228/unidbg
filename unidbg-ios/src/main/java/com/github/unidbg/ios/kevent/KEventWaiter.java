@@ -27,7 +27,7 @@ public class KEventWaiter extends AbstractWaiter implements Waiter {
 
     @Override
     public boolean canDispatch() {
-        return !event.pendingEventList.isEmpty();
+        return event.hasEvent();
     }
 
     @Override

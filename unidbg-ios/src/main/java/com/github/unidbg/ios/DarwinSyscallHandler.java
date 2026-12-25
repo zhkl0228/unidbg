@@ -16,6 +16,7 @@ import com.github.unidbg.ios.struct.VMStatistics;
 import com.github.unidbg.ios.struct.kernel.HostStatisticsReply;
 import com.github.unidbg.ios.struct.kernel.HostStatisticsRequest;
 import com.github.unidbg.ios.struct.kernel.MachMsgHeader;
+import com.github.unidbg.ios.struct.kernel.MigReply;
 import com.github.unidbg.ios.struct.kernel.Pthread;
 import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupData;
@@ -45,7 +46,9 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFileIO> implements SyscallHandler<DarwinFileIO>, DarwinSyscall  {
@@ -458,6 +461,13 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
         return false;
     }
 
+    private static final int BOOTSTRAP_UNKNOWN_SERVICE = 1102;
+
+    /**
+     * The services of launchd that answer here, by the ids of their messages in mach_msg_trap.
+     */
+    private static final Set<String> SERVICES = new HashSet<>(Arrays.asList("com.apple.system.logger", "com.apple.system.notification_center"));
+
     final int vproc_mig_look_up2(Pointer request, MachMsgHeader header) {
         VprocMigLookupRequest args = new VprocMigLookupRequest(request);
         args.unpack();
@@ -468,6 +478,20 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
 
         if ("cy:com.saurik.substrated".equals(serviceName)) {
             return -1;
+        }
+        if (!SERVICES.contains(serviceName)) { // else it would wait for an answer that never comes
+            log.info("No such service: {}", serviceName);
+            MigReply reply = new MigReply(request);
+            reply.unpack(); // the NDR stays
+            header.setMsgBits(false);
+            header.msgh_size = header.size() + reply.size();
+            header.msgh_remote_port = header.msgh_local_port;
+            header.msgh_local_port = 0;
+            header.msgh_id += 100; // reply Id always equals reqId+100
+            header.pack();
+            reply.retCode = BOOTSTRAP_UNKNOWN_SERVICE;
+            reply.pack();
+            return MACH_MSG_SUCCESS;
         }
 
         VprocMigLookupReply reply = new VprocMigLookupReply(request);
@@ -507,7 +531,7 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
 
     private int threadId;
 
-    private int incrementThreadId(Emulator<?> emulator) {
+    protected final int incrementThreadId(Emulator<?> emulator) {
         if (threadId == 0) {
             threadId = emulator.getPid();
         }
@@ -789,9 +813,9 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
             throw new UnsupportedOperationException();
         }
         KEvent event = (KEvent) fdMap.get(kq);
-        event.processChangeList(changelist, nchanges);
-        if (eventlist == null || nevents <= 0) {
-            return 0;
+        int receipts = event.processChangeList(changelist, nchanges, eventlist, nevents);
+        if (receipts > 0 || eventlist == null || nevents <= 0) {
+            return receipts;
         }
         RunnableTask runningTask = emulator.getThreadDispatcher().getRunningTask();
         if (runningTask != null) {
@@ -817,7 +841,7 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
     }
 
     private UnidbgPointer thread_start;
-    private int pthreadSize;
+    protected int pthreadSize;
 
     protected int bsdthread_register(UnidbgPointer thread_start, int pthreadSize) {
         this.thread_start = thread_start;

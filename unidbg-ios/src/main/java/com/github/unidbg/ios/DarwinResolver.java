@@ -125,6 +125,7 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
                 map.put("AppleICUForce24HourTime", true);
                 map.put("AppleLanguages", new String[] { locale.getLanguage() });
                 map.put("AppleLocale", locale.toString());
+                map.put("NSFileCoordinatorDoesNothing", true); // there is no filecoordinationd that could grant an access
                 NSDictionary root = (NSDictionary) NSDictionary.fromJavaObject(map);
                 ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
                 try {

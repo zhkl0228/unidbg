@@ -84,6 +84,11 @@ public abstract class BaseTask implements RunnableTask {
     protected final Number continueRun(AbstractEmulator<?> emulator, long until) {
         Backend backend = emulator.getBackend();
         backend.context_restore(this.context);
+        Waiter waiter = getWaiter();
+        if (waiter != null) {
+            waiter.onContinueRun(emulator); // which may write the pc
+            setWaiter(emulator, null);
+        }
         long pc;
         if (emulator.is32Bit()) {
             pc = backend.reg_read(ArmConst.UC_ARM_REG_PC).intValue() & 0xfffffffeL;
@@ -95,11 +100,6 @@ public abstract class BaseTask implements RunnableTask {
         }
         if (log.isDebugEnabled()) {
             log.debug("continue run task={}, pc={}, until=0x{}", this, UnidbgPointer.pointer(emulator, pc), Long.toHexString(until));
-        }
-        Waiter waiter = getWaiter();
-        if (waiter != null) {
-            waiter.onContinueRun(emulator);
-            setWaiter(emulator, null);
         }
         return emulator.emulate(pc, until);
     }
