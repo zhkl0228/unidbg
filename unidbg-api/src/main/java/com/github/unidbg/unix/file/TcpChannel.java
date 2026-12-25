@@ -276,15 +276,21 @@ public class TcpChannel {
     }
 
     public final int takeError() {
-        update();
-        int error = this.error;
+        int error = getError();
         this.error = 0;
         return error;
     }
 
-    public final boolean hasError() {
+    /**
+     * @return what {@link #takeError()} would give
+     */
+    public final int getError() {
         update();
-        return error != 0;
+        return error;
+    }
+
+    public final boolean hasError() {
+        return getError() != 0;
     }
 
     /**

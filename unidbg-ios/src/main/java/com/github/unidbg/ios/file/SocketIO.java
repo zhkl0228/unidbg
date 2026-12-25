@@ -380,6 +380,16 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
         return available();
     }
 
+    @Override
+    public long getInputSize() {
+        return getNextSize();
+    }
+
+    @Override
+    public long getOutputSpace() {
+        return options.get(SO_SNDBUF);
+    }
+
     /**
      * Gives the guest as much of a sockaddr as it has space for, and the size of all of it.
      */

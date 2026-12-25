@@ -19,6 +19,7 @@ public final class PipedFileIO extends UnnamedFileIO {
     private static final Logger log = LoggerFactory.getLogger(PipedFileIO.class);
 
     private static final int SIZE = 0x10000;
+    private static final int FIRST_SIZE = 0x4000; // of the buffer, until a write needs more
     private static final int PIPE_BUF = 512; // a write up to this size is never split
 
     /**
@@ -37,6 +38,7 @@ public final class PipedFileIO extends UnnamedFileIO {
     private final DataQueue queue;
     private PipedFileIO other;
     private boolean closed;
+    private boolean expanded;
 
     private PipedFileIO(int oflags, DataQueue queue) {
         super(oflags);
@@ -72,6 +74,35 @@ public final class PipedFileIO extends UnnamedFileIO {
     @Override
     protected int available() {
         return queue.available();
+    }
+
+    @Override
+    public long getInputSize() {
+        return queue.available();
+    }
+
+    @Override
+    public long getOutputSpace() {
+        return other.closed ? 0 : (expanded ? SIZE : FIRST_SIZE) - queue.available();
+    }
+
+    @Override
+    public int getPendingError() {
+        return 0;
+    }
+
+    /**
+     * A read counts as well: the kqueue tells of what it left.
+     */
+    @Override
+    public long getTotalInput() {
+        long totalRead = queue.getTotalWritten() - queue.available();
+        return queue.getTotalWritten() + totalRead;
+    }
+
+    @Override
+    public long getTotalSpace() {
+        return getTotalInput();
     }
 
     @Override
@@ -111,6 +142,7 @@ public final class PipedFileIO extends UnnamedFileIO {
         if (length < data.length && (length == 0 || data.length <= PIPE_BUF)) {
             return -UnixEmulator.EAGAIN;
         }
+        expanded |= queue.available() + data.length > FIRST_SIZE;
         queue.add(data, 0, length);
         return length;
     }

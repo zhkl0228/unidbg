@@ -47,6 +47,7 @@ public final class PairedSocket extends SocketIO {
     private boolean inputEnded, outputEnded;
     private int error;
     private int sendSize;
+    private long totalReceived; // the number of writes
 
     private PairedSocket(boolean messages) {
         super(messages ? MAX_MESSAGE_SIZE : STREAM_SIZE, messages ? MESSAGES_SIZE : STREAM_SIZE);
@@ -157,6 +158,7 @@ public final class PairedSocket extends SocketIO {
         if (length < data.length && length < Math.min(STREAM_LOW_WATER, sendSize)) {
             return -UnixEmulator.EAGAIN;
         }
+        peer.totalReceived++;
         peer.incoming.add(data, 0, length);
         return length;
     }
@@ -183,6 +185,7 @@ public final class PairedSocket extends SocketIO {
         if (!peer.canTakeMessage(data.length)) {
             return -UnixEmulator.ENOBUFS;
         }
+        peer.totalReceived++;
         peer.incoming.add(data, 0, data.length);
         return data.length;
     }
@@ -239,6 +242,31 @@ public final class PairedSocket extends SocketIO {
     @Override
     protected int getNextSize() {
         return messages ? Math.max(incoming.getFirstSize(), 0) : incoming.available();
+    }
+
+    @Override
+    public long getInputSize() {
+        return incoming.available(); // of all messages
+    }
+
+    @Override
+    public long getOutputSpace() {
+        return messages || peer == null ? sendSize : getStreamSpace();
+    }
+
+    @Override
+    public int getPendingError() {
+        return error;
+    }
+
+    @Override
+    public long getTotalInput() {
+        return totalReceived;
+    }
+
+    @Override
+    public long getTotalSpace() {
+        return peer == null ? 0 : peer.incoming.getTotalWritten() - peer.incoming.available();
     }
 
     @Override

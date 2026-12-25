@@ -200,14 +200,20 @@ public final class UdpChannel {
     }
 
     public boolean hasError() {
-        canRead();
-        return refused;
+        return getError() != 0;
     }
 
     public int takeError() {
-        canRead();
-        boolean refused = this.refused;
+        int error = getError();
         this.refused = false;
+        return error;
+    }
+
+    /**
+     * @return what {@link #takeError()} would give
+     */
+    public int getError() {
+        canRead();
         return refused ? UnixEmulator.ECONNREFUSED : 0;
     }
 

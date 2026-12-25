@@ -4,6 +4,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.file.ios.StatStructure;
+import com.github.unidbg.ios.kevent.KEventSource;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.LimitedFileIO;
@@ -13,7 +14,7 @@ import java.util.Objects;
 /**
  * What has no name in the file system: a socket, or one end of a pipe.
  */
-abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO {
+abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO, KEventSource {
 
     private static final int FIONREAD = 0x4004667f;
     private static final int FIONBIO = 0x8004667e;
@@ -91,14 +92,6 @@ abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO {
     @Override
     public boolean raisesSignal(int count) {
         return true;
-    }
-
-    /**
-     * Only an epoll asks.
-     */
-    @Override
-    public final long getTotalSpace() {
-        throw new UnsupportedOperationException();
     }
 
     @Override

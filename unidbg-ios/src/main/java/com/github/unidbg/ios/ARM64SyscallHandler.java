@@ -103,7 +103,6 @@ import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.pointer.UnidbgStructure;
 import com.github.unidbg.thread.PopContextException;
-import com.github.unidbg.thread.RunnableTask;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.unix.UnixEmulator;
@@ -596,7 +595,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, pthread_canceled(emulator));
                     return;
                 case 334:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, semwait_signal(emulator));
+                    returnResult(emulator, semwait_signal(emulator));
                     return;
                 case 336:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, proc_info(emulator, 0));
@@ -640,6 +639,12 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 361:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, bsdthread_terminate(emulator));
                     return;
+                case 362:
+                    returnResult(emulator, kqueue());
+                    return;
+                case 363:
+                    returnResult(emulator, kevent(emulator, false));
+                    return;
                 case 366:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, bsdthread_register(emulator));
                     return;
@@ -651,7 +656,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, 0);
                     return;
                 case 369:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, kevent64(emulator));
+                    returnResult(emulator, kevent(emulator, true));
                     return;
                 case 372:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, thread_selfid(emulator));
@@ -674,13 +679,13 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, close_NOCANCEL(emulator));
                     return;
                 case 423:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, semwait_signal(emulator));
+                    returnResult(emulator, semwait_signal(emulator));
                     return;
                 case 428:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, audit_session_self());
                     return;
                 case 443:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, guarded_kqueue_np(emulator));
+                    returnResult(emulator, guarded_kqueue_np(emulator));
                     return;
                 case 0x80000000:
                     NR = backend.reg_read(Arm64Const.UC_ARM64_REG_X3).intValue();
@@ -1119,27 +1124,13 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private long semaphore_timedwait_trap(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int port = context.getIntArg(0);
-        log.info("semaphore_timedwait_trap port={}", port);
-        Logger log = ARM64SyscallHandler.log;
-        if (!log.isDebugEnabled()) {
-            log = LoggerFactory.getLogger(AbstractEmulator.class);
-        }
-        if (log.isDebugEnabled()) {
-            createBreaker(emulator).debug("_os_semaphore_wait");
-        }
-        return 0;
-    }
-
     private long _os_semaphore_signal(Emulator<?> emulator) {
         int semaphore = emulator.getContext().getIntArg(0);
         if (log.isDebugEnabled()) {
             log.debug("_os_semaphore_signal semaphore={}", semaphore);
         }
         if (semaphore != 0) {
-            semaphoreMap.put(semaphore, Boolean.TRUE);
+            signalSemaphore(semaphore);
         }
         Logger log = ARM64SyscallHandler.log;
         if (!log.isDebugEnabled()) {
@@ -1693,7 +1684,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
     }
 
-    protected int semwait_signal(Emulator<?> emulator) {
+    private int semwait_signal(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int cond_sem = context.getIntArg(0);
         int mutex_sem = context.getIntArg(1);
@@ -1701,23 +1692,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int relative = context.getIntArg(3);
         long tv_sec = context.getLongArg(4);
         int tv_nsec = context.getIntArg(5);
-        RunnableTask runningTask = emulator.getThreadDispatcher().getRunningTask();
-        String msg = "semwait_signal cond_sem=" + cond_sem + ", mutex_sem=" + mutex_sem + ", timeout=" + timeout + ", relative=" + relative + ", tv_sec=" + tv_sec + ", tv_nsec=" + tv_nsec;
-        if (threadDispatcherEnabled && runningTask != null) {
-            if (log.isDebugEnabled()) {
-                log.debug(msg);
-            }
-            return semwait_signal(emulator, runningTask, cond_sem, mutex_sem, timeout, relative, tv_sec, tv_nsec);
-        }
-        log.info(msg);
-        try {
-            Thread.sleep(tv_sec * 1000L + tv_nsec / 1000_000L, (int) (tv_nsec % 1000_000L));
-            emulator.getMemory().setErrno(ETIMEDOUT);
-            return -1;
-        } catch (InterruptedException e) {
-            emulator.getMemory().setErrno(UnixEmulator.EINVAL);
-            return -1;
-        }
+        return semwait_signal(emulator, cond_sem, mutex_sem, timeout, relative, tv_sec, tv_nsec);
     }
 
     private static final int SANDBOX_CHECK = 2;
@@ -2865,6 +2840,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
                 reply.body.msgh_descriptor_count = 1;
                 reply.semaphore.name = ThreadLocalRandom.current().nextInt() & 0x7fffffff;
+                createSemaphore(reply.semaphore.name, args.value);
                 reply.semaphore.pad1 = 0;
                 reply.semaphore.pad2 = 0;
                 reply.semaphore.disposition = 17; // meaning?
@@ -2882,7 +2858,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 if (log.isDebugEnabled()) {
                     log.debug("semaphore_destroy args={}", args);
                 }
-                semaphoreMap.remove(args.semaphore.name);
+                destroySemaphore(args.semaphore.name);
 
                 // Not unpacked: the request has no NDR, so its bytes are not to be kept
                 SemaphoreDestroyReply reply = new SemaphoreDestroyReply(request);
@@ -3728,16 +3704,21 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return 5;
     }
 
-    private int kevent64(Emulator<?> emulator) {
+    /**
+     * @param extended true for kevent64, which has flags before the timeout
+     */
+    private int kevent(Emulator<?> emulator, boolean extended) {
         RegisterContext context = emulator.getContext();
         int kq = context.getIntArg(0);
         Pointer changelist = context.getPointerArg(1);
         int nchanges = context.getIntArg(2);
         Pointer eventlist = context.getPointerArg(3);
         int nevents = context.getIntArg(4);
-        int flags = context.getIntArg(5);
-        Pointer timeout = context.getPointerArg(6);
-        return kevent64(emulator, kq, changelist, nchanges, eventlist, nevents, flags, TimeSpec.createTimeSpec(emulator, timeout));
+        if (extended && context.getIntArg(5) != 0) { // iOS 7 has none
+            throw new UnsupportedOperationException("kevent64 flags=0x" + Integer.toHexString(context.getIntArg(5)));
+        }
+        Pointer timeout = context.getPointerArg(extended ? 6 : 5);
+        return kevent(emulator, kq, changelist, nchanges, eventlist, nevents, extended, TimeSpec.createTimeSpec(emulator, timeout));
     }
 
     private int sigprocmask(Emulator<?> emulator) {

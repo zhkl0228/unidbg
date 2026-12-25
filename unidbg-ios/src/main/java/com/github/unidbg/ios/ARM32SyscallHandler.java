@@ -89,7 +89,6 @@ import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.pointer.UnidbgStructure;
 import com.github.unidbg.thread.PopContextException;
-import com.github.unidbg.thread.RunnableTask;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.unix.UnixEmulator;
@@ -434,7 +433,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, disable_threadsignal(emulator));
                     return;
                 case 334:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, semwait_signal(emulator));
+                    returnResult(emulator, semwait_signal(emulator));
                     return;
                 case 336:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, proc_info(emulator));
@@ -470,7 +469,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, bsdthread_terminate(emulator));
                     return;
                 case 362:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, kqueue());
+                    returnResult(emulator, kqueue());
                     return;
                 case 366:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, bsdthread_register(emulator));
@@ -483,7 +482,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, 0);
                     return;
                 case 369:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, kevent64(emulator));
+                    returnResult(emulator, kevent64(emulator));
                     return;
                 case 372:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, thread_selfid(emulator));
@@ -510,13 +509,13 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, close_NOCANCEL(emulator));
                     return;
                 case 423:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, semwait_signal(emulator));
+                    returnResult(emulator, semwait_signal(emulator));
                     return;
                 case 428:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, audit_session_self());
                     return;
                 case 443:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, guarded_kqueue_np(emulator));
+                    returnResult(emulator, guarded_kqueue_np(emulator));
                     return;
                 case 0x80000000:
                     NR = backend.reg_read(ArmConst.UC_ARM_REG_R3).intValue();
@@ -866,9 +865,8 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         int nchanges = context.getR2Int();
         Pointer eventlist = context.getR3Pointer();
         int nevents = context.getR4Int();
-        int flags = context.getR5Int();
         Pointer timeout = context.getR6Pointer();
-        return kevent64(emulator, kq, changelist, nchanges, eventlist, nevents, flags, TimeSpec.createTimeSpec(emulator, timeout));
+        return kevent(emulator, kq, changelist, nchanges, eventlist, nevents, true, TimeSpec.createTimeSpec(emulator, timeout));
     }
 
     private int _kernelrpc_mach_port_allocate_trap(Emulator<?> emulator) {
@@ -1193,23 +1191,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         int relative = context.getR3Int();
         long tv_sec = context.getR4Int() | (long) context.getR5Int() << 32;
         int tv_nsec = context.getR6Int();
-        RunnableTask runningTask = emulator.getThreadDispatcher().getRunningTask();
-        String msg = "semwait_signal cond_sem=" + cond_sem + ", mutex_sem=" + mutex_sem + ", timeout=" + timeout + ", relative=" + relative + ", tv_sec=" + tv_sec + ", tv_nsec=" + tv_nsec;
-        if (threadDispatcherEnabled && runningTask != null) {
-            if (log.isDebugEnabled()) {
-                log.debug(msg);
-            }
-            return semwait_signal(emulator, runningTask, cond_sem, mutex_sem, timeout, relative, tv_sec, tv_nsec);
-        }
-        log.info(msg);
-        try {
-            Thread.sleep(tv_sec * 1000L + tv_nsec / 1000L, tv_nsec % 1000);
-            emulator.getMemory().setErrno(ETIMEDOUT);
-            return -1;
-        } catch (InterruptedException e) {
-            emulator.getMemory().setErrno(UnixEmulator.EINVAL);
-            return -1;
-        }
+        return semwait_signal(emulator, cond_sem, mutex_sem, timeout, relative, tv_sec, tv_nsec);
     }
 
     private static final int PROC_INFO_CALL_SETCONTROL = 0x5;

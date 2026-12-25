@@ -31,6 +31,21 @@ public abstract class LocalUdpSocket extends SocketIO implements FileIO {
     }
 
     @Override
+    public int getPendingError() {
+        return 0;
+    }
+
+    @Override
+    public long getTotalInput() {
+        return 0; // there never is any
+    }
+
+    @Override
+    public long getTotalSpace() {
+        return 0; // there always is some
+    }
+
+    @Override
     public boolean hasMessages() {
         return true;
     }

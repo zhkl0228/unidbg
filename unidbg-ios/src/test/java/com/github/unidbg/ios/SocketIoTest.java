@@ -1,38 +1,16 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
-import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
-import com.github.unidbg.file.ios.DarwinFileIO;
-import com.github.unidbg.memory.Memory;
 import org.junit.Test;
 
-import java.io.File;
 import java.io.IOException;
 
-import static org.junit.Assert.assertEquals;
-
 /**
- * Sockets, pipes and poll. In src/test/native/socket_io.c, whose functions return 0 or the line of what was wrong.
+ * Sockets, pipes and poll
  */
-public class SocketIoTest {
+public class SocketIoTest extends AbstractNativeTest {
 
-    private boolean threads = true;
-
-    private void check(String... symbolNames) throws IOException {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
-            try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
-                Memory memory = emulator.getMemory();
-                memory.setLibraryResolver(new DarwinResolver());
-                emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
-                Module module = memory.load(new File("src/test/resources/example_binaries/libsocket_io.dylib"));
-                for (String symbolName : symbolNames) {
-                    assertEquals(symbolName + " on " + emulator.getBackend().getClass().getSimpleName(), 0, module.callFunction(emulator, "_" + symbolName).intValue());
-                }
-            }
-        }
+    public SocketIoTest() {
+        super("libsocket_io.dylib");
     }
 
     @Test

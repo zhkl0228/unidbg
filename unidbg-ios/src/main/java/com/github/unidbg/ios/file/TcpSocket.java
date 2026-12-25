@@ -160,6 +160,29 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     }
 
     @Override
+    public long getInputSize() {
+        if (channel.isListening()) {
+            return channel.hasConnection() ? 1 : 0; // the host does not tell of more
+        }
+        return super.getInputSize();
+    }
+
+    @Override
+    public int getPendingError() {
+        return channel.getError();
+    }
+
+    @Override
+    public long getTotalInput() {
+        return channel.getTotalInput();
+    }
+
+    @Override
+    public long getTotalSpace() {
+        return channel.getTotalSpace();
+    }
+
+    @Override
     protected boolean hasSpace() {
         return channel.isConnected() && channel.hasSpace();
     }

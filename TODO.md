@@ -97,7 +97,10 @@ take out what gets done, and add what a change leaves open.
   `SOCK_DGRAM` does not connect to a path. Raw sockets and those for `IPPROTO_ICMP` throw.
 - The flags of `send` and `recv` that throw are among others `MSG_WAITALL` and `MSG_OOB`, and `getsockopt` throws for an
   option that is not known. `setsockopt` logs it and succeeds, where a device fails with `ENOPROTOOPT`.
-- A kqueue throws for a socket or a pipe (`EVFILT_READ` and `EVFILT_WRITE`), and so does a dispatch source for one.
+- When the other side has ended a TCP connection and then resets it, only the next write tells: a poll and a kqueue still
+  report the end alone, as on Android.
+- `EVFILT_READ` gives the size of the next datagram for a UDP socket, where a device gives that of all, and 1 for a socket
+  that listens, however many connections wait.
 - `SIGPIPE` does not end the process when it has no handler, the log warns of it.
 
 ### Libdispatch and system services
@@ -106,8 +109,8 @@ take out what gets done, and add what a change leaves open.
   are at a time: the kernel has a limit.
 - `dispatch_sync` does not wait for the blocks that are on the queue before it: `LibDispatchPatcher` makes every queue
   look empty to it.
-- A kqueue takes of the timers only those of libdispatch, no signal, and never reports a mach port, so that a dispatch
-  source for one stays silent.
+- A kqueue never reports a mach port, so that a dispatch source for one stays silent. It throws for a regular file and the
+  standard streams, for `NOTE_LOWAT`, and for the filters `EVFILT_VNODE`, `EVFILT_PROC`, `EVFILT_AIO` and `EVFILT_FS`.
 - Launchd knows the notification center and the system log only, and of these nothing but the messages in
   `mach_msg_trap`. `NSFileCoordinator` does nothing, by a default in `.GlobalPreferences.plist`, as there is no
   `filecoordinationd`.
@@ -115,7 +118,6 @@ take out what gets done, and add what a change leaves open.
 
 ### Threads
 
-- A signal does not end the wait for a semaphore or a kevent: its handler runs, and the call goes on waiting.
 - A signal that comes while it is blocked is not delivered once it is unblocked. On Android it is.
 
 ## Backends

@@ -133,6 +133,21 @@ public class UdpSocket extends InetSocketIO {
     }
 
     @Override
+    public int getPendingError() {
+        return channel.getError();
+    }
+
+    @Override
+    public long getTotalInput() {
+        return channel.getTotalInput();
+    }
+
+    @Override
+    public long getTotalSpace() {
+        return 0; // there always is some
+    }
+
+    @Override
     protected boolean hasSpace() {
         return true;
     }

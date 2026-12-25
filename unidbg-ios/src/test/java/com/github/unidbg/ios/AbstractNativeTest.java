@@ -1,0 +1,43 @@
+package com.github.unidbg.ios;
+
+import com.github.unidbg.Emulator;
+import com.github.unidbg.Module;
+import com.github.unidbg.arm.backend.BackendFactory;
+import com.github.unidbg.arm.backend.DynarmicFactory;
+import com.github.unidbg.arm.backend.Unicorn2Factory;
+import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.memory.Memory;
+
+import java.io.File;
+import java.io.IOException;
+
+import static org.junit.Assert.assertEquals;
+
+/**
+ * Tests that are written in C, in src/test/native: functions of a library that return 0 or the line of what was wrong.
+ */
+abstract class AbstractNativeTest {
+
+    private final String libraryName;
+
+    boolean threads = true;
+
+    AbstractNativeTest(String libraryName) {
+        this.libraryName = libraryName;
+    }
+
+    final void check(String... symbolNames) throws IOException {
+        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
+            try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
+                Memory memory = emulator.getMemory();
+                memory.setLibraryResolver(new DarwinResolver());
+                emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
+                Module module = memory.load(new File("src/test/resources/example_binaries", libraryName));
+                for (String symbolName : symbolNames) {
+                    assertEquals(symbolName + " on " + emulator.getBackend().getClass().getSimpleName(), 0, module.callFunction(emulator, "_" + symbolName).intValue());
+                }
+            }
+        }
+    }
+
+}

@@ -13,9 +13,7 @@ import com.github.unidbg.ios.file.PairedSocket;
 import com.github.unidbg.ios.file.PipedFileIO;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.file.TcpSocket;
-import com.github.unidbg.ios.kevent.KEvent;
-import com.github.unidbg.ios.kevent.KEvent64;
-import com.github.unidbg.ios.kevent.KEventWaiter;
+import com.github.unidbg.ios.kevent.KQueue;
 import com.github.unidbg.ios.signal.SigAction;
 import com.github.unidbg.ios.signal.SignalTask;
 import com.github.unidbg.ios.struct.VMStatistics;
@@ -29,7 +27,6 @@ import com.github.unidbg.ios.struct.kernel.VprocMigLookupData;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupReply;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupRequest;
 import com.github.unidbg.ios.thread.BsdThread;
-import com.github.unidbg.ios.thread.SemWaiter;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.pointer.UnidbgStructure;
@@ -37,7 +34,6 @@ import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
 import com.github.unidbg.spi.SyscallHandler;
-import com.github.unidbg.thread.RunnableTask;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.thread.ThreadDispatcher;
@@ -46,6 +42,7 @@ import com.github.unidbg.unix.BlockingSyscallHandler;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.LimitedFileIO;
 import com.github.unidbg.unix.struct.TimeSpec;
+import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.unix.thread.WriteWaiter;
 import com.sun.jna.Pointer;
 import org.apache.commons.io.FilenameUtils;
@@ -160,6 +157,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     @Override
     protected final boolean raisePipeSignal(Emulator<?> emulator, Task thread) {
+        onSignal(SIGPIPE);
         SigAction action = sigActionMap.get(SIGPIPE);
         if (action != null && action.hasHandler()) {
             return emulator.getThreadDispatcher().sendSignal(thread.getId(), SIGPIPE, new SignalTask(SIGPIPE, action));
@@ -722,6 +720,13 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return (++threadId) & 0xffff;
     }
 
+    /**
+     * Tells the kqueues of a signal for the process, whatever it does with it. One for a thread they do not get.
+     */
+    private void onSignal(int sig) {
+        fdMap.values().stream().filter(KQueue.class::isInstance).distinct().forEach(file -> ((KQueue) file).onSignal(sig));
+    }
+
     private int processSignal(ThreadDispatcher threadDispatcher, int sig, Task task, SigAction action) {
         if (action != null && action.hasHandler()) {
             SignalOps signalOps = task.isMainThread() ? threadDispatcher : task;
@@ -777,51 +782,91 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return -UnixEmulator.EINVAL; // it was not: pthread_markcancel is not there
     }
 
-    protected int _semaphore_wait_trap(Emulator<?> emulator) {
+    protected final int _semaphore_wait_trap(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int port = context.getIntArg(0);
         if (log.isDebugEnabled()) {
             log.debug("_semaphore_wait_trap port={}, LR={}", port, context.getLRPointer());
-        }
-        if (log.isDebugEnabled()) {
             createBreaker(emulator).debug("_semaphore_wait_trap port=" + port);
         }
-        RunnableTask runningTask = emulator.getThreadDispatcher().getRunningTask();
-        if (threadDispatcherEnabled && runningTask != null) {
-            runningTask.setWaiter(emulator, new SemWaiter(port, semaphoreMap));
-            throw new ThreadContextSwitchException().setReturnValue(0);
+        if (canWait(emulator)) {
+            return waitForSemaphore(emulator, port, -1, KERN_OPERATION_TIMED_OUT, KERN_ABORTED);
         }
         if (LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
             createBreaker(emulator).debug("_semaphore_wait_trap port=" + port);
         }
+        takeSemaphore(port); // goes on even if it was not signaled: nobody would do it meanwhile
         return 0;
     }
 
-    protected final Map<Integer, Boolean> semaphoreMap = new HashMap<>();
+    private static final int KERN_ABORTED = 14;
+    private static final int KERN_OPERATION_TIMED_OUT = 49;
 
-    protected int semwait_signal(Emulator<?> emulator, RunnableTask runningTask, int cond_sem, int mutex_sem, int timeout, int relative,
-                                 long tv_sec, int tv_nsec) {
-        if (timeout == 1 && relative == 1 && (tv_sec > 0 || tv_nsec > 0)) {
-            if (threadDispatcherEnabled) {
-                runningTask.setWaiter(emulator, new SemWaiter(cond_sem, semaphoreMap, tv_sec, tv_nsec));
-                throw new ThreadContextSwitchException().setReturnValue(0);
-            }
-
-            try {
-                TimeUnit.NANOSECONDS.sleep(TimeUnit.SECONDS.toNanos(tv_sec) + tv_nsec);
-                emulator.getMemory().setErrno(ETIMEDOUT);
-                return -1;
-            } catch (InterruptedException e) {
-                throw new IllegalStateException(e);
-            }
+    protected final int semaphore_timedwait_trap(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int port = context.getIntArg(0);
+        long sec = context.getIntArg(1) & 0xffffffffL;
+        int nsec = context.getIntArg(2);
+        if (log.isDebugEnabled()) {
+            log.debug("semaphore_timedwait_trap port={}, sec={}, nsec={}, LR={}", port, sec, nsec, context.getLRPointer());
         }
-        if (mutex_sem != 0 || timeout != 0 ||
-                relative != 0 || tv_sec != 0 || tv_nsec != 0) {
-            createBreaker(emulator).debug("semwait_signal cond_sem=" + cond_sem);
+        return waitForSemaphore(emulator, port, toMillis(sec, nsec), KERN_OPERATION_TIMED_OUT, KERN_ABORTED);
+    }
+
+    /**
+     * How often each semaphore can be taken without a wait
+     */
+    private final Map<Integer, Integer> semaphores = new HashMap<>();
+
+    protected final void createSemaphore(int port, int value) {
+        semaphores.put(port, value);
+    }
+
+    protected final void destroySemaphore(int port) {
+        semaphores.remove(port);
+    }
+
+    protected final void signalSemaphore(int port) {
+        semaphores.merge(port, 1, Integer::sum);
+    }
+
+    private boolean isSignaled(int port) {
+        return semaphores.getOrDefault(port, 0) > 0;
+    }
+
+    private boolean takeSemaphore(int port) {
+        if (isSignaled(port)) {
+            semaphores.merge(port, -1, Integer::sum);
+            return true;
+        }
+        return false;
+    }
+
+    private static long toMillis(long sec, int nsec) {
+        return TimeUnit.SECONDS.toMillis(sec) + TimeUnit.NANOSECONDS.toMillis(nsec);
+    }
+
+    /**
+     * @param waitMillis negative to wait without a limit
+     */
+    private int waitForSemaphore(Emulator<?> emulator, int port, long waitMillis, int timedOutResult, int interruptedResult) {
+        IntSupplier call = () -> takeSemaphore(port) ? 0 : timedOutResult;
+        if (canWait(emulator)) {
+            return waitFor(emulator, new PollWaiter(() -> isSignaled(port), call, waitMillis, interruptedResult));
+        }
+        waitInJava("semaphore", () -> isSignaled(port), waitMillis);
+        return call.getAsInt();
+    }
+
+    protected final int semwait_signal(Emulator<?> emulator, int cond_sem, int mutex_sem, int timeout, int relative, long tv_sec, int tv_nsec) {
+        if (log.isDebugEnabled()) {
+            log.debug("semwait_signal cond_sem={}, mutex_sem={}, timeout={}, relative={}, tv_sec={}, tv_nsec={}", cond_sem, mutex_sem, timeout, relative, tv_sec, tv_nsec);
+        }
+        if (mutex_sem != 0 || timeout != relative) {
             throw new UnsupportedOperationException("semwait_signal cond_sem=" + cond_sem + ", mutex_sem=" + mutex_sem + ", timeout=" + timeout + ", relative=" + relative + ", tv_sec=" + tv_sec + ", tv_nsec=" + tv_nsec);
         }
-        runningTask.setWaiter(emulator, new SemWaiter(cond_sem, semaphoreMap));
-        throw new ThreadContextSwitchException().setReturnValue(0);
+        long waitMillis = timeout == 0 && canWait(emulator) ? -1 : toMillis(tv_sec, tv_nsec);
+        return waitForSemaphore(emulator, cond_sem, waitMillis, -UnixEmulator.ETIMEDOUT, -UnixEmulator.EINTR);
     }
 
     protected int disable_threadsignal(Emulator<DarwinFileIO> emulator) {
@@ -892,6 +937,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
         Task task = emulator.get(Task.TASK_KEY);
         if ((pid == 0 || pid == emulator.getPid()) && sig > 0 && task != null) {
+            onSignal(sig);
             SigAction action = sigActionMap.get(sig);
             return processSignal(emulator.getThreadDispatcher(), sig, task, action);
         }
@@ -985,51 +1031,54 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
     }
 
-    protected int kqueue() {
-        if (log.isDebugEnabled()) {
-            log.debug("kqueue");
-        }
-        int fd = getMinFd();
-        fdMap.put(fd, new KEvent(0));
-        return fd;
+    protected final int kqueue() {
+        KQueue queue = new KQueue(fdMap);
+        log.debug("kqueue {}", queue);
+        return addFileIO(queue);
     }
 
-    protected int guarded_kqueue_np(Emulator<?> emulator) {
+    /**
+     * Only the owner of the guard may close it, which nobody else tries.
+     */
+    protected final int guarded_kqueue_np(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         Pointer guard = context.getPointerArg(0);
         int guardFlags = context.getIntArg(1);
-        KEvent64 kev = new KEvent64(guard.getPointer(0));
-        kev.unpack();
         if (log.isDebugEnabled()) {
-            log.debug("guarded_kqueue_np kev={}, guardFlags=0x{}, LR={}", kev, Integer.toHexString(guardFlags), context.getLRPointer());
+            log.debug("guarded_kqueue_np guard={}, guardFlags=0x{}, LR={}", guard, Integer.toHexString(guardFlags), context.getLRPointer());
         }
-        int fd = getMinFd();
-        fdMap.put(fd, new KEvent(guardFlags));
-        return fd;
+        return kqueue();
     }
 
-    protected int kevent64(Emulator<?> emulator, int kq, Pointer changelist, int nchanges, Pointer eventlist, int nevents, int flags, TimeSpec timeSpec) {
-        RegisterContext context = emulator.getContext();
+    /**
+     * @param extended true for kevent64, false for kevent
+     * @param timeout null to wait without a limit
+     */
+    protected final int kevent(Emulator<?> emulator, int kq, Pointer changelist, int nchanges, Pointer eventlist, int nevents, boolean extended, TimeSpec timeout) {
         if (log.isDebugEnabled()) {
-            log.debug("kevent64 kq={}, changelist={}, nchanges={}, eventlist={}, nevents={}, flags=0x{}, timeSpec={}, LR={}", kq, changelist, nchanges, eventlist, nevents, Integer.toHexString(flags), timeSpec, context.getLRPointer());
+            log.debug("kevent kq={}, changelist={}, nchanges={}, eventlist={}, nevents={}, extended={}, timeout={}, LR={}", kq, changelist, nchanges, eventlist, nevents, extended, timeout, emulator.getContext().getLRPointer());
         }
-        if (timeSpec != null) {
-            throw new UnsupportedOperationException();
+        if (timeout != null && !timeout.isValid()) {
+            return -UnixEmulator.EINVAL;
         }
-        KEvent event = (KEvent) fdMap.get(kq);
-        int receipts = event.processChangeList(changelist, nchanges, eventlist, nevents);
-        if (receipts > 0 || eventlist == null || nevents <= 0) {
-            return receipts;
+        DarwinFileIO file = fdMap.get(kq);
+        if (!(file instanceof KQueue)) {
+            return -UnixEmulator.EBADF;
         }
-        RunnableTask runningTask = emulator.getThreadDispatcher().getRunningTask();
-        if (runningTask != null) {
-            runningTask.setWaiter(emulator, new KEventWaiter(event, eventlist, nevents));
-            throw new ThreadContextSwitchException();
+        KQueue queue = (KQueue) file;
+        if (queue.isForOther(extended)) {
+            return -UnixEmulator.EINVAL;
         }
-        if (log.isDebugEnabled() || LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
-            createBreaker(emulator).debug("kevent64 unhandled");
+        int ret = queue.change(changelist, nchanges, eventlist, nevents);
+        if (ret != 0 || nevents == 0) {
+            return ret;
         }
-        return 0;
+        long waitMillis = -1;
+        if (timeout != null) {
+            long nanos = timeout.toNanos();
+            waitMillis = TimeUnit.NANOSECONDS.toMillis(nanos) + (nanos % 1000000 == 0 ? 0 : 1);
+        }
+        return waitForFiles(emulator, "kevent", queue::canRead, () -> queue.getEvents(eventlist, nevents), waitMillis);
     }
 
     protected int psynch_cvbroad(Emulator<DarwinFileIO> emulator) {
@@ -1063,7 +1112,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             log.debug("bsdthread_terminate freeaddr={}, freesize={}, kport={}, joinsem={}", freeaddr, freesize, kport, joinsem);
         }
         if (joinsem != 0) {
-            semaphoreMap.put(joinsem, Boolean.TRUE);
+            signalSemaphore(joinsem);
         }
         Task task = emulator.get(Task.TASK_KEY);
         if (task instanceof ThreadTask) {
