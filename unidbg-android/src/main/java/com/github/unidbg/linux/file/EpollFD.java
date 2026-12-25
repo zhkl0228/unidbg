@@ -161,4 +161,9 @@ public class EpollFD extends BaseAndroidFileIO {
         return "Epoll: " + items.keySet();
     }
 
+    @Override
+    public String getPath() {
+        return "anon_inode:[eventpoll]";
+    }
+
 }

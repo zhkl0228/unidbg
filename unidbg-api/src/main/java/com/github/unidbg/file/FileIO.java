@@ -39,9 +39,9 @@ public interface FileIO {
 
     int sendto(byte[] data, int flags, Pointer dest_addr, int addrlen);
 
-    int lseek(int offset, int whence);
+    long lseek(long offset, int whence);
 
-    int ftruncate(int length);
+    int ftruncate(long length);
 
     int getpeername(Pointer addr, Pointer addrlen);
 
@@ -51,9 +51,7 @@ public interface FileIO {
 
     int getsockname(Pointer addr, Pointer addrlen);
 
-    long mmap2(Emulator<?> emulator, long addr, int aligned, int prot, int offset, int length) throws IOException;
-
-    int llseek(long offset, Pointer result, int whence);
+    long mmap2(Emulator<?> emulator, long addr, int aligned, int prot, long offset, int length) throws IOException;
 
     int recvfrom(Backend backend, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen);
 

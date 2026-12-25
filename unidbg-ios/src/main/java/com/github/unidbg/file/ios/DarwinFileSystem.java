@@ -8,12 +8,18 @@ import com.github.unidbg.ios.file.SimpleFileIO;
 import com.github.unidbg.ios.file.Stdin;
 import com.github.unidbg.ios.file.Stdout;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import org.apache.commons.io.FileUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 
 public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO> implements FileSystem<DarwinFileIO>, IOConstants {
+
+    private static final int ENOTEMPTY = 66; // the number that Darwin has
 
     public DarwinFileSystem(Emulator<DarwinFileIO> emulator, File rootDir) {
         super(emulator, rootDir);
@@ -67,32 +73,39 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO> implements Fi
     }
 
     @Override
-    public void rmdir(String path) {
-        File dir = new File(rootDir, path);
-        if (dir.exists()) {
-            FileUtils.deleteQuietly(BaseDarwinFileIO.createAttrFile(dir));
-        }
-
-        super.rmdir(path);
+    public int rmdir(String path) {
+        int ret = super.rmdir(path);
+        return ret == -UnixEmulator.ENOTEMPTY ? -ENOTEMPTY : ret;
     }
 
     @Override
-    public void unlink(String path) {
-        File file = new File(rootDir, path);
-        if (file.exists()) {
+    public int unlink(String path) {
+        int ret = super.unlink(path);
+        return ret == -UnixEmulator.EISDIR ? -UnixEmulator.EPERM : ret;
+    }
+
+    @Override
+    protected void beforeDelete(File file) {
+        if (file.exists()) { // not a link that leads nowhere
             FileUtils.deleteQuietly(BaseDarwinFileIO.createAttrFile(file));
         }
+    }
 
-        super.unlink(path);
+    @Override
+    protected void onRenamed(File oldFile, File newFile) {
+        File attrFile = BaseDarwinFileIO.getAttrFile(oldFile);
+        if (newFile.isFile() && attrFile.exists()) { // that of a directory is in it
+            try {
+                Files.move(attrFile.toPath(), BaseDarwinFileIO.getAttrFile(newFile).toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
     }
 
     @Override
     public int rename(String oldPath, String newPath) {
-        File oldFile = new File(rootDir, oldPath);
-        if (oldFile.exists()) {
-            FileUtils.deleteQuietly(BaseDarwinFileIO.createAttrFile(oldFile));
-        }
-
-        return super.rename(oldPath, newPath);
+        int ret = super.rename(oldPath, newPath);
+        return ret == -UnixEmulator.ENOTEMPTY ? -ENOTEMPTY : ret;
     }
 }

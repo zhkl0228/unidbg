@@ -66,18 +66,31 @@ public class OpenFileTest {
 
                 open.seek(9);
                 write(open, "far");
-                open.seek(6);
                 byte[] data = new byte[6];
-                open.readFully(data, 0, 6);
+                open.readFully(data, 0, 6, 6);
                 assertArrayEquals(new byte[]{'t', 0, 0, 'f', 'a', 'r'}, data);
-                open.seek(6);
-                assertThrows(EOFException.class, () -> open.readFully(new byte[7], 0, 7));
+                assertThrows(EOFException.class, () -> open.readFully(new byte[7], 0, 7, 6));
+                open.write(new byte[]{'<', 'F', '>'}, 1, 1, 9);
+                assertEquals(1, open.read(data, 5, 1, 9));
+                assertEquals('F', data[5]);
+                assertEquals(12, open.getFilePointer());
                 assertThrows(IOException.class, () -> open.seek(-1));
             }
             try (OpenFile open = opener.open(file, "r")) {
                 assertEquals("conTE", read(open, 5));
             }
             assertThrows(IOException.class, () -> opener.open(new File(folder.getRoot(), "missing"), "r"));
+        }
+    }
+
+    @Test
+    public void share() throws IOException {
+        for (Opener opener : OPENERS) {
+            OpenFile open = opener.open(create("content"), "r"), shared = open.share();
+            open.close();
+            assertEquals("con", read(shared, 3));
+            shared.close();
+            assertThrows(IOException.class, () -> read(shared, 3));
         }
     }
 

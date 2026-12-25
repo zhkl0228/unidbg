@@ -997,35 +997,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private long mkdir(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer pathname = context.getPointerArg(0);
-        int mode = context.getIntArg(1);
-        String path = pathname.getString(0);
-        if (emulator.getFileSystem().mkdir(path, mode)) {
-            if (log.isDebugEnabled()) {
-                log.debug("mkdir pathname={}, mode={}", path, mode);
-            }
-            return 0;
-        } else {
-            log.info("mkdir pathname={}, mode={}", path, mode);
-            emulator.getMemory().setErrno(UnixEmulator.EACCES);
-            return -1;
-        }
-    }
-
-    private int rmdir(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer path = context.getPointerArg(0);
-        String pathname = path.getString(0);
-
-        emulator.getFileSystem().rmdir(pathname);
-        if (log.isDebugEnabled()) {
-            log.debug("rmdir pathname={}", path);
-        }
-        return 0;
-    }
-
     /**
      * set file access and modification times
      * int utimes(const char *path, const struct timeval times[2]);
@@ -1293,7 +1264,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return close(emulator, fd);
     }
 
-    private int lseek(Emulator<?> emulator) {
+    private long lseek(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int fd = context.getIntArg(0);
         long offset = context.getLongArg(1);
@@ -1306,7 +1277,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
-        int pos = file.lseek((int) offset, whence);
+        long pos = file.lseek(offset, whence);
         if (log.isDebugEnabled()) {
             log.debug("lseek fd={}, offset={}, whence={}, pos={}", fd, offset, whence, pos);
         }
@@ -1316,7 +1287,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private long ftruncate(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int fd = context.getIntArg(0);
-        int length = context.getIntArg(1);
+        long length = context.getLongArg(1);
         if (log.isDebugEnabled()) {
             log.debug("ftruncate fd={}, length={}, LR={}", fd, length, context.getLRPointer());
         }
@@ -1325,14 +1296,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             throw new UnsupportedOperationException("fd=" + fd + ", map=" + fdMap);
         }
         return file.ftruncate(length);
-    }
-
-    private int unlink(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer pathname = context.getPointerArg(0);
-        String path = FilenameUtils.normalize(pathname.getString(0), true);
-        emulator.getFileSystem().unlink(path);
-        return 0;
     }
 
     private int getdirentries64(Emulator<?> emulator, int index) {
@@ -3938,21 +3901,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return count;
     }
 
-    private int rename(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer oldpath = context.getPointerArg(0);
-        Pointer newpath = context.getPointerArg(1);
-        String oldPath = oldpath.getString(0);
-        String newPath = newpath.getString(0);
-        int ret = emulator.getFileSystem().rename(oldPath, newPath);
-        if (ret != 0) {
-            log.info("rename oldPath={}, newPath={}", oldPath, newPath);
-        } else {
-            log.debug("rename oldPath={}, newPath={}", oldPath, newPath);
-        }
-        return 0;
-    }
-
     private long mach_absolute_time() {
         long nanoTime = System.nanoTime();
         if (log.isDebugEnabled()) {
@@ -4071,7 +4019,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
 
         boolean warning = length >= 0x10000000;
-        long base = emulator.getMemory().mmap2(addr == null ? 0 : addr.peer, length, prot, flags, fd, (int) offset);
+        long base = emulator.getMemory().mmap2(addr == null ? 0 : addr.peer, length, prot, flags, fd, offset);
         String msg = "mmap addr=" + addr + ", base=0x" + Long.toHexString(base) + ", length=" + length + ", prot=0x" + Integer.toHexString(prot) + ", flags=0x" + Integer.toHexString(flags) + ", fd=" + fd + ", offset=" + offset + ", tag=" + tag + ", LR=" + context.getLRPointer();
         if (log.isDebugEnabled() || warning) {
             if (warning) {

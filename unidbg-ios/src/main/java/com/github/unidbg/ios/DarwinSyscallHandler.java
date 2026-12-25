@@ -39,6 +39,7 @@ import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.UnixSyscallHandler;
 import com.github.unidbg.unix.struct.TimeSpec;
 import com.sun.jna.Pointer;
+import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -83,12 +84,56 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
 
     protected int fork(Emulator<?> emulator) {
         log.info("fork");
+        setCarry(emulator);
+        return DarwinSyscall.ENOSYS;
+    }
+
+    /**
+     * Tells that the call failed and returns the errno.
+     */
+    private static void setCarry(Emulator<?> emulator) {
         if (emulator.is64Bit()) {
             Cpsr.getArm64(emulator.getBackend()).setCarry(true);
         } else {
             Cpsr.getArm(emulator.getBackend()).setCarry(true);
         }
-        return DarwinSyscall.ENOSYS;
+    }
+
+    /**
+     * @param ret 0 or the negative errno, as a {@link com.github.unidbg.file.FileSystem} gives it
+     */
+    private static int toResult(Emulator<?> emulator, String call, int ret) {
+        if (ret == 0) {
+            log.debug(call);
+        } else {
+            log.info("{}, ret={}", call, ret);
+            setCarry(emulator);
+        }
+        return -ret;
+    }
+
+    protected final int mkdir(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        String path = context.getPointerArg(0).getString(0);
+        int mode = context.getIntArg(1);
+        return toResult(emulator, "mkdir path=" + path + ", mode=0" + Integer.toOctalString(mode), emulator.getFileSystem().mkdir(path, mode));
+    }
+
+    protected final int rmdir(Emulator<?> emulator) {
+        String path = emulator.<RegisterContext>getContext().getPointerArg(0).getString(0);
+        return toResult(emulator, "rmdir path=" + path, emulator.getFileSystem().rmdir(path));
+    }
+
+    protected final int unlink(Emulator<?> emulator) {
+        String path = FilenameUtils.normalize(emulator.<RegisterContext>getContext().getPointerArg(0).getString(0), true);
+        return toResult(emulator, "unlink path=" + path, emulator.getFileSystem().unlink(path));
+    }
+
+    protected final int rename(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        String oldPath = context.getPointerArg(0).getString(0);
+        String newPath = context.getPointerArg(1).getString(0);
+        return toResult(emulator, "rename oldPath=" + oldPath + ", newPath=" + newPath, emulator.getFileSystem().rename(oldPath, newPath));
     }
 
     protected final int open_NOCANCEL(Emulator<DarwinFileIO> emulator, int offset) {
@@ -102,11 +147,7 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
             log.debug("open_NOCANCEL pathname={}, oflags=0x{}, mode={}, fd={}, LR={}", pathname, Integer.toHexString(oflags), Integer.toHexString(mode), fd, context.getLRPointer());
         }
         if (fd == -1) {
-            if (emulator.is64Bit()) {
-                Cpsr.getArm64(emulator.getBackend()).setCarry(true);
-            } else {
-                Cpsr.getArm(emulator.getBackend()).setCarry(true);
-            }
+            setCarry(emulator);
             return emulator.getMemory().getLastErrno();
         } else {
             return fd;

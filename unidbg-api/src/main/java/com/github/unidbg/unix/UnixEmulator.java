@@ -14,6 +14,7 @@ public interface UnixEmulator {
     int EACCES = 13; /* Permission denied */
     int EFAULT = 14; /* Bad address */
     int EEXIST = 17; /* File exists */
+    int EXDEV = 18; /* Cross-device link */
     int ENODEV = 19; /* No such device */
     int ENOTDIR = 20; /* Not a directory */
     int EISDIR = 21; /* Is a directory */
@@ -22,6 +23,7 @@ public interface UnixEmulator {
     int ESPIPE = 29; /* Illegal seek */
     int EPIPE = 32; /* Broken pipe */
     int ENOSYS = 38; /* Function not implemented */
+    int ENOTEMPTY = 39; /* Directory not empty */
     int EOVERFLOW = 75; /* Value too large for defined data type */
     int ENOTSOCK = 88; /* Socket operation on non-socket */
     int EDESTADDRREQ = 89; /* Destination address required */

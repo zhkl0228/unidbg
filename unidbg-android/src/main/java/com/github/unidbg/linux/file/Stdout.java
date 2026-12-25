@@ -1,8 +1,11 @@
 package com.github.unidbg.linux.file;
 
 import com.alibaba.fastjson.util.IOUtils;
-import com.github.unidbg.file.FileIO;
+import com.github.unidbg.Emulator;
 import com.github.unidbg.file.StdoutCallback;
+import com.github.unidbg.file.linux.Inode;
+import com.github.unidbg.file.linux.StatStructure;
+import com.github.unidbg.unix.UnixEmulator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -69,31 +72,40 @@ public class Stdout extends SimpleFileIO {
         }
     }
 
+    /**
+     * It is a terminal, see ioctl.
+     */
     @Override
-    public int lseek(int offset, int whence) {
-        try {
-            switch (whence) {
-                case FileIO.SEEK_SET:
-                    output.seek(offset);
-                    return (int) output.getFilePointer();
-                case FileIO.SEEK_CUR:
-                    output.seek(output.getFilePointer() + offset);
-                    return (int) output.getFilePointer();
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
-
-        return super.lseek(offset, whence);
+    public int fstat(Emulator<?> emulator, StatStructure stat) {
+        return Stdin.fstat(stat);
     }
 
     @Override
-    public int ftruncate(int length) {
-        try {
-            output.getChannel().truncate(length);
-            return 0;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+    public Inode getInode(Emulator<?> emulator) {
+        return null;
+    }
+
+    @Override
+    public void onOpen(Emulator<?> emulator) {
+    }
+
+    @Override
+    public long lseek(long offset, int whence) {
+        return -UnixEmulator.ESPIPE;
+    }
+
+    @Override
+    public int ftruncate(long length) {
+        return -UnixEmulator.EINVAL;
+    }
+
+    @Override
+    public int fallocate(int mode, long offset, long length) {
+        return -UnixEmulator.ENODEV;
+    }
+
+    @Override
+    public String getPath() {
+        return Stdin.TERMINAL;
     }
 }

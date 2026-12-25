@@ -37,9 +37,16 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         if (dest.isDirectory()) {
             file = new File(dest, UnidbgFileFilter.UNIDBG_PREFIX + ".json");
         } else {
-            file = new File(dest.getParentFile(), UnidbgFileFilter.UNIDBG_PREFIX + "_" + dest.getName() + ".json");
+            file = getAttrFile(dest);
         }
         return file;
+    }
+
+    /**
+     * The attributes of a file that is no directory, which may be gone already.
+     */
+    static File getAttrFile(File file) {
+        return new File(file.getParentFile(), UnidbgFileFilter.UNIDBG_PREFIX + "_" + file.getName() + ".json");
     }
 
     public BaseDarwinFileIO(int oflags) {

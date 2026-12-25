@@ -16,12 +16,13 @@ take out what gets done, and add what a change leaves open.
 - `epoll_pwait` throws with a signal mask, `epoll_ctl` with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file
   that is not a pipe, a socket pair, a TCP socket or an `eventfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` with `exceptfds` fail with `ENOMEM`.
-- Files over 2 GB: `lseek` of 64-bit code and `mmap` only have offsets of 32 bits.
-- `fchmod`, `fchmodat`, `fchownat`, `utimensat` and `fallocate` succeed and change nothing. `unlink` succeeds without the
-  file too, and `rmdir` removes a directory with what is in it.
-- `mkdirat` and `readlinkat` throw with the descriptor of a directory, `renameat` and `unlinkat` ignore it.
-- A file is opened on the host by the first call that reads or writes it. Until then it is found by its name: one that the
-  guest opens, deletes and only then writes comes back.
+- `chdir`, `symlinkat` and `linkat` are not implemented, and `getcwd` gives `.` instead of a path.
+- The permissions, the owner and the number (`st_ino`) that a file has for the guest last as long as the emulator. The file
+  on the host keeps its own permissions, and the guest, which is root, may read and write every file whatever they are.
+- `mkdir`, `rename` and `open` with `O_CREAT` make the parents of the path too, where a device fails with `ENOENT`: the
+  root directory does not have all the directories that a device has.
+- `fallocate` only makes a file longer. The other modes, such as `FALLOC_FL_PUNCH_HOLE`, fail with `EOPNOTSUPP`.
+- The link in `/proc/self/fd` leads to the name a file had when it was opened, also after it was renamed or deleted.
 - On Windows a directory cannot be renamed while the guest has a file in it open, `rename` throws then.
 - Two mappings of one file with `MAP_SHARED` see what is stored to the other only after a call that reads, writes or maps
   the file, or `msync`.
@@ -34,8 +35,6 @@ take out what gets done, and add what a change leaves open.
 - A program that a `ProgramRunner` runs has ended before the parent goes on, so it gets no input that the parent writes
   later, as with `popen` for writing.
 - `waitid` is not implemented.
-- `stat` gives no permission bits for a file, counts `st_blocks` in pages where they are of 512 bytes, and gives all files
-  the same `st_ino`.
 
 ### Pipes and sockets
 
@@ -88,6 +87,8 @@ take out what gets done, and add what a change leaves open.
 
 - Not implemented: `bind`, `listen`, `accept`, `getsockname`, `getpeername`, `recvfrom`, `socketpair` and `poll`.
 - `pipe` always fails with `EFAULT`.
+- `stat` gives neither the permissions, the owner nor the flags that `chmod`, `chown` and `chflags` keep of a file, counts
+  `st_blocks` in pages where they are of 512 bytes, and gives all files the same `st_ino`.
 
 ### Threads
 

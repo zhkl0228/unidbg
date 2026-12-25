@@ -70,15 +70,15 @@ public class Stdout extends SimpleFileIO {
     }
 
     @Override
-    public int lseek(int offset, int whence) {
+    public long lseek(long offset, int whence) {
         try {
             switch (whence) {
                 case FileIO.SEEK_SET:
                     output.seek(offset);
-                    return (int) output.getFilePointer();
+                    return output.getFilePointer();
                 case FileIO.SEEK_CUR:
                     output.seek(output.getFilePointer() + offset);
-                    return (int) output.getFilePointer();
+                    return output.getFilePointer();
             }
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -88,7 +88,7 @@ public class Stdout extends SimpleFileIO {
     }
 
     @Override
-    public int ftruncate(int length) {
+    public int ftruncate(long length) {
         try {
             output.getChannel().truncate(length);
             return 0;

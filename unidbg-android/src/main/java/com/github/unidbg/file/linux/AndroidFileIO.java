@@ -3,6 +3,7 @@ package com.github.unidbg.file.linux;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.linux.struct.StatFS;
+import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 
 public interface AndroidFileIO extends NewFileIO {
@@ -28,6 +29,21 @@ public interface AndroidFileIO extends NewFileIO {
     AndroidFileIO accept(Pointer addr, Pointer addrlen);
 
     int statfs(StatFS statFS);
+
+    /**
+     * @return what fchmod, fchown and futimens change, null for what has no name in the file system, like a pipe, and for
+     * a device.
+     */
+    default Inode getInode(Emulator<?> emulator) {
+        return null;
+    }
+
+    /**
+     * Allocates space, which makes the file longer when it ends before.
+     */
+    default int fallocate(int mode, long offset, long length) {
+        return -UnixEmulator.ENODEV;
+    }
 
     /**
      * @return what poll and epoll report of this file now, whatever they were asked for.

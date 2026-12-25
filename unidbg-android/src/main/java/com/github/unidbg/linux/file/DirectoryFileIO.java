@@ -5,6 +5,8 @@ import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.UnidbgFileFilter;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
+import com.github.unidbg.file.linux.Inode;
+import com.github.unidbg.file.linux.LinuxFileSystem;
 import com.github.unidbg.file.linux.StatStructure;
 import com.github.unidbg.linux.struct.Dirent;
 import com.github.unidbg.unix.IO;
@@ -38,6 +40,7 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
     public static class DirectoryEntry {
         private final DirentType type;
         private final String name;
+        private File file; // on the host
         public DirectoryEntry(boolean isFile, String name) {
             this(isFile ? DirentType.DT_REG : DirentType.DT_DIR, name);
         }
@@ -53,7 +56,9 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
         if (files != null) {
             Arrays.sort(files);
             for (File file : files) {
-                list.add(new DirectoryEntry(file.isFile(), file.getName()));
+                DirectoryEntry entry = new DirectoryEntry(file.isFile(), file.getName());
+                entry.file = file;
+                list.add(entry);
             }
         }
         return list.toArray(new DirectoryEntry[0]);
@@ -63,8 +68,18 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
 
     private final List<DirectoryEntry> entries;
 
+    /**
+     * On the host, null when only the names are known.
+     */
+    private File dir;
+    private Inode inode;
+    private LinuxFileSystem fileSystem;
+
     public DirectoryFileIO(int oflags, String path, File dir) {
         this(oflags, path, createEntries(dir));
+        this.dir = dir;
+        this.entries.get(0).file = dir;
+        this.entries.get(1).file = new File(dir, "..");
     }
 
     public DirectoryFileIO(int oflags, String path, DirectoryEntry...entries) {
@@ -80,19 +95,35 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
         }
     }
 
+    @Override
+    public void onOpen(Emulator<?> emulator) {
+        pos = 0;
+        inode = null;
+        getInode(emulator);
+    }
+
+    @Override
+    public Inode getInode(Emulator<?> emulator) {
+        if (inode == null) {
+            fileSystem = (LinuxFileSystem) emulator.getFileSystem();
+            inode = dir == null ? fileSystem.getInode(path) : fileSystem.getInode(dir);
+        }
+        return inode;
+    }
+
     /**
      * The entry that is read next, what d_off of the one before tells.
      */
     private int pos;
 
     @Override
-    public int lseek(int offset, int whence) {
+    public long lseek(long offset, int whence) {
         switch (whence) {
             case SEEK_SET:
-                pos = offset;
+                pos = (int) offset;
                 return pos;
             case SEEK_CUR:
-                pos += offset;
+                pos += (int) offset;
                 return pos;
             default:
                 return super.lseek(offset, whence);
@@ -102,6 +133,11 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
     @Override
     public int read(Backend backend, Pointer buffer, int count) {
         return -UnixEmulator.EISDIR;
+    }
+
+    @Override
+    public int fallocate(int mode, long offset, long length) {
+        return -UnixEmulator.EBADF; // it is open for reading only
     }
 
     @Override
@@ -117,7 +153,7 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
             }
 
             Dirent dirent = new Dirent(dirp.share(offset));
-            dirent.d_ino = 0;
+            dirent.d_ino = entry.file == null || fileSystem == null ? 0 : fileSystem.getInode(entry.file).getNumber();
             dirent.d_off = pos + 1;
             dirent.d_reclen = (short) d_reclen;
             dirent.d_type = entry.type.type;
@@ -135,12 +171,13 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        stat.st_mode = IO.S_IFDIR;
-        stat.st_dev = 0;
-        stat.st_size = 0;
-        stat.st_blksize = 0;
-        stat.st_ino = 0;
-        stat.pack();
+        int links = 0; // "." and ".." of each directory in it
+        for (DirectoryEntry entry : entries) {
+            if (entry.type == DirentType.DT_DIR) {
+                links++;
+            }
+        }
+        getInode(emulator).stat(stat, IO.S_IFDIR, links, dir == null ? 0 : 0x1000);
         return 0;
     }
 

@@ -806,10 +806,10 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     public static final int MAP_ANONYMOUS = 0x20;
 
     @Override
-    public long mmap2(long start, int length, int prot, int flags, int fd, int offset) {
+    public long mmap2(long start, int length, int prot, int flags, int fd, long offset) {
         int aligned = (int) ARM.alignSize(length, emulator.getPageAlign());
         if (log.isDebugEnabled()) {
-            log.debug("mmap2: start=0x{}, length=0x{}, prot=0x{}, fd={}, offset=0x{}", Long.toHexString(start), Integer.toHexString(length), Integer.toHexString(prot), fd, Integer.toHexString(offset));
+            log.debug("mmap2: start=0x{}, length=0x{}, prot=0x{}, fd={}, offset=0x{}", Long.toHexString(start), Integer.toHexString(length), Integer.toHexString(prot), fd, Long.toHexString(offset));
         }
 
         boolean isAnonymous = ((flags & MAP_ANONYMOUS) != 0) || (start == 0 && fd <= 0 && offset == 0);
@@ -840,7 +840,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             backend.mem_map(addr, aligned, prot);
         } else {
             SharedMappings sharedMappings = ((AndroidSyscallHandler) syscallHandler).sharedMappings;
-            sharedMappings.writeToFile(file);
+            sharedMappings.writeToFile(emulator, file);
             try {
                 file.mmap2(emulator, addr, aligned, prot, offset, length);
             } catch (IOException e) {
@@ -848,7 +848,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             }
             if ((flags & MAP_SHARED) != 0) {
                 boolean writable = (file.fcntl(emulator, AbstractFileIO.F_GETFL, 0) & IOConstants.O_ACCMODE) == IOConstants.O_RDWR;
-                sharedMappings.add(backend, file, writable, offset, addr, aligned);
+                sharedMappings.add(emulator, file, writable, offset, addr, aligned);
             }
         }
         if (mMapListener != null) {

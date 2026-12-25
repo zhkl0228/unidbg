@@ -28,9 +28,28 @@ public abstract class OpenFile implements Closeable {
 
     private final File file;
 
+    private int users = 1;
+
     private OpenFile(File file) {
         this.file = file;
     }
+
+    /**
+     * Gives the file to one more user. It is closed when each of them has called {@link #close()}.
+     */
+    public final OpenFile share() {
+        users++;
+        return this;
+    }
+
+    @Override
+    public final void close() throws IOException {
+        if (--users == 0) {
+            closeFile();
+        }
+    }
+
+    abstract void closeFile() throws IOException;
 
     /**
      * @return the number of bytes, or -1 at the end of the file
@@ -50,13 +69,42 @@ public abstract class OpenFile implements Closeable {
      */
     public abstract void setLength(long length) throws IOException;
 
-    public final void readFully(byte[] buffer, int offset, int length) throws IOException {
+    /**
+     * Reads all of the bytes at a position, without moving the file pointer.
+     */
+    public final void readFully(byte[] buffer, int offset, int length, long position) throws IOException {
         for (int total = 0; total < length; ) {
-            int read = read(buffer, offset + total, length - total);
+            int read = read(buffer, offset + total, length - total, position + total);
             if (read == -1) {
                 throw new EOFException("read " + total + " of " + length + " bytes of " + file);
             }
             total += read;
+        }
+    }
+
+    /**
+     * What {@link #read(byte[], int, int)} does, at a position and without moving the file pointer.
+     */
+    public final int read(byte[] buffer, int offset, int length, long position) throws IOException {
+        long pointer = getFilePointer();
+        try {
+            seek(position);
+            return read(buffer, offset, length);
+        } finally {
+            seek(pointer);
+        }
+    }
+
+    /**
+     * What {@link #write(byte[], int, int)} does, at a position and without moving the file pointer.
+     */
+    public final void write(byte[] buffer, int offset, int length, long position) throws IOException {
+        long pointer = getFilePointer();
+        try {
+            seek(position);
+            write(buffer, offset, length);
+        } finally {
+            seek(pointer);
         }
     }
 
@@ -109,7 +157,7 @@ public abstract class OpenFile implements Closeable {
         }
 
         @Override
-        public void close() throws IOException {
+        void closeFile() throws IOException {
             file.close();
         }
     }
@@ -155,7 +203,7 @@ public abstract class OpenFile implements Closeable {
             }
         }
 
-        private void write(ByteBuffer data, long position) throws IOException {
+        private void writeAt(ByteBuffer data, long position) throws IOException {
             long start = position - data.position();
             while (data.hasRemaining()) {
                 call(() -> channel.write(data, start + data.position()));
@@ -173,7 +221,7 @@ public abstract class OpenFile implements Closeable {
 
         @Override
         public void write(byte[] buffer, int offset, int length) throws IOException {
-            write(ByteBuffer.wrap(buffer, offset, length), position);
+            writeAt(ByteBuffer.wrap(buffer, offset, length), position);
             position += length;
         }
 
@@ -198,14 +246,14 @@ public abstract class OpenFile implements Closeable {
         @Override
         public void setLength(long length) throws IOException {
             if (length > length()) {
-                write(ByteBuffer.allocate(1), length - 1); // the bytes before it are 0 too
+                writeAt(ByteBuffer.allocate(1), length - 1); // the bytes before it are 0 too
             } else {
                 call(() -> channel.truncate(length).size());
             }
         }
 
         @Override
-        public void close() throws IOException {
+        void closeFile() throws IOException {
             channel.close();
         }
     }

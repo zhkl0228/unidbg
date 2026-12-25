@@ -38,11 +38,8 @@ public abstract class AbstractFileIO implements NewFileIO {
             case F_GETFD:
                 return op;
             case F_SETFD:
-                if (FD_CLOEXEC == arg) {
-                    op |= FD_CLOEXEC;
-                    return 0;
-                }
-                break;
+                op = (int) arg & FD_CLOEXEC;
+                return 0;
             case F_GETFL:
                 return oflags;
             case F_SETFL:
@@ -105,12 +102,12 @@ public abstract class AbstractFileIO implements NewFileIO {
     }
 
     @Override
-    public int lseek(int offset, int whence) {
+    public long lseek(long offset, int whence) {
         throw new AbstractMethodError("class=" + getClass() + ", offset=0x" + Long.toHexString(offset) + ", whence=" + whence + ", path=" + getPath());
     }
 
     @Override
-    public int ftruncate(int length) {
+    public int ftruncate(long length) {
         throw new UnsupportedOperationException(getClass().getName());
     }
 
@@ -125,7 +122,7 @@ public abstract class AbstractFileIO implements NewFileIO {
     }
 
     @Override
-    public final long mmap2(Emulator<?> emulator, long addr, int aligned, int prot, int offset, int length) throws IOException {
+    public final long mmap2(Emulator<?> emulator, long addr, int aligned, int prot, long offset, int length) throws IOException {
         Backend backend = emulator.getBackend();
         byte[] data = getMmapData(addr, offset, length);
         backend.mem_map(addr, aligned, prot);
@@ -133,13 +130,8 @@ public abstract class AbstractFileIO implements NewFileIO {
         return addr;
     }
 
-    protected byte[] getMmapData(long addr, int offset, int length) throws IOException {
+    protected byte[] getMmapData(long addr, long offset, int length) throws IOException {
         throw new AbstractMethodError(getClass().getName() + ", addr=0x" + Long.toHexString(addr) + ", offset=" + offset + ", length=" + length);
-    }
-
-    @Override
-    public int llseek(long offset, Pointer result, int whence) {
-        throw new AbstractMethodError();
     }
 
     @Override

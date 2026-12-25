@@ -25,6 +25,9 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
             UnidbgPointer.pointer(emulator, arg).setShort(0, F_UNLCK); // l_type: no other process holds a lock
             return 0;
         }
+        if (cmd == F_GETFL) {
+            return oflags & ~(IOConstants.O_CREAT | IOConstants.O_EXCL | IOConstants.O_TRUNC | IOConstants.O_CLOEXEC); // those are for open only
+        }
         return super.fcntl(emulator, cmd, arg);
     }
 
@@ -39,21 +42,13 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
     }
 
     @Override
-    public AndroidFileIO accept(Pointer addr, Pointer addrlen) {
-        throw new UnsupportedOperationException(getClass().getName());
+    public int ftruncate(long length) {
+        return -UnixEmulator.EINVAL;
     }
 
-    /**
-     * llseek of the 32-bit code, for files that are no larger than what lseek can tell.
-     */
     @Override
-    public int llseek(long offset, Pointer result, int whence) {
-        int position = lseek((int) offset, whence);
-        if (position < 0) {
-            return position;
-        }
-        result.setLong(0, position);
-        return 0;
+    public AndroidFileIO accept(Pointer addr, Pointer addrlen) {
+        throw new UnsupportedOperationException(getClass().getName());
     }
 
     @Override
@@ -128,16 +123,7 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
 
     @Override
     protected void setFlags(long arg) {
-        if ((IOConstants.O_APPEND & arg) != 0) {
-            oflags |= IOConstants.O_APPEND;
-        }
-        if ((IOConstants.O_RDWR & arg) != 0) {
-            oflags |= IOConstants.O_RDWR;
-        }
-        if ((IOConstants.O_NONBLOCK & arg) != 0) {
-            oflags |= IOConstants.O_NONBLOCK;
-        } else {
-            oflags &= ~IOConstants.O_NONBLOCK;
-        }
+        final int flags = IOConstants.O_APPEND | IOConstants.O_NONBLOCK; // how the file was opened stays
+        oflags = oflags & ~flags | (int) arg & flags;
     }
 }

@@ -4,6 +4,8 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
+import com.github.unidbg.file.linux.Inode;
+import com.github.unidbg.file.linux.LinuxFileSystem;
 import com.github.unidbg.file.linux.StatStructure;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
@@ -28,6 +30,18 @@ public class ByteArrayFileIO extends BaseAndroidFileIO {
     }
 
     private int pos;
+
+    @Override
+    public void onOpen(Emulator<?> emulator) {
+        if ((oflags & IOConstants.O_TRUNC) != 0 && (oflags & IOConstants.O_ACCMODE) != IOConstants.O_RDONLY) {
+            bytes = new byte[0];
+        }
+    }
+
+    @Override
+    public Inode getInode(Emulator<?> emulator) {
+        return ((LinuxFileSystem) emulator.getFileSystem()).getInode(path);
+    }
 
     @Override
     public void close() {
@@ -82,8 +96,8 @@ public class ByteArrayFileIO extends BaseAndroidFileIO {
     }
 
     @Override
-    public int lseek(int offset, int whence) {
-        int start;
+    public long lseek(long offset, int whence) {
+        long start;
         switch (whence) {
             case SEEK_SET:
                 start = 0;
@@ -100,29 +114,20 @@ public class ByteArrayFileIO extends BaseAndroidFileIO {
         if (start + offset < 0) {
             return -UnixEmulator.EINVAL;
         }
-        pos = start + offset;
+        pos = Math.toIntExact(start + offset);
         return pos;
     }
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        stat.st_dev = 1;
-        stat.st_mode = IO.S_IFREG;
-        stat.st_uid = 0;
-        stat.st_gid = 0;
-        stat.st_size = bytes.length;
-        stat.st_blksize = emulator.getPageAlign();
-        stat.st_blocks = ((bytes.length + emulator.getPageAlign() - 1) / emulator.getPageAlign());
-        stat.st_ino = 1;
-        stat.setLastModification(System.currentTimeMillis());
-        stat.pack();
+        getInode(emulator).stat(stat, IO.S_IFREG, 1, bytes.length);
         return 0;
     }
 
     @Override
-    protected byte[] getMmapData(long addr, int offset, int length) {
-        int end = Math.min(offset + length, bytes.length); // what follows it in the last page is zero
-        return offset < end ? Arrays.copyOfRange(bytes, offset, end) : new byte[0];
+    protected byte[] getMmapData(long addr, long offset, int length) {
+        int end = (int) Math.min(offset + length, bytes.length); // what follows it in the last page is zero
+        return offset < end ? Arrays.copyOfRange(bytes, (int) offset, end) : new byte[0];
     }
 
     @Override
@@ -136,12 +141,17 @@ public class ByteArrayFileIO extends BaseAndroidFileIO {
     }
 
     @Override
-    public int ftruncate(int length) {
-        if ((oflags & IOConstants.O_ACCMODE) == IOConstants.O_RDONLY) {
+    public int ftruncate(long length) {
+        if ((oflags & IOConstants.O_ACCMODE) == IOConstants.O_RDONLY || length < 0) {
             return -UnixEmulator.EINVAL;
         }
-        bytes = Arrays.copyOf(bytes, length);
+        bytes = Arrays.copyOf(bytes, Math.toIntExact(length));
         return 0;
+    }
+
+    @Override
+    public String getPath() {
+        return path;
     }
 
 }

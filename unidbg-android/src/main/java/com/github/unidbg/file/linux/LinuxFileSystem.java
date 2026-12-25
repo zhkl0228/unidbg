@@ -16,11 +16,128 @@ import org.apache.commons.io.FileUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
 
 public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO> implements FileSystem<AndroidFileIO>, IOConstants {
 
     public LinuxFileSystem(Emulator<AndroidFileIO> emulator, File rootDir) {
         super(emulator, rootDir);
+    }
+
+    /**
+     * Of the files and directories on the host that the guest has asked about, also outside of the root directory.
+     */
+    private final Map<File, Inode> hostInodes = new HashMap<>();
+    /**
+     * Of those that are in memory only, by the path of the guest.
+     */
+    private final Map<String, Inode> memoryInodes = new HashMap<>();
+    private long lastInode = 10; // of those that ext4 has for itself
+
+    /**
+     * @param file on the host. A link gives what it leads to.
+     */
+    public final Inode getInode(File file) {
+        try {
+            return hostInodes.computeIfAbsent(file.getCanonicalFile(), key -> new Inode(++lastInode, key));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * @param path of the guest, for a file or a directory that is not on the host
+     */
+    public final Inode getInode(String path) {
+        return memoryInodes.computeIfAbsent(path, key -> new Inode(++lastInode, null));
+    }
+
+    /**
+     * @return the name itself also when it is a link
+     */
+    private static File getKey(File file) {
+        try {
+            return new File(file.getParentFile().getCanonicalFile(), file.getName());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private Inode getInodeOfName(File file) {
+        return hostInodes.computeIfAbsent(getKey(file), key -> new Inode(++lastInode, key));
+    }
+
+    @Override
+    protected void onCreated(File file) {
+        hostInodes.remove(getKey(file)); // of one that the host deleted
+        getInodeOfName(file).setCreated();
+    }
+
+    @Override
+    protected void beforeDelete(File file) {
+        Inode inode = hostInodes.remove(getKey(file));
+        if (inode != null) {
+            inode.setDeleted();
+        }
+    }
+
+    @Override
+    protected void onRenamed(File oldFile, File newFile) {
+        File oldKey = getKey(oldFile), newKey = getKey(newFile);
+        String oldPrefix = oldKey.getPath() + File.separator;
+        Map<File, Inode> renamed = new HashMap<>();
+        for (Iterator<Map.Entry<File, Inode>> iterator = hostInodes.entrySet().iterator(); iterator.hasNext(); ) {
+            Map.Entry<File, Inode> entry = iterator.next();
+            File key = entry.getKey();
+            if (key.equals(oldKey)) {
+                renamed.put(newKey, entry.getValue());
+                iterator.remove();
+            } else if (key.getPath().startsWith(oldPrefix)) {
+                renamed.put(new File(newKey, key.getPath().substring(oldPrefix.length())), entry.getValue());
+                iterator.remove();
+            }
+        }
+        for (Map.Entry<File, Inode> entry : renamed.entrySet()) {
+            entry.getValue().setFile(entry.getKey());
+        }
+        hostInodes.putAll(renamed);
+    }
+
+    @Override
+    public int mkdir(String path, int mode) {
+        int ret = super.mkdir(path, mode);
+        if (ret == 0) {
+            File dir = new File(rootDir, path);
+            onCreated(dir);
+            getInode(dir).create(mode);
+        }
+        return ret;
+    }
+
+    /**
+     * @return what a symbolic link has, which only the host makes, or null when the path is none
+     */
+    public final String readLink(String path) {
+        File file = resolveFileInRootDir(path);
+        if (file == null || !Files.isSymbolicLink(file.toPath())) {
+            return null;
+        }
+        try {
+            return Files.readSymbolicLink(file.toPath()).toString().replace(File.separatorChar, '/');
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * lstat of a symbolic link.
+     */
+    public final void statLink(String path, StatStructure stat) {
+        getInodeOfName(new File(rootDir, path)).stat(stat, IO.S_IFLNK, 1, readLink(path).length());
     }
 
     @Override

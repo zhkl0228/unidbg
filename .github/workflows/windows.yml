@@ -43,13 +43,13 @@ jobs:
             # com.github.unidbg.arm
             CallingThreadTest CounterTest FailureTest GuestBreakTest MemoryHookPcTest PatchedCodeTest SingleStepTest
             # com.github.unidbg.linux
-            BlockingIoTest DlfcnTest DnsTest FilesTest MadviseTest MmapAddressTest NetworkInterfaceTest
+            BlockingIoTest DlfcnTest DnsTest FileSystemTest FilesTest MadviseTest MmapAddressTest NetworkInterfaceTest
             OverlappingSegmentsTest ProgramsTest RegisterSymbolTest RelocationsTest SharedMappingTest SignalsTest UdpTest
             # com.github.unidbg.linux.android.dvm
             ApkManifestTest DirectByteBufferTest JniFunctionsTest JniIdTest JniLocalRefTest JniNestedCallTest
             JniStringTest ReleasedCopiesTest SplitApkTest
             # com.github.unidbg.ios
-            FixupsTest NSBlockTest PthreadJoinTest SimpleFileIOTest
+            DarwinFileSystemTest FixupsTest NSBlockTest PthreadJoinTest SimpleFileIOTest
           )
           mvn -B -ntp -s "$RUNNER_TEMP/settings.xml" -pl unidbg-android,unidbg-ios -am \
             -Dmaven.test.skip=false -DfailIfNoTests=false "-Dtest=$(IFS=,; echo "${TESTS[*]}")" test

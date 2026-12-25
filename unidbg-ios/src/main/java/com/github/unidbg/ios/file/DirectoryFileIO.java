@@ -120,13 +120,13 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
     private int pos;
 
     @Override
-    public int lseek(int offset, int whence) {
+    public long lseek(long offset, int whence) {
         switch (whence) {
             case SEEK_SET:
-                pos = offset;
+                pos = (int) offset;
                 return pos;
             case SEEK_CUR:
-                pos += offset;
+                pos += (int) offset;
                 return pos;
             default:
                 return super.lseek(offset, whence);

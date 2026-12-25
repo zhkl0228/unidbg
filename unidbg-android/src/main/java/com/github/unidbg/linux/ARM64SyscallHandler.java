@@ -11,22 +11,17 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.Arm64RegisterContext;
 import com.github.unidbg.arm.context.RegisterContext;
-import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.linux.AndroidFileIO;
-import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.linux.struct.RLimit64;
-import com.github.unidbg.linux.struct.Stat64;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.PopContextException;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
-import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.struct.TimeSpec;
 import com.sun.jna.Pointer;
-import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -165,6 +160,9 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 54:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fchownat(emulator));
                     return;
+                case 55:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fchown(emulator));
+                    return;
                 case 56:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, openat(emulator));
                     return;
@@ -196,10 +194,12 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fstatfs64(emulator, context.getIntArg(0), context.getPointerArg(1)));
                     return;
                 }
-                case 46: {
+                case 45:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, truncate(emulator));
+                    return;
+                case 46:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, ftruncate(emulator));
                     return;
-                }
                 case 134:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sigaction(emulator));
                     return;
@@ -542,19 +542,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         return 0;
     }
 
-    protected int stat64(Emulator<AndroidFileIO> emulator, String pathname, Pointer statbuf) {
-        FileResult<AndroidFileIO> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
-        if (result != null && result.isSuccess()) {
-            return result.io.fstat(emulator, new Stat64(statbuf));
-        }
-
-        if (verbose) {
-            log.info("stat64 pathname={}", pathname);
-        }
-        emulator.getMemory().setErrno(result != null ? result.errno : UnixEmulator.ENOENT);
-        return -1;
-    }
-
     private int pselect6(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         return select(emulator, "pselect6", context.getIntArg(0), context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), toMillis(TimeSpec.createTimeSpec(emulator, context.getPointerArg(4))));
@@ -674,7 +661,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         if (offset < 0) {
             return -UnixEmulator.EOVERFLOW;
         }
-        if (offset % emulator.getPageAlign() != 0 || offset > Integer.MAX_VALUE) {
+        if (offset % emulator.getPageAlign() != 0) {
             throw new IllegalArgumentException("offset=0x" + Long.toHexString(offset));
         }
 
@@ -690,58 +677,16 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 log.debug(msg);
             }
         }
-        long mapped = emulator.getMemory().mmap2(start, length, prot, flags, fd, (int) offset);
+        long mapped = emulator.getMemory().mmap2(start, length, prot, flags, fd, offset);
         if (log.isDebugEnabled()) {
             log.debug("mmap start=0x{}, mapped=0x{}, length=0x{}, prot=0x{}, flags=0x{}, fd={}, offset={}, task={}", Long.toHexString(start), Long.toHexString(mapped), Integer.toHexString(length), Integer.toHexString(prot), Integer.toHexString(flags), fd, offset, emulator.getThreadDispatcher().getRunningTask());
         }
         return mapped;
     }
 
-    private int faccessat(Emulator<AndroidFileIO> emulator) {
+    private int fallocate(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        int dirfd = context.getIntArg(0);
-        String pathname = context.getPointerArg(1).getString(0);
-        int mode = context.getIntArg(2);
-        if (log.isDebugEnabled()) {
-            log.debug("faccessat dirfd={}, pathname={}, mode=0x{}", dirfd, pathname, Integer.toHexString(mode));
-        }
-        int ret = faccessat(emulator, pathname);
-        if (ret == -1 && verbose) {
-            log.info("faccessat failed dirfd={}, pathname={}, mode=0x{}", dirfd, pathname, Integer.toHexString(mode));
-        }
-        return ret;
-    }
-
-    private int fstatat64(Emulator<AndroidFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        int dirfd = context.getIntArg(0);
-        Pointer pathname = context.getPointerArg(1);
-        Pointer statbuf = context.getPointerArg(2);
-        int flags = context.getIntArg(3);
-        if (pathname == null) {
-            return -UnixEmulator.EFAULT;
-        }
-        String path = FilenameUtils.normalize(pathname.getString(0), true);
-        if (log.isDebugEnabled()) {
-            log.debug("fstatat64 dirfd={}, pathname={}, statbuf={}, flags={}", dirfd, path, statbuf, flags);
-        }
-        if (dirfd == IO.AT_FDCWD && "".equals(path)) {
-            return stat64(emulator, ".", statbuf);
-        }
-        if (path.startsWith("/")) {
-            return stat64(emulator, path, statbuf);
-        } else {
-            if (dirfd != IO.AT_FDCWD) {
-                throw new BackendException("dirfd=" + dirfd);
-            }
-
-            log.warn("fstatat64 dirfd={}, pathname={}, statbuf={}, flags={}", dirfd, path, statbuf, flags);
-            if (log.isDebugEnabled()) {
-                emulator.attach().debug("fstatat64 path=" + path);
-            }
-            emulator.getMemory().setErrno(UnixEmulator.EACCES);
-            return -1;
-        }
+        return fallocate(context.getIntArg(0), context.getIntArg(1), context.getLongArg(2), context.getLongArg(3));
     }
 
     private int ioctl(Emulator<?> emulator) {

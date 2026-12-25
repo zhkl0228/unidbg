@@ -1,6 +1,7 @@
 package com.github.unidbg.linux;
 
 import com.github.unidbg.AbstractEmulator;
+import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.ARMEmulator;
@@ -10,9 +11,13 @@ import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.AbstractFileIO;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.FileResult;
+import com.github.unidbg.file.FileSystem;
 import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
+import com.github.unidbg.file.linux.Inode;
+import com.github.unidbg.file.linux.LinuxFileSystem;
+import com.github.unidbg.file.linux.StatStructure;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
 import com.github.unidbg.linux.file.DirectoryFileIO;
@@ -36,9 +41,9 @@ import com.github.unidbg.linux.signal.SignalFunction;
 import com.github.unidbg.linux.signal.Signals;
 import com.github.unidbg.linux.struct.Stat32;
 import com.github.unidbg.linux.struct.Stat64;
-import com.github.unidbg.linux.struct.StatFS;
 import com.github.unidbg.linux.struct.StatFS32;
 import com.github.unidbg.linux.struct.StatFS64;
+import com.github.unidbg.linux.struct.StatFS;
 import com.github.unidbg.linux.struct.SysInfo32;
 import com.github.unidbg.linux.struct.SysInfo64;
 import com.github.unidbg.linux.thread.FutexIndefinitelyWaiter;
@@ -72,7 +77,6 @@ import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import net.dongliu.apk.parser.utils.Pair;
 import org.apache.commons.codec.binary.Hex;
-import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -86,6 +90,9 @@ import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -614,12 +621,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     }
 
     protected long statfs64(Emulator<AndroidFileIO> emulator, String path, Pointer buf) {
-        FileResult<AndroidFileIO> result = resolve(emulator, path, IOConstants.O_RDONLY);
-        if (result == null) {
-            log.info("statfs64 buf={}, path={}", buf, path);
-            emulator.getMemory().setErrno(UnixEmulator.ENOENT);
-            return -1;
-        }
+        FileResult<AndroidFileIO> result = lookup(emulator, path);
         if (result.isSuccess()) {
             StatFS statFS = emulator.is64Bit() ? new StatFS64(buf) : new StatFS32(buf);
             int ret = result.io.statfs(statFS);
@@ -677,13 +679,93 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         return new Pair<>(writeIO, readIO);
     }
 
+    private static final int AT_SYMLINK_NOFOLLOW = 0x100;
+    private static final int AT_REMOVEDIR = 0x200;
+    private static final int AT_EMPTY_PATH = 0x1000;
+
+    /**
+     * @param dirfd where a path begins that is not absolute, AT_FDCWD or the descriptor of a directory
+     * @return the path, or null with errno set
+     */
+    protected final String getPath(Emulator<?> emulator, int dirfd, Pointer pathname) {
+        if (pathname == null) {
+            emulator.getMemory().setErrno(UnixEmulator.EFAULT);
+            return null;
+        }
+        String path = pathname.getString(0);
+        if (!path.isEmpty() && !path.startsWith("/") && dirfd != IO.AT_FDCWD) {
+            AndroidFileIO dir = fdMap.get(dirfd);
+            if (dir == null) {
+                emulator.getMemory().setErrno(UnixEmulator.EBADF);
+                return null;
+            }
+            if (!(dir instanceof DirectoryFileIO)) {
+                emulator.getMemory().setErrno(UnixEmulator.ENOTDIR);
+                return null;
+            }
+            path = dir.getPath() + "/" + path;
+        }
+        return normalizePath(path);
+    }
+
+    /**
+     * An empty path stays one, which no file has.
+     */
+    private static String normalizePath(String path) {
+        if (path.isEmpty()) {
+            return path;
+        }
+        List<String> names = new ArrayList<>();
+        for (String name : path.split("/")) {
+            if ("..".equals(name)) {
+                if (!names.isEmpty()) { // else it is the root directory, which is its own parent
+                    names.remove(names.size() - 1);
+                }
+            } else if (!name.isEmpty() && !".".equals(name)) {
+                names.add(name);
+            }
+        }
+        boolean absolute = path.startsWith("/");
+        if (names.isEmpty()) {
+            return absolute ? "/" : ".";
+        }
+        return (absolute ? "/" : "") + String.join("/", names) + (path.endsWith("/") ? "/" : "");
+    }
+
+    /**
+     * Finds a file or a device by its name, for a call that does not open it.
+     */
+    protected final FileResult<AndroidFileIO> lookup(Emulator<AndroidFileIO> emulator, String path) {
+        FileResult<AndroidFileIO> result = resolve(emulator, path, IOConstants.O_RDONLY);
+        if (result != null && result.isSuccess()) {
+            return result;
+        }
+        AndroidFileIO device = createDriverFileIO(emulator, IOConstants.O_RDONLY, path);
+        if (device != null) {
+            return FileResult.success(device);
+        }
+        return result == null ? FileResult.failed(UnixEmulator.ENOENT) : result;
+    }
+
     protected int fchmodat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int dirfd = context.getIntArg(0);
-        String pathname = context.getPointerArg(1).getString(0);
-        int mode = context.getIntArg(2);
+        String path = getPath(emulator, dirfd, context.getPointerArg(1));
+        return path == null ? -1 : chmod(emulator, path, context.getIntArg(2));
+    }
+
+    final int chmod(Emulator<AndroidFileIO> emulator, String path, int mode) {
         if (log.isDebugEnabled()) {
-            log.debug("fchmodat dirfd={}, pathname={}, mode=0x{}", dirfd, pathname, Integer.toHexString(mode));
+            log.debug("chmod path={}, mode=0{}", path, Integer.toOctalString(mode));
+        }
+        FileResult<AndroidFileIO> result = lookup(emulator, path);
+        return result.isSuccess() ? chmod(emulator, result.io, mode) : -result.errno;
+    }
+
+    private int chmod(Emulator<?> emulator, AndroidFileIO file, int mode) {
+        Inode inode = file.getInode(emulator);
+        if (inode != null) {
+            inode.setMode(mode & 07777);
         }
         return 0;
     }
@@ -691,13 +773,42 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     protected int fchownat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int dirfd = context.getIntArg(0);
-        Pointer pathname_p = context.getPointerArg(1);
+        Pointer pathname = context.getPointerArg(1);
         int owner = context.getIntArg(2);
         int group = context.getIntArg(3);
-        int flags = context.getIntArg(4);
-        String pathname = pathname_p.getString(0);
+        int flags = emulator.is64Bit() ? context.getIntArg(4) : context.getIntByReg(ArmConst.UC_ARM_REG_R4);
+        if ((flags & AT_EMPTY_PATH) != 0 && pathname.getString(0).isEmpty()) {
+            return fchown(emulator, dirfd, owner, group);
+        }
+        String path = getPath(emulator, dirfd, pathname);
+        return path == null ? -1 : chown(emulator, path, owner, group);
+    }
+
+    final int chown(Emulator<AndroidFileIO> emulator, String path, int owner, int group) {
         if (log.isDebugEnabled()) {
-            log.debug("fchownat dirfd={}, pathname={}, owner={}, group={}, flags=0x{}", dirfd, pathname, owner, group, Integer.toHexString(flags));
+            log.debug("chown path={}, owner={}, group={}", path, owner, group);
+        }
+        FileResult<AndroidFileIO> result = lookup(emulator, path);
+        return result.isSuccess() ? chown(emulator, result.io, owner, group) : -result.errno;
+    }
+
+    protected int fchown(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        return fchown(emulator, context.getIntArg(0), context.getIntArg(1), context.getIntArg(2));
+    }
+
+    private int fchown(Emulator<?> emulator, int fd, int owner, int group) {
+        if (log.isDebugEnabled()) {
+            log.debug("fchown fd={}, owner={}, group={}", fd, owner, group);
+        }
+        AndroidFileIO file = fdMap.get(fd);
+        return file == null ? -UnixEmulator.EBADF : chown(emulator, file, owner, group);
+    }
+
+    private int chown(Emulator<?> emulator, AndroidFileIO file, int owner, int group) {
+        Inode inode = file.getInode(emulator);
+        if (inode != null) {
+            inode.setOwner(owner, group);
         }
         return 0;
     }
@@ -705,46 +816,79 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     protected int readlinkat(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int dirfd = context.getIntArg(0);
-        Pointer pathname = context.getPointerArg(1);
-        Pointer buf = context.getPointerArg(2);
-        int bufSize = context.getIntArg(3);
-        String path = pathname.getString(0);
-        if (dirfd != IO.AT_FDCWD) {
-            throw new BackendException();
-        }
-        return readlink(emulator, path, buf, bufSize);
+        String path = getPath(emulator, dirfd, context.getPointerArg(1));
+        return path == null ? -1 : readlink(emulator, path, context.getPointerArg(2), context.getIntArg(3));
     }
 
-    protected int mkdirat(Emulator<?> emulator) {
+    /**
+     * Gives the target without a zero at the end, as much of it as fits.
+     */
+    @Override
+    protected int readlink(Emulator<?> emulator, String path, Pointer buf, int bufSize) {
+        if (log.isDebugEnabled()) {
+            log.debug("readlink path={}, buf={}, bufSize={}", path, buf, bufSize);
+        }
+        if (bufSize <= 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        String target = readlink(emulator, path);
+        if (target == null) {
+            FileResult<AndroidFileIO> result = lookup((AndroidEmulator) emulator, path);
+            return result.isSuccess() ? -UnixEmulator.EINVAL : -result.errno;
+        }
+        byte[] data = target.getBytes(StandardCharsets.UTF_8);
+        int length = Math.min(data.length, bufSize);
+        buf.write(0, data, 0, length);
+        return length;
+    }
+
+    /**
+     * @return null when the path is no link
+     */
+    private String readlink(Emulator<?> emulator, String path) {
+        int fd = parseProcFd(path, emulator.getPid());
+        if (fd >= 0) {
+            AndroidFileIO file = fdMap.get(fd);
+            return file == null ? null : file.getPath();
+        }
+        String process = "/proc/" + emulator.getPid() + "/";
+        String name = path.startsWith("/proc/self/") ? path.substring("/proc/self/".length()) : path.startsWith(process) ? path.substring(process.length()) : "";
+        switch (name) {
+            case "exe": // what the process of an app runs
+                return "/system/bin/app_process" + (getSdk() < 21 ? "" : emulator.is64Bit() ? "64" : "32");
+            case "cwd":
+            case "root":
+                return "/";
+            default:
+                return ((LinuxFileSystem) emulator.getFileSystem()).readLink(path);
+        }
+    }
+
+    protected int mkdirat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int dirfd = context.getIntArg(0);
-        Pointer pathname_p = context.getPointerArg(1);
-        int mode = context.getIntArg(2);
-        String pathname = pathname_p.getString(0);
-        if (log.isDebugEnabled()) {
-            log.debug("mkdirat dirfd={}, pathname={}, mode={}", dirfd, pathname, Integer.toHexString(mode));
-        }
-        if (dirfd != IO.AT_FDCWD) {
-            throw new BackendException();
-        }
-        return mkdir(emulator, pathname_p, mode);
+        String path = getPath(emulator, dirfd, context.getPointerArg(1));
+        return path == null ? -1 : mkdir(emulator, path, context.getIntArg(2));
     }
 
     /**
      * The calls without a directory before the path are those of 32-bit code only.
      */
-    final int mkdir(Emulator<?> emulator, Pointer path, int mode) {
-        String pathname = path.getString(0);
-        if (emulator.getFileSystem().mkdir(pathname, mode)) {
-            if (log.isDebugEnabled()) {
-                log.debug("mkdir pathname={}, mode={}", pathname, mode);
-            }
-            return 0;
+    final int mkdir(Emulator<AndroidFileIO> emulator, String path, int mode) {
+        int ret;
+        if (path.isEmpty()) {
+            ret = -UnixEmulator.ENOENT;
+        } else if (lookup(emulator, path).isSuccess()) {
+            ret = -UnixEmulator.EEXIST; // perhaps from a resolver
         } else {
-            log.info("mkdir pathname={}, mode={}", pathname, mode);
-            emulator.getMemory().setErrno(UnixEmulator.EACCES);
-            return -1;
+            ret = emulator.getFileSystem().mkdir(path, mode & 07777 & ~mask);
         }
+        if (ret == 0) {
+            log.debug("mkdir path={}, mode=0{}", path, Integer.toOctalString(mode));
+        } else {
+            log.info("mkdir path={}, mode=0{}, ret={}", path, Integer.toOctalString(mode), ret);
+        }
+        return ret;
     }
 
     /**
@@ -785,43 +929,63 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         return 0;
     }
 
-    protected int renameat(Emulator<?> emulator) {
+    protected int renameat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
-        int olddirfd = context.getIntArg(0);
-        int newdirfd = context.getIntArg(2);
-        log.debug("renameat olddirfd={}, newdirfd={}", olddirfd, newdirfd);
-        return rename(emulator, context.getPointerArg(1), context.getPointerArg(3));
+        String oldPath = getPath(emulator, context.getIntArg(0), context.getPointerArg(1));
+        String newPath = getPath(emulator, context.getIntArg(2), context.getPointerArg(3));
+        return oldPath == null || newPath == null ? -1 : rename(emulator, oldPath, newPath);
     }
 
-    final int rename(Emulator<?> emulator, Pointer oldpath_p, Pointer newpath_p) {
-        String oldpath = oldpath_p.getString(0);
-        String newpath = newpath_p.getString(0);
-        int ret = emulator.getFileSystem().rename(oldpath, newpath);
-        if (ret != 0) {
-            log.info("rename oldpath={}, newpath={}, ret={}", oldpath, newpath, ret);
+    final int rename(Emulator<AndroidFileIO> emulator, String oldPath, String newPath) {
+        int ret;
+        if (oldPath.isEmpty() || newPath.isEmpty()) {
+            ret = -UnixEmulator.ENOENT;
         } else {
-            log.debug("rename oldpath={}, newpath={}", oldpath, newpath);
+            ret = emulator.getFileSystem().rename(oldPath, newPath);
+            if (ret == -UnixEmulator.ENOENT && lookup(emulator, oldPath).isSuccess()) {
+                log.warn("rename {} to {}: a resolver gives the file, it is not in the root directory", oldPath, newPath);
+                ret = -UnixEmulator.EXDEV; // as for a file that is mounted there, which mv copies then
+            }
+        }
+        if (ret != 0) {
+            log.info("rename oldPath={}, newPath={}, ret={}", oldPath, newPath, ret);
+        } else {
+            log.debug("rename oldPath={}, newPath={}", oldPath, newPath);
         }
         return ret;
     }
 
-    protected int unlinkat(Emulator<?> emulator) {
+    protected int unlinkat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
-        int dirfd = context.getIntArg(0);
-        Pointer pathname = context.getPointerArg(1);
         int flags = context.getIntArg(2);
-        log.debug("unlinkat dirfd={}, flags={}", dirfd, flags);
-        return unlink(emulator, pathname);
+        if ((flags & ~AT_REMOVEDIR) != 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        String path = getPath(emulator, context.getIntArg(0), context.getPointerArg(1));
+        return path == null ? -1 : unlink(emulator, path, flags != 0);
     }
 
     /**
      * unlink and rmdir
      */
-    final int unlink(Emulator<?> emulator, Pointer path) {
-        String pathname = path.getString(0);
-        emulator.getFileSystem().unlink(pathname);
-        log.debug("unlink pathname={}", pathname);
-        return 0;
+    final int unlink(Emulator<AndroidFileIO> emulator, String path, boolean directory) {
+        int ret;
+        if (path.isEmpty()) {
+            ret = -UnixEmulator.ENOENT;
+        } else {
+            FileSystem<AndroidFileIO> fileSystem = emulator.getFileSystem();
+            ret = directory ? fileSystem.rmdir(path) : fileSystem.unlink(path);
+            if (ret == -UnixEmulator.ENOENT && lookup(emulator, path).isSuccess()) {
+                log.warn("unlink {}: a resolver gives the file, it is not in the root directory and stays", path);
+                ret = 0;
+            }
+        }
+        if (ret != 0) {
+            log.info("unlink path={}, directory={}, ret={}", path, directory, ret);
+        } else {
+            log.debug("unlink path={}, directory={}", path, directory);
+        }
+        return ret;
     }
 
     /**
@@ -976,16 +1140,21 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         }
     }
 
-    protected int fallocate(Emulator<AndroidFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        int mode = context.getIntArg(1);
-        int offset = context.getIntArg(2);
-        int len = context.getIntArg(3);
+    /**
+     * The offset and the length have 64 bits, for which 32-bit code has two registers each.
+     */
+    protected final int fallocate(int fd, int mode, long offset, long len) {
         if (log.isDebugEnabled()) {
             log.debug("fallocate fd={}, mode=0x{}, offset={}, len={}", fd, Integer.toHexString(mode), offset, len);
         }
-        return 0;
+        AndroidFileIO file = fdMap.get(fd);
+        if (file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        if (offset < 0 || len <= 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        return file.fallocate(mode, offset, len);
     }
 
     /**
@@ -1153,23 +1322,23 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (file == null) {
             return super.read(emulator, fd, buffer, count);
         }
-        sharedMappings.writeToFile(file);
+        sharedMappings.writeToFile(emulator, file);
         return waitToRead(emulator, file, () -> super.read(emulator, fd, buffer, count));
     }
 
     @Override
     protected final int pread(Emulator<?> emulator, int fd, Pointer buffer, int count, long offset) {
-        sharedMappings.writeToFile(fdMap.get(fd));
+        sharedMappings.writeToFile(emulator, fdMap.get(fd));
         return super.pread(emulator, fd, buffer, count, offset);
     }
 
     @Override
     protected final int write(Emulator<?> emulator, int fd, Pointer buffer, int count) {
         AndroidFileIO file = fdMap.get(fd);
-        boolean mapped = sharedMappings.writeToFile(file);
+        boolean mapped = sharedMappings.writeToFile(emulator, file);
         int written = super.write(emulator, fd, buffer, count);
         if (mapped) {
-            sharedMappings.readFromFile(file);
+            sharedMappings.readFromFile(emulator, file);
         }
         return written;
     }
@@ -1744,10 +1913,10 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             return -1;
         }
 
-        boolean mapped = sharedMappings.writeToFile(file);
+        boolean mapped = sharedMappings.writeToFile(emulator, file);
         int count = file.write(data); // at once, which makes one datagram
         if (mapped) {
-            sharedMappings.readFromFile(file);
+            sharedMappings.readFromFile(emulator, file);
         }
         return count;
     }
@@ -1796,14 +1965,11 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
-        if (offset != (int) offset) {
-            throw new UnsupportedOperationException("pwrite file=" + file + ", offset=0x" + Long.toHexString(offset));
-        }
-        int position = file.lseek(0, FileIO.SEEK_CUR);
+        long position = file.lseek(0, FileIO.SEEK_CUR);
         if (position < 0) {
-            return position; // a pipe or a socket
+            return (int) position; // a pipe or a socket
         }
-        file.lseek((int) offset, FileIO.SEEK_SET);
+        file.lseek(offset, FileIO.SEEK_SET);
         int written = write(emulator, fd, buffer, count);
         file.lseek(position, FileIO.SEEK_SET);
         return written;
@@ -1816,23 +1982,74 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     protected int fchmod(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        log.debug("fchmod fd={}, mode=0x{}", context.getIntArg(0), Integer.toHexString(context.getIntArg(1)));
-        return 0;
+        int fd = context.getIntArg(0);
+        int mode = context.getIntArg(1);
+        if (log.isDebugEnabled()) {
+            log.debug("fchmod fd={}, mode=0{}", fd, Integer.toOctalString(mode));
+        }
+        AndroidFileIO file = fdMap.get(fd);
+        return file == null ? -UnixEmulator.EBADF : chmod(emulator, file, mode);
     }
 
-    protected int utimensat(Emulator<?> emulator) {
+    private static final int UTIME_NOW = 0x3fffffff;
+    private static final int UTIME_OMIT = 0x3ffffffe;
+
+    /**
+     * utimensat, and futimens which has no path.
+     */
+    protected int utimensat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
-        Pointer pathname = context.getPointerArg(1); // futimens has none
-        log.debug("utimensat dirfd={}, pathname={}, times={}, flags=0x{}", context.getIntArg(0), pathname == null ? null : pathname.getString(0), context.getPointerArg(2), Integer.toHexString(context.getIntArg(3)));
+        int dirfd = context.getIntArg(0);
+        Pointer pathname = context.getPointerArg(1);
+        Pointer times = context.getPointerArg(2);
+        FileTime now = FileTime.from(Instant.now()), access = now, modify = now;
+        if (times != null) {
+            TimeSpec accessTime = TimeSpec.createTimeSpec(emulator, times);
+            TimeSpec modifyTime = TimeSpec.createTimeSpec(emulator, times.share(accessTime.size()));
+            if (isInvalid(accessTime) || isInvalid(modifyTime)) {
+                return -UnixEmulator.EINVAL;
+            }
+            access = getFileTime(accessTime, now);
+            modify = getFileTime(modifyTime, now);
+        }
+        if (pathname == null) {
+            AndroidFileIO file = fdMap.get(dirfd);
+            return file == null ? -UnixEmulator.EBADF : setTimes(emulator, file, access, modify);
+        }
+        String path = getPath(emulator, dirfd, pathname);
+        return path == null ? -1 : setTimes(emulator, path, access, modify);
+    }
+
+    private static boolean isInvalid(TimeSpec time) {
+        long nanos = time.getTvNsec();
+        return nanos != UTIME_NOW && nanos != UTIME_OMIT && (nanos < 0 || nanos > 999999999);
+    }
+
+    private static FileTime getFileTime(TimeSpec time, FileTime now) {
+        long nanos = time.getTvNsec();
+        return nanos == UTIME_NOW ? now : nanos == UTIME_OMIT ? null : FileTime.from(Instant.ofEpochSecond(time.getTvSec(), nanos));
+    }
+
+    final int setTimes(Emulator<AndroidFileIO> emulator, String path, FileTime access, FileTime modify) {
+        log.debug("setTimes path={}, access={}, modify={}", path, access, modify);
+        FileResult<AndroidFileIO> result = lookup(emulator, path);
+        return result.isSuccess() ? setTimes(emulator, result.io, access, modify) : -result.errno;
+    }
+
+    private int setTimes(Emulator<?> emulator, AndroidFileIO file, FileTime access, FileTime modify) {
+        Inode inode = file.getInode(emulator);
+        if (inode != null) {
+            inode.setTimes(access, modify);
+        }
         return 0;
     }
 
-    private int mask = 0x12;
+    private int mask = 022;
 
     protected int umask(Emulator<?> emulator) {
         int old = this.mask;
-        this.mask = emulator.getContext().getIntArg(0) & 0x1ff;
-        log.debug("umask mask=0x{}, old=0x{}", Integer.toHexString(mask), Integer.toHexString(old));
+        this.mask = emulator.getContext().getIntArg(0) & 0777;
+        log.debug("umask mask=0{}, old=0{}", Integer.toOctalString(mask), Integer.toOctalString(old));
         return old;
     }
 
@@ -1904,14 +2121,77 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         return 0;
     }
 
-    protected final int faccessat(Emulator<AndroidFileIO> emulator, String pathname) {
-        FileResult<?> result = resolve(emulator, pathname, IOConstants.O_RDONLY);
-        if (result != null && result.isSuccess()) {
-            return 0;
-        }
+    private static final int X_OK = 1;
 
-        emulator.getMemory().setErrno(result != null ? result.errno : UnixEmulator.EACCES);
-        return -1;
+    protected int faccessat(Emulator<AndroidFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        String path = getPath(emulator, context.getIntArg(0), context.getPointerArg(1));
+        return path == null ? -1 : faccessat(emulator, path, context.getIntArg(2));
+    }
+
+    /**
+     * The guest is root, who may read and write any file, but execute only one that somebody may.
+     */
+    protected final int faccessat(Emulator<AndroidFileIO> emulator, String path, int mode) {
+        FileResult<AndroidFileIO> result = lookup(emulator, path);
+        int ret = result.isSuccess() ? 0 : -result.errno;
+        if (ret == 0 && (mode & X_OK) != 0 && !(result.io instanceof DirectoryFileIO)) {
+            Inode inode = result.io.getInode(emulator);
+            if (inode != null && inode.isNotExecutable()) {
+                ret = -UnixEmulator.EACCES;
+            }
+        }
+        log("faccessat path=" + path + ", mode=" + mode + ", ret=" + ret, emulator, ret != 0);
+        return ret;
+    }
+
+    /**
+     * What fails is logged always in 32-bit code, and when verbose in 64-bit code.
+     */
+    private void log(String msg, Emulator<?> emulator, boolean failed) {
+        if (failed && (verbose || emulator.is32Bit())) {
+            log.info(msg);
+        } else {
+            log.debug(msg);
+        }
+    }
+
+    protected int fstatat64(Emulator<AndroidFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        int dirfd = context.getIntArg(0);
+        Pointer pathname = context.getPointerArg(1);
+        Pointer statbuf = context.getPointerArg(2);
+        int flags = context.getIntArg(3);
+        if ((flags & AT_EMPTY_PATH) != 0 && pathname.getString(0).isEmpty()) {
+            return fstat(emulator, dirfd, statbuf);
+        }
+        String path = getPath(emulator, dirfd, pathname);
+        if (path == null) {
+            return -1;
+        }
+        return (flags & AT_SYMLINK_NOFOLLOW) == 0 ? stat64(emulator, path, statbuf) : lstat64(emulator, path, statbuf);
+    }
+
+    protected int stat64(Emulator<AndroidFileIO> emulator, String pathname, Pointer statbuf) {
+        FileResult<AndroidFileIO> result = lookup(emulator, pathname);
+        log("stat64 pathname=" + pathname + ", statbuf=" + statbuf + ", errno=" + result.errno, emulator, !result.isSuccess());
+        return result.isSuccess() ? result.io.fstat(emulator, createStat(emulator, statbuf)) : -result.errno;
+    }
+
+    /**
+     * Tells of a symbolic link itself.
+     */
+    final int lstat64(Emulator<AndroidFileIO> emulator, String pathname, Pointer statbuf) {
+        LinuxFileSystem fileSystem = (LinuxFileSystem) emulator.getFileSystem();
+        if (fileSystem.readLink(pathname) == null) {
+            return stat64(emulator, pathname, statbuf);
+        }
+        fileSystem.statLink(pathname, createStat(emulator, statbuf));
+        return 0;
+    }
+
+    private static StatStructure createStat(Emulator<?> emulator, Pointer statbuf) {
+        return emulator.is64Bit() ? new Stat64(statbuf) : new Stat32(statbuf);
     }
 
     /**
@@ -1920,32 +2200,27 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
     protected int openat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int dirfd = context.getIntArg(0);
-        Pointer pathname_p = context.getPointerArg(1);
-        int oflags = context.getIntArg(2);
-        int mode = context.getIntArg(3);
-        String pathname = pathname_p.getString(0);
-        log.debug("openat dirfd={}, pathname={}, oflags=0x{}, mode={}", dirfd, pathname, Integer.toHexString(oflags), Integer.toHexString(mode));
-        pathname = FilenameUtils.normalize(pathname, true);
-        if ("/data/misc/zoneinfo/current/tzdata".equals(pathname) || "/dev/pmsg0".equals(pathname)) {
-            emulator.getMemory().setErrno(UnixEmulator.ENOENT);
+        String path = getPath(emulator, dirfd, context.getPointerArg(1));
+        return path == null ? -1 : open(emulator, path, context.getIntArg(2), context.getIntArg(3));
+    }
+
+    /**
+     * @param mode the permission bits when the call makes the file
+     */
+    final int open(Emulator<AndroidFileIO> emulator, String path, int oflags, int mode) {
+        if ("/data/misc/zoneinfo/current/tzdata".equals(path) || "/dev/pmsg0".equals(path)) {
             return -UnixEmulator.ENOENT;
         }
-        boolean absolute = pathname.startsWith("/");
-        if (!absolute && dirfd != IO.AT_FDCWD) {
-            throw new BackendException();
+        int fd = open(emulator, path, oflags);
+        log("open path=" + path + ", oflags=0x" + Integer.toHexString(oflags) + ", mode=0" + Integer.toOctalString(mode) + ", fd=" + fd + ", from=" + emulator.getContext().getLRPointer(), emulator, fd == -1);
+        if (fd == -1) {
+            return -emulator.getMemory().getLastErrno();
         }
-
-        int fd = open(emulator, pathname, oflags);
-        if (fd != -1) {
-            return fd;
+        Inode inode = (oflags & IOConstants.O_CREAT) == 0 ? null : fdMap.get(fd).getInode(emulator);
+        if (inode != null) {
+            inode.create(mode & 07777 & ~mask);
         }
-        if (!absolute && emulator.is64Bit() && log.isTraceEnabled()) {
-            emulator.attach().debug("openat failed: " + pathname);
-        }
-        if (verbose || emulator.is32Bit()) {
-            log.info("openat {}dirfd={}, pathname={}, oflags=0x{}, mode={}", absolute ? "" : "AT_FDCWD ", dirfd, pathname, Integer.toHexString(oflags), Integer.toHexString(mode));
-        }
-        return -emulator.getMemory().getLastErrno();
+        return fd;
     }
 
     protected int getdents64(Emulator<AndroidFileIO> emulator) {
@@ -1987,7 +2262,7 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
         if (log.isDebugEnabled()) {
             log.debug("fstat file={}, stat={}, from={}", file, stat, emulator.getContext().getLRPointer());
         }
-        return file.fstat(emulator, emulator.is64Bit() ? new Stat64(stat) : new Stat32(stat));
+        return file.fstat(emulator, createStat(emulator, stat));
     }
 
     protected final int ioctl(Emulator<?> emulator, int fd, long request, long argp) {
@@ -2445,32 +2720,57 @@ public abstract class AndroidSyscallHandler extends UnixSyscallHandler<AndroidFi
 
     protected int ftruncate(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        int length = context.getIntArg(1);
+        return ftruncate(emulator, context.getIntArg(0), emulator.is64Bit() ? context.getLongArg(1) : context.getIntArg(1));
+    }
+
+    protected final int ftruncate(Emulator<?> emulator, int fd, long length) {
         if (log.isDebugEnabled()) {
             log.debug("ftruncate fd={}, length={}", fd, length);
         }
         FileIO file = fdMap.get(fd);
         if (file == null) {
-            throw new UnsupportedOperationException();
+            return -UnixEmulator.EBADF;
         }
-        sharedMappings.writeToFile(file);
+        sharedMappings.writeToFile(emulator, file);
         return file.ftruncate(length);
     }
 
-    protected int lseek(Emulator<?> emulator) {
+    /**
+     * That of 64-bit code.
+     */
+    protected int truncate(Emulator<AndroidFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        String path = getPath(emulator, IO.AT_FDCWD, context.getPointerArg(0));
+        return path == null ? -1 : truncate(emulator, path, context.getLongArg(1));
+    }
+
+    protected final int truncate(Emulator<AndroidFileIO> emulator, String path, long length) {
+        if (log.isDebugEnabled()) {
+            log.debug("truncate path={}, length={}", path, length);
+        }
+        int fd = open(emulator, path, IOConstants.O_WRONLY);
+        if (fd == -1) {
+            return -emulator.getMemory().getLastErrno();
+        }
+        int ret = ftruncate(emulator, fd, length);
+        close(emulator, fd);
+        return ret;
+    }
+
+    protected long lseek(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int fd = context.getIntArg(0);
-        int offset = context.getIntArg(1);
+        long offset = emulator.is64Bit() ? context.getLongArg(1) : context.getIntArg(1);
         int whence = context.getIntArg(2);
+        long pos = lseek(fd, offset, whence);
+        return emulator.is64Bit() || pos == (int) pos ? pos : -UnixEmulator.EOVERFLOW;
+    }
+
+    protected final long lseek(int fd, long offset, int whence) {
         FileIO file = fdMap.get(fd);
-        if (file == null) {
-            emulator.getMemory().setErrno(UnixEmulator.EBADF);
-            return -1;
-        }
-        int pos = file.lseek(offset, whence);
+        long pos = file == null ? -UnixEmulator.EBADF : file.lseek(offset, whence);
         if (log.isDebugEnabled()) {
-            log.debug("lseek fd={}, offset={}, whence={}, pos={}, from={}", fd, offset, whence, pos, context.getLRPointer());
+            log.debug("lseek fd={}, offset={}, whence={}, pos={}", fd, offset, whence, pos);
         }
         return pos;
     }

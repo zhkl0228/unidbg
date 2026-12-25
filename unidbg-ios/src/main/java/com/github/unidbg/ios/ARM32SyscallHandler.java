@@ -957,7 +957,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         return close(emulator, fd);
     }
 
-    private int lseek(Emulator<?> emulator) {
+    private long lseek(Emulator<?> emulator) {
         Backend backend = emulator.getBackend();
         int fd = backend.reg_read(ArmConst.UC_ARM_REG_R0).intValue();
         int r1 = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue();
@@ -972,7 +972,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
-        int pos = file.lseek((int) offset, whence);
+        long pos = file.lseek(offset, whence);
         if (log.isDebugEnabled()) {
             log.debug("lseek fd={}, offset={}, whence={}, pos={}", fd, offset, whence, pos);
         }
@@ -991,13 +991,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
             throw new UnsupportedOperationException();
         }
         return file.ftruncate(length);
-    }
-
-    private int unlink(Emulator<?> emulator) {
-        Pointer pathname = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R0);
-        String path = FilenameUtils.normalize(pathname.getString(0), true);
-        emulator.getFileSystem().unlink(path);
-        return 0;
     }
 
     private int chown(Emulator<DarwinFileIO> emulator) {
@@ -2706,21 +2699,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         return count;
     }
 
-    private int rename(Emulator<?> emulator) {
-        Arm32RegisterContext context = emulator.getContext();
-        Pointer oldpath = context.getR0Pointer();
-        Pointer newpath = context.getR1Pointer();
-        String oldPath = oldpath.getString(0);
-        String newPath = newpath.getString(0);
-        int ret = emulator.getFileSystem().rename(oldPath, newPath);
-        if (ret != 0) {
-            log.info("rename oldPath={}, newPath={}", oldPath, newPath);
-        } else {
-            log.debug("rename oldPath={}, newPath={}", oldPath, newPath);
-        }
-        return 0;
-    }
-
     private int mach_absolute_time(Emulator<?> emulator) {
         long nanoTime = System.nanoTime();
         if (log.isDebugEnabled()) {
@@ -2775,35 +2753,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         int pid = emulator.getPid();
         log.debug("getpid pid={}", pid);
         return pid;
-    }
-
-    private int mkdir(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer pathname = context.getPointerArg(0);
-        int mode = context.getIntArg(1);
-        String path = pathname.getString(0);
-        if (emulator.getFileSystem().mkdir(path, mode)) {
-            if (log.isDebugEnabled()) {
-                log.debug("mkdir pathname={}, mode={}", path, mode);
-            }
-            return 0;
-        } else {
-            log.info("mkdir pathname={}, mode={}", path, mode);
-            emulator.getMemory().setErrno(UnixEmulator.EACCES);
-            return -1;
-        }
-    }
-
-    private int rmdir(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer pathname = context.getPointerArg(0);
-        String path = pathname.getString(0);
-
-        emulator.getFileSystem().rmdir(path);
-        if (log.isDebugEnabled()) {
-            log.debug("rmdir pathname={}", path);
-        }
-        return 0;
     }
 
     private int sendto(Emulator<?> emulator) {
@@ -2873,7 +2822,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         }
 
         boolean warning = length >= 0x10000000;
-        long base = emulator.getMemory().mmap2(addr == null ? 0 : addr.peer, length, prot, flags, fd, (int) offset);
+        long base = emulator.getMemory().mmap2(addr == null ? 0 : addr.peer, length, prot, flags, fd, offset);
         String msg = "mmap addr=" + addr + ", length=" + length + ", prot=0x" + Integer.toHexString(prot) + ", flags=0x" + Integer.toHexString(flags) + ", fd=" + fd + ", offset=" + offset + ", tag=" + tag;
         if (log.isDebugEnabled() || warning) {
             if (warning) {

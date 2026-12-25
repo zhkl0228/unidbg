@@ -376,6 +376,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         FileResult<T> resolveResult = resolve(emulator, pathname, oflags);
         if (resolveResult != null && resolveResult.isSuccess()) {
             emulator.getMemory().setErrno(0);
+            resolveResult.io.onOpen(emulator);
             this.fdMap.put(minFd, resolveResult.io);
             if (verbose) {
                 System.out.printf("File opened '%s' with oflags=0x%x from %s%n", resolveResult.io, oflags, emulator.getContext().getLRPointer());
@@ -426,7 +427,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return file.fcntl(emulator, cmd, arg);
     }
 
-    static int parseProcFd(String path, int pid) {
+    protected static int parseProcFd(String path, int pid) {
         String prefix;
         if (path.startsWith("/proc/self/fd/")) {
             prefix = "/proc/self/fd/";

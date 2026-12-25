@@ -4,6 +4,9 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
+import com.github.unidbg.file.linux.StatStructure;
+import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 
 import java.io.IOException;
@@ -43,11 +46,32 @@ public class Stdin extends BaseAndroidFileIO implements AndroidFileIO {
     }
 
     @Override
-    public int fstat(Emulator<?> emulator, com.github.unidbg.file.linux.StatStructure stat) {
-        stat.st_mode = 0x0;
-        stat.st_size = 0;
+    public int fstat(Emulator<?> emulator, StatStructure stat) {
+        return fstat(stat);
+    }
+
+    static final String TERMINAL = "/dev/pts/0";
+
+    /**
+     * What stdin, stdout and stderr are.
+     */
+    static int fstat(StatStructure stat) {
+        stat.st_mode = IO.S_IFCHR | 0620;
+        stat.st_nlink = 1;
+        stat.st_rdev = 0x8800;
+        stat.st_blksize = 0x400;
         stat.pack();
         return 0;
+    }
+
+    @Override
+    public long lseek(long offset, int whence) {
+        return -UnixEmulator.ESPIPE;
+    }
+
+    @Override
+    public String getPath() {
+        return TERMINAL;
     }
 
     @Override

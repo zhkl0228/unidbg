@@ -24,6 +24,13 @@ public class ByteArrayFileIO extends BaseDarwinFileIO {
     private int pos;
 
     @Override
+    public void onOpen(Emulator<?> emulator) {
+        if ((oflags & IOConstants.O_ACCMODE) != IOConstants.O_RDONLY && (oflags & IOConstants.O_TRUNC) != 0) {
+            bytes = new byte[0];
+        }
+    }
+
+    @Override
     public void close() {
         pos = 0;
     }
@@ -61,25 +68,25 @@ public class ByteArrayFileIO extends BaseDarwinFileIO {
     }
 
     @Override
-    public int lseek(int offset, int whence) {
+    public long lseek(long offset, int whence) {
         switch (whence) {
             case SEEK_SET:
-                pos = offset;
+                pos = Math.toIntExact(offset);
                 return pos;
             case SEEK_CUR:
-                pos += offset;
+                pos = Math.toIntExact(pos + offset);
                 return pos;
             case SEEK_END:
-                pos = bytes.length + offset;
+                pos = Math.toIntExact(bytes.length + offset);
                 return pos;
         }
         return super.lseek(offset, whence);
     }
 
     @Override
-    protected byte[] getMmapData(long addr, int offset, int length) {
-        int end = Math.min(offset + length, bytes.length); // what follows it in the last page is zero
-        return offset < end ? Arrays.copyOfRange(bytes, offset, end) : new byte[0];
+    protected byte[] getMmapData(long addr, long offset, int length) {
+        int end = (int) Math.min(offset + length, bytes.length); // what follows it in the last page is zero
+        return offset < end ? Arrays.copyOfRange(bytes, (int) offset, end) : new byte[0];
     }
 
     @Override

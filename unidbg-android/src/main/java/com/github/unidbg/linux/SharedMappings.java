@@ -1,11 +1,12 @@
 package com.github.unidbg.linux;
 
+import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.OpenFile;
+import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.linux.file.SimpleFileIO;
 
-import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -20,9 +21,9 @@ final class SharedMappings {
 
     private static final class Mapping {
         final Backend backend;
-        final File file;
+        final Inode inode;
         /**
-         * Open as long as the file is mapped, which it stays when the guest unlinks or renames it.
+         * That of the descriptor, open as long as the file is mapped.
          */
         final OpenFile io;
         final long offset;
@@ -33,9 +34,9 @@ final class SharedMappings {
          */
         byte[] content;
 
-        Mapping(Backend backend, File file, OpenFile io, long offset, long base, int size, byte[] content) {
+        Mapping(Backend backend, Inode inode, OpenFile io, long offset, long base, int size, byte[] content) {
             this.backend = backend;
-            this.file = file;
+            this.inode = inode;
             this.io = io;
             this.offset = offset;
             this.base = base;
@@ -63,12 +64,11 @@ final class SharedMappings {
                 int length = getFileSize();
                 for (int i = nextDifference(memory, content, 0, length); i < length; ) {
                     int end = nextEqual(memory, content, i, length);
-                    io.seek(offset + i);
-                    io.write(memory, i, end - i);
+                    io.write(memory, i, end - i, offset + i);
                     i = nextDifference(memory, content, end, length);
                 }
             } catch (IOException e) {
-                throw new IllegalStateException("write back " + file, e);
+                throw new IllegalStateException("write back " + io, e);
             }
             content = memory;
         }
@@ -79,10 +79,9 @@ final class SharedMappings {
             int length;
             try {
                 length = getFileSize();
-                io.seek(offset);
-                io.readFully(data, 0, length);
+                io.readFully(data, 0, length, offset);
             } catch (IOException e) {
-                throw new IllegalStateException("read " + file, e);
+                throw new IllegalStateException("read " + io, e);
             }
             for (int i = nextDifference(memory, data, 0, length); i < length; ) {
                 int end = nextEqual(memory, data, i, length);
@@ -100,7 +99,7 @@ final class SharedMappings {
             try {
                 io.close();
             } catch (IOException e) {
-                throw new IllegalStateException("close " + file, e);
+                throw new IllegalStateException("close " + io, e);
             }
         }
 
@@ -124,7 +123,7 @@ final class SharedMappings {
                 content = new byte[(int) (end - begin)];
                 System.arraycopy(this.content, (int) (begin - base), content, 0, content.length);
             }
-            return new Mapping(backend, file, io, offset + (begin - base), begin, (int) (end - begin), content);
+            return new Mapping(backend, inode, io.share(), offset + (begin - base), begin, (int) (end - begin), content);
         }
     }
 
@@ -134,14 +133,11 @@ final class SharedMappings {
      * @param size     of whole pages
      * @param writable whether the file was opened to be written
      */
-    void add(Backend backend, FileIO io, boolean writable, long offset, long base, int size) {
+    void add(Emulator<?> emulator, FileIO io, boolean writable, long offset, long base, int size) {
         if (io instanceof SimpleFileIO) {
-            File file = ((SimpleFileIO) io).getHostFile();
-            try {
-                mappings.add(new Mapping(backend, file, OpenFile.open(file, writable ? "rw" : "r"), offset, base, size, writable ? backend.mem_read(base, size) : null));
-            } catch (IOException e) {
-                throw new IllegalStateException(e);
-            }
+            SimpleFileIO file = (SimpleFileIO) io;
+            Backend backend = emulator.getBackend();
+            mappings.add(new Mapping(backend, file.getInode(emulator), file.shareOpenFile(), offset, base, size, writable ? backend.mem_read(base, size) : null));
         }
     }
 
@@ -150,14 +146,14 @@ final class SharedMappings {
      *
      * @return whether the file is mapped
      */
-    boolean writeToFile(FileIO io) {
+    boolean writeToFile(Emulator<?> emulator, FileIO io) {
         if (mappings.isEmpty() || !(io instanceof SimpleFileIO)) {
             return false;
         }
-        File file = ((SimpleFileIO) io).getHostFile();
+        Inode inode = ((SimpleFileIO) io).getInode(emulator);
         boolean mapped = false;
         for (Mapping mapping : mappings) {
-            if (mapping.file.equals(file)) {
+            if (mapping.inode == inode) {
                 mapping.writeToFile();
                 mapped = true;
             }
@@ -168,10 +164,10 @@ final class SharedMappings {
     /**
      * Call after the guest wrote a file.
      */
-    void readFromFile(FileIO io) {
-        File file = ((SimpleFileIO) io).getHostFile();
+    void readFromFile(Emulator<?> emulator, FileIO io) {
+        Inode inode = ((SimpleFileIO) io).getInode(emulator);
         for (Mapping mapping : mappings) {
-            if (mapping.file.equals(file)) {
+            if (mapping.inode == inode) {
                 mapping.readFromFile();
             }
         }
@@ -193,7 +189,7 @@ final class SharedMappings {
             mapping.writeToFile();
         }
         for (Mapping mapping : mappings) {
-            mapping.closeFile(); // the parts of a mapping share it
+            mapping.closeFile();
         }
         mappings.clear();
     }
@@ -218,6 +214,7 @@ final class SharedMappings {
             if (mapping.base + mapping.size > end) {
                 parts.add(mapping.part(end, mapping.base + mapping.size));
             }
+            mapping.closeFile(); // the parts have it open
         }
         mappings.addAll(parts);
         return removed;
@@ -228,9 +225,7 @@ final class SharedMappings {
      */
     void unmap(long begin, long end) {
         for (Mapping mapping : remove(begin, end)) {
-            if (mappings.stream().noneMatch(other -> other.io == mapping.io)) {
-                mapping.closeFile();
-            }
+            mapping.closeFile();
         }
     }
 
@@ -256,7 +251,7 @@ final class SharedMappings {
         }
         Mapping mapping = removed.get(0); // mremap takes a single one
         return (base, size) -> {
-            Mapping moved = new Mapping(mapping.backend, mapping.file, mapping.io, mapping.offset, base, size, mapping.content);
+            Mapping moved = new Mapping(mapping.backend, mapping.inode, mapping.io, mapping.offset, base, size, mapping.content);
             moved.readFromFile();
             mappings.add(moved);
         };

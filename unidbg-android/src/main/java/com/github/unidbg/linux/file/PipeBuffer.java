@@ -1,5 +1,7 @@
 package com.github.unidbg.linux.file;
 
+import com.github.unidbg.file.linux.Inode;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -13,6 +15,8 @@ import java.util.Deque;
  * the guest share one Java thread, so while a write waited for space nobody could read.
  */
 public class PipeBuffer extends InputStream {
+
+    final long inode = Inode.nextAnonymous();
 
     private final Deque<ByteBuffer> chunks = new ArrayDeque<>();
     private int available;

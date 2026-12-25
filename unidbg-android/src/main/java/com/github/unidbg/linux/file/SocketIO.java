@@ -5,6 +5,7 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
+import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
@@ -94,7 +95,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     }
 
     @Override
-    public int lseek(int offset, int whence) {
+    public long lseek(long offset, int whence) {
         return -UnixEmulator.ESPIPE;
     }
 
@@ -344,14 +345,22 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     @Override
     public int fstat(Emulator<?> emulator, com.github.unidbg.file.linux.StatStructure stat) {
         stat.st_dev = 0;
-        stat.st_mode = IO.S_IFSOCK;
+        stat.st_mode = IO.S_IFSOCK | 0777;
+        stat.st_nlink = 1;
         stat.st_uid = 0;
         stat.st_gid = 0;
         stat.st_size = 0;
-        stat.st_blksize = 0;
-        stat.st_ino = 0;
+        stat.st_blksize = 0x1000;
+        stat.setSt_ino(inode);
         stat.pack();
         return 0;
+    }
+
+    private final long inode = Inode.nextAnonymous();
+
+    @Override
+    public String getPath() {
+        return "socket:[" + inode + "]";
     }
 
     @Override

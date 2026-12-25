@@ -8,21 +8,35 @@ public interface FileSystem<T extends NewFileIO> {
     String DEFAULT_WORK_DIR = "unidbg_work";
 
     File getRootDir();
-    File createWorkDir(); // 当设置了rootDir以后才可用，为rootDir/unidbg_work目录
-
-    FileResult<T> open(String pathname, int oflags);
-    void unlink(String path);
 
     /**
-     * @return <code>true</code>表示创建成功
+     * @return the directory unidbg_work in the root directory
      */
-    boolean mkdir(String path, int mode);
+    File createWorkDir();
 
-    void rmdir(String path);
+    FileResult<T> open(String pathname, int oflags);
+
+    /**
+     * @return 0 or the negative errno
+     */
+    int unlink(String path);
+
+    /**
+     * @return 0 or the negative errno
+     */
+    int mkdir(String path, int mode);
+
+    /**
+     * @return 0 or the negative errno
+     */
+    int rmdir(String path);
 
     T createSimpleFileIO(File file, int oflags, String path);
 
     T createDirectoryFileIO(File file, int oflags, String path);
 
+    /**
+     * @return 0 or the negative errno
+     */
     int rename(String oldPath, String newPath);
 }

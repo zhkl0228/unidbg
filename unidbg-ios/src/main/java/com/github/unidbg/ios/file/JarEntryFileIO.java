@@ -90,23 +90,23 @@ public class JarEntryFileIO extends BaseDarwinFileIO {
     }
 
     @Override
-    public int lseek(int offset, int whence) {
+    public long lseek(long offset, int whence) {
         switch (whence) {
             case SEEK_SET:
-                pos = offset;
+                pos = Math.toIntExact(offset);
                 return pos;
             case SEEK_CUR:
-                pos += offset;
+                pos = Math.toIntExact(pos + offset);
                 return pos;
             case SEEK_END:
-                pos = (int) entry.getSize() + offset;
+                pos = Math.toIntExact(entry.getSize() + offset);
                 return pos;
         }
         return super.lseek(offset, whence);
     }
 
     @Override
-    protected byte[] getMmapData(long addr, int offset, int length) {
+    protected byte[] getMmapData(long addr, long offset, int length) {
         try (JarFile jarFile = new JarFile(this.jarFile); InputStream inputStream = jarFile.getInputStream(entry)) {
             if (offset == 0 && length == entry.getSize()) {
                 return IOUtils.toByteArray(inputStream);

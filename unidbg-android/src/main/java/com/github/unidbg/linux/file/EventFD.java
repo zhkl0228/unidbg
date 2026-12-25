@@ -80,4 +80,9 @@ public class EventFD extends BaseAndroidFileIO implements NewFileIO {
     public void close() {
     }
 
+    @Override
+    public String getPath() {
+        return "anon_inode:[eventfd]";
+    }
+
 }

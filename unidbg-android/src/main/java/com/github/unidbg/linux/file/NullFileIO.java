@@ -44,7 +44,7 @@ public class NullFileIO extends BaseAndroidFileIO implements FileIO {
     }
 
     @Override
-    public int lseek(int offset, int whence) {
+    public long lseek(long offset, int whence) {
         return 0;
     }
 
@@ -82,6 +82,11 @@ public class NullFileIO extends BaseAndroidFileIO implements FileIO {
 
     @Override
     public String toString() {
+        return path;
+    }
+
+    @Override
+    public String getPath() {
         return path;
     }
 }

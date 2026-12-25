@@ -10,9 +10,16 @@ import org.slf4j.LoggerFactory;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
+import java.util.Objects;
 
 public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<T> {
+
+    /**
+     * The mask of O_RDONLY, which is 0, O_WRONLY and O_RDWR, the same on Linux and Darwin.
+     */
+    private static final int O_ACCMODE = 3;
 
     private static final Logger log = LoggerFactory.getLogger(BaseFileSystem.class);
 
@@ -48,7 +55,9 @@ public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<
         try {
             File candidate = new File(rootDir, pathname);
             String canonicalRoot = rootDir.getCanonicalPath();
-            String canonicalCandidate = candidate.getCanonicalPath();
+            File parent = candidate.getParentFile();
+            // Windows may refuse the name of a path below a file, for which the caller has an errno
+            String canonicalCandidate = (parent.isFile() ? parent : candidate).getCanonicalPath();
             // Ensure the separator is appended so that a directory whose name is a
             // prefix of another directory is not mistakenly accepted.
             if (!canonicalRoot.endsWith(File.separator)) {
@@ -105,7 +114,7 @@ public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<
 
     private FileResult<T> createFileIO(File file, int oflags, String path) {
         boolean directory = hasDirectory(oflags);
-        if (file.isFile() && directory) {
+        if (file.isFile() && directory || !file.exists() && file.getParentFile().isFile()) {
             return FileResult.failed(UnixEmulator.ENOTDIR);
         }
 
@@ -113,6 +122,9 @@ public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<
         if (file.exists()) {
             if (create && hasExcl(oflags)) {
                 return FileResult.failed(UnixEmulator.EEXIST);
+            }
+            if (file.isDirectory() && !directory && (create || (oflags & O_ACCMODE) != 0)) {
+                return FileResult.failed(UnixEmulator.EISDIR);
             }
             return FileResult.success(file.isDirectory() ? createDirectoryFileIO(file, oflags, path) : createSimpleFileIO(file, oflags, path));
         }
@@ -124,12 +136,12 @@ public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<
         try {
             if (directory) {
                 FileUtils.forceMkdir(file);
+                onCreated(file);
                 return FileResult.success(createDirectoryFileIO(file, oflags, path));
             } else {
-                if (!file.getParentFile().exists()) {
-                    FileUtils.forceMkdir(file.getParentFile());
-                }
+                FileUtils.forceMkdir(file.getParentFile()); // see mkdir
                 FileUtils.touch(file);
+                onCreated(file);
                 return FileResult.success(createSimpleFileIO(file, oflags, path));
             }
         } catch (IOException e) {
@@ -137,32 +149,95 @@ public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<
         }
     }
 
+    /**
+     * The guest made the file, or the directory by opening it.
+     */
+    protected void onCreated(File file) {
+    }
+
+    /**
+     * The file, the link or the directory is deleted next, by its name or because another one gets it.
+     */
+    protected void beforeDelete(File file) {
+    }
+
+    protected void onRenamed(File oldFile, File newFile) {
+    }
+
+    private static boolean exists(File file) {
+        return Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /**
+     * @return not for a link to a directory
+     */
+    private static boolean isDirectory(File file) {
+        return Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    /**
+     * @return whether the guest sees nothing in the directory, which may have files of unidbg itself
+     */
+    private static boolean isEmpty(File dir) {
+        return Objects.requireNonNull(dir.listFiles(new UnidbgFileFilter())).length == 0;
+    }
+
+    /**
+     * Makes the parents too, where a device fails: the root directory does not have all the directories that a device has.
+     */
     @Override
-    public boolean mkdir(String path, int mode) {
+    public int mkdir(String path, int mode) {
         File dir = resolveFileInRootDir(path);
         if (emulator.getSyscallHandler().isVerbose()) {
             System.out.printf("mkdir '%s' with mode 0x%x from %s%n", path, mode, emulator.getContext().getLRPointer());
         }
 
         if (dir == null) {
-            return false;
+            return -UnixEmulator.EACCES;
         }
-        if (dir.exists()) {
-            return true;
-        } else {
-            return dir.mkdirs();
+        if (exists(dir)) {
+            return -UnixEmulator.EEXIST;
         }
+        if (dir.getParentFile().isFile()) {
+            return -UnixEmulator.ENOTDIR;
+        }
+        return dir.mkdirs() ? 0 : -UnixEmulator.EACCES;
     }
 
     @Override
-    public void rmdir(String path) {
+    public int rmdir(String path) {
         File dir = resolveFileInRootDir(path);
-        if (dir != null) {
-            FileUtils.deleteQuietly(dir);
-        }
-
         if (emulator.getSyscallHandler().isVerbose()) {
             System.out.printf("rmdir '%s' from %s%n", path, emulator.getContext().getLRPointer());
+        }
+
+        if (dir == null) {
+            return -UnixEmulator.EACCES;
+        }
+        if (!exists(dir)) {
+            return -UnixEmulator.ENOENT;
+        }
+        if (!isDirectory(dir)) {
+            return -UnixEmulator.ENOTDIR;
+        }
+        if (!isEmpty(dir)) {
+            return -UnixEmulator.ENOTEMPTY;
+        }
+        return delete(dir);
+    }
+
+    private int delete(File file) {
+        beforeDelete(file);
+        try {
+            if (isDirectory(file)) {
+                FileUtils.deleteDirectory(file); // with the files of unidbg
+            } else {
+                Files.delete(file.toPath());
+            }
+            return 0;
+        } catch (IOException e) {
+            log.warn("The host does not delete {}", file, e);
+            return -UnixEmulator.EACCES;
         }
     }
 
@@ -173,17 +248,25 @@ public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<
     protected abstract boolean hasExcl(int oflags);
 
     @Override
-    public void unlink(String path) {
+    public int unlink(String path) {
         File file = resolveFileInRootDir(path);
-        if (file != null) {
-            FileUtils.deleteQuietly(file);
-        }
         if (log.isDebugEnabled()) {
             log.debug("unlink path={}", path);
         }
         if (emulator.getSyscallHandler().isVerbose()) {
             System.out.printf("unlink '%s' from %s%n", path, emulator.getContext().getLRPointer());
         }
+
+        if (file == null) {
+            return -UnixEmulator.EACCES;
+        }
+        if (!exists(file)) {
+            return -UnixEmulator.ENOENT;
+        }
+        if (isDirectory(file)) {
+            return -UnixEmulator.EISDIR;
+        }
+        return delete(file);
     }
 
     @Override
@@ -208,13 +291,37 @@ public abstract class BaseFileSystem<T extends NewFileIO> implements FileSystem<
         if (oldFile == null || newFile == null) {
             return -UnixEmulator.EACCES;
         }
+        if (!exists(oldFile)) {
+            return -UnixEmulator.ENOENT;
+        }
 
         try {
-            FileUtils.forceMkdir(newFile.getParentFile());
-
-            if (oldFile.exists()) {
-                Files.move(oldFile.toPath(), newFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            boolean directory = isDirectory(oldFile);
+            if (directory && newFile.getCanonicalPath().startsWith(oldFile.getCanonicalPath() + File.separator)) {
+                return -UnixEmulator.EINVAL;
             }
+            if (exists(newFile)) {
+                if (Files.isSameFile(oldFile.toPath(), newFile.toPath())) {
+                    return 0;
+                }
+                if (directory && !isDirectory(newFile)) {
+                    return -UnixEmulator.ENOTDIR;
+                }
+                if (!directory && isDirectory(newFile)) {
+                    return -UnixEmulator.EISDIR;
+                }
+                if (directory && !isEmpty(newFile)) {
+                    return -UnixEmulator.ENOTEMPTY;
+                }
+                beforeDelete(newFile);
+                if (directory) {
+                    FileUtils.deleteDirectory(newFile);
+                }
+            }
+
+            FileUtils.forceMkdir(newFile.getParentFile()); // see mkdir
+            Files.move(oldFile.toPath(), newFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            onRenamed(oldFile, newFile);
 
             if (emulator.getSyscallHandler().isVerbose()) {
                 System.out.printf("rename '%s' to '%s' from %s%n", oldPath, newPath, emulator.getContext().getLRPointer());

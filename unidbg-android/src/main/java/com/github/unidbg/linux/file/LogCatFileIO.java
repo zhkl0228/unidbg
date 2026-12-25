@@ -1,7 +1,7 @@
 package com.github.unidbg.linux.file;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.file.OpenFile;
+import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.file.linux.LinuxFileSystem;
 import com.github.unidbg.linux.android.LogCatHandler;
 import com.github.unidbg.linux.android.LogCatLevel;
@@ -22,20 +22,13 @@ public class LogCatFileIO extends SimpleFileIO {
     private final String type;
 
     public LogCatFileIO(Emulator<?> emulator, int oflags, File file, String path) {
-        super(oflags, file, path);
+        super(oflags | IOConstants.O_TRUNC, file, path);
         this.emulator = emulator;
         this.type = path.substring(LOG_PATH_PREFIX.length());
 
         if (log.isDebugEnabled()) {
             setDebugStream(System.out);
         }
-    }
-
-    @Override
-    void onFileOpened(OpenFile openFile) throws IOException {
-        super.onFileOpened(openFile);
-
-        openFile.setLength(0);
     }
 
     private final ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();

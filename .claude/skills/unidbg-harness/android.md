@@ -253,8 +253,9 @@ public class FooHarness extends AbstractJni implements IOResolver<AndroidFileIO>
 ```
 
 - `FileResult.success(io)`, `FileResult.failed(errno)`, `null` (not mine). Resolvers added later are asked first.
-- `ByteArrayFileIO(oflags, path, bytes)` for generated content (what the target writes to it stays in memory), `SimpleFileIO(oflags, file, path)` for a file from the device, `DirectoryFileIO(oflags, path, dir)` for a directory. `SimpleFileIO` opens the host file for writing as well: a target that writes changes your copy, so give it a copy.
+- `ByteArrayFileIO(oflags, path, bytes)` for generated content (what the target writes to it stays in memory), `SimpleFileIO(oflags, file, path)` for a file from the device, `DirectoryFileIO(oflags, path, dir)` for a directory. `SimpleFileIO` writes what the target writes to the host file, so give it a copy.
 - Instead of code, a device file can be placed under the root directory at the same path: `target/rootfs/foo/proc/sys/kernel/random/boot_id` answers `/proc/sys/kernel/random/boot_id`. Files the target writes land there too.
+- `stat` gives a file the permissions `0644` and the owner 0, a directory `0755`, and the times of the host file. When the target checks others, set them before it runs: `((LinuxFileSystem) emulator.getFileSystem()).getInode(file).setMode(0600)`, `setOwner(10123, 10123)`, `setTimes(null, FileTime.fromMillis(...))`, with the host file, or the path as a string for a `ByteArrayFileIO`.
 
 Common files and how to answer them:
 
