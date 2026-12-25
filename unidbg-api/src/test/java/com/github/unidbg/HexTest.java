@@ -48,10 +48,10 @@ public class HexTest extends TestCase {
         try (PrintStream stream = new PrintStream(testFile)) {
             stream.println("abc");
         }
-        assertEquals("abc\n", FileUtils.readFileToString(testFile, StandardCharsets.UTF_8));
+        assertEquals("abc" + System.lineSeparator(), FileUtils.readFileToString(testFile, StandardCharsets.UTF_8));
 
         new PrintStream(new FileOutputStream(testFile, true), false).println(123);
-        assertEquals("abc\n123\n", FileUtils.readFileToString(testFile, StandardCharsets.UTF_8));
+        assertEquals("abc" + System.lineSeparator() + "123" + System.lineSeparator(), FileUtils.readFileToString(testFile, StandardCharsets.UTF_8));
     }
 
     public void testFormat() {

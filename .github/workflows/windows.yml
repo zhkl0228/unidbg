@@ -1,0 +1,55 @@
+# Runs unit tests on Windows: the backends are binaries of their own there, and the files and sockets of the host behave
+# differently than on Linux and macOS
+name: Windows
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v5
+        with:
+          distribution: "zulu"
+          java-version: "8"
+          cache: maven
+      - name: Unit tests
+        shell: bash
+        run: |
+          # Maven Central answers 429 to runners whose shared IP is rate limited, see jitpack.yml
+          cat > "$RUNNER_TEMP/settings.xml" <<'XML'
+          <settings>
+            <mirrors>
+              <mirror>
+                <id>google-maven-central</id>
+                <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+                <mirrorOf>central</mirrorOf>
+              </mirror>
+            </mirrors>
+          </settings>
+          XML
+          # Named one by one, as many classes called Test are samples, or need a device, a debugger or another host
+          TESTS=(
+            # com.github.unidbg.file
+            OpenFileTest
+            # com.github.unidbg.arm
+            CallingThreadTest CounterTest FailureTest GuestBreakTest MemoryHookPcTest PatchedCodeTest SingleStepTest
+            # com.github.unidbg.linux
+            BlockingIoTest DlfcnTest DnsTest FilesTest MadviseTest MmapAddressTest NetworkInterfaceTest
+            OverlappingSegmentsTest ProgramsTest RegisterSymbolTest RelocationsTest SharedMappingTest SignalsTest UdpTest
+            # com.github.unidbg.linux.android.dvm
+            ApkManifestTest DirectByteBufferTest JniFunctionsTest JniIdTest JniLocalRefTest JniNestedCallTest
+            JniStringTest ReleasedCopiesTest SplitApkTest
+            # com.github.unidbg.ios
+            FixupsTest NSBlockTest PthreadJoinTest SimpleFileIOTest
+          )
+          mvn -B -ntp -s "$RUNNER_TEMP/settings.xml" -pl unidbg-android,unidbg-ios -am \
+            -Dmaven.test.skip=false -DfailIfNoTests=false "-Dtest=$(IFS=,; echo "${TESTS[*]}")" test

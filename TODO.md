@@ -78,6 +78,9 @@ take out what gets done, and add what a change leaves open.
   slots of bionic. After that come `scudo`, the allocator, which reserves gigabytes of addresses, the properties, which
   are a directory since Android 7, and `ThreadJoin` for the version. Until then a call of a function that Android 6.0
   does not have fails with its name, and a virtual module can provide it.
+  Asked for in [#405](https://github.com/zhkl0228/unidbg/issues/405) (API 26),
+  [#733](https://github.com/zhkl0228/unidbg/issues/733) (Android 13) and
+  [#735](https://github.com/zhkl0228/unidbg/issues/735) (API 36).
 
 ## unidbg-ios
 
