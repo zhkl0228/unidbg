@@ -4,6 +4,7 @@ import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.file.LimitedFileIO;
 import com.sun.jna.Pointer;
 
 import java.util.ArrayList;

@@ -672,12 +672,12 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
 
     private int getsockopt(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        return getsockopt(emulator, context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getPointerArg(4));
+        return getsockopt(context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getPointerArg(4));
     }
 
     private int setsockopt(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        return setsockopt(emulator, context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getIntArg(4));
+        return setsockopt(context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getIntArg(4));
     }
 
     private int getppid(Emulator<AndroidFileIO> emulator) {

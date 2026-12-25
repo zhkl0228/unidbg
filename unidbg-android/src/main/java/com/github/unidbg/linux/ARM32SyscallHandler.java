@@ -919,12 +919,12 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
 
     private int getsockopt(Emulator<?> emulator) {
         Arm32RegisterContext context = emulator.getContext();
-        return getsockopt(emulator, context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getR4Pointer());
+        return getsockopt(context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getR4Pointer());
     }
 
     private int setsockopt(Emulator<?> emulator) {
         Arm32RegisterContext context = emulator.getContext();
-        return setsockopt(emulator, context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getR4Int());
+        return setsockopt(context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getR4Int());
     }
 
     private int munmap(Backend backend, Emulator<?> emulator) {
@@ -1031,13 +1031,4 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         return pwrite(emulator, context.getIntArg(0), context.getPointerArg(1), context.getIntArg(2), getLong(context, ArmConst.UC_ARM_REG_R4, ArmConst.UC_ARM_REG_R5));
     }
 
-    private int dup2(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int oldfd = context.getIntArg(0);
-        int newfd = context.getIntArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("dup2 oldfd={}, newfd={}", oldfd, newfd);
-        }
-        return dup2(emulator, oldfd, newfd);
-    }
 }

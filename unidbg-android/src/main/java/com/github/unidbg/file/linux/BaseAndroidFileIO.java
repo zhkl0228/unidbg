@@ -1,12 +1,13 @@
 package com.github.unidbg.file.linux;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.BaseFileIO;
 import com.github.unidbg.linux.struct.StatFS;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
+
+import java.util.Objects;
 
 public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFileIO {
 
@@ -22,7 +23,7 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
     @Override
     public int fcntl(Emulator<?> emulator, int cmd, long arg) {
         if (cmd == F_GETLK) {
-            UnidbgPointer.pointer(emulator, arg).setShort(0, F_UNLCK); // l_type: no other process holds a lock
+            Objects.requireNonNull(UnidbgPointer.pointer(emulator, arg)).setShort(0, F_UNLCK); // l_type: no other process holds a lock
             return 0;
         }
         if (cmd == F_GETFL) {
@@ -37,7 +38,7 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
     @Override
     public int ioctl(Emulator<?> emulator, long request, long argp) {
         if (request == FIONBIO) {
-            boolean nonBlock = UnidbgPointer.pointer(emulator, argp).getInt(0) != 0;
+            boolean nonBlock = Objects.requireNonNull(UnidbgPointer.pointer(emulator, argp)).getInt(0) != 0;
             setFlags(nonBlock ? oflags | IOConstants.O_NONBLOCK : oflags & ~IOConstants.O_NONBLOCK);
             return 0;
         }
@@ -46,7 +47,7 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
             if (available < 0) {
                 return available;
             }
-            UnidbgPointer.pointer(emulator, argp).setInt(0, available);
+            Objects.requireNonNull(UnidbgPointer.pointer(emulator, argp)).setInt(0, available);
             return 0;
         }
         return super.ioctl(emulator, request, argp);
@@ -77,56 +78,6 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
     @Override
     public AndroidFileIO accept(Pointer addr, Pointer addrlen) {
         throw new UnsupportedOperationException(getClass().getName());
-    }
-
-    @Override
-    public int bind(Pointer addr, int addrlen) {
-        return -UnixEmulator.ENOTSOCK;
-    }
-
-    @Override
-    public int listen(int backlog) {
-        return -UnixEmulator.ENOTSOCK;
-    }
-
-    @Override
-    public int connect(Pointer addr, int addrlen) {
-        return -UnixEmulator.ENOTSOCK;
-    }
-
-    @Override
-    public int setsockopt(int level, int optname, Pointer optval, int optlen) {
-        return -UnixEmulator.ENOTSOCK;
-    }
-
-    @Override
-    public int getsockopt(int level, int optname, Pointer optval, Pointer optlen) {
-        return -UnixEmulator.ENOTSOCK;
-    }
-
-    @Override
-    public int getsockname(Pointer addr, Pointer addrlen) {
-        return -UnixEmulator.ENOTSOCK;
-    }
-
-    @Override
-    public int getpeername(Pointer addr, Pointer addrlen) {
-        return -UnixEmulator.ENOTSOCK;
-    }
-
-    @Override
-    public int sendto(byte[] data, int flags, Pointer dest_addr, int addrlen) {
-        return -UnixEmulator.ENOTSOCK;
-    }
-
-    @Override
-    public int recvfrom(Backend backend, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
-        return -UnixEmulator.ENOTSOCK;
-    }
-
-    @Override
-    public int shutdown(int how) {
-        return -UnixEmulator.ENOTSOCK;
     }
 
     /**

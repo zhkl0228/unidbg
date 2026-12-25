@@ -21,13 +21,21 @@ public class SignalTask extends AbstractSignalTask {
         this.action = action;
     }
 
+    /**
+     * Also a call whose wait has a limit goes on, until that is over.
+     */
+    @Override
+    public boolean interruptsCall(boolean limited) {
+        return action.interruptsCall();
+    }
+
     private UnidbgPointer stack;
 
     @Override
     public Number callHandler(SignalOps signalOps, AbstractEmulator<?> emulator) {
         SigSet sigSet = signalOps.getSigMaskSet();
         try {
-            long sa_mask = action.sa_mask;
+            long sa_mask = action.getMask();
             signalOps.setSigMaskSet(new UnixSigSet(sigSet == null ? sa_mask : sigSet.getMask() | sa_mask));
             if (isContextSaved()) {
                 return continueRun(emulator, emulator.getReturnAddress());
@@ -60,12 +68,12 @@ public class SignalTask extends AbstractSignalTask {
             backend.reg_write(Arm64Const.UC_ARM64_REG_X2, 0); // void *ucontext
             backend.reg_write(Arm64Const.UC_ARM64_REG_LR, emulator.getReturnAddress());
         }
-        return emulator.emulate(action.getSaHandler(), emulator.getReturnAddress());
+        return emulator.emulate(action.getHandler(), emulator.getReturnAddress());
     }
 
     @Override
     public String toThreadString() {
-        return "SignalTask sa_handler=" + action.getSaHandler() + ", stack=" + stack + ", signum=" + signum;
+        return "SignalTask " + action + ", stack=" + stack + ", signum=" + signum;
     }
 
     private MemoryBlock infoBlock;

@@ -3,6 +3,7 @@ package com.github.unidbg.linux.thread;
 import com.github.unidbg.linux.signal.Signals;
 import com.github.unidbg.signal.SignalTask;
 import com.github.unidbg.thread.Task;
+import com.github.unidbg.unix.thread.PollWaiter;
 
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;

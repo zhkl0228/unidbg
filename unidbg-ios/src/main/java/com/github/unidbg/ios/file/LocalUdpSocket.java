@@ -7,7 +7,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
 
 public abstract class LocalUdpSocket extends SocketIO implements FileIO {
 
@@ -20,6 +19,7 @@ public abstract class LocalUdpSocket extends SocketIO implements FileIO {
     protected final Emulator<?> emulator;
 
     protected LocalUdpSocket(Emulator<?> emulator) {
+        super(2048, 4096);
         this.emulator = emulator;
     }
 
@@ -31,7 +31,15 @@ public abstract class LocalUdpSocket extends SocketIO implements FileIO {
     }
 
     @Override
-    public int write(byte[] data) {
+    public boolean hasMessages() {
+        return true;
+    }
+
+    @Override
+    protected int send(byte[] data, boolean dontWait, Pointer dest_addr, int addrlen) {
+        if (dest_addr != null) {
+            throw new AbstractMethodError(getClass().getName() + ": dest_addr=" + dest_addr + ", addrlen=" + addrlen);
+        }
         try {
             handler.handle(data);
             return data.length;
@@ -40,11 +48,16 @@ public abstract class LocalUdpSocket extends SocketIO implements FileIO {
         }
     }
 
+    @Override
+    protected int receive(Pointer buf, int len, boolean peek, Pointer src_addr, Pointer addrlen) {
+        throw new AbstractMethodError(getClass().getName());
+    }
+
     protected abstract int connect(String path);
 
     @Override
     public int connect(Pointer addr, int addrlen) {
-        short sa_family = addr.getShort(0);
+        short sa_family = getFamily(addr);
         if (sa_family != AF_LOCAL) {
             throw new UnsupportedOperationException("sa_family=" + sa_family);
         }
@@ -56,43 +69,48 @@ public abstract class LocalUdpSocket extends SocketIO implements FileIO {
     }
 
     @Override
-    protected int getTcpNoDelay() {
-        throw new AbstractMethodError();
+    protected boolean isConnected() {
+        return handler != null;
     }
 
     @Override
-    protected void setTcpNoDelay(int tcpNoDelay) {
-        throw new AbstractMethodError();
+    protected boolean isInputEnded() {
+        return false;
     }
 
     @Override
-    protected void setReuseAddress(int reuseAddress) {
-        throw new AbstractMethodError();
+    protected boolean hasInput() {
+        return canRead();
     }
 
     @Override
-    protected void setKeepAlive(int keepAlive) {
-        throw new AbstractMethodError();
+    protected boolean isOutputEnded() {
+        return false;
     }
 
     @Override
-    protected void setSocketRecvBuf(int recvBuf) {
-        throw new AbstractMethodError();
+    protected boolean hasSpace() {
+        return true;
     }
 
     @Override
-    protected InetSocketAddress getLocalSocketAddress() {
-        throw new AbstractMethodError();
+    protected int available() {
+        throw new AbstractMethodError(getClass().getName());
     }
 
     @Override
-    protected int connect_ipv6(Pointer addr, int addrlen) {
-        throw new AbstractMethodError();
+    protected void endInput() {
+        throw new AbstractMethodError(getClass().getName());
     }
 
     @Override
-    protected int connect_ipv4(Pointer addr, int addrlen) {
-        throw new AbstractMethodError();
+    protected void endOutput() {
+        throw new AbstractMethodError(getClass().getName());
+    }
+
+    @Override
+    protected int takeError() {
+        return 0;
     }
 
 }

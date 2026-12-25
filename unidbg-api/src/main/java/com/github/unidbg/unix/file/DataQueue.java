@@ -1,4 +1,4 @@
-package com.github.unidbg.linux.file;
+package com.github.unidbg.unix.file;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -7,36 +7,36 @@ import java.util.Iterator;
 /**
  * The data on its way to a reader, in the pieces that the kernel keeps it in.
  */
-class DataQueue {
+public class DataQueue {
 
-    static final class Chunk {
+    public static final class Chunk {
         private final byte[] data;
         private int start;
         private int end;
 
-        Chunk(int capacity) {
+        public Chunk(int capacity) {
             this.data = new byte[capacity];
         }
 
-        void append(byte[] from, int offset, int length) {
+        public void append(byte[] from, int offset, int length) {
             System.arraycopy(from, offset, data, end, length);
             end += length;
         }
 
-        int length() {
+        public int length() {
             return end - start;
         }
 
-        int getSpace() {
+        public int getSpace() {
             return data.length - end;
         }
 
-        int getCapacity() {
+        public int getCapacity() {
             return data.length;
         }
     }
 
-    final Deque<Chunk> chunks = new ArrayDeque<>();
+    protected final Deque<Chunk> chunks = new ArrayDeque<>();
     private int available;
     private long totalWritten;
     private long totalSpace;
@@ -44,40 +44,40 @@ class DataQueue {
     /**
      * Called when all of a chunk was read.
      */
-    void onRemoved(Chunk chunk) {
+    protected void onRemoved(Chunk chunk) {
     }
 
     /**
      * Adds a chunk with the data.
      */
-    void add(byte[] data, int offset, int length) {
+    public void add(byte[] data, int offset, int length) {
         Chunk chunk = new Chunk(length);
         chunk.append(data, offset, length);
         chunks.add(chunk);
         onWritten(length);
     }
 
-    final void onWritten(int length) {
+    protected final void onWritten(int length) {
         available += length;
         totalWritten += length;
     }
 
-    final void onSpace() {
+    protected final void onSpace() {
         totalSpace++;
     }
 
-    final int available() {
+    public final int available() {
         return available;
     }
 
     /**
      * @return how much was written so far
      */
-    final long getTotalWritten() {
+    public final long getTotalWritten() {
         return totalWritten;
     }
 
-    final long getTotalSpace() {
+    public final long getTotalSpace() {
         return totalSpace;
     }
 
@@ -85,7 +85,7 @@ class DataQueue {
      * @param peek leaves what it returns to be read again
      * @return as much as there is, up to count bytes
      */
-    final byte[] read(int count, boolean peek) {
+    public final byte[] read(int count, boolean peek) {
         byte[] data = new byte[Math.min(count, available)];
         int size = 0;
         Iterator<Chunk> iterator = chunks.iterator();
@@ -106,10 +106,30 @@ class DataQueue {
         return data;
     }
 
+    public final int count() {
+        return chunks.size();
+    }
+
+    /**
+     * @return the size of the first chunk, which is the next message where each is one, or -1 without any
+     */
+    public final int getFirstSize() {
+        return chunks.isEmpty() ? -1 : chunks.element().length();
+    }
+
+    /**
+     * Drops what was not read.
+     */
+    public final void clear() {
+        while (!chunks.isEmpty()) {
+            removeFirst();
+        }
+    }
+
     /**
      * Takes the first chunk out, with what was not read of it.
      */
-    final void removeFirst() {
+    public final void removeFirst() {
         Chunk chunk = chunks.remove();
         available -= chunk.length();
         onRemoved(chunk);

@@ -1,11 +1,11 @@
-package com.github.unidbg.linux.file;
+package com.github.unidbg.unix.file;
 
-import com.github.unidbg.file.linux.AndroidFileIO;
+import com.github.unidbg.file.NewFileIO;
 
 /**
  * A file that takes only so much until somebody reads it, so that a write may have to wait: a pipe or a connection.
  */
-public interface LimitedFileIO extends AndroidFileIO {
+public interface LimitedFileIO extends NewFileIO {
 
     /**
      * @param dontWait true to write only what there is space for. Else this waits in Java for the space, or takes all of

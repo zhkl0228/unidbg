@@ -8,6 +8,7 @@ import com.sun.jna.Pointer;
 
 public interface DarwinFileIO extends NewFileIO {
 
+    int F_DUPFD_CLOEXEC = 67; /* duplicate file descriptor with close-on-exec set */
     int F_PREALLOCATE = 42; /* Preallocate storage */
     int F_NOCACHE = 48; /* turn data caching off/on for this fd */
     int F_GETPATH = 50; /* return the full path of the fd */
@@ -45,6 +46,18 @@ public interface DarwinFileIO extends NewFileIO {
     int XATTR_NOFOLLOW =   0x0001;     /* Don't follow symbolic links */
     int XATTR_CREATE =     0x0002;     /* set the value, fail if attr already exists */
     int XATTR_REPLACE =    0x0004;     /* set the value, fail if attr does not exist */
+
+    int POLLPRI = 0x2;
+    int POLLRDNORM = 0x40;
+    int POLLRDBAND = 0x80;
+    int POLLWRBAND = 0x100;
+
+    /**
+     * Only in {@link #getPollEvents()}, which tells here what the kevent filters of the file do, and not what poll makes of
+     * that. With POLLIN: nothing more comes. With POLLOUT: nothing can be written any more.
+     */
+    int INPUT_ENDED = 0x10000;
+    int OUTPUT_ENDED = 0x20000;
 
     int fstat(Emulator<?> emulator, StatStructure stat);
 

@@ -74,6 +74,13 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return false;
     }
 
+    /**
+     * Gives the thread that runs the result of a system call, as the kernel of the platform does.
+     *
+     * @param result a negative number of {@link UnixEmulator} for an error, or -1 with the errno set already
+     */
+    public abstract void returnResult(Emulator<?> emulator, int result);
+
     protected boolean verbose;
 
     @Override
@@ -151,7 +158,14 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     }
 
     protected int getMinFd() {
-        int fd = 0;
+        return getFreeFd(0);
+    }
+
+    /**
+     * @return the first descriptor from minFd on that is free
+     */
+    protected final int getFreeFd(int minFd) {
+        int fd = minFd;
         while (fdMap.containsKey(fd)) {
             fd++;
         }

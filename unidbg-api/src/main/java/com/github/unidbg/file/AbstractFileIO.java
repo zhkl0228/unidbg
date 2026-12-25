@@ -2,6 +2,7 @@ package com.github.unidbg.file;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -63,42 +64,42 @@ public abstract class AbstractFileIO implements NewFileIO {
 
     @Override
     public int bind(Pointer addr, int addrlen) {
-        throw new AbstractMethodError(getClass().getName());
+        return -UnixEmulator.ENOTSOCK;
     }
 
     @Override
     public int listen(int backlog) {
-        throw new AbstractMethodError(getClass().getName());
+        return -UnixEmulator.ENOTSOCK;
     }
 
     @Override
     public int connect(Pointer addr, int addrlen) {
-        throw new AbstractMethodError(getClass().getName());
+        return -UnixEmulator.ENOTSOCK;
     }
 
     @Override
     public int setsockopt(int level, int optname, Pointer optval, int optlen) {
-        throw new AbstractMethodError();
+        return -UnixEmulator.ENOTSOCK;
     }
 
     @Override
     public int getsockopt(int level, int optname, Pointer optval, Pointer optlen) {
-        throw new AbstractMethodError(getClass().getName() + ": level=" + level + ", optname=" + optname + ", optval=" + optval + ", optlen=" + optlen);
+        return -UnixEmulator.ENOTSOCK;
     }
 
     @Override
     public int getsockname(Pointer addr, Pointer addrlen) {
-        throw new AbstractMethodError(getClass().getName());
+        return -UnixEmulator.ENOTSOCK;
     }
 
     @Override
     public int sendto(byte[] data, int flags, Pointer dest_addr, int addrlen) {
-        throw new AbstractMethodError(Inspector.inspectString(data, "sendto flags=0x" + Integer.toHexString(flags) + ", dest_addr=" + dest_addr + ", addrlen=" + addrlen));
+        return -UnixEmulator.ENOTSOCK;
     }
 
     @Override
     public int recvfrom(Backend backend, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
-        throw new AbstractMethodError(getClass().getName() + ": recvfrom buf=" + buf + ", len=" + len + ", flags=0x" + Integer.toHexString(flags) + ", src_addr=" + src_addr + ", addrlen=" + addrlen);
+        return -UnixEmulator.ENOTSOCK;
     }
 
     @Override
@@ -113,12 +114,12 @@ public abstract class AbstractFileIO implements NewFileIO {
 
     @Override
     public int getpeername(Pointer addr, Pointer addrlen) {
-        throw new AbstractMethodError();
+        return -UnixEmulator.ENOTSOCK;
     }
 
     @Override
     public int shutdown(int how) {
-        throw new AbstractMethodError();
+        return -UnixEmulator.ENOTSOCK;
     }
 
     @Override

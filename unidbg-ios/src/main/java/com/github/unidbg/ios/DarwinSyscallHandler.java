@@ -4,9 +4,15 @@ import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.Cpsr;
 import com.github.unidbg.arm.context.RegisterContext;
+import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.FileResult;
+import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.IOConstants;
+import com.github.unidbg.ios.file.PairedSocket;
+import com.github.unidbg.ios.file.PipedFileIO;
+import com.github.unidbg.ios.file.SocketIO;
+import com.github.unidbg.ios.file.TcpSocket;
 import com.github.unidbg.ios.kevent.KEvent;
 import com.github.unidbg.ios.kevent.KEvent64;
 import com.github.unidbg.ios.kevent.KEventWaiter;
@@ -36,13 +42,17 @@ import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.thread.ThreadTask;
+import com.github.unidbg.unix.BlockingSyscallHandler;
 import com.github.unidbg.unix.UnixEmulator;
-import com.github.unidbg.unix.UnixSyscallHandler;
+import com.github.unidbg.unix.file.LimitedFileIO;
 import com.github.unidbg.unix.struct.TimeSpec;
+import com.github.unidbg.unix.thread.WriteWaiter;
 import com.sun.jna.Pointer;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import unicorn.Arm64Const;
+import unicorn.ArmConst;
 
 import java.util.Arrays;
 import java.util.HashMap;
@@ -50,8 +60,10 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 
-public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFileIO> implements SyscallHandler<DarwinFileIO>, DarwinSyscall  {
+public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<DarwinFileIO> implements SyscallHandler<DarwinFileIO>, DarwinSyscall  {
 
     private static final Logger log = LoggerFactory.getLogger(DarwinSyscallHandler.class);
 
@@ -113,6 +125,217 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
             setCarry(emulator);
         }
         return -ret;
+    }
+
+    @Override
+    public final void returnResult(Emulator<?> emulator, int result) {
+        if (result < -1) {
+            setCarry(emulator);
+            result = DarwinErrno.fromLinux(-result);
+        }
+        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, result);
+    }
+
+    @Override
+    protected final int getNonBlockFlag() {
+        return IOConstants.O_NONBLOCK;
+    }
+
+    @Override
+    protected final int getDupCloexecCommand() {
+        return DarwinFileIO.F_DUPFD_CLOEXEC;
+    }
+
+    @Override
+    protected final int getDontWaitFlag() {
+        return SocketIO.MSG_DONTWAIT;
+    }
+
+    @Override
+    protected final boolean raisesPipeSignal(int flags) {
+        return (flags & SocketIO.MSG_NOSIGNAL) == 0;
+    }
+
+    private static final int SIGPIPE = 13;
+
+    @Override
+    protected final boolean raisePipeSignal(Emulator<?> emulator, Task thread) {
+        SigAction action = sigActionMap.get(SIGPIPE);
+        if (action != null && action.hasHandler()) {
+            return emulator.getThreadDispatcher().sendSignal(thread.getId(), SIGPIPE, new SignalTask(SIGPIPE, action));
+        }
+        if (action == null || !action.isIgnored()) {
+            log.warn("SIGPIPE has no handler, on a device it ends the process. It goes on, LR={}", emulator.getContext().getLRPointer());
+        }
+        return false;
+    }
+
+    /**
+     * One of nothing does not, except that it takes a message.
+     */
+    @Override
+    protected final boolean waitsToRead(DarwinFileIO file, int count) {
+        return count > 0 || file.isSocket() && ((SocketIO) file).hasMessages();
+    }
+
+    @Override
+    protected int read(Emulator<?> emulator, int fd, Pointer buffer, int count) {
+        DarwinFileIO file = fdMap.get(fd);
+        if (file == null || !waitsToRead(file, count)) {
+            return super.read(emulator, fd, buffer, count);
+        }
+        return waitToRead(emulator, file, () -> super.read(emulator, fd, buffer, count));
+    }
+
+    @Override
+    protected final int write(Emulator<?> emulator, FileIO file, byte[] data) {
+        if (file instanceof LimitedFileIO) {
+            return waitToWrite(emulator, (LimitedFileIO) file, data, written -> onWritten(emulator, file, data, written));
+        }
+        return super.write(emulator, file, data);
+    }
+
+    /**
+     * Unlike on Linux the guest gets an error also when some of the data was written before it.
+     */
+    @Override
+    protected final WriteWaiter createWriteWaiter(Emulator<?> emulator, LimitedFileIO file, byte[] data, int flags, WriteWaiter.Call call) {
+        WriteWaiter waiter = super.createWriteWaiter(emulator, file, data, flags, call);
+        waiter.setErrorFirst();
+        return waiter;
+    }
+
+    /**
+     * Makes of the kevent filters of a file what poll of XNU does.
+     */
+    @Override
+    protected final int getPollResult(int fd, int events) {
+        final int input = NewFileIO.POLLIN | DarwinFileIO.POLLRDNORM | DarwinFileIO.POLLPRI | DarwinFileIO.POLLRDBAND;
+        final int output = NewFileIO.POLLOUT | DarwinFileIO.POLLWRBAND;
+        if ((events & (input | output | NewFileIO.POLLHUP)) == 0) {
+            return 0; // also for a file that is closed
+        }
+        DarwinFileIO file = fdMap.get(fd);
+        if (file == null) {
+            return NewFileIO.POLLNVAL;
+        }
+        int state = file.getPollEvents();
+        int result = 0;
+        if ((events & (input | NewFileIO.POLLHUP)) != 0 && (state & NewFileIO.POLLIN) != 0) {
+            boolean ended = (state & DarwinFileIO.INPUT_ENDED) != 0;
+            result |= ended ? NewFileIO.POLLHUP : 0;
+            result |= events & (ended || !file.isSocket() ? input : NewFileIO.POLLIN | DarwinFileIO.POLLRDNORM);
+        }
+        if ((events & output) != 0 && (state & NewFileIO.POLLOUT) != 0) {
+            result |= (state & DarwinFileIO.OUTPUT_ENDED) != 0 ? NewFileIO.POLLHUP : 0;
+            result |= (result & NewFileIO.POLLHUP) == 0 ? events & output : 0;
+        }
+        return result;
+    }
+
+    protected final int poll(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        Pointer fds = context.getPointerArg(0);
+        int nfds = context.getIntArg(1);
+        int timeout = context.getIntArg(2); // negative for no limit
+        if (log.isDebugEnabled()) {
+            log.debug("poll fds={}, nfds={}, timeout={}", fds, nfds, timeout);
+        }
+        return waitForFiles(emulator, "poll", () -> pollFiles(fds, nfds) > 0, () -> pollFiles(fds, nfds), timeout);
+    }
+
+    private int waitForFiles(Emulator<?> emulator, String name, BooleanSupplier ready, IntSupplier call, long waitMillis) {
+        if (canWait(emulator)) {
+            return waitForFiles(emulator, ready, call, waitMillis);
+        }
+        waitInJava(name, ready, waitMillis);
+        return call.getAsInt();
+    }
+
+    protected final int select(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int nfds = context.getIntArg(0);
+        Pointer timeval = context.getPointerArg(4);
+        if (nfds < 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        long waitMillis = -1;
+        if (timeval != null) {
+            long seconds = timeval.getLong(0);
+            int micros = timeval.getInt(8);
+            if (seconds < 0 || micros < 0 || micros >= 1000000) {
+                return -UnixEmulator.EINVAL;
+            }
+            waitMillis = TimeUnit.SECONDS.toMillis(seconds) + (micros + 999) / 1000;
+        }
+        Selection selection = new Selection(nfds, context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3));
+        if (log.isDebugEnabled()) {
+            log.debug("select nfds={}, {}, waitMillis={}", nfds, selection, waitMillis);
+        }
+        if (!selection.isOpen()) {
+            return -UnixEmulator.EBADF;
+        }
+        return waitForFiles(emulator, "select", selection::isReady, selection::finish, waitMillis);
+    }
+
+    protected final int accept(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int sockfd = context.getIntArg(0);
+        Pointer addr = context.getPointerArg(1);
+        Pointer addrlen = context.getPointerArg(2);
+        if (log.isDebugEnabled()) {
+            log.debug("accept sockfd={}, addr={}, addrlen={}", sockfd, addr, addrlen);
+        }
+        DarwinFileIO file = fdMap.get(sockfd);
+        if (file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        if (!file.isSocket()) {
+            return -UnixEmulator.ENOTSOCK;
+        }
+        if (!(file instanceof TcpSocket)) {
+            return ((SocketIO) file).hasMessages() ? -UnixEmulator.EOPNOTSUPP : -UnixEmulator.EINVAL;
+        }
+        TcpSocket socket = (TcpSocket) file;
+        return waitToAccept(emulator, socket, 0, () -> { // SO_RCVTIMEO means nothing for it
+            TcpSocket connection = socket.accept(addr, addrlen);
+            if (connection == null) {
+                return socket.isListening() ? -UnixEmulator.EAGAIN : -UnixEmulator.EINVAL;
+            }
+            return addFileIO(connection);
+        });
+    }
+
+    protected final int socketpair(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int domain = context.getIntArg(0);
+        int type = context.getIntArg(1);
+        int protocol = context.getIntArg(2);
+        Pointer sv = context.getPointerArg(3);
+        if (log.isDebugEnabled()) {
+            log.debug("socketpair domain={}, type={}, protocol={}, sv={}", domain, type, protocol, sv);
+        }
+        if (domain != SocketIO.AF_LOCAL) {
+            return -UnixEmulator.EOPNOTSUPP;
+        }
+        if (type != SocketIO.SOCK_STREAM && type != SocketIO.SOCK_DGRAM || protocol != 0) {
+            return -UnixEmulator.EPROTONOSUPPORT;
+        }
+        PairedSocket[] pair = PairedSocket.createPair(type == SocketIO.SOCK_DGRAM);
+        for (int i = 0; i < pair.length; i++) {
+            sv.setInt(i * 4L, addFileIO(pair[i]));
+        }
+        return 0;
+    }
+
+    /**
+     * @return the descriptors of the end to read from and of the one to write to
+     */
+    protected final int[] pipe() {
+        DarwinFileIO[] pipe = PipedFileIO.createPipe();
+        int[] fds = {addFileIO(pipe[0]), addFileIO(pipe[1])};
+        log.debug("pipe readfd={}, writefd={}", fds[0], fds[1]);
+        return fds;
     }
 
     protected final int mkdir(Emulator<?> emulator) {
@@ -381,30 +604,6 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
         }
     }
 
-    protected final int select(int nfds, Pointer checkfds, Pointer clearfds, boolean checkRead) {
-        int count = 0;
-        for (int i = 0; i < nfds; i++) {
-            int mask = checkfds.getInt(i / 32);
-            if (((mask >> i) & 1) == 1) {
-                DarwinFileIO io = fdMap.get(i);
-                if (!checkRead || io.canRead()) {
-                    count++;
-                } else {
-                    mask &= ~(1 << i);
-                    checkfds.setInt(i / 32, mask);
-                }
-            }
-        }
-        if (count > 0) {
-            if (clearfds != null) {
-                for (int i = 0; i < nfds; i++) {
-                    clearfds.setInt(i / 32, 0);
-                }
-            }
-        }
-        return count;
-    }
-
     protected final int chmod(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         Pointer path = context.getPointerArg(0);
@@ -538,6 +737,18 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
         return 0;
     }
 
+    /**
+     * The port of any other thread is its id.
+     */
+    private static final int MAIN_THREAD_PORT = 3;
+
+    protected final int thread_self_trap(Emulator<?> emulator) {
+        Task task = emulator.get(Task.TASK_KEY);
+        int port = task == null || task.isMainThread() ? MAIN_THREAD_PORT : task.getId();
+        log.debug("thread_self_trap port={}", port);
+        return port;
+    }
+
     protected int pthread_kill(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int threadPort = context.getIntArg(0);
@@ -547,11 +758,23 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
         }
         if (sig > 0) {
             SigAction action = sigActionMap.get(sig);
-            if (emulator.getThreadDispatcher().sendSignal(threadPort, sig, action == null || !action.hasHandler() ? null : new SignalTask(sig, action))) {
+            int tid = threadPort == MAIN_THREAD_PORT ? 0 : threadPort;
+            if (emulator.getThreadDispatcher().sendSignal(tid, sig, action == null || !action.hasHandler() ? null : new SignalTask(sig, action))) {
                 throw new ThreadContextSwitchException().setReturnValue(0);
             }
         }
         return 0;
+    }
+
+    /**
+     * What the library asks after a call that a signal ended, to end the thread when another one has cancelled it.
+     */
+    protected final int pthread_canceled(Emulator<?> emulator) {
+        int action = emulator.getContext().getIntArg(0);
+        if (action != 0) {
+            throw new UnsupportedOperationException("pthread_canceled action=" + action);
+        }
+        return -UnixEmulator.EINVAL; // it was not: pthread_markcancel is not there
     }
 
     protected int _semaphore_wait_trap(Emulator<?> emulator) {
@@ -679,23 +902,19 @@ public abstract class DarwinSyscallHandler extends UnixSyscallHandler<DarwinFile
 
     @Override
     protected int sigaction(Emulator<?> emulator, int signum, Pointer act, Pointer oldact) {
-        SigAction action = SigAction.create(emulator, act);
-        SigAction oldAction = SigAction.create(emulator, oldact);
-        if (log.isDebugEnabled()) {
-            log.debug("sigaction signum={}, action={}, oldAction={}", signum, action, oldAction);
-        }
+        SigAction action = act == null ? null : new SigAction(emulator, act);
         SigAction lastAction = sigActionMap.get(signum);
+        if (log.isDebugEnabled()) {
+            log.debug("sigaction signum={}, action={}, lastAction={}", signum, action, lastAction);
+        }
         if (action != null) { // else it only asks
             sigActionMap.put(signum, action);
         }
-        if (oldAction != null) {
+        if (oldact != null) {
             if (lastAction == null) {
-                oldact.write(0, new byte[oldAction.size()], 0, oldAction.size());
+                oldact.write(0, new byte[emulator.getPointerSize() + 8], 0, emulator.getPointerSize() + 8); // SIG_DFL
             } else {
-                oldAction.setSaHandler(lastAction.getSaHandler());
-                oldAction.sa_mask = lastAction.sa_mask;
-                oldAction.sa_flags = lastAction.sa_flags;
-                oldAction.pack();
+                lastAction.write(emulator, oldact);
             }
         }
         return 0;

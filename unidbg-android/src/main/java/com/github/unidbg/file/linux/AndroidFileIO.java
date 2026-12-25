@@ -16,11 +16,9 @@ public interface AndroidFileIO extends NewFileIO {
     int SIOCGIFHWADDR = 0x8927;		/* Get hardware address		*/
     int SIOCGIFINDEX = 0x8933;		/* name -> if_index mapping	*/
 
-    int POLLIN = 0x1;
-    int POLLOUT = 0x4;
-    int POLLERR = 0x8;
-    int POLLHUP = 0x10;
     int POLLRDHUP = 0x2000;
+
+    int F_DUPFD_CLOEXEC = 1030;
 
     int fstat(Emulator<?> emulator, StatStructure stat);
 
@@ -46,23 +44,9 @@ public interface AndroidFileIO extends NewFileIO {
     }
 
     /**
-     * @return what poll and epoll report of this file now, whatever they were asked for.
-     */
-    default int getPollEvents() {
-        return canRead() ? POLLIN | POLLOUT : POLLOUT;
-    }
-
-    /**
      * @return how many bytes a read has to ask for: with less it fails with EINVAL, and does not wait
      */
     default int getLeastReadSize() {
-        return 0;
-    }
-
-    /**
-     * @return how many milliseconds a read may wait, SO_RCVTIMEO of a socket, 0 for no limit.
-     */
-    default long getReceiveTimeout() {
         return 0;
     }
 

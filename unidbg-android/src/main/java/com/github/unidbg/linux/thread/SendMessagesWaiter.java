@@ -1,10 +1,8 @@
 package com.github.unidbg.linux.thread;
 
-import com.github.unidbg.Emulator;
-import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.signal.SignalTask;
-import unicorn.Arm64Const;
-import unicorn.ArmConst;
+import com.github.unidbg.unix.thread.CallWaiter;
+import com.github.unidbg.unix.thread.WriteWaiter;
 
 import java.util.function.IntFunction;
 
@@ -12,7 +10,7 @@ import java.util.function.IntFunction;
  * Sends the messages of sendmmsg, each of which may have to wait. The first that fails ends that, and its error is told only
  * when no message was sent.
  */
-public class SendMessagesWaiter extends AndroidWaiter {
+public class SendMessagesWaiter extends CallWaiter {
 
     public interface Listener {
         void onSent(int index, int size);
@@ -67,16 +65,9 @@ public class SendMessagesWaiter extends AndroidWaiter {
     /**
      * @return what the call returns, once this can be dispatched
      */
+    @Override
     public int getResult() {
         return count > 0 ? count : error;
-    }
-
-    @Override
-    public void onContinueRun(Emulator<?> emulator) {
-        super.onContinueRun(emulator);
-
-        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, getResult());
-        AndroidSyscallHandler.returnErrno(emulator);
     }
 
 }

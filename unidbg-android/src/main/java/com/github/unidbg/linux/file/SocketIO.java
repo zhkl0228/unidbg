@@ -133,6 +133,11 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         return 0;
     }
 
+    @Override
+    public final boolean isSocket() {
+        return true;
+    }
+
     /**
      * @return whether each write is a message of its own, of which a read that is too short loses the rest
      */

@@ -17,7 +17,7 @@ take out what gets done, and add what a change leaves open.
 - Without the thread dispatcher the signal mask of `ppoll`, `pselect6` and `epoll_pwait` has no effect.
 - `epoll_ctl` throws with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file that is not a pipe, a socket or one
   of `eventfd`, `timerfd` and `signalfd`. `EPOLLPRI` is accepted and never reported.
-- `select` and `pselect6` with `exceptfds` fail with `ENOMEM`.
+- `select` and `pselect6` report nothing for `exceptfds`: there is no out-of-band data.
 - `getdents64` lists a symbolic link as what it leads to: `DT_REG` or `DT_DIR`, with the inode of that, where Linux has
   `DT_LNK` and the inode of the link.
 - `chdir`, `symlinkat` and `linkat` are not implemented, and `getcwd` gives `.` instead of a path.
@@ -47,7 +47,6 @@ take out what gets done, and add what a change leaves open.
 - A connected UDP socket throws when it sends to another address than that of its peer, and one that joins a multicast
   group is told that it did, but gets nothing from it.
 - `sendmsg` throws with control data, such as the descriptors of `SCM_RIGHTS`, and `recvmsg` never gives any.
-- `recvfrom` and `recvmsg` of an empty pipe wait for input, where they would fail with `ENOTSOCK`.
 - Raw sockets, those for `IPPROTO_ICMP` and `shutdown` of a UDP socket throw.
 - `SIOCGIFNETMASK`, `SIOCGIFMTU` and the requests about wireless networks, such as `SIOCGIWAP`, are not implemented.
 - The flags of `send` and `recv` that throw are among others `MSG_WAITALL` and `MSG_MORE`, and `getsockopt` throws for all
@@ -88,10 +87,18 @@ take out what gets done, and add what a change leaves open.
 
 ### System calls, 64-bit
 
-- Not implemented: `bind`, `listen`, `accept`, `getsockname`, `getpeername`, `recvfrom`, `socketpair` and `poll`.
-- `pipe` always fails with `EFAULT`.
+- Not implemented: `readv`, `sendmsg`, `recvmsg` and `pselect`.
 - `stat` gives neither the permissions, the owner nor the flags that `chmod`, `chown` and `chflags` keep of a file, counts
   `st_blocks` in pages where they are of 512 bytes, and gives all files the same `st_ino`.
+
+### Pipes and sockets, 64-bit
+
+- A socket for `AF_UNIX` can be made by `socketpair` only: one of `SOCK_STREAM` fails with `EACCES`, and one of
+  `SOCK_DGRAM` does not connect to a path. Raw sockets and those for `IPPROTO_ICMP` throw.
+- The flags of `send` and `recv` that throw are among others `MSG_WAITALL` and `MSG_OOB`, and `getsockopt` throws for an
+  option that is not known. `setsockopt` logs it and succeeds, where a device fails with `ENOPROTOOPT`.
+- A kqueue throws for a socket or a pipe (`EVFILT_READ` and `EVFILT_WRITE`), and so does a dispatch source for one.
+- `SIGPIPE` does not end the process when it has no handler, the log warns of it.
 
 ### Libdispatch and system services
 
@@ -108,8 +115,6 @@ take out what gets done, and add what a change leaves open.
 
 ### Threads
 
-- A read of a TCP socket waits in Java, with the thread dispatcher too, and no other thread of the guest runs meanwhile.
-  On Android it lets them run.
 - A signal does not end the wait for a semaphore or a kevent: its handler runs, and the call goes on waiting.
 - A signal that comes while it is blocked is not delivered once it is unblocked. On Android it is.
 

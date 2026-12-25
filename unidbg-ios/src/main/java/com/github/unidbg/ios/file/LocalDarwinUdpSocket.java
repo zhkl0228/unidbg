@@ -1,26 +1,12 @@
 package com.github.unidbg.ios.file;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.unix.UnixEmulator;
-import com.sun.jna.Pointer;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 public class LocalDarwinUdpSocket extends LocalUdpSocket {
 
-    private static final Logger log = LoggerFactory.getLogger(LocalDarwinUdpSocket.class);
-
     public LocalDarwinUdpSocket(Emulator<?> emulator) {
         super(emulator);
-    }
-
-    @Override
-    public int connect(Pointer addr, int addrlen) {
-        String path = addr.getString(2);
-        log.debug("connect path={}", path);
-
-        return connect(path);
     }
 
     @Override
@@ -29,13 +15,4 @@ public class LocalDarwinUdpSocket extends LocalUdpSocket {
         return -1;
     }
 
-    @Override
-    public int getattrlist(AttrList attrList, Pointer attrBuf, int attrBufSize) {
-        throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public int getdirentries64(Pointer buf, int bufSize) {
-        throw new UnsupportedOperationException();
-    }
 }

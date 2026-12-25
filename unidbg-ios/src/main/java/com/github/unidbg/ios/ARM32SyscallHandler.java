@@ -234,7 +234,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, mach_reply_port());
                     return;
                 case -27:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, thread_self_trap());
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, thread_self_trap(emulator));
                     return;
                 case -28: // mach_port_name_t task_self_trap(void)
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, task_self_trap());
@@ -273,7 +273,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     exit(emulator);
                     return;
                 case 4:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, write(emulator));
+                    returnResult(emulator, write(emulator));
                     return;
                 case 6:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, close(emulator));
@@ -324,7 +324,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, sigaltstack(emulator));
                     return;
                 case 54:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, ioctl(emulator));
+                    returnResult(emulator, ioctl(emulator));
                     return;
                 case 58:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, readlink(emulator));
@@ -341,28 +341,28 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     return;
                 case 92:
                 case 406: // fcntl_NOCANCEL
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, fcntl(emulator));
+                    returnResult(emulator, fcntl(emulator));
                     return;
                 case 95:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, fsync(emulator));
                     return;
                 case 97:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, socket(emulator));
+                    returnResult(emulator, socket(emulator));
                     return;
                 case 98:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, connect(emulator));
+                    returnResult(emulator, connect(emulator));
                     return;
                 case 116:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, gettimeofday(emulator));
                     return;
                 case 121:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, writev(emulator));
+                    returnResult(emulator, writev(emulator));
                     return;
                 case 128:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, rename(emulator));
                     return;
                 case 133:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, sendto(emulator));
+                    returnResult(emulator, sendto(emulator));
                     return;
                 case 136:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, mkdir(emulator));
@@ -494,10 +494,10 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     return;
                 case 3:
                 case 396:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, read_NOCANCEL(emulator));
+                    returnResult(emulator, read_NOCANCEL(emulator));
                     return;
                 case 397:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, write_NOCANCEL(emulator));
+                    returnResult(emulator, write_NOCANCEL(emulator));
                     return;
                 case 5: // unix open
                 case 398:
@@ -2512,11 +2512,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
     private int host_self_trap() {
         log.debug("host_self_trap");
         return 2;
-    }
-
-    private int thread_self_trap() {
-        log.debug("thread_self_trap");
-        return 3;
     }
 
     private int mach_reply_port() {

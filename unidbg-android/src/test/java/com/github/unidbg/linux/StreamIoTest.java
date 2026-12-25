@@ -23,6 +23,11 @@ public class StreamIoTest extends NativeLibraryTest {
     }
 
     @Test
+    public void otherFiles() throws IOException {
+        check(0, "other_files");
+    }
+
+    @Test
     public void nonBlock() throws IOException {
         check(0, "nonblock");
     }

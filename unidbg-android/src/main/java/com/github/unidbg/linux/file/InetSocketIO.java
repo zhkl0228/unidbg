@@ -5,6 +5,8 @@ import com.github.unidbg.linux.struct.IFConf;
 import com.github.unidbg.linux.struct.IFReq;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.file.SocketAddresses;
+import com.github.unidbg.unix.file.SocketErrors;
 import com.github.unidbg.unix.struct.SockAddr;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -14,11 +16,8 @@ import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.PortUnreachableException;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.ToIntBiFunction;
 
 /**
@@ -61,7 +60,7 @@ public abstract class InetSocketIO extends SocketIO {
             log.debug("bind address={}", address);
             return bind(address);
         } catch (IOException e) {
-            return -getErrno(e);
+            return -SocketErrors.getErrno(e);
         }
     }
 
@@ -81,7 +80,7 @@ public abstract class InetSocketIO extends SocketIO {
             log.debug("connect address={}", address);
             return connect(address);
         } catch (IOException e) {
-            return -getErrno(e);
+            return -SocketErrors.getErrno(e);
         }
     }
 
@@ -99,62 +98,9 @@ public abstract class InetSocketIO extends SocketIO {
         }
     }
 
-    /**
-     * Java has one class for the addresses of each family, whatever the family of the socket is.
-     */
     @Override
     protected byte[] getIp(InetAddress address) {
-        byte[] ip = address.getAddress();
-        if (address.isAnyLocalAddress()) {
-            return new byte[family == AF_INET ? 4 : 16];
-        }
-        if (family == AF_INET6 && ip.length == 4) { // ::ffff:a.b.c.d
-            byte[] mapped = new byte[16];
-            mapped[10] = mapped[11] = (byte) 0xff;
-            System.arraycopy(ip, 0, mapped, 12, 4);
-            return mapped;
-        }
-        return ip;
-    }
-
-    /**
-     * The messages of the C library are all that Java tells about most failures.
-     */
-    protected static int getErrno(IOException e) {
-        if (e instanceof PortUnreachableException) {
-            log.debug("getErrno", e);
-            return UnixEmulator.ECONNREFUSED;
-        }
-        String message = String.valueOf(e.getMessage());
-        for (Map.Entry<String, Integer> entry : ERRORS.entrySet()) {
-            if (message.startsWith(entry.getKey())) {
-                log.debug("getErrno", e);
-                return entry.getValue();
-            }
-        }
-        log.warn("A socket call failed with an error without a known errno, the guest gets EIO", e);
-        return UnixEmulator.EIO;
-    }
-
-    private static final Map<String, Integer> ERRORS = new HashMap<>();
-
-    static {
-        ERRORS.put("Permission denied", UnixEmulator.EACCES);
-        ERRORS.put("Message too long", UnixEmulator.EMSGSIZE);
-        ERRORS.put("The message is larger than the maximum supported by the underlying transport", UnixEmulator.EMSGSIZE); // Windows
-        ERRORS.put("Address already in use", UnixEmulator.EADDRINUSE);
-        ERRORS.put("Cannot assign requested address", UnixEmulator.EADDRNOTAVAIL);
-        ERRORS.put("Can't assign requested address", UnixEmulator.EADDRNOTAVAIL); // macOS
-        ERRORS.put("Network is unreachable", UnixEmulator.ENETUNREACH);
-        ERRORS.put("No route to host", UnixEmulator.EHOSTUNREACH);
-        ERRORS.put("Connection refused", UnixEmulator.ECONNREFUSED);
-        ERRORS.put("Connection timed out", UnixEmulator.ETIMEDOUT);
-        ERRORS.put("Operation timed out", UnixEmulator.ETIMEDOUT); // macOS
-        ERRORS.put("Connection reset", UnixEmulator.ECONNRESET);
-        ERRORS.put("An existing connection was forcibly closed", UnixEmulator.ECONNRESET); // Windows
-        ERRORS.put("An established connection was aborted", UnixEmulator.ECONNRESET); // Windows
-        ERRORS.put("Broken pipe", UnixEmulator.EPIPE);
-        ERRORS.put("Protocol wrong type for socket", UnixEmulator.EPIPE); // macOS, while the other end closes
+        return SocketAddresses.getIp(address, family == AF_INET6);
     }
 
     @Override

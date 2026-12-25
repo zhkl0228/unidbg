@@ -1,157 +1,178 @@
 package com.github.unidbg.ios.file;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.file.FileIO;
-import com.github.unidbg.ios.DarwinSyscall;
-import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.unix.UnixEmulator;
-import com.github.unidbg.utils.Inspector;
+import com.github.unidbg.unix.file.UdpChannel;
 import com.sun.jna.Pointer;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.net.DatagramSocket;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.SocketException;
+import java.net.SocketOption;
+import java.net.StandardSocketOptions;
 
-public class UdpSocket extends SocketIO implements FileIO {
+public class UdpSocket extends InetSocketIO {
 
-    private static final Logger log = LoggerFactory.getLogger(UdpSocket.class);
+    private static final int MAX_DATAGRAM_SIZE = 9216; // also the default of SO_SNDBUF
+    private static final int RECEIVE_BUFFER_SIZE = 786896;
+    private static final int ADDRESS_SIZE = 16; // which is in front of each datagram in the queue
 
-    private final Emulator<?> emulator;
-    private final DatagramSocket datagramSocket;
+    private final UdpChannel channel;
+    private boolean inputEnded, outputEnded;
 
     public UdpSocket(Emulator<?> emulator) {
-        this.emulator = emulator;
-        try {
-            this.datagramSocket = new DatagramSocket();
-        } catch (SocketException e) {
-            throw new IllegalStateException(e);
-        }
+        this(emulator, AF_INET);
+    }
+
+    /**
+     * @throws UnsupportedOperationException for AF_INET6 when the host has no IPv6
+     */
+    public UdpSocket(Emulator<?> emulator, short family) {
+        super(family, MAX_DATAGRAM_SIZE, RECEIVE_BUFFER_SIZE);
+        this.channel = new UdpChannel(family == AF_INET6);
         if (emulator.getSyscallHandler().isVerbose()) {
             System.out.printf("Udp opened '%s' from %s%n", this, emulator.getContext().getLRPointer());
         }
     }
 
     @Override
-    public String toString() {
-        return datagramSocket.toString();
-    }
-
-    @Override
     public void close() {
-        this.datagramSocket.close();
+        channel.close();
     }
 
     @Override
-    protected int connect_ipv4(Pointer addr, int addrlen) {
-        return connect(addr, addrlen, AF_INET);
+    public boolean hasMessages() {
+        return true;
     }
 
     @Override
-    protected int connect_ipv6(Pointer addr, int addrlen) {
-        return connect(addr, addrlen, AF_INET6);
+    protected int bind(InetSocketAddress address) throws IOException {
+        return channel.bind(address);
     }
 
-    private int connect(Pointer addr, int addrlen, int family) {
-        if (log.isDebugEnabled()) {
-            byte[] data = addr.getByteArray(0, addrlen);
-            Inspector.inspect(data, "addr");
+    @Override
+    public int connect(Pointer addr, int addrlen) {
+        if (getFamily(addr) == AF_UNSPEC) {
+            try {
+                channel.disconnect();
+                return -UnixEmulator.EAFNOSUPPORT; // all the same
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
         }
+        return super.connect(addr, addrlen);
+    }
 
-        try {
-            datagramSocket.connect(getAddress(addr, family));
+    @Override
+    protected int connect(InetSocketAddress address) throws IOException {
+        return channel.connect(address);
+    }
+
+    @Override
+    protected boolean isConnected() {
+        return channel.isConnected();
+    }
+
+    @Override
+    protected InetSocketAddress getLocalSocketAddress() throws IOException {
+        return channel.getLocalAddress();
+    }
+
+    @Override
+    protected InetSocketAddress getRemoteSocketAddress() throws IOException {
+        return channel.getRemoteAddress();
+    }
+
+    @Override
+    protected int send(byte[] data, boolean dontWait, Pointer dest_addr, int addrlen) {
+        if (outputEnded) {
+            return -UnixEmulator.EPIPE;
+        }
+        if (data.length > MAX_DATAGRAM_SIZE) {
+            return -UnixEmulator.EMSGSIZE;
+        }
+        if (dest_addr == null) {
+            return channel.write(data);
+        }
+        return channel.isConnected() ? -UnixEmulator.EISCONN : callWithAddress(dest_addr, addrlen, address -> channel.send(data, address));
+    }
+
+    @Override
+    protected int receive(Pointer buf, int len, boolean peek, Pointer src_addr, Pointer addrlen) {
+        if (inputEnded) {
             return 0;
-        } catch (IOException e) {
-            log.debug("connect failed: family={}", family, e);
-            emulator.getMemory().setErrno(DarwinSyscall.ECONNREFUSED);
-            return -1;
+        }
+        UdpChannel.Datagram datagram = channel.receive(peek, isNonBlock(), getReceiveTimeout());
+        if (datagram.getError() != 0) {
+            return datagram.getError();
+        }
+        if (src_addr != null) {
+            writeAddress(datagram.getSource(), src_addr, addrlen);
+        }
+        return datagram.copyTo(buf, len);
+    }
+
+    @Override
+    public boolean canRead() {
+        return inputEnded || channel.canRead();
+    }
+
+    @Override
+    protected boolean hasInput() {
+        return channel.canRead();
+    }
+
+    @Override
+    protected int available() {
+        int size = channel.available();
+        return size == -1 ? 0 : ADDRESS_SIZE + size;
+    }
+
+    @Override
+    protected int getNextSize() {
+        return Math.max(channel.available(), 0);
+    }
+
+    @Override
+    protected boolean hasSpace() {
+        return true;
+    }
+
+    @Override
+    protected boolean isInputEnded() {
+        return inputEnded;
+    }
+
+    @Override
+    protected boolean isOutputEnded() {
+        return outputEnded;
+    }
+
+    @Override
+    protected void endInput() {
+        inputEnded = true;
+    }
+
+    @Override
+    protected void endOutput() {
+        outputEnded = true;
+    }
+
+    @Override
+    protected int takeError() {
+        return channel.takeError();
+    }
+
+    @Override
+    protected <V> void setHostOption(SocketOption<V> option, V value) throws IOException {
+        if (option == StandardSocketOptions.SO_REUSEADDR || option == StandardSocketOptions.SO_BROADCAST ||
+                option == StandardSocketOptions.SO_SNDBUF || option == StandardSocketOptions.SO_RCVBUF) {
+            channel.setOption(option, value);
         }
     }
 
     @Override
-    public int getpeername(Pointer addr, Pointer addrlen) {
-        InetSocketAddress remote = (InetSocketAddress) datagramSocket.getRemoteSocketAddress();
-        fillAddress(remote, addr, addrlen);
-        return 0;
+    public String toString() {
+        return channel.toString();
     }
 
-    @Override
-    protected InetSocketAddress getLocalSocketAddress() {
-        return (InetSocketAddress) datagramSocket.getLocalSocketAddress();
-    }
-
-    @Override
-    public int write(byte[] data) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    public int read(Backend backend, Pointer buffer, int count) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    public int sendto(byte[] data, int flags, Pointer dest_addr, int addrlen) {
-        if (addrlen != 16) {
-            throw new IllegalStateException("addrlen=" + addrlen);
-        }
-
-        if (log.isDebugEnabled()) {
-            byte[] addr = dest_addr.getByteArray(0, addrlen);
-            Inspector.inspect(addr, "addr");
-        }
-
-        int sa_family = dest_addr.getInt(0);
-        if (sa_family != AF_INET) {
-            throw new AbstractMethodError("sa_family=" + sa_family);
-        }
-
-        try {
-            InetAddress address = InetAddress.getByAddress(dest_addr.getByteArray(4, 4));
-            throw new UnsupportedOperationException("address=" + address);
-        } catch (IOException e) {
-            log.debug("sendto failed", e);
-            emulator.getMemory().setErrno(UnixEmulator.EACCES);
-            return -1;
-        }
-    }
-
-    @Override
-    protected void setKeepAlive(int keepAlive) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setSocketRecvBuf(int recvBuf) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setReuseAddress(int reuseAddress) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setTcpNoDelay(int tcpNoDelay) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected int getTcpNoDelay() {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    public int getattrlist(AttrList attrList, Pointer attrBuf, int attrBufSize) {
-        throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public int getdirentries64(Pointer buf, int bufSize) {
-        throw new UnsupportedOperationException();
-    }
 }

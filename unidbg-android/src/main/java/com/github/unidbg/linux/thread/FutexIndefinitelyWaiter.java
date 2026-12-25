@@ -15,7 +15,7 @@ public class FutexIndefinitelyWaiter extends FutexWaiter {
 
     @Override
     protected boolean isInterruptedBy(SignalTask task) {
-        return !isRestart(task);
+        return task.interruptsCall(false);
     }
 
     @Override

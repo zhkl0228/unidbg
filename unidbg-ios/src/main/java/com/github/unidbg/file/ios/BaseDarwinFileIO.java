@@ -453,14 +453,7 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
 
     @Override
     protected void setFlags(long arg) {
-        if ((IOConstants.O_APPEND & arg) != 0) {
-            oflags |= IOConstants.O_APPEND;
-        }
-        if ((IOConstants.O_RDWR & arg) != 0) {
-            oflags |= IOConstants.O_RDWR;
-        }
-        if ((IOConstants.O_NONBLOCK & arg) != 0) {
-            oflags |= IOConstants.O_NONBLOCK;
-        }
+        final int flags = IOConstants.O_APPEND | IOConstants.O_NONBLOCK; // how the file was opened stays
+        oflags = oflags & ~flags | (int) arg & flags;
     }
 }

@@ -3,6 +3,7 @@ package com.github.unidbg.linux.file;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.file.LimitedFileIO;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;

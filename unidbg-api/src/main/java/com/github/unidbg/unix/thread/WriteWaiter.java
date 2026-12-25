@@ -1,13 +1,9 @@
-package com.github.unidbg.linux.thread;
+package com.github.unidbg.unix.thread;
 
-import com.github.unidbg.Emulator;
-import com.github.unidbg.file.linux.AndroidFileIO;
-import com.github.unidbg.linux.AndroidSyscallHandler;
-import com.github.unidbg.linux.file.LimitedFileIO;
+import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.signal.SignalTask;
 import com.github.unidbg.unix.UnixEmulator;
-import unicorn.Arm64Const;
-import unicorn.ArmConst;
+import com.github.unidbg.unix.file.LimitedFileIO;
 
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
@@ -16,9 +12,10 @@ import java.util.function.IntConsumer;
 
 /**
  * Writes to a pipe or a connection as there is space for it, until all of the data is written. An error, a signal or the
- * time that a socket has for it ends that before, and is told only when nothing was written.
+ * time that a socket has for it ends that before, and is told only when nothing was written, but see
+ * {@link #setErrorFirst()}.
  */
-public class WriteWaiter extends AndroidWaiter {
+public class WriteWaiter extends CallWaiter {
 
     public interface Call {
         /**
@@ -55,6 +52,16 @@ public class WriteWaiter extends AndroidWaiter {
         this.blocksInJava = true;
     }
 
+    private boolean errorFirst;
+
+    /**
+     * Has the call tell an error, other than that a signal or the time ended it, also when some of the data was written: on
+     * Darwin.
+     */
+    public void setErrorFirst() {
+        this.errorFirst = true;
+    }
+
     /**
      * @param raiseSignal sends the thread a SIGPIPE when the other end is closed, and tells whether a handler is to run
      */
@@ -88,7 +95,7 @@ public class WriteWaiter extends AndroidWaiter {
         if (done || noSpace && !file.canWrite()) {
             return;
         }
-        if (count > 0 && !file.raisesSignal(count) && (file.getPollEvents() & AndroidFileIO.POLLERR) != 0) {
+        if (count > 0 && !file.raisesSignal(count) && (file.getPollEvents() & NewFileIO.POLLERR) != 0) {
             end(0); // the next call gets the error
             return;
         }
@@ -114,7 +121,7 @@ public class WriteWaiter extends AndroidWaiter {
         super.onSignal(task);
 
         write();
-        if (!done && (count > 0 || file.getSendTimeout() > 0 || !isRestart(task))) {
+        if (!done && (count > 0 || task.interruptsCall(file.getSendTimeout() > 0))) {
             end(-UnixEmulator.EINTR);
         }
     }
@@ -142,16 +149,10 @@ public class WriteWaiter extends AndroidWaiter {
     /**
      * @return what the call returns, once this can be dispatched
      */
-    public int getResult() {
-        return count > 0 ? count : error;
-    }
-
     @Override
-    public void onContinueRun(Emulator<?> emulator) {
-        super.onContinueRun(emulator);
-
-        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, getResult());
-        AndroidSyscallHandler.returnErrno(emulator);
+    public int getResult() {
+        boolean ended = error == 0 || error == -UnixEmulator.EINTR || error == -UnixEmulator.EAGAIN;
+        return count > 0 && (ended || !errorFirst) ? count : error;
     }
 
 }

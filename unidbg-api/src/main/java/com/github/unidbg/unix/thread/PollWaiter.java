@@ -1,10 +1,7 @@
-package com.github.unidbg.linux.thread;
+package com.github.unidbg.unix.thread;
 
-import com.github.unidbg.Emulator;
 import com.github.unidbg.signal.SignalTask;
 import com.github.unidbg.unix.UnixEmulator;
-import unicorn.Arm64Const;
-import unicorn.ArmConst;
 
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -14,7 +11,7 @@ import java.util.function.IntSupplier;
  * Waits until what the call waits for is ready, like a file of a poll or a select, or the time is up, then makes the
  * call. A signal ends the wait without it.
  */
-public class PollWaiter extends AndroidWaiter {
+public class PollWaiter extends CallWaiter {
 
     private final BooleanSupplier ready;
     private final IntSupplier call;
@@ -56,10 +53,8 @@ public class PollWaiter extends AndroidWaiter {
     }
 
     @Override
-    public void onContinueRun(Emulator<?> emulator) {
-        super.onContinueRun(emulator);
-
-        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, interrupted ? -UnixEmulator.EINTR : call.getAsInt());
+    protected int getResult() {
+        return interrupted ? -UnixEmulator.EINTR : call.getAsInt();
     }
 
 }

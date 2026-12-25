@@ -2,6 +2,7 @@ package com.github.unidbg.linux.file;
 
 import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.file.DataQueue;
 
 /**
  * The bytes on their way through a pipe, in pages as Linux has them: how much fits depends on how the writes filled them.
@@ -54,7 +55,7 @@ public class PipeBuffer extends DataQueue {
     }
 
     @Override
-    void onRemoved(Chunk page) {
+    protected void onRemoved(Chunk page) {
         if (chunks.size() == maxPages - 1) {
             onSpace(); // it was full
         }

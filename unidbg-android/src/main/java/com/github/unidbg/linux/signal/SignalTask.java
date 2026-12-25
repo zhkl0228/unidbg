@@ -31,8 +31,12 @@ public class SignalTask extends AbstractSignalTask {
         this.signals = signals;
     }
 
-    public boolean isRestart() {
-        return action.isRestart();
+    /**
+     * A call whose wait has a limit always ends.
+     */
+    @Override
+    public boolean interruptsCall(boolean limited) {
+        return limited || action.interruptsCall();
     }
 
     int getSignum() {

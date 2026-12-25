@@ -2,6 +2,7 @@ package com.github.unidbg.linux.file;
 
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.file.LimitedFileIO;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -49,12 +50,10 @@ public class PipedSocketIO extends SocketIO implements LimitedFileIO {
 
     @Override
     public void close() {
-        if (!incoming.chunks.isEmpty()) {
+        if (incoming.getFirstSize() >= 0) {
             peer.error = UnixEmulator.ECONNRESET;
         }
-        while (!incoming.chunks.isEmpty()) {
-            incoming.removeFirst();
-        }
+        incoming.clear();
         incoming.end();
         peer.incoming.end();
     }
@@ -130,11 +129,11 @@ public class PipedSocketIO extends SocketIO implements LimitedFileIO {
         if (!incoming.canRead()) {
             throw new IllegalStateException("Nothing to read yet, and only another thread of the guest can write: call setEnableThreadDispatcher(true)");
         }
-        if (incoming.chunks.isEmpty() || messages && error != 0) {
+        if (incoming.getFirstSize() < 0 || messages && error != 0) {
             return -takeError();
         }
         boolean peek = (flags & MSG_PEEK) != 0;
-        int length = messages ? incoming.chunks.element().length() : incoming.available();
+        int length = messages ? incoming.getFirstSize() : incoming.available();
         byte[] data = incoming.read(Math.min(count, length), peek || messages);
         if (messages && !peek) {
             incoming.removeFirst();

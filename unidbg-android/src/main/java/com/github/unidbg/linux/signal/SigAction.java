@@ -65,10 +65,10 @@ public abstract class SigAction extends UnidbgStructure {
     }
 
     /**
-     * @return whether a call that the signal interrupts goes on waiting, where it would fail with EINTR
+     * @return whether a call that waits when the signal comes fails with EINTR, else it goes on waiting
      */
-    public boolean isRestart() {
-        return (getFlags() & SA_RESTART) != 0;
+    public boolean interruptsCall() {
+        return (getFlags() & SA_RESTART) == 0;
     }
 
     public abstract long getMask();

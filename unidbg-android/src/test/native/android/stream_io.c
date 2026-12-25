@@ -235,6 +235,48 @@ int pipe_fill() {
     return 0;
 }
 
+int other_files() {
+    int fds[2];
+    struct sockaddr_storage address;
+    socklen_t size = sizeof(address);
+    struct msghdr msg;
+    fd_set input, except;
+    struct timeval none = {0};
+    memset(&msg, 0, sizeof(msg));
+    pipe(fds);
+    EXPECT(-ENOTSOCK, recv(fds[0], buffer, 1, 0)); // does not wait
+    EXPECT(-ENOTSOCK, recvmsg(fds[0], &msg, 0));
+    EXPECT(-ENOTSOCK, accept(fds[0], NULL, NULL));
+    EXPECT(-ENOTSOCK, send(fds[1], data, 1, 0));
+    EXPECT(-ENOTSOCK, getsockname(fds[0], (struct sockaddr *) &address, &size));
+    EXPECT(-ENOTSOCK, shutdown(fds[0], SHUT_RDWR));
+    EXPECT(-EBADF, accept(99, NULL, NULL));
+
+    EXPECT(50, fcntl(fds[1], F_DUPFD, 50));
+    EXPECT(51, fcntl(fds[1], F_DUPFD_CLOEXEC, 50));
+    EXPECT(-EBADF, fcntl(99, F_DUPFD, 0));
+    EXPECT(52, dup2(51, 52));
+    EXPECT(-EBADF, dup2(99, 53));
+    close(50);
+    close(51);
+    EXPECT(1, write(52, data, 1));
+    EXPECT(1, read(fds[0], buffer, 10));
+    close(52);
+
+    EXPECT(1, write(fds[1], data, 1));
+    FD_ZERO(&input);
+    FD_ZERO(&except);
+    FD_SET(fds[0], &input);
+    FD_SET(fds[0], &except);
+    EXPECT(1, select(fds[1] + 1, &input, NULL, &except, &none));
+    CHECK(FD_ISSET(fds[0], &input) && !FD_ISSET(fds[0], &except));
+    FD_ZERO(&input);
+    FD_SET(fds[0], &except);
+    EXPECT(0, select(fds[1] + 1, &input, NULL, &except, &none));
+    close_both(fds);
+    return 0;
+}
+
 int nonblock() {
     int fds[2];
     for (int i = 0; i < 2; i++) {

@@ -176,7 +176,7 @@ WARN [com.github.unidbg.ios.ARM64SyscallHandler] - handleInterrupt intno=2, NR=<
 
 `NR` comes from `x16`: a positive one is a BSD syscall (xnu's `syscalls.master`), a negative one a Mach trap (`-31` is `mach_msg_trap`). An unknown `sysctl` name is an INFO `sysctl CTL_UNSPEC ...` and fails with -1; an unknown Mach message is a WARN `mach_msg_trap header=...`.
 
-The iOS handlers never call `handleUnknownSyscall`: override `handleSyscall`, which runs before the built-in ones. Write the result to `x0` and return `true`; for an error, set the carry flag (`Cpsr.getArm64(backend).setCarry(true)`) and put the errno in `x0`. The `sysctl` values have their own methods (`getHwMachine()` "iPhone6,2", `getKernelOsRelease()`, `getBuildVersion()`, `getHwNcpu()` and more):
+The iOS handlers never call `handleUnknownSyscall`: override `handleSyscall`, which runs before the built-in ones. Give the result with `returnResult(emulator, result)` and return `true`: 0 or more, or for an error a negative errno of `UnixEmulator`, such as `-UnixEmulator.ENOENT`, which it translates to the number of Darwin. For `EPERM`, which is 1, call `emulator.getMemory().setErrno(UnixEmulator.EPERM)` and give -1. The `sysctl` values have their own methods (`getHwMachine()` "iPhone6,2", `getKernelOsRelease()`, `getBuildVersion()`, `getHwNcpu()` and more):
 
 ```java
 class FooSyscallHandler extends ARM64SyscallHandler {   // com.github.unidbg.ios.ARM64SyscallHandler
@@ -191,10 +191,9 @@ class FooSyscallHandler extends ARM64SyscallHandler {   // com.github.unidbg.ios
 
     @Override
     protected boolean handleSyscall(Emulator<?> emulator, int NR) {
-        Backend backend = emulator.getBackend();
         switch (NR) {
             case 372: { // a syscall the target makes: answer as the device does
-                backend.reg_write(Arm64Const.UC_ARM64_REG_X0, 0);
+                returnResult(emulator, 0);
                 return true;
             }
         }
@@ -215,6 +214,8 @@ Emulator<DarwinFileIO> emulator = new DarwinARM64Emulator("Foo", new File("targe
 ```
 
 For an IPA, override `createEmulator` in a subclass of `IpaLoader64` and return such an emulator, passing `executableBundlePath` as the process name and `getEnvs(rootDir)` as the environment. `hw.model` is fixed to "N53AP" in the handler: change it by intercepting `sysctl` (NR 202) in `handleSyscall`.
+
+TCP and UDP sockets of the target are real ones of the host: what it sends leaves the machine, and an answer has to come from the peer. To keep a connection from being made, answer `connect` (98, and 409 for `connect$NOCANCEL`) with `-UnixEmulator.ECONNREFUSED`.
 
 ### Threads and dispatch queues
 

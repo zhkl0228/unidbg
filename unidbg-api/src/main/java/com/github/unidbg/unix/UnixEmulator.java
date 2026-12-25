@@ -29,7 +29,8 @@ public interface UnixEmulator {
     int ENOTSOCK = 88; /* Socket operation on non-socket */
     int EDESTADDRREQ = 89; /* Destination address required */
     int EMSGSIZE = 90; /* Message too long */
-    int ENOATTR = 93; /* Attribute not found */
+    int EPROTONOSUPPORT = 93; /* Protocol not supported */
+    int ENOATTR = 93; /* Attribute not found: only Darwin has it, this is the number there */
     int EOPNOTSUPP = 95; /* Operation not supported on transport endpoint */
     int EAFNOSUPPORT = 97; /* Address family not supported by protocol family */
     int EADDRINUSE = 98; /* Address already in use */
@@ -37,6 +38,7 @@ public interface UnixEmulator {
     int ENETUNREACH = 101; /* Network is unreachable */
     int ECONNABORTED = 103; /* Software caused connection abort */
     int ECONNRESET = 104; /* Connection reset by peer */
+    int ENOBUFS = 105; /* No buffer space available */
     int EISCONN = 106; /* Transport endpoint is already connected */
     int ENOTCONN = 107; /* Transport endpoint is not connected */
     int ETIMEDOUT = 110; /* Connection timed out */

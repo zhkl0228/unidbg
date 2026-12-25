@@ -1,11 +1,7 @@
-package com.github.unidbg.linux.thread;
+package com.github.unidbg.unix.thread;
 
-import com.github.unidbg.Emulator;
-import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.signal.SignalTask;
 import com.github.unidbg.unix.UnixEmulator;
-import unicorn.Arm64Const;
-import unicorn.ArmConst;
 
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -13,9 +9,9 @@ import java.util.function.IntSupplier;
 
 /**
  * Waits until there is something to read, or a connection is there, then makes the call that had to wait for it. A signal
- * ends the wait without it, unless its action has SA_RESTART and the wait has no limit.
+ * ends the wait without it, unless its action has SA_RESTART.
  */
-public class ReadWaiter extends AndroidWaiter {
+public class ReadWaiter extends CallWaiter {
 
     private final BooleanSupplier canRead;
     private final IntSupplier call;
@@ -41,7 +37,7 @@ public class ReadWaiter extends AndroidWaiter {
     public void onSignal(SignalTask task) {
         super.onSignal(task);
 
-        if ((timeoutMillis > 0 || !isRestart(task)) && !canRead.getAsBoolean()) {
+        if (task.interruptsCall(timeoutMillis > 0) && !canRead.getAsBoolean()) {
             interrupted = true;
         }
     }
@@ -60,12 +56,8 @@ public class ReadWaiter extends AndroidWaiter {
     }
 
     @Override
-    public void onContinueRun(Emulator<?> emulator) {
-        super.onContinueRun(emulator);
-
-        int ret = interrupted ? -UnixEmulator.EINTR : timedOut ? -timeoutErrno : call.getAsInt();
-        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, ret);
-        AndroidSyscallHandler.returnErrno(emulator);
+    protected int getResult() {
+        return interrupted ? -UnixEmulator.EINTR : timedOut ? -timeoutErrno : call.getAsInt();
     }
 
 }

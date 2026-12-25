@@ -1,6 +1,7 @@
 package com.github.unidbg.linux.file;
 
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.file.DataQueue;
 
 /**
  * The data on its way from one socket of a pair to the other. As on Linux the size of the send buffer limits the memory
@@ -54,7 +55,7 @@ class SocketBuffer extends DataQueue {
     }
 
     @Override
-    void add(byte[] data, int offset, int length) {
+    public void add(byte[] data, int offset, int length) {
         super.add(data, offset, length);
         used += getMemorySize(length);
     }
@@ -94,7 +95,7 @@ class SocketBuffer extends DataQueue {
     }
 
     @Override
-    void onRemoved(Chunk chunk) {
+    protected void onRemoved(Chunk chunk) {
         used -= getMemorySize(chunk.getCapacity());
         if (hasSpace()) {
             onSpace();

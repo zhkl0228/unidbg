@@ -1,13 +1,10 @@
 package com.github.unidbg.linux.thread;
 
-import com.github.unidbg.Emulator;
 import com.github.unidbg.file.linux.AndroidFileIO;
-import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.signal.SignalTask;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.struct.TimeSpec;
-import unicorn.Arm64Const;
-import unicorn.ArmConst;
+import com.github.unidbg.unix.thread.CallWaiter;
 
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntUnaryOperator;
@@ -16,7 +13,7 @@ import java.util.function.IntUnaryOperator;
  * Receives messages for recvmmsg as they come, until there are as many as it asked for. An error, a signal or the time that
  * the socket has for each message ends that before, and is told only when no message came.
  */
-public class MessagesWaiter extends AndroidWaiter {
+public class MessagesWaiter extends CallWaiter {
 
     private final AndroidFileIO file;
     private final IntUnaryOperator receive;
@@ -109,7 +106,7 @@ public class MessagesWaiter extends AndroidWaiter {
         super.onSignal(task);
 
         receive();
-        if (!done && (count > 0 || file.getReceiveTimeout() > 0 || !isRestart(task))) {
+        if (!done && (count > 0 || task.interruptsCall(file.getReceiveTimeout() > 0))) {
             end(-UnixEmulator.EINTR);
         }
     }
@@ -129,16 +126,9 @@ public class MessagesWaiter extends AndroidWaiter {
     /**
      * @return what the call returns, once this can be dispatched
      */
+    @Override
     public int getResult() {
         return count > 0 ? count : error;
-    }
-
-    @Override
-    public void onContinueRun(Emulator<?> emulator) {
-        super.onContinueRun(emulator);
-
-        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, getResult());
-        AndroidSyscallHandler.returnErrno(emulator);
     }
 
 }

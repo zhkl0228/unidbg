@@ -1,6 +1,7 @@
 package com.github.unidbg.linux.thread;
 
 import com.github.unidbg.signal.SigSet;
+import com.github.unidbg.unix.thread.PollWaiter;
 
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
