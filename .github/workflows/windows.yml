@@ -56,7 +56,7 @@ jobs:
             # com.github.unidbg.ios
             DarwinFileSystemTest DarwinSignalsTest DarwinStatTest FileEventTest FixupsTest GCDTest KQueueIoTest
             LocalSocketTest MachPortTest NameServiceTest NSBlockTest NewerFoundationTest ObjcClassesTest PthreadJoinTest
-            RunLoopTest SimpleFileIOTest SocketIoTest SocketMessageTest TcpResetTest
+            ReachabilityTest RunLoopTest SimpleFileIOTest SocketIoTest SocketMessageTest TcpResetTest
           )
           mvn -B -ntp -s "$RUNNER_TEMP/settings.xml" -pl unidbg-android,unidbg-ios -am \
             -Dmaven.test.skip=false -DfailIfNoTests=false "-Dtest=$(IFS=,; echo "${TESTS[*]}")" test

@@ -165,11 +165,13 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
     `NSItemProvider`: they are nil, and so is all that they are asked for.
   - An unarchiver of `initForReadingFromData:error:` raises an exception for wrong data, where a device sets its `error`.
   - The quality of service and the underlying queue of an `NSOperationQueue` are ignored.
-- `SystemConfiguration`: every host is reachable over the mobile network and is an address of the device at once
-  (`IsWWAN` and `IsLocalAddress`). `SCNetworkReachabilitySetCallback` calls back before it returns, not when the target is
-  scheduled, and crashes when the callback is taken away with NULL. `SCNetworkReachabilityCreateWithAddress` gives a
-  string. The dictionary of `CNCopyCurrentNetworkInfo` compares its keys by address, so `@"SSID"` finds nothing. The
-  functions of `SCDynamicStore` that Foundation uses are missing. `Network` has no `nw_path_monitor` that ever reports.
+- `SystemConfiguration` and `Network` tell of a WiFi network that never changes, and a harness cannot choose another one. A
+  name counts as reachable without a look whether there is such a host. Of `Network` there is only the path monitor: no
+  `nw_connection`, `nw_endpoint` or `nw_parameters`.
+- The interfaces that `getifaddrs` gives are those of the host with their names, so there is an `en0` only on a Mac: a
+  target that looks there for the address of the WiFi network finds none on Linux and Windows. A harness cannot give others,
+  as it can on Android with `AndroidSyscallHandler.getNetworkIFs`. The IPv6 addresses and the loopback interface are left
+  out.
 - `UIKit`: the device says that it is an iPad, as `UIUserInterfaceIdiomPhone` is 1 instead of 0, and the values of
   `UIAccessibilityContrast` and `UIUserInterfaceLevel` are one too high too. The screen has 768 x 1024 points at a scale of
   1, where the iPhone 5s that the other answers tell of has 320 x 568 at 2. `beginBackgroundTaskWithExpirationHandler:`

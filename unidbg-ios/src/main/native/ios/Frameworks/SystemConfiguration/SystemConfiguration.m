@@ -1,150 +1,459 @@
-#import "SystemConfiguration.h"
+#import <CoreFoundation/CoreFoundation.h>
+#import <SystemConfiguration/SystemConfiguration.h>
+#import <SystemConfiguration/CaptiveNetwork.h>
+#import <arpa/inet.h>
+#import <ifaddrs.h>
+#import <netinet/in.h>
+#import <pthread.h>
+#import "../frameworks.h"
 
-@implementation __SCNetworkReachability
--(id)initWithNodeName: (const char *) nodename {
-  [super init];
-  self.nodename = nodename;
-  return self;
+// The device is in a WiFi network, over which it reaches every host. That never changes, so a callback is only called for a name,
+// once it is found. What a device answers was sampled with macOS.
+
+#define TRACE(format, ...) do { \
+  if (is_debug()) { \
+    char lr[512]; \
+    print_lr(lr, (uintptr_t) __builtin_return_address(0)); \
+    fprintf(stderr, "%s " format ", LR=%s\n", __func__, ##__VA_ARGS__, lr); \
+  } \
+} while (0)
+
+// From the private CFRuntime.h
+typedef struct {
+  uintptr_t isa;
+  uint8_t info[4];
+#if __LP64__
+  uint32_t retainCount;
+#endif
+} CFRuntimeBase;
+
+typedef struct {
+  CFIndex version;
+  const char *className;
+  void (*init)(CFTypeRef object);
+  CFTypeRef (*copy)(CFAllocatorRef allocator, CFTypeRef object);
+  void (*finalize)(CFTypeRef object);
+  Boolean (*equal)(CFTypeRef one, CFTypeRef other);
+  CFHashCode (*hash)(CFTypeRef object);
+  CFStringRef (*copyFormattingDescription)(CFTypeRef object, CFDictionaryRef options);
+  CFStringRef (*copyDebugDescription)(CFTypeRef object);
+} CFRuntimeClass;
+
+extern CFTypeID _CFRuntimeRegisterClass(const CFRuntimeClass *class);
+extern CFTypeRef _CFRuntimeCreateInstance(CFAllocatorRef allocator, CFTypeID type, CFIndex extraBytes, unsigned char *category);
+
+#define CREATE(allocator, type, size) ((void *) _CFRuntimeCreateInstance(allocator, type, (size) - sizeof(CFRuntimeBase), NULL))
+
+#pragma mark - Errors
+
+const CFStringRef kCFErrorDomainSystemConfiguration = CFSTR("com.apple.SystemConfiguration");
+
+static pthread_key_t errorKey;
+
+static void createErrorKey() {
+  pthread_key_create(&errorKey, NULL);
 }
-@end
 
-CFStringRef SCNetworkReachabilityCreateWithAddress(CFAllocatorRef allocator, const struct sockaddr *address) {
-  uintptr_t lr = 1;
-  __asm__(
-    "mov %[LR], lr\n"
-    :[LR]"=r"(lr)
-  );
-  if(is_debug()) {
-    char buf[512];
-    print_lr(buf, lr);
-    fprintf(stderr, "SCNetworkReachabilityCreateWithAddress allocator=%p, address=%p, LR=%s\n", allocator, address, buf);
+static pthread_key_t getErrorKey() {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, createErrorKey);
+  return errorKey;
+}
+
+/** The error stays until the next one. */
+static Boolean fail(int error) {
+  pthread_setspecific(getErrorKey(), (void *) (intptr_t) error);
+  return FALSE;
+}
+
+int SCError() {
+  return (int) (intptr_t) pthread_getspecific(getErrorKey());
+}
+
+const char *SCErrorString(int status) {
+  switch (status) {
+    case kSCStatusOK: return "Success!";
+    case kSCStatusFailed: return "Failed!";
+    case kSCStatusInvalidArgument: return "Invalid argument";
+    case kSCStatusAccessError: return "Permission denied";
+    case kSCStatusNoKey: return "No such key";
+    case kSCStatusKeyExists: return "Key already defined";
+    case kSCStatusLocked: return "Lock already held";
+    case kSCStatusNeedLock: return "Lock required for this operation";
+    case kSCStatusNoStoreSession: return "Configuration daemon session not active";
+    case kSCStatusNoStoreServer: return "Configuration daemon not (no longer) available";
+    case kSCStatusNotifierActive: return "Notifier is currently active";
+    case kSCStatusReachabilityUnknown: return "Network reachability cannot be determined";
+    default: return status > 0 && status < sys_nerr ? strerror(status) : "unknown error code";
   }
-  CFStringRef str = CFStringCreateWithCString(NULL, "SCNetworkReachabilityCreateWithAddress", kCFStringEncodingUTF8);
-  return str;
 }
 
-Boolean SCNetworkReachabilityGetFlags(void *target, SCNetworkReachabilityFlags *flags) {
-  uintptr_t lr = 1;
-  __asm__(
-    "mov %[LR], lr\n"
-    :[LR]"=r"(lr)
-  );
-  *flags = defaultReachabilityFlags;
-  if(is_debug()) {
-    char buf[512];
-    print_lr(buf, lr);
-    fprintf(stderr, "SCNetworkReachabilityGetFlags target=%p, flags=%p, LR=%s\n", target, flags, buf);
+CFErrorRef SCCopyLastError() {
+  const void *key = kCFErrorDescriptionKey;
+  CFStringRef text = CFStringCreateWithCString(NULL, SCErrorString(SCError()), kCFStringEncodingUTF8);
+  CFErrorRef error = CFErrorCreateWithUserInfoKeysAndValues(NULL, kCFErrorDomainSystemConfiguration, SCError(), &key, (const void **) &text, 1);
+  CFRelease(text);
+  return error;
+}
+
+#pragma mark - Reachability
+
+struct __SCNetworkReachability {
+  CFRuntimeBase base;
+  char *name; // or the addresses
+  struct sockaddr_storage local;
+  struct sockaddr_storage remote;
+  SCNetworkReachabilityCallBack callback;
+  SCNetworkReachabilityContext context;
+  CFMutableArrayRef schedules; // of arrays with a run loop and a mode
+  CFRunLoopSourceRef source; // while there are any
+  bool found; // a name, which the callback has yet to be told
+  dispatch_queue_t queue;
+};
+
+typedef struct __SCNetworkReachability Reachability;
+
+static void finalizeReachability(CFTypeRef object) {
+  Reachability *target = (Reachability *) object;
+  free(target->name);
+  if (target->context.release) {
+    target->context.release(target->context.info);
+  }
+  CFRelease(target->schedules);
+}
+
+static CFStringRef describeReachability(CFTypeRef object) {
+  Reachability *target = (Reachability *) object;
+  CFMutableStringRef text = CFStringCreateMutable(NULL, 0);
+  CFStringAppendFormat(text, NULL, CFSTR("<SCNetworkReachability %p [%p]> {"), object, CFGetAllocator(object));
+  const struct sockaddr_storage *address = target->remote.ss_len ? &target->remote : &target->local;
+  if (target->name) {
+    CFStringAppendFormat(text, NULL, CFSTR("name = %s"), target->name);
+  } else if (address->ss_family == AF_INET && ((struct sockaddr_in *) address)->sin_addr.s_addr == INADDR_ANY) {
+    CFStringAppend(text, CFSTR("default path"));
+  } else {
+    char host[INET6_ADDRSTRLEN];
+    const void *number = address->ss_family == AF_INET ? (void *) &((struct sockaddr_in *) address)->sin_addr : &((struct sockaddr_in6 *) address)->sin6_addr;
+    CFStringAppendFormat(text, NULL, CFSTR("address = %s"), inet_ntop(address->ss_family, number, host, sizeof(host)));
+  }
+  CFStringAppend(text, CFSTR("}"));
+  return text;
+}
+
+static CFTypeID reachabilityType;
+
+static void registerReachability() {
+  static const CFRuntimeClass class = {0, "SCNetworkReachability", NULL, NULL, finalizeReachability, NULL, NULL, NULL, describeReachability};
+  reachabilityType = _CFRuntimeRegisterClass(&class);
+}
+
+CFTypeID SCNetworkReachabilityGetTypeID() {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, registerReachability);
+  return reachabilityType;
+}
+
+static Reachability *createReachability(CFAllocatorRef allocator) {
+  Reachability *target = CREATE(allocator, SCNetworkReachabilityGetTypeID(), sizeof(Reachability));
+  memset((char *) target + sizeof(CFRuntimeBase), 0, sizeof(Reachability) - sizeof(CFRuntimeBase));
+  target->schedules = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+  return target;
+}
+
+static bool isAddress(const struct sockaddr *address) {
+  return address->sa_family == AF_INET && address->sa_len == sizeof(struct sockaddr_in) || address->sa_family == AF_INET6 && address->sa_len == sizeof(struct sockaddr_in6);
+}
+
+SCNetworkReachabilityRef SCNetworkReachabilityCreateWithAddressPair(CFAllocatorRef allocator, const struct sockaddr *local, const struct sockaddr *remote) {
+  TRACE("allocator=%p, local=%p, remote=%p", allocator, local, remote);
+  if (!local && !remote || local && !isAddress(local) || remote && !isAddress(remote)) {
+    fail(kSCStatusInvalidArgument);
+    return NULL;
+  }
+  Reachability *target = createReachability(allocator);
+  if (local) {
+    memcpy(&target->local, local, local->sa_len);
+  }
+  if (remote) {
+    memcpy(&target->remote, remote, remote->sa_len);
+  }
+  return target;
+}
+
+SCNetworkReachabilityRef SCNetworkReachabilityCreateWithAddress(CFAllocatorRef allocator, const struct sockaddr *address) {
+  TRACE("allocator=%p, address=%p", allocator, address);
+  return SCNetworkReachabilityCreateWithAddressPair(allocator, NULL, address);
+}
+
+SCNetworkReachabilityRef SCNetworkReachabilityCreateWithName(CFAllocatorRef allocator, const char *name) {
+  TRACE("allocator=%p, name=%s", allocator, name);
+  if (!name || !*name) {
+    fail(kSCStatusInvalidArgument);
+    return NULL;
+  }
+  Reachability *target = createReachability(allocator);
+  target->name = strdup(name);
+  return target;
+}
+
+enum {
+  reachable = kSCNetworkReachabilityFlagsReachable,
+  direct = reachable | kSCNetworkReachabilityFlagsIsDirect, // without a gateway
+  own = direct | kSCNetworkReachabilityFlagsIsLocalAddress
+};
+
+static SCNetworkReachabilityFlags flagsOfIPv4(struct in_addr address) {
+  uint32_t host = ntohl(address.s_addr);
+  if (IN_LOOPBACK(host)) {
+    return own;
+  }
+  SCNetworkReachabilityFlags flags = IN_LINKLOCAL(host) ? direct : reachable;
+  struct ifaddrs *list;
+  getifaddrs(&list);
+  for (struct ifaddrs *entry = list; entry; entry = entry->ifa_next) {
+    if (entry->ifa_addr && entry->ifa_addr->sa_family == AF_INET) {
+      uint32_t mine = ntohl(((struct sockaddr_in *) entry->ifa_addr)->sin_addr.s_addr), mask = ntohl(((struct sockaddr_in *) entry->ifa_netmask)->sin_addr.s_addr);
+      if (host == mine) {
+        flags = own;
+      } else if ((host & mask) == (mine & mask)) {
+        flags |= direct;
+      }
+    }
+  }
+  freeifaddrs(list);
+  return flags;
+}
+
+static SCNetworkReachabilityFlags flagsOfIPv6(const struct in6_addr *address) {
+  return IN6_IS_ADDR_LOOPBACK(address) ? own : IN6_IS_ADDR_LINKLOCAL(address) ? 0 : reachable;
+}
+
+static SCNetworkReachabilityFlags flagsOfAddress(const struct sockaddr_storage *address) {
+  return address->ss_family == AF_INET ? flagsOfIPv4(((struct sockaddr_in *) address)->sin_addr) : flagsOfIPv6(&((struct sockaddr_in6 *) address)->sin6_addr);
+}
+
+static SCNetworkReachabilityFlags flagsOfName(const char *name) {
+  struct in_addr address;
+  struct in6_addr address6;
+  if (inet_pton(AF_INET, name, &address) == 1) {
+    return flagsOfIPv4(address);
+  }
+  if (inet_pton(AF_INET6, name, &address6) == 1) {
+    return flagsOfIPv6(&address6);
+  }
+  return strcmp(name, "localhost") == 0 ? own : reachable; // without a look whether there is such a host
+}
+
+static SCNetworkReachabilityFlags flagsOf(const Reachability *target) {
+  if (target->name) {
+    return flagsOfName(target->name);
+  }
+  if (target->local.ss_len && (flagsOfAddress(&target->local) & kSCNetworkReachabilityFlagsIsLocalAddress) == 0) {
+    return 0;
+  }
+  return target->remote.ss_len ? flagsOfAddress(&target->remote) : reachable;
+}
+
+Boolean SCNetworkReachabilityGetFlags(SCNetworkReachabilityRef target, SCNetworkReachabilityFlags *flags) {
+  *flags = flagsOf(target);
+  TRACE("target=%p, flags=0x%x", target, *flags);
+  return TRUE;
+}
+
+Boolean SCNetworkReachabilitySetCallback(SCNetworkReachabilityRef ref, SCNetworkReachabilityCallBack callback, SCNetworkReachabilityContext *context) {
+  TRACE("target=%p, callback=%p, context=%p", ref, callback, context);
+  Reachability *target = (Reachability *) ref;
+  SCNetworkReachabilityContext before = target->context;
+  if (context) {
+    target->context = *context;
+    if (context->retain) {
+      target->context.info = (void *) context->retain(context->info);
+    }
+  } else {
+    memset(&target->context, 0, sizeof(target->context));
+  }
+  if (before.release) {
+    before.release(before.info);
+  }
+  target->callback = callback;
+  return TRUE;
+}
+
+static void tell(Reachability *target) {
+  if (target->callback) {
+    target->callback(target, flagsOf(target), target->context.info);
+  }
+}
+
+static void perform(void *info) {
+  Reachability *target = info;
+  if (target->found) {
+    target->found = false;
+    tell(target);
+  }
+}
+
+Boolean SCNetworkReachabilityScheduleWithRunLoop(SCNetworkReachabilityRef ref, CFRunLoopRef runLoop, CFStringRef mode) {
+  TRACE("target=%p, runLoop=%p", ref, runLoop);
+  Reachability *target = (Reachability *) ref;
+  if (!runLoop || !mode || target->queue) {
+    return fail(kSCStatusInvalidArgument);
+  }
+  bool first = !target->source;
+  if (first) {
+    CFRunLoopSourceContext context = {0, target, CFRetain, CFRelease, NULL, NULL, NULL, NULL, NULL, perform};
+    target->source = CFRunLoopSourceCreate(NULL, 0, &context);
+  }
+  const void *values[] = {runLoop, mode};
+  CFArrayRef schedule = CFArrayCreate(NULL, values, 2, &kCFTypeArrayCallBacks);
+  CFArrayAppendValue(target->schedules, schedule);
+  CFRelease(schedule);
+  CFRunLoopAddSource(runLoop, target->source, mode);
+  if (first && target->name) {
+    target->found = true;
+    CFRunLoopSourceSignal(target->source);
+    CFRunLoopWakeUp(runLoop);
   }
   return TRUE;
 }
 
-Boolean SCNetworkReachabilitySetCallback(SCNetworkReachabilityRef target, SCNetworkReachabilityCallBack callback, SCNetworkReachabilityContext* context) {
-  uintptr_t lr = 1;
-  __asm__(
-    "mov %[LR], lr\n"
-    :[LR]"=r"(lr)
-  );
-  if(is_debug()) {
-    char buf[512];
-    print_lr(buf, lr);
-    fprintf(stderr, "SCNetworkReachabilitySetCallback target=%p, callback=%p, context=%p, LR=%s\n", target, callback, context, buf);
+Boolean SCNetworkReachabilityUnscheduleFromRunLoop(SCNetworkReachabilityRef ref, CFRunLoopRef runLoop, CFStringRef mode) {
+  TRACE("target=%p, runLoop=%p", ref, runLoop);
+  Reachability *target = (Reachability *) ref;
+  if (!runLoop || !mode) {
+    return fail(kSCStatusInvalidArgument);
   }
-  void *info = NULL;
-  if(context) {
-    info = context->info;
+  const void *values[] = {runLoop, mode};
+  CFArrayRef schedule = CFArrayCreate(NULL, values, 2, &kCFTypeArrayCallBacks);
+  CFIndex index = CFArrayGetFirstIndexOfValue(target->schedules, CFRangeMake(0, CFArrayGetCount(target->schedules)), schedule);
+  if (index != kCFNotFound) {
+    CFArrayRemoveValueAtIndex(target->schedules, index);
+    if (!CFArrayContainsValue(target->schedules, CFRangeMake(0, CFArrayGetCount(target->schedules)), schedule)) {
+      CFRunLoopRemoveSource(runLoop, target->source, mode);
+    }
   }
-  callback(target, defaultReachabilityFlags, info);
+  CFRelease(schedule);
+  if (index == kCFNotFound) {
+    return fail(kSCStatusInvalidArgument);
+  }
+  if (CFArrayGetCount(target->schedules) == 0) {
+    CFRunLoopSourceRef source = target->source;
+    target->source = NULL;
+    CFRunLoopSourceInvalidate(source); // which releases the target
+    CFRelease(source);
+  }
   return TRUE;
 }
+
+Boolean SCNetworkReachabilitySetDispatchQueue(SCNetworkReachabilityRef ref, dispatch_queue_t queue) {
+  TRACE("target=%p, queue=%p", ref, queue);
+  Reachability *target = (Reachability *) ref;
+  if (queue ? target->queue || target->source : !target->queue) {
+    return fail(kSCStatusInvalidArgument);
+  }
+  if (!queue) {
+    dispatch_release(target->queue);
+    target->queue = NULL;
+    CFRelease(target);
+    return TRUE;
+  }
+  dispatch_retain(queue);
+  target->queue = queue;
+  CFRetain(target);
+  if (target->name) {
+    CFRetain(target);
+    dispatch_async(queue, ^{
+      if (target->queue == queue) {
+        tell(target);
+      }
+      CFRelease(target);
+    });
+  }
+  return TRUE;
+}
+
+#pragma mark - WiFi
+
+const CFStringRef kCNNetworkInfoKeySSID = CFSTR("SSID");
+const CFStringRef kCNNetworkInfoKeyBSSID = CFSTR("BSSID");
+const CFStringRef kCNNetworkInfoKeySSIDData = CFSTR("SSIDDATA");
 
 CFArrayRef CNCopySupportedInterfaces() {
-  uintptr_t lr = 1;
-  __asm__(
-    "mov %[LR], lr\n"
-    :[LR]"=r"(lr)
-  );
-  CFStringRef array[] = { CFSTR("en0") };
-  CFArrayRef arrayRef = CFArrayCreate(kCFAllocatorDefault, (void *)array, (CFIndex)1, NULL);
-  if(is_debug()) {
-    char buf[512];
-    print_lr(buf, lr);
-    fprintf(stderr, "CNCopySupportedInterfaces array=%p, LR=%s\n", arrayRef, buf);
-  }
-  return arrayRef;
+  TRACE("");
+  const void *name = CFSTR("en0");
+  return CFArrayCreate(NULL, &name, 1, &kCFTypeArrayCallBacks);
 }
 
 CFDictionaryRef CNCopyCurrentNetworkInfo(CFStringRef interfaceName) {
-  uintptr_t lr = 1;
-  __asm__(
-    "mov %[LR], lr\n"
-    :[LR]"=r"(lr)
-  );
-  if(is_debug()) {
-    char buf[512];
-    print_lr(buf, lr);
-    fprintf(stderr, "CNCopyCurrentNetworkInfo LR=%s\n", buf);
+  TRACE("interface=%p", interfaceName);
+  if (!CFEqual(interfaceName, CFSTR("en0"))) {
+    return NULL;
   }
-  CFStringRef keys[] = { kCNNetworkInfoKeySSID, kCNNetworkInfoKeyBSSID };
-  CFStringRef values[] = { CFSTR("SSID"), CFSTR("00:00:00:00:00:01") };
-  CFDictionaryRef dictionary = CFDictionaryCreate(kCFAllocatorDefault, (const void**) keys, (const void**) values, 2, NULL, NULL);
-  return dictionary;
+  CFStringRef name = CFSTR("SSID");
+  CFDataRef data = CFStringCreateExternalRepresentation(NULL, name, kCFStringEncodingUTF8, 0);
+  const void *keys[] = {kCNNetworkInfoKeySSID, kCNNetworkInfoKeySSIDData, kCNNetworkInfoKeyBSSID};
+  const void *values[] = {name, data, CFSTR("00:00:00:00:00:01")};
+  CFDictionaryRef info = CFDictionaryCreate(NULL, keys, values, 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  CFRelease(data);
+  return info;
 }
 
-Boolean SCNetworkReachabilityScheduleWithRunLoop(SCNetworkReachabilityRef target, CFRunLoopRef runLoop, CFStringRef runLoopMode) {
-  uintptr_t lr = 1;
-  __asm__(
-    "mov %[LR], lr\n"
-    :[LR]"=r"(lr)
-  );
-  if(is_debug()) {
-    char buf[512];
-    print_lr(buf, lr);
-    fprintf(stderr, "SCNetworkReachabilityScheduleWithRunLoop target=%p, LR=%s\n", target, buf);
+#pragma mark - The store of configd, as far as Foundation uses it, which looks up the proxies there
+
+const CFStringRef kSCPropNetProxiesFTPPassive = CFSTR("FTPPassive");
+
+static CFTypeID storeType;
+
+static void registerStore() {
+  static const CFRuntimeClass class = {0, "SCDynamicStore"};
+  storeType = _CFRuntimeRegisterClass(&class);
+}
+
+static CFTypeID getStoreType() {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, registerStore);
+  return storeType;
+}
+
+/** Nothing in the store ever changes, so that the callback is never called. */
+SCDynamicStoreRef SCDynamicStoreCreate(CFAllocatorRef allocator, CFStringRef name, SCDynamicStoreCallBack callback, SCDynamicStoreContext *context) {
+  TRACE("name=%p, callback=%p", name, callback);
+  return CREATE(allocator, getStoreType(), sizeof(CFRuntimeBase));
+}
+
+static void performNothing(void *info) {
+}
+
+CFRunLoopSourceRef SCDynamicStoreCreateRunLoopSource(CFAllocatorRef allocator, SCDynamicStoreRef store, CFIndex order) {
+  TRACE("store=%p", store);
+  if (!store) {
+    fail(kSCStatusNoStoreSession);
+    return NULL;
   }
+  CFRunLoopSourceContext context = {0, (void *) store, CFRetain, CFRelease, NULL, NULL, NULL, NULL, NULL, performNothing};
+  return CFRunLoopSourceCreate(allocator, order, &context);
+}
+
+Boolean SCDynamicStoreSetNotificationKeys(SCDynamicStoreRef store, CFArrayRef keys, CFArrayRef patterns) {
+  TRACE("store=%p", store);
   return TRUE;
 }
 
+CFStringRef SCDynamicStoreKeyCreateProxies(CFAllocatorRef allocator) {
+  return CFStringCreateCopy(allocator, CFSTR("State:/Network/Global/Proxies"));
+}
+
+/** What a device without a proxy has, as CFNetworkCopySystemProxySettings. */
 CFDictionaryRef SCDynamicStoreCopyProxies(SCDynamicStoreRef store) {
-  uintptr_t lr = 1;
-  __asm__(
-    "mov %[LR], lr\n"
-    :[LR]"=r"(lr)
-  );
-  if(is_debug()) {
-    char buf[512];
-    print_lr(buf, lr);
-    fprintf(stderr, "SCDynamicStoreCopyProxies store=%p\n, LR=%s", store, buf);
-  }
-  return NULL;
-}
-
-SCNetworkReachabilityRef SCNetworkReachabilityCreateWithName(CFAllocatorRef allocator, const char *nodename) {
-  uintptr_t lr = (uintptr_t) __builtin_return_address(0);
-  SCNetworkReachabilityRef ref = [[__SCNetworkReachability alloc] initWithNodeName: nodename];
-  if(is_debug()) {
-    char buf[512];
-    print_lr(buf, lr);
-    fprintf(stderr, "SCNetworkReachabilityCreateWithName nodename=\"%s\", ref=%p, LR=%s", nodename, ref, buf);
-  }
-  return ref;
-}
-
-Boolean SCNetworkReachabilitySetDispatchQueue(SCNetworkReachabilityRef target, dispatch_queue_t queue) {
-  uintptr_t lr = (uintptr_t) __builtin_return_address(0);
-  if(is_debug()) {
-    char buf[512];
-    print_lr(buf, lr);
-    fprintf(stderr, "SCNetworkReachabilitySetDispatchQueue target=%p, queue=%p, LR=%s", target, queue, buf);
-  }
-  return YES;
-}
-
-Boolean SCNetworkReachabilityUnscheduleFromRunLoop(SCNetworkReachabilityRef target, CFRunLoopRef runLoop, CFStringRef runLoopMode) {
-  uintptr_t lr = (uintptr_t) __builtin_return_address(0);
-  if(is_debug()) {
-    char buf[512];
-    print_lr(buf, lr);
-    fprintf(stderr, "SCNetworkReachabilityUnscheduleFromRunLoop target=%p, runLoop=%p, LR=%s", target, runLoop, buf);
-  }
-  return YES;
+  TRACE("store=%p", store);
+  const void *hosts[] = {CFSTR("*.local"), CFSTR("169.254/16")};
+  CFArrayRef exceptions = CFArrayCreate(NULL, hosts, 2, &kCFTypeArrayCallBacks);
+  int one = 1;
+  CFNumberRef passive = CFNumberCreate(NULL, kCFNumberIntType, &one);
+  const void *keys[] = {CFSTR("ExceptionsList"), CFSTR("FTPPassive")};
+  const void *values[] = {exceptions, passive};
+  CFDictionaryRef proxies = CFDictionaryCreate(NULL, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  CFRelease(exceptions);
+  CFRelease(passive);
+  return proxies;
 }
