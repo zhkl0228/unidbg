@@ -9,7 +9,9 @@
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <malloc/malloc.h>
+#include <objc/message.h>
 #include <pthread/qos.h>
+#include <simd/simd.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -161,6 +163,7 @@ API int clocks(void) {
 
   mach_timebase_info_data_t timebase;
   mach_timebase_info(&timebase);
+  CHECK(timebase.numer == 125 && timebase.denom == 3); // the 24 MHz of every device, which Swift takes for granted
   uint64_t uptime = mach_absolute_time() * timebase.numer / timebase.denom;
   CHECK(is_near(uptime, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)));
   uint64_t continuous = mach_continuous_time() * timebase.numer / timebase.denom;
@@ -383,6 +386,192 @@ API int dispatch_queues(void) {
     atomic_fetch_add(&sum, (int) i);
   });
   CHECK(sum == 190);
+  return 0;
+}
+
+static bool is_kind_of(dispatch_queue_t queue, const char *name) {
+  return ((bool (*)(dispatch_queue_t, SEL, Class)) objc_msgSend)(queue, sel_registerName("isKindOfClass:"), objc_getClass(name));
+}
+
+// The class of a queue tells what kind it is
+API int dispatch_queue_classes(void) {
+  dispatch_queue_t serial = dispatch_queue_create_with_target("serial", DISPATCH_QUEUE_SERIAL, NULL);
+  dispatch_queue_t concurrent = dispatch_queue_create("concurrent", DISPATCH_QUEUE_CONCURRENT);
+  CHECK(is_kind_of(serial, "OS_dispatch_queue_serial") && is_kind_of(serial, "OS_dispatch_queue_serial_executor") && is_kind_of(serial, "OS_dispatch_queue"));
+  CHECK(!is_kind_of(serial, "OS_dispatch_queue_concurrent") && !is_kind_of(serial, "OS_dispatch_workloop") && !is_kind_of(serial, "OS_dispatch_source"));
+  CHECK(is_kind_of(concurrent, "OS_dispatch_queue_concurrent") && is_kind_of(concurrent, "OS_dispatch_object"));
+  CHECK(!is_kind_of(concurrent, "OS_dispatch_queue_serial") && !is_kind_of(concurrent, "OS_dispatch_queue_serial_executor"));
+  dispatch_release(serial);
+  dispatch_release(concurrent);
+  return 0;
+}
+
+static dispatch_queue_t excluding;
+static int inside, worst; // how many blocks are inside at once
+
+static void enter(void) {
+  int now = ++inside;
+  usleep(1000);
+  worst = now > worst ? now : worst;
+  inside--;
+}
+
+static void *enter_often(void *unused) {
+  for (int i = 0; i < 10; i++) {
+    dispatch_sync(excluding, ^{
+      enter();
+    });
+  }
+  return NULL;
+}
+
+// dispatch_sync waits for what the queue has to do before
+API int dispatch_waits(void) {
+  static int step;
+  static bool ordered;
+  step = 0;
+  excluding = dispatch_queue_create("excluding", DISPATCH_QUEUE_SERIAL);
+  dispatch_async(excluding, ^{
+    usleep(50000);
+    step = 1;
+  });
+  dispatch_async(excluding, ^{
+    usleep(10000);
+    step++;
+  });
+  dispatch_sync(excluding, ^{
+    ordered = step == 2;
+  });
+  CHECK(ordered);
+  dispatch_async(excluding, ^{
+    usleep(50000);
+    step = 3;
+  });
+  usleep(10000); // it runs now, and nothing is behind it
+  dispatch_barrier_sync(excluding, ^{
+    ordered = step == 3;
+  });
+  CHECK(ordered);
+
+  inside = worst = 0;
+  pthread_t threads[4];
+  for (int i = 0; i < 4; i++) {
+    CHECK(pthread_create(&threads[i], NULL, enter_often, NULL) == 0);
+  }
+  for (int i = 0; i < 40; i++) {
+    dispatch_async(excluding, ^{
+      enter();
+    });
+  }
+  for (int i = 0; i < 4; i++) {
+    pthread_join(threads[i], NULL);
+  }
+  dispatch_sync(excluding, ^{
+  });
+  CHECK(worst == 1 && inside == 0);
+
+  dispatch_suspend(excluding);
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+    step = 4;
+    dispatch_resume(excluding);
+  });
+  dispatch_sync(excluding, ^{
+    ordered = step == 4;
+  });
+  CHECK(ordered);
+  dispatch_release(excluding);
+
+  // A barrier waits for those that run, and those after it wait for the barrier
+  dispatch_queue_t concurrent = dispatch_queue_create("concurrent", DISPATCH_QUEUE_CONCURRENT);
+  static atomic_int readers;
+  atomic_store(&readers, 0);
+  for (int i = 0; i < 3; i++) {
+    dispatch_async(concurrent, ^{
+      usleep(30000);
+      atomic_fetch_add(&readers, 1);
+    });
+  }
+  dispatch_barrier_async(concurrent, ^{
+    ordered = atomic_load(&readers) == 3;
+    usleep(30000);
+    step = 5;
+  });
+  dispatch_sync(concurrent, ^{
+    ordered = ordered && step == 5;
+  });
+  CHECK(ordered);
+  dispatch_async(concurrent, ^{
+    usleep(30000);
+    step = 6;
+  });
+  dispatch_barrier_sync(concurrent, ^{
+    ordered = step == 6;
+  });
+  CHECK(ordered);
+  dispatch_release(concurrent);
+  return 0;
+}
+
+// The global queues by the quality of service, and times of the clock that goes on while the device sleeps
+API int dispatch_global_queues(void) {
+  static const qos_class_t classes[] = {QOS_CLASS_USER_INTERACTIVE, QOS_CLASS_USER_INITIATED, QOS_CLASS_DEFAULT, QOS_CLASS_UTILITY, QOS_CLASS_BACKGROUND, QOS_CLASS_UNSPECIFIED};
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  for (int i = 0; i < sizeof(classes) / sizeof(classes[0]); i++) {
+    dispatch_queue_t queue = dispatch_get_global_queue(classes[i], 0);
+    CHECK(queue != NULL && dispatch_get_global_queue(classes[i], 2) != NULL && dispatch_get_global_queue(classes[i], 2) != queue); // overcommit
+    dispatch_async(queue, ^{
+      dispatch_semaphore_signal(done);
+    });
+    CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+  }
+  CHECK(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0) == dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0));
+  CHECK(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0) == dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+  CHECK(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0) == dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+  CHECK(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0) == dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0));
+  CHECK(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 1) == NULL);
+
+  dispatch_time_t nows[] = {DISPATCH_TIME_NOW, DISPATCH_WALLTIME_NOW, 1ull << 63}; // the last one is that of the private DISPATCH_MONOTONICTIME_NOW
+  for (int i = 0; i < 3; i++) {
+    uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), waited;
+    CHECK(dispatch_semaphore_wait(done, dispatch_time(nows[i], 30 * NSEC_PER_MSEC)) != 0);
+    waited = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start;
+    CHECK(waited >= 29 * NSEC_PER_MSEC && waited < NSEC_PER_SEC);
+    CHECK(dispatch_semaphore_wait(done, dispatch_time(nows[i], -30 * (int64_t) NSEC_PER_MSEC)) != 0); // is over
+    start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    dispatch_after(dispatch_time(nows[i], 30 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+      dispatch_semaphore_signal(done);
+    });
+    CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+    waited = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start;
+    CHECK(waited >= 29 * NSEC_PER_MSEC && waited < NSEC_PER_SEC);
+  }
+  dispatch_release(done);
+  return 0;
+}
+
+API int matrices(void) {
+  simd_float2x2 f2 = {{{2, 1}, {-3, 4}}};
+  simd_float3x3 f3 = {{{2, 1, 0}, {-3, 4, 5}, {1, -1, 7}}};
+  simd_float4x4 f4 = {{{2, 1, 0, 3}, {-3, 4, 5, 1}, {1, -1, 7, 2}, {0, 6, -2, 1}}};
+  simd_double2x2 d2 = {{{2, 1}, {-3, 4}}};
+  simd_double3x3 d3 = {{{2, 1, 0}, {-3, 4, 5}, {1, -1, 7}}};
+  simd_double4x4 d4 = {{{2, 1, 0, 3}, {-3, 4, 5, 1}, {1, -1, 7, 2}, {0, 6, -2, 1}}};
+  CHECK(simd_almost_equal_elements(simd_mul(f2, simd_inverse(f2)), matrix_identity_float2x2, 1e-6f));
+  CHECK(simd_almost_equal_elements(simd_mul(f3, simd_inverse(f3)), matrix_identity_float3x3, 1e-6f));
+  CHECK(simd_almost_equal_elements(simd_mul(f4, simd_inverse(f4)), matrix_identity_float4x4, 1e-6f));
+  CHECK(simd_almost_equal_elements(simd_mul(d2, simd_inverse(d2)), matrix_identity_double2x2, 1e-14));
+  CHECK(simd_almost_equal_elements(simd_mul(d3, simd_inverse(d3)), matrix_identity_double3x3, 1e-14));
+  CHECK(simd_almost_equal_elements(simd_mul(d4, simd_inverse(d4)), matrix_identity_double4x4, 1e-14));
+
+  simd_float4 x = {0.25f, 0.5f, 1, 2}, sines, cosines;
+  simd_double2 y = {0.25, 2}, sine, cosine;
+  CHECK(simd_reduce_max(simd_abs(sin(x) - (simd_float4) {0.24740396f, 0.47942554f, 0.84147098f, 0.90929743f})) < 1e-6f);
+  CHECK(simd_reduce_max(simd_abs(pow(y, simd_make_double2(2, 0.5)) - simd_make_double2(0.0625, 1.4142135623730951))) < 1e-15);
+  CHECK(simd_reduce_max(simd_abs(exp10(x).zw - simd_make_float2(10, 100))) < 1e-4f && simd_reduce_max(simd_abs(sinpi(y) - simd_make_double2(0.70710678118654757, 0))) < 1e-15);
+  sincos(x, &sines, &cosines);
+  CHECK(simd_reduce_max(simd_abs(sines - sin(x))) < 1e-6f && simd_reduce_max(simd_abs(cosines - cos(x))) < 1e-6f);
+  sincospi(y, &sine, &cosine);
+  CHECK(simd_reduce_max(simd_abs(sine - sinpi(y))) < 1e-15 && simd_reduce_max(simd_abs(cosine - cospi(y))) < 1e-15 && simd_all(fma(y, y, y) == simd_make_double2(0.3125, 6)));
   return 0;
 }
 

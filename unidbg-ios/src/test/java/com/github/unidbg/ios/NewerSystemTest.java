@@ -26,12 +26,12 @@ public class NewerSystemTest extends AbstractNativeTest {
 
     @Test
     public void threads() throws IOException {
-        check("memory", "qos_classes", "ulocks");
+        check("memory", "matrices", "qos_classes", "ulocks");
     }
 
     @Test
     public void dispatch() throws IOException {
-        check("dispatch_blocks", "dispatch_queues", "dispatch_activates");
+        check("dispatch_blocks", "dispatch_queues", "dispatch_queue_classes", "dispatch_waits", "dispatch_activates", "dispatch_global_queues");
     }
 
 }

@@ -65,7 +65,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
      * Whether a call may let the other threads of the guest run while it waits. They all share one Java thread, so none
      * of them runs while the call waits in Java, the one it waits for among them.
      */
-    protected final boolean canWait(Emulator<?> emulator) {
+    public final boolean canWait(Emulator<?> emulator) {
         return threadDispatcherEnabled && emulator.getThreadDispatcher().getRunningTask() != null;
     }
 

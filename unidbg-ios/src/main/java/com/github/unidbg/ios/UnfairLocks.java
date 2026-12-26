@@ -32,6 +32,7 @@ class UnfairLocks {
     UnfairLocks() {
         calls.put("_os_unfair_lock_lock", UnfairLocks::lock);
         calls.put("_os_unfair_lock_lock_with_options", UnfairLocks::lock);
+        calls.put("_os_unfair_lock_lock_with_flags", UnfairLocks::lock);
         calls.put("_os_unfair_lock_trylock", (emulator, lock, owner) -> tryLock(lock, owner) ? 1 : 0);
         calls.put("_os_unfair_lock_unlock", UnfairLocks::unlock);
         calls.put("_os_unfair_lock_assert_owner", (emulator, lock, owner) -> {

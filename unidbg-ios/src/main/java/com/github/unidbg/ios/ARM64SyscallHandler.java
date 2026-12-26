@@ -441,7 +441,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, select(emulator));
                     return;
                 case 95:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fsync(emulator));
+                    returnResult(emulator, fsync(emulator));
                     return;
                 case 97:
                     returnResult(emulator, socket(emulator, 0));
@@ -754,7 +754,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, connectx(emulator));
                     return;
                 case 482: // thread_selfusage
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, emulator.getThreadDispatcher().getRunNanos(emulator.get(Task.TASK_KEY)));
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, toTicks(emulator.getThreadDispatcher().getRunNanos(emulator.get(Task.TASK_KEY))));
                     return;
                 case 515:
                     returnResult(emulator, ulock_wait(emulator));
@@ -1226,8 +1226,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         RegisterContext context = emulator.getContext();
         Pointer pointer = context.getPointerArg(0);
         MachTimebaseInfo info = new MachTimebaseInfo(pointer);
-        info.denom = 1;
-        info.numer = 1;
+        info.denom = TIMEBASE_DENOM;
+        info.numer = TIMEBASE_NUMER;
         info.pack();
         if (log.isDebugEnabled()) {
             log.debug("_mach_timebase_info info={}, LR={}", info, context.getLRPointer());
@@ -2894,7 +2894,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             }
             case 1000: { // clock_get_time
                 boolean isCalendar = ports.getPort(header.msgh_remote_port) == servicePorts.get(getClockName(CALENDAR_CLOCK));
-                long nanos = isCalendar ? TimeUnit.MICROSECONDS.toNanos(currentTimeMicros()) : mach_absolute_time();
+                long nanos = isCalendar ? TimeUnit.MICROSECONDS.toNanos(currentTimeMicros()) : System.nanoTime();
 
                 ClockGetTimeReply reply = new ClockGetTimeReply(request);
                 reply.unpack();
@@ -3222,12 +3222,18 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
     }
 
+    // How many nanoseconds a tick of mach_absolute_time has: the counter of a device runs at 24 MHz. Swift takes that for granted.
+    private static final int TIMEBASE_NUMER = 125;
+    private static final int TIMEBASE_DENOM = 3;
+
+    private static long toTicks(long nanos) {
+        return nanos / TIMEBASE_NUMER * TIMEBASE_DENOM + nanos % TIMEBASE_NUMER * TIMEBASE_DENOM / TIMEBASE_NUMER;
+    }
+
     private long mach_absolute_time() {
-        long nanoTime = System.nanoTime();
-        if (log.isDebugEnabled()) {
-            log.debug("mach_absolute_time nanoTime={}", nanoTime);
-        }
-        return nanoTime;
+        long ticks = toTicks(System.nanoTime());
+        log.debug("mach_absolute_time ticks={}", ticks);
+        return ticks;
     }
 
     private int close_NOCANCEL(Emulator<?> emulator) {
@@ -3439,7 +3445,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("fsync fd={}", fd);
         }
-        return 0;
+        return fdMap.get(fd) == null ? -UnixEmulator.EBADF : 0;
     }
 
     private long mmap(Emulator<?> emulator) {

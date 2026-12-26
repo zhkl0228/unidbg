@@ -1,5 +1,6 @@
 #include <dispatch/dispatch.h>
 #include <Block.h>
+#include <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/event.h>
@@ -14,6 +15,22 @@ void _os_object_release(void *object);
 dispatch_queue_t create_with_target(const char *label, dispatch_queue_attr_t attr, dispatch_queue_t target) __asm__("_dispatch_queue_create_with_target$V2");
 void assert_queue(dispatch_queue_t queue) __asm__("_dispatch_assert_queue$V2");
 void assert_queue_not(dispatch_queue_t queue) __asm__("_dispatch_assert_queue_not$V2");
+
+// A job of the concurrency of Swift is an object whose class tells how it is run, as the classes of libdispatch do
+
+struct job_class {
+  void *objc_class[5]; // the first one is the kind of the metadata
+  uintptr_t type;
+  void (*invoke)(void *job, void *context, uint32_t flags);
+};
+
+static void run_job(void *job) {
+  (*(const job_class **) job)->invoke(job, NULL, 0);
+}
+
+void dispatch_async_swift_job(dispatch_queue_t queue, void *job, dispatch_qos_class_t qos) {
+  dispatch_async_f(queue, job, run_job);
+}
 
 void *os_retain(void *object) {
   return object ? _os_object_retain(object) : NULL;
@@ -139,6 +156,50 @@ dispatch_queue_attr_t dispatch_queue_attr_make_with_autorelease_frequency(dispat
 
 dispatch_queue_attr_t dispatch_queue_attr_make_with_qos_class(dispatch_queue_attr_t attr, dispatch_qos_class_t qos_class, int priority) {
   return attr;
+}
+
+// The classes that newer systems have for each kind of queue. Swift goes by them: a serial queue can run an actor. Every queue stays an
+// OS_dispatch_queue, since libdispatch only takes an object for its own when it has one of the classes of iOS 7.1, but it says that it
+// is of the class for its kind.
+
+#define QUEUE_CLASS(name) \
+  void *name[5] __asm__("_OBJC_CLASS_$_OS_dispatch_" #name); \
+  void *name##_metaclass[5] __asm__("_OBJC_METACLASS_$_OS_dispatch_" #name)
+
+QUEUE_CLASS(queue_serial_executor);
+QUEUE_CLASS(queue_serial);
+QUEUE_CLASS(queue_concurrent);
+QUEUE_CLASS(workloop);
+
+Class objc_initializeClassPair(Class superclass, const char *name, Class cls, Class metaclass);
+
+static Class make_class(Class superclass, const char *name, void *cls, void *metaclass) {
+  Class made = objc_initializeClassPair(superclass, name, (Class) cls, (Class) metaclass);
+  objc_registerClassPair(made);
+  return made;
+}
+
+#define WIDTH(queue) (*(volatile int *) ((char *) (queue) + 0x50)) // of a dispatch_queue_s
+
+static BOOL is_kind_of_class(id queue, SEL, Class wanted) {
+  Class cls = object_getClass(queue);
+  if (cls == objc_getClass("OS_dispatch_queue")) {
+    cls = (Class) (WIDTH(queue) == 1 ? &queue_serial : &queue_concurrent);
+  }
+  while (cls && cls != wanted) {
+    cls = class_getSuperclass(cls);
+  }
+  return cls != nil;
+}
+
+__attribute__((constructor))
+static void make_queue_classes(void) {
+  Class queue = objc_getClass("OS_dispatch_queue");
+  Class executor = make_class(queue, "OS_dispatch_queue_serial_executor", queue_serial_executor, queue_serial_executor_metaclass);
+  make_class(executor, "OS_dispatch_queue_serial", queue_serial, queue_serial_metaclass);
+  make_class(executor, "OS_dispatch_workloop", workloop, workloop_metaclass);
+  make_class(queue, "OS_dispatch_queue_concurrent", queue_concurrent, queue_concurrent_metaclass);
+  class_addMethod(queue, sel_registerName("isKindOfClass:"), (IMP) is_kind_of_class, "B@:#");
 }
 
 dispatch_queue_t create_with_target(const char *label, dispatch_queue_attr_t attr, dispatch_queue_t target) {
