@@ -38,6 +38,8 @@ import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.ios.struct.kernel.AslServerMessageRequest;
 import com.github.unidbg.ios.struct.kernel.ClockGetTimeReply;
 import com.github.unidbg.ios.struct.kernel.DyldCacheHeader;
+import com.github.unidbg.ios.struct.kernel.HostBasicInfo;
+import com.github.unidbg.ios.struct.kernel.HostBasicInfoReply;
 import com.github.unidbg.ios.struct.kernel.HostGetClockServiceReply;
 import com.github.unidbg.ios.struct.kernel.HostGetClockServiceRequest;
 import com.github.unidbg.ios.struct.kernel.HostInfoReply;
@@ -554,7 +556,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, ftruncate(emulator));
                     return;
                 case 202:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sysctl(emulator, 0));
+                    returnResult(emulator, sysctl(emulator, 0));
                     return;
                 case 216:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, open_dprotected_np(emulator));
@@ -1106,7 +1108,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 returnResult(emulator, lstat(emulator, 1));
                 return true;
             case 202:
-                backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sysctl(emulator, 1));
+                returnResult(emulator, sysctl(emulator, 1));
                 return true;
             case 336:
                 backend.reg_write(Arm64Const.UC_ARM64_REG_X0, proc_info(emulator, 1));
@@ -1747,10 +1749,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             ProcBsdShortInfo info = new ProcBsdShortInfo(buffer);
             info.unpack();
 
-            String processName = emulator.getProcessName();
-            if (processName == null) {
-                processName = "unidbg";
-            }
+            String processName = getCommandName(emulator);
             info.pbsi_pid = pid;
             info.pbsi_status = ProcBsdShortInfo.SRUN;
             info.pbsi_comm = Arrays.copyOf(Arrays.copyOf(processName.getBytes(), DarwinSyscall.MAXCOMLEN - 1), DarwinSyscall.MAXCOMLEN);
@@ -1857,446 +1856,154 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
     private int sysctl(Emulator<?> emulator, int offset) {
         RegisterContext context = emulator.getContext();
-        Pointer name = context.getPointerArg(offset);
-        int namelen = context.getIntArg(offset + 1);
+        int[] number = context.getPointerArg(offset).getIntArray(0, context.getIntArg(offset + 1));
         Pointer buffer = context.getPointerArg(offset + 2);
         Pointer bufferSize = context.getPointerArg(offset + 3);
         Pointer set0 = context.getPointerArg(offset + 4);
         int set1 = context.getIntArg(offset + 5);
+        String msg = "sysctl number=" + Arrays.toString(number) + ", buffer=" + buffer + ", bufferSize=" + bufferSize + ", set0=" + set0 + ", set1=" + set1;
 
-        int top = name.getInt(0);
-        switch (top) {
-            case CTL_UNSPEC: {
-                int action = name.getInt(4);
-                if (action == 3) {
-                    byte[] bytes = set0.getByteArray(0, set1);
-                    String sub = new String(bytes, StandardCharsets.UTF_8);
-                    log.debug("sysctl CTL_UNSPEC action={}, namelen={}, buffer={}, bufferSize={}, sub={}, set1={}", action, namelen, buffer, bufferSize, sub, set1);
-                    switch (sub) {
-                        case "unidbg.debug":
-                            return verbose || LoggerFactory.getLogger("com.github.unidbg.ios.debug").isDebugEnabled() ? 1 : 0;
-                        case "kern.ostype":
-                            buffer.setInt(0, CTL_KERN);
-                            buffer.setInt(4, KERN_OSTYPE);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "kern.osrelease":
-                            buffer.setInt(0, CTL_KERN);
-                            buffer.setInt(4, KERN_OSRELEASE);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "kern.version":
-                            buffer.setInt(0, CTL_KERN);
-                            buffer.setInt(4, KERN_VERSION);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "kern.osversion":
-                            buffer.setInt(0, CTL_KERN);
-                            buffer.setInt(4, KERN_OSVERSION);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "kern.osproductversion":
-                            buffer.setInt(0, CTL_KERN);
-                            buffer.setInt(4, KERN_OSPRODUCTVERSION);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "kern.boottime":
-                            buffer.setInt(0, CTL_KERN);
-                            buffer.setInt(4, KERN_BOOTTIME);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "hw.machine":
-                            buffer.setInt(0, CTL_HW);
-                            buffer.setInt(4, HW_MACHINE);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "hw.model":
-                            buffer.setInt(0, CTL_HW);
-                            buffer.setInt(4, HW_MODEL);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "hw.cputype":
-                            buffer.setInt(0, CTL_HW);
-                            buffer.setInt(4, HW_CPU_TYPE);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "hw.cpusubtype":
-                            buffer.setInt(0, CTL_HW);
-                            buffer.setInt(4, HW_CPU_SUBTYPE);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "hw.cpufamily":
-                            buffer.setInt(0, CTL_HW);
-                            buffer.setInt(4, HW_CPU_FAMILY);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "hw.cpusubfamily":
-                            buffer.setInt(0, CTL_HW);
-                            buffer.setInt(4, HW_CPU_SUB_FAMILY);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "hw.ncpu":
-                            buffer.setInt(0, CTL_HW);
-                            buffer.setInt(4, HW_NCPU);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "hw.memsize":
-                            buffer.setInt(0, CTL_HW);
-                            buffer.setInt(4, HW_MEMSIZE);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "hw.physicalcpu_max":
-                        case "hw.logicalcpu_max":
-                            buffer.setInt(0, CTL_HW);
-                            buffer.setInt(4, HW_CPU_MAX);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "sysctl.proc_native":
-                            buffer.setInt(0, CTL_UNSPEC);
-                            buffer.setInt(4, SYSCTL_PROC_NATIVE);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "machdep.virtual_address_size":
-                            buffer.setInt(0, CTL_MACHDEP);
-                            buffer.setInt(4, VIRTUAL_ADDRESS_SIZE);
-                            bufferSize.setLong(0, 8);
-                            return 0;
-                        case "machdep.cpu.brand_string":
-                            buffer.setInt(0, CTL_MACHDEP);
-                            buffer.setInt(4, CPU_BRAND_STRING);
-                            bufferSize.setLong(0, CPU_BRAND.length());
-                            return 0;
-                        default: {
-                            if (sub.startsWith(HW_OPTIONAL_PREFIX)) {
-                                String optName = sub.substring(HW_OPTIONAL_PREFIX.length());
-                                Integer value = emulator.getBackend().getCpuFeatures().get(optName);
-                                if(value != null) {
-                                    buffer.setInt(0, CTL_HW);
-                                    buffer.setInt(4, HW_OPTIONAL);
-                                    buffer.setInt(8, value);
-                                    bufferSize.setLong(0, 12);
-                                    return 0;
-                                } else {
-                                    return -1;
-                                }
-                            }
-                            break;
-                        }
-                    }
-                    if (log.isDebugEnabled()) {
-                        createBreaker(emulator).debug("sysctl CTL_UNSPEC action=" + action);
-                    }
-                    log.info("sysctl CTL_UNSPEC action={}, namelen={}, buffer={}, bufferSize={}, sub={}", action, namelen, buffer, bufferSize, sub);
-                    return -1;
-                } else if (action == SYSCTL_PROC_NATIVE) {
-                    bufferSize.setLong(0, 4);
-                    buffer.setInt(0, 1);
-                    return 0;
-                }
-                log.info("sysctl CTL_UNSPEC action={}, namelen={}, buffer={}, bufferSize={}, set0={}, set1={}", action, namelen, buffer, bufferSize, set0, set1);
-                break;
-            }
-            case CTL_KERN: {
-                int action = name.getInt(4);
-                String msg = "sysctl CTL_KERN action=" + action + ", namelen=" + namelen + ", buffer=" + buffer + ", bufferSize=" + bufferSize + ", set0=" + set0 + ", set1=" + set1;
-                switch (action) {
-                    case KERN_USRSTACK32:
-                    case KERN_PROCARGS2:
-                        log.info("{}", msg);
-                        return 1;
-                    case KERN_OSTYPE:
-                        log.debug("{}", msg);
-                        String osType = getKernelOsType();
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, osType.length() + 1);
-                        }
-                        if (buffer != null) {
-                            buffer.setString(0, osType);
-                        }
-                        return 0;
-                    case KERN_OSRELEASE:
-                        log.debug("{}", msg);
-                        String osRelease = getKernelOsRelease();
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, osRelease.length() + 1);
-                        }
-                        if (buffer != null) {
-                            buffer.setString(0, osRelease);
-                        }
-                        return 0;
-                    case KERN_VERSION:
-                        log.debug("{}", msg);
-                        String version = getKernelVersion();
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, version.length() + 1);
-                        }
-                        if (buffer != null) {
-                            buffer.setString(0, version);
-                        }
-                        return 0;
-                    case KERN_ARGMAX:
-                        bufferSize.setLong(0, 4);
-                        buffer.setInt(0, 128);
-                        return 0;
-                    case KERN_PROC:
-                        int subType = name.getInt(8);
-                        if (subType == KERN_PROC_PID) {
-                            if (bufferSize != null) {
-                                bufferSize.setLong(0, UnidbgStructure.calculateSize(KInfoProc64.class));
-                            }
-                            KInfoProc64 kInfoProc = null;
-                            if (buffer != null) {
-                                kInfoProc = new KInfoProc64(buffer);
-                                kInfoProc.unpack();
-
-                                kInfoProc.kp_proc.p_flag = 0; // P_TRACED
-                                kInfoProc.kp_eproc.e_ucred.cr_uid = 0;
-                                kInfoProc.pack();
-                            }
-                            int pid = name.getInt(0xc);
-                            log.debug("{}, subType={}, pid={}, kInfoProc={}", msg, subType, pid, kInfoProc);
-                            return 0;
-                        }
-                        log.info("{}, subType={}", msg, subType);
-                        break;
-                    case KERN_OSVERSION:
-                        log.debug("{}", msg);
-                        String osVersion = getBuildVersion();
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, osVersion.length() + 1);
-                        }
-                        if (buffer != null) {
-                            buffer.setString(0, osVersion);
-                        }
-                        return 0;
-                    case KERN_OSPRODUCTVERSION:
-                        log.debug("{}", msg);
-                        String productVersion = ((MachOLoader) emulator.getMemory()).getSystemVersion();
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, productVersion.length() + 1);
-                        }
-                        if (buffer != null) {
-                            buffer.setString(0, productVersion);
-                        }
-                        return 0;
-                    case KERN_HOSTNAME:
-                        log.debug("{}", msg);
-                        String hostName = getKernelHostName();
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, hostName.length() + 1);
-                        }
-                        if (buffer != null) {
-                            buffer.setString(0, hostName);
-                        }
-                        return 0;
-                    case KERN_USRSTACK64:
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 8);
-                        }
-                        if (buffer != null) {
-                            buffer.setLong(0, emulator.getMemory().getStackBase());
-                        }
-                        return 0;
-                    case KERN_BOOTTIME:
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, UnidbgStructure.calculateSize(TimeVal64.class));
-                        }
-                        if (buffer != null) {
-                            fillKernelBootTime(buffer);
-                        }
-                        return 0;
-                    case KERN_MAXFILESPERPROC:
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 4);
-                        }
-                        if (buffer != null) {
-                            buffer.setInt(0, 256);
-                        }
-                        return 0;
-                    default:
-                        log.info("{}", msg);
-                        if (log.isDebugEnabled()) {
-                            createBreaker(emulator).debug("sysctl unhandled");
-                        }
-                        break;
-                }
-                break;
-            }
-            case CTL_HW: {
-                int action = name.getInt(4);
-                String msg = "sysctl CTL_HW action=" + action + ", namelen=" + namelen + ", buffer=" + buffer + ", bufferSize=" + bufferSize + ", set0=" + set0 + ", set1=" + set1;
-                switch (action) {
-                    case HW_MACHINE:
-                        log.debug("{}", msg);
-                        String machine = getHwMachine();
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, machine.length() + 1);
-                        }
-                        if (buffer != null) {
-                            buffer.setString(0, machine);
-                        }
-                        return 0;
-                    case HW_MODEL:
-                        log.debug("{}", msg);
-                        String model = "N53AP";
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, model.length() + 1);
-                        }
-                        if (buffer != null) {
-                            buffer.setString(0, model);
-                        }
-                        return 0;
-                    case HW_NCPU:
-                        log.debug("{}", msg);
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 4);
-                        }
-                        if (buffer != null) {
-                            buffer.setInt(0, getHwNcpu()); // 2 cpus
-                        }
-                        return 0;
-                    case HW_PAGESIZE:
-                        log.debug("{}", msg);
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 4);
-                        }
-                        if (buffer != null) {
-                            buffer.setInt(0, emulator.getPageSize());
-                        }
-                        return 0;
-                    case HW_CPU_TYPE:
-                        log.debug("{}", msg);
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 4);
-                        }
-                        if (buffer != null) {
-                            buffer.setInt(0, CPU_TYPE_ARM);
-                        }
-                        return 0;
-                    case HW_CPU_SUBTYPE:
-                        log.debug("{}", msg);
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 4);
-                        }
-                        if (buffer != null) {
-                            buffer.setInt(0, CPU_SUBTYPE_ARM_V7);
-                        }
-                        return 0;
-                    case HW_CPU_SUB_FAMILY:
-                        log.debug("{}", msg);
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 4);
-                        }
-                        if (buffer != null) {
-                            buffer.setInt(0, CPUSUBFAMILY_ARM_HC_HD);
-                        }
-                        return 0;
-                    case HW_CPU_FAMILY:
-                        log.debug("{}", msg);
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 4);
-                        }
-                        if (buffer != null) {
-                            buffer.setInt(0, 0x37a09642);
-                        }
-                        return 0;
-                    case HW_MEMSIZE:
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 8);
-                        }
-                        if (buffer != null) {
-                            long memSize = 2L * 1024 * 1024 * 1024; // 2G
-                            buffer.setLong(0, memSize);
-                        }
-                        return 0;
-                    case HW_CPU_FREQ:
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 4);
-                        }
-                        if (buffer != null) {
-                            buffer.setInt(0, 1800000000);
-                        }
-                        return 0;
-                    case HW_CPU_MAX:
-                    case HW_AVAILCPU:
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 4);
-                        }
-                        if (buffer != null) {
-                            buffer.setInt(0, getHwNcpu());
-                        }
-                        return 0;
-                    case HW_OPTIONAL: {
-                        int value = name.getInt(8);
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, 4);
-                        }
-                        if (buffer != null) {
-                            buffer.setInt(0, value);
-                        }
-                        return 0;
-                    }
-                    case HW_CACHELINE:
-                    case HW_L1ICACHESIZE:
-                    case HW_L1DCACHESIZE:
-                    case HW_L2CACHESIZE:
-                    case HW_L3CACHESIZE:
-                        break;
-                }
-                log.info("{}", msg);
-                break;
-            }
-            case CTL_MACHDEP: {
-                int action = name.getInt(4);
-                String msg = "sysctl CTL_MACHDEP action=" + action + ", namelen=" + namelen + ", buffer=" + buffer + ", bufferSize=" + bufferSize + ", set0=" + set0 + ", set1=" + set1;
-                if (action == VIRTUAL_ADDRESS_SIZE) {
-                    log.debug("{}", msg);
-                    bufferSize.setLong(0, 4);
-                    buffer.setInt(0, 47);
-                    return 0;
-                } else if (action == CPU_BRAND_STRING) {
-                    log.debug("{}", msg);
-                    if (bufferSize != null) {
-                        bufferSize.setLong(0, CPU_BRAND.length() + 1);
-                    }
-                    if (buffer != null) {
-                        buffer.setString(0, CPU_BRAND);
-                    }
-                    return 0;
-                }
-                log.info("{}", msg);
-                break;
-            }
-            case CTL_NET: {
-                int action = name.getInt(4); // AF_ROUTE
-                String msg = "sysctl CTL_NET action=" + action + ", namelen=" + namelen + ", buffer=" + buffer + ", bufferSize=" + bufferSize + ", set0=" + set0 + ", set1=" + set1;
-                int family = name.getInt(0xc); // AF_INET
-                int rt = name.getInt(0x10);
-                if (action == AF_ROUTE && rt == NET_RT_IFLIST) {
-                    log.debug("{}", msg);
-                    try {
-                        byte[] list = DarwinUtils.getInterfaceList(isVerbose());
-                        if (buffer != null) {
-                            buffer.write(0, list, 0, list.length);
-                        }
-                        if (bufferSize != null) {
-                            bufferSize.setLong(0, list.length);
-                        }
-                        return 0;
-                    } catch (IOException e) {
-                        throw new IllegalStateException(e);
-                    }
-                }
-                log.info("{}, family={}, rt={}", msg, family, rt);
-                if (log.isDebugEnabled()) {
-                    createBreaker(emulator).debug("sysctl NET family=" + family);
-                }
-            }
-            default:
-                log.info("sysctl top={}, namelen={}, buffer={}, bufferSize={}, set0={}, set1={}", name.getInt(0), namelen, buffer, bufferSize, set0, set1);
-                break;
+        boolean isName = number[0] == CTL_UNSPEC && number[1] == SYSCTL_NAME2OID;
+        if (set0 != null && !isName) {
+            log.info("{}", msg);
+            emulator.getMemory().setErrno(UnixEmulator.EPERM);
+            return -1;
         }
-        return 1;
+        byte[] value;
+        if (isName) {
+            String name = new String(set0.getByteArray(0, set1), StandardCharsets.UTF_8);
+            msg += ", name=" + name;
+            if ("unidbg.debug".equals(name)) {
+                return verbose || LoggerFactory.getLogger("com.github.unidbg.ios.debug").isDebugEnabled() ? 1 : 0;
+            }
+            int[] found = getSysctlNumber(emulator, name);
+            value = found == null ? null : Sysctls.ofInts(found);
+        } else {
+            value = getSysctl(emulator, number);
+        }
+        if (value == null) {
+            log.info("{}", msg);
+            if (log.isDebugEnabled()) {
+                createBreaker(emulator).debug("sysctl unhandled");
+            }
+            return -UnixEmulator.ENOENT;
+        }
+        log.debug("{}", msg);
+        if (buffer == null) {
+            if (bufferSize != null) {
+                bufferSize.setLong(0, value.length);
+            }
+            return 0;
+        }
+        if (bufferSize == null) {
+            return -UnixEmulator.ENOMEM;
+        }
+        long size = bufferSize.getLong(0);
+        if (size == 4 && value.length == 8 && isShortened(number)) {
+            value = Arrays.copyOf(value, 4);
+        }
+        if (size < value.length) { // which iOS 7.1.2 calls a success, with nothing in the buffer
+            bufferSize.setLong(0, 0);
+            return 0;
+        }
+        buffer.write(0, value, 0, value.length);
+        bufferSize.setLong(0, value.length);
+        if (number[0] == CTL_KERN && number[1] == KERN_BOOTTIME) {
+            fillKernelBootTime(buffer);
+        } else if (number[0] == CTL_KERN && number[1] == KERN_PROC && value.length > 0) {
+            fillProcess(emulator, new KInfoProc64(buffer));
+        }
+        return 0;
+    }
+
+    private void fillProcess(Emulator<?> emulator, KInfoProc64 process) {
+        process.unpack();
+        process.kp_proc.p_flag = P_LP64 | P_EXEC; // not P_TRACED
+        process.kp_proc.p_stat = ProcBsdShortInfo.SRUN;
+        process.kp_proc.p_pid = emulator.getPid();
+        process.kp_proc.p_comm = Arrays.copyOf(Arrays.copyOf(getCommandName(emulator).getBytes(StandardCharsets.UTF_8), MAXCOMLEN), MAXCOMLEN + 1);
+        process.kp_eproc.e_ppid = getppid();
+        process.kp_eproc.e_pgid = emulator.getPid();
+        process.pack();
+    }
+
+    private static String getCommandName(Emulator<?> emulator) {
+        String processName = emulator.getProcessName();
+        return processName == null ? "unidbg" : processName;
+    }
+
+    /** These two, but not the sizes of the caches for example, fit into an int when the caller has no room for more. */
+    private static boolean isShortened(int[] number) {
+        Sysctls.Sysctl sysctl = Sysctls.find(number);
+        return sysctl != null && ("hw.memsize".equals(sysctl.name) || "hw.pagesize".equals(sysctl.name));
+    }
+
+    /** @return null when there is no such name */
+    private static int[] getSysctlNumber(Emulator<?> emulator, String name) {
+        if (name.startsWith(HW_OPTIONAL_PREFIX)) {
+            Integer value = emulator.getBackend().getCpuFeatures().get(name.substring(HW_OPTIONAL_PREFIX.length()));
+            if (value != null) {
+                return new int[]{CTL_HW, HW_OPTIONAL, value};
+            }
+        }
+        Sysctls.Sysctl sysctl = Sysctls.find(name);
+        return sysctl == null ? null : sysctl.number;
+    }
+
+    /** @return null when there is no such number */
+    private byte[] getSysctl(Emulator<?> emulator, int[] number) {
+        if (number.length == 3 && number[0] == CTL_HW && number[1] == HW_OPTIONAL) {
+            return Sysctls.ofInts(number[2]);
+        }
+        if (number.length == 4 && number[0] == CTL_KERN && number[1] == KERN_PROC && number[2] == KERN_PROC_PID) {
+            return new byte[number[3] == emulator.getPid() ? UnidbgStructure.calculateSize(KInfoProc64.class) : 0]; // nothing for a process that is not there
+        }
+        if (number.length == 6 && number[0] == CTL_NET && number[1] == AF_ROUTE && number[4] == NET_RT_IFLIST) {
+            try {
+                return DarwinUtils.getInterfaceList(isVerbose());
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        Sysctls.Sysctl sysctl = Sysctls.find(number);
+        if (sysctl == null) {
+            return null;
+        }
+        switch (sysctl.name) {
+            case "kern.ostype":
+                return Sysctls.ofText(getKernelOsType());
+            case "kern.osrelease":
+                return Sysctls.ofText(getKernelOsRelease());
+            case "kern.version":
+                return Sysctls.ofText(getKernelVersion());
+            case "kern.osversion":
+                return Sysctls.ofText(getBuildVersion());
+            case "kern.osproductversion":
+                return Sysctls.ofText(((MachOLoader) emulator.getMemory()).getSystemVersion());
+            case "kern.hostname":
+                return Sysctls.ofText(getKernelHostName());
+            case "kern.usrstack":
+                return Sysctls.ofInts((int) emulator.getMemory().getStackBase());
+            case "kern.usrstack64":
+                return Sysctls.ofLong(emulator.getMemory().getStackBase());
+            case "hw.machine":
+                return Sysctls.ofText(getHwMachine());
+            case "hw.model":
+                return Sysctls.ofText(getHwModel());
+            case "hw.ncpu":
+            case "hw.activecpu":
+            case "hw.physicalcpu":
+            case "hw.physicalcpu_max":
+            case "hw.logicalcpu":
+            case "hw.logicalcpu_max":
+                return Sysctls.ofInts(getHwNcpu());
+            case "hw.pagesize":
+                return Sysctls.ofLong(emulator.getPageSize());
+            case "hw.pagesize_compat":
+                return Sysctls.ofInts(emulator.getPageSize());
+            default:
+                return sysctl.getValue();
+        }
     }
 
     @Override
@@ -2692,6 +2399,35 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     log.debug("host_info args={}", args);
                 }
 
+                if (args.flavor == HOST_BASIC_INFO) {
+                    HostBasicInfoReply reply = new HostBasicInfoReply(request);
+                    reply.unpack();
+
+                    header.toReply(false, reply.size());
+
+                    reply.NDR = args.NDR;
+                    reply.retCode = 0; // success
+                    reply.host_info_outCnt = UnidbgStructure.calculateSize(HostBasicInfo.class) / 4;
+                    int cpus = getHwNcpu();
+                    HostBasicInfo info = reply.host_info_out;
+                    info.max_cpus = cpus;
+                    info.avail_cpus = cpus;
+                    info.max_mem = Sysctls.find("hw.memsize").getLong();
+                    info.memory_size = (int) info.max_mem;
+                    info.cpu_type = (int) Sysctls.find("hw.cputype").getLong();
+                    info.cpu_subtype = (int) Sysctls.find("hw.cpusubtype").getLong();
+                    info.cpu_threadtype = 0;
+                    info.physical_cpu = cpus;
+                    info.physical_cpu_max = cpus;
+                    info.logical_cpu = cpus;
+                    info.logical_cpu_max = cpus;
+                    reply.pack();
+
+                    if (log.isDebugEnabled()) {
+                        log.debug("host_info reply={}", reply);
+                    }
+                    return MACH_MSG_SUCCESS;
+                }
                 if (args.flavor == HOST_PRIORITY_INFO) {
                     HostInfoReply reply = new HostInfoReply(request);
                     reply.unpack();

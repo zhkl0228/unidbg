@@ -15,6 +15,7 @@ public interface DarwinSyscall {
 
     int TASK_BOOTSTRAP_PORT = 4;
 
+    int HOST_BASIC_INFO = 1; /* basic info */
     int HOST_PRIORITY_INFO = 5; /* priority information */
 
     int NOTIFY_STATUS_OK = 0;
@@ -35,6 +36,7 @@ public interface DarwinSyscall {
     int RTM_IFINFO =	0xe;	/* iface going up/down etc. */
     int RTM_NEWADDR =      0xc;    /* address being added to iface */
 
+    int SYSCTL_NAME2OID = 3; /* below CTL_UNSPEC: the number of the name that is given to it */
     int SYSCTL_PROC_NATIVE = 101;
 
     int KERN_OSTYPE	   = 1;	/* string: system version */
@@ -76,6 +78,9 @@ public interface DarwinSyscall {
     String HW_OPTIONAL_PREFIX = "hw.optional.";
 
     int KERN_PROC_PID = 1; /* by process id */
+
+    int P_LP64 = 0x4; /* process is LP64 */
+    int P_EXEC = 0x4000; /* process called exec */
 
     int CPU_TYPE_ARM = 12;
     int CPU_SUBTYPE_ARM_V7 = 9;

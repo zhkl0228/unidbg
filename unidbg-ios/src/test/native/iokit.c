@@ -287,8 +287,8 @@ API int iokit_phone() {
   CHECK(!model); // as / is the entry itself
   model = IORegistryEntryCreateCFProperty(at("IOService:/"), CFSTR("model"), NULL, 0);
   CHECK(model && !strcmp((const char *) CFDataGetBytePtr(model), "iPhone6,2"));
-  io_service_t charger = find(IOServiceMatching("AppleARMPMUCharger"));
-  CHECK(is_at(charger, SERVICE, "IOService:/AppleARMPE/charger/AppleARMPMUCharger") && IOObjectConformsTo(charger, "IOPMPowerSource"));
+  io_service_t battery = find(IOServiceMatching("IOPMPowerSource"));
+  CHECK(is_named(battery, "AppleD2045PMUPowerSource") && is_of_class(battery, "AppleD2045PMUPowerSource"));
 #endif
   return 0;
 }

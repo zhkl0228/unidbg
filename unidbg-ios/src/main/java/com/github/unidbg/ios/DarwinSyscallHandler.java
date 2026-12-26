@@ -97,6 +97,13 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     /**
+     * sysctl hw.model
+     */
+    protected String getHwModel() {
+        return "N53AP";
+    }
+
+    /**
      * sysctl hw.ncpu
      */
     protected int getHwNcpu() {
@@ -1607,7 +1614,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     protected String getKernelVersion() {
-        return String.format("%s Kernel Version %s: Sun Mar 29 19:47:37 PDT 2015; root:xnu-2784.20.34~2/RELEASE_ARM64_S5L8960X", getKernelOsType(), getKernelOsRelease());
+        return String.format("%s Kernel Version %s: Thu May 15 23:17:54 PDT 2014; root:xnu-2423.10.71~1/RELEASE_ARM64_S5L8960X", getKernelOsType(), getKernelOsRelease());
     }
 
     protected String getBuildVersion() {

@@ -144,7 +144,7 @@ The stub frameworks answer with fixed values unless replaced: `UIDevice` reports
 
 ### Device identity: MobileGestalt, IOKit and entitlements
 
-`MGCopyAnswer` and the functions of `IOKit` answer from the registry of an iPhone 5s (`iPhone6,2`), with numbers of eights where a device has its own: serial number 888888888888, WiFi address 88:88:88:88:88:88, IMEI 888888888888888. The registry is two property lists that the target opens as files, in the format of `ioreg`, so those of the device can take their place unchanged:
+`MGCopyAnswer` and the functions of `IOKit` answer from the registry of an iPhone 5s (`iPhone6,2`) with iOS 7.1.2, a complete dump with the serial number, the `UniqueChipID` and the addresses of that device, so `UniqueDeviceID` is a real one. Only what the dump does not tell is made up: IMEI 888888888888888, and the WiFi network "SSID". Everybody who uses unidbg has the same identity: give the target that of the device it is registered with when a server looks at it. The registry is two property lists that the target opens as files, in the format of `ioreg`, so those of the device can take their place unchanged:
 
 ```bash
 ioreg -a -l -i -w0 -p IOService > IOService.plist        # on the jailbroken device
@@ -161,7 +161,7 @@ emulator.getSyscallHandler().addIOResolver((emu, path, oflags) -> {
 });
 ```
 
-To change only a number, edit a copy of the ones in `unidbg-ios/src/main/resources/ios/7.1/System/Library/Frameworks/IOKit.framework/`. In `IODeviceTree.plist`, `device-tree` has the serial number (`IOPlatformSerialNumber`), its entry `chosen` has `unique-chip-id` and the addresses of WiFi and Bluetooth, its entry `baseband` the IMEI (`device-imei`). `UniqueDeviceID` is computed from them as on a device. The name that the user gave the device is in `/Library/Preferences/SystemConfiguration/com.apple.mobilegestalt.plist`. What none of these has, such as the ICCID, takes a hook of `MGCopyAnswer`, which returns an object that the caller releases. Hook it with Substrate, not with Dobby: the function has two instructions only, and the patch of Dobby overwrites the one after it, which it calls, so the original never returns.
+To change only a number, edit a copy of the ones in `unidbg-ios/src/main/resources/ios/7.1/System/Library/Frameworks/IOKit.framework/`. Binary property lists are read as well, and faster. In `IODeviceTree.plist`, `device-tree` has the serial number (`IOPlatformSerialNumber`), its entry `chosen` has `unique-chip-id` and the addresses of WiFi and Bluetooth, its entry `baseband` the IMEI (`device-imei`). `UniqueDeviceID` is computed from them as on a device. The name that the user gave the device is in `/Library/Preferences/SystemConfiguration/com.apple.mobilegestalt.plist`. What none of these has, such as the ICCID, takes a hook of `MGCopyAnswer`, which returns an object that the caller releases. Hook it with Substrate, not with Dobby: the function has two instructions only, and the patch of Dobby overwrites the one after it, which it calls, so the original never returns.
 
 An app gets nothing for **protected keys**, such as `UniqueDeviceID`, `SerialNumber` and `WifiAddress`: `MGCopyAnswer` gives NULL, as on a device. Which ones a process may know is a matter of its entitlements:
 
@@ -204,9 +204,9 @@ An unhandled one is a WARN with `svcNumber=0x80`:
 WARN [com.github.unidbg.ios.ARM64SyscallHandler] - handleInterrupt intno=2, NR=<n>, svcNumber=0x80, PC=..., syscall=null
 ```
 
-`NR` comes from `x16`: a positive one is a BSD syscall (xnu's `syscalls.master`), a negative one a Mach trap (`-31` is `mach_msg_trap`). An unknown `sysctl` name is an INFO `sysctl CTL_UNSPEC ...` and fails with -1; an unknown Mach message is a WARN `mach_msg_trap header=...`.
+`NR` comes from `x16`: a positive one is a BSD syscall (xnu's `syscalls.master`), a negative one a Mach trap (`-31` is `mach_msg_trap`). An unknown `sysctl` is an INFO `sysctl number=[...], ..., name=...` and fails with `ENOENT`, as on a device: the 240 of iOS 7.1.2 on an iPhone 5s are in `unidbg-ios/src/main/resources/ios/sysctls.txt`; an unknown Mach message is a WARN `mach_msg_trap header=...`.
 
-The iOS handlers never call `handleUnknownSyscall`: override `handleSyscall`, which runs before the built-in ones. Give the result with `returnResult(emulator, result)` and return `true`: 0 or more, or for an error a negative errno of `UnixEmulator`, such as `-UnixEmulator.ENOENT`, which it translates to the number of Darwin. For `EPERM`, which is 1, call `emulator.getMemory().setErrno(UnixEmulator.EPERM)` and give -1. The `sysctl` values have their own methods (`getHwMachine()` "iPhone6,2", `getKernelOsRelease()`, `getBuildVersion()`, `getHwNcpu()` and more):
+The iOS handlers never call `handleUnknownSyscall`: override `handleSyscall`, which runs before the built-in ones. Give the result with `returnResult(emulator, result)` and return `true`: 0 or more, or for an error a negative errno of `UnixEmulator`, such as `-UnixEmulator.ENOENT`, which it translates to the number of Darwin. For `EPERM`, which is 1, call `emulator.getMemory().setErrno(UnixEmulator.EPERM)` and give -1. The `sysctl` values that differ between devices have their own methods (`getHwMachine()` "iPhone6,2", `getHwModel()` "N53AP", `getKernelVersion()`, `getKernelOsRelease()`, `getBuildVersion()`, `getHwNcpu()` and more); change another, such as `hw.memsize`, by intercepting `sysctl` (NR 202):
 
 ```java
 class FooSyscallHandler extends ARM64SyscallHandler {   // com.github.unidbg.ios.ARM64SyscallHandler
@@ -243,7 +243,7 @@ Emulator<DarwinFileIO> emulator = new DarwinARM64Emulator("Foo", new File("targe
 };
 ```
 
-For an IPA, override `createEmulator` in a subclass of `IpaLoader64` and return such an emulator, passing `executableBundlePath` as the process name and `getEnvs(rootDir)` as the environment. `hw.model` is fixed to "N53AP" in the handler: change it by intercepting `sysctl` (NR 202) in `handleSyscall`.
+For an IPA, override `createEmulator` in a subclass of `IpaLoader64` and return such an emulator, passing `executableBundlePath` as the process name and `getEnvs(rootDir)` as the environment.
 
 TCP and UDP sockets of the target are real ones of the host: what it sends leaves the machine, and an answer has to come from the peer. To keep a connection from being made, answer `connect` (98, and 409 for `connect$NOCANCEL`) with `-UnixEmulator.ECONNREFUSED`.
 

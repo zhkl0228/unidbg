@@ -58,7 +58,8 @@ jobs:
             DlopenTest FileEventTest FixupsTest GCDTest GraphicsTest IOKitTest InitOrderTest KQueueIoTest
             LocalSocketTest MachPortTest MobileGestaltTest NSBlockTest NameServiceTest NewerFoundationTest
             NewerSystemTest ObjcClassesTest PthreadJoinTest PthreadLocksTest ReachabilityTest RunLoopTest
-            SimpleFileIOTest SocketIoTest SocketMessageTest SwiftFunctionsTest TcpResetTest UnfairLocksTest
+            SimpleFileIOTest SocketIoTest SocketMessageTest SwiftFunctionsTest SysctlTest TcpResetTest
+            UnfairLocksTest
           )
           mvn -B -ntp -s "$RUNNER_TEMP/settings.xml" -pl unidbg-android,unidbg-ios -am \
             -Dmaven.test.skip=false -DfailIfNoTests=false "-Dtest=$(IFS=,; echo "${TESTS[*]}")" test

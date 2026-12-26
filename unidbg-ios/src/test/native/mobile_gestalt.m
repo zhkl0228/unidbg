@@ -8,9 +8,12 @@
 #import <xpc/xpc.h>
 #import "io_test.h"
 
-// What MobileGestalt answers, and how that depends on the entitlements of the process. The values are those of the property lists
-// next to the stand-in of IOKit.
+// What MobileGestalt answers, and how that depends on the entitlements of the process. What identifies the device is compared with
+// the property lists next to the stand-in of IOKit.
 
+typedef mach_port_t io_registry_entry_t;
+extern io_registry_entry_t IORegistryEntryFromPath(mach_port_t port, const char *path);
+extern CFTypeRef IORegistryEntryCreateCFProperty(io_registry_entry_t entry, CFStringRef key, CFAllocatorRef allocator, uint32_t options);
 extern int csops(pid_t pid, unsigned int op, void *addr, size_t size);
 extern int csops_audittoken(pid_t pid, unsigned int op, void *addr, size_t size, audit_token_t *token);
 extern int sandbox_check(pid_t pid, const char *operation, int type, ...);
@@ -19,7 +22,6 @@ extern xpc_object_t xpc_copy_entitlement_for_self(const char *name);
 #define ALLOWED_KEYS "com.apple.private.MobileGestalt.AllowedProtectedKeys"
 #define NO_ACCESS 9
 #define NO_QUESTION 5
-#define UDID @"c3e1f826f98afe8ab9b87f66a895d27f3ea5f2f8"
 
 static int error_of_answer;
 
@@ -41,8 +43,49 @@ static BOOL refuses(NSString *question) {
   return !ask(question) && error_of_answer == NO_ACCESS;
 }
 
-static NSData *data_of(const char *bytes) {
-  return [NSData dataWithBytes:bytes length:6];
+static id property(const char *path, NSString *key) {
+  io_registry_entry_t entry = IORegistryEntryFromPath(MACH_PORT_NULL, path);
+  id value = CFBridgingRelease(IORegistryEntryCreateCFProperty(entry, (__bridge CFStringRef) key, NULL, 0));
+  mach_port_deallocate(mach_task_self(), entry);
+  return value;
+}
+
+static NSString *serial_number() {
+  return property("IODeviceTree:/", @"IOPlatformSerialNumber");
+}
+
+static NSNumber *chip_id() {
+  return @(*(const uint64_t *) [property("IODeviceTree:/chosen", @"unique-chip-id") bytes]);
+}
+
+static NSString *text_of(NSData *address) {
+  const uint8_t *b = address.bytes;
+  return [NSString stringWithFormat:@"%02x:%02x:%02x:%02x:%02x:%02x", b[0], b[1], b[2], b[3], b[4], b[5]];
+}
+
+static NSData *wifi_address() {
+  return property("IODeviceTree:/chosen", @"mac-address-wifi0");
+}
+
+static NSData *bluetooth_address() {
+  return property("IODeviceTree:/chosen", @"mac-address-bluetooth0");
+}
+
+static NSData *udid_data() {
+  NSString *seed = [NSString stringWithFormat:@"%@%@%@%@", serial_number(), chip_id(), text_of(wifi_address()), text_of(bluetooth_address())];
+  NSData *data = [seed dataUsingEncoding:NSUTF8StringEncoding];
+  uint8_t digest[CC_SHA1_DIGEST_LENGTH];
+  CC_SHA1(data.bytes, (CC_LONG) data.length, digest);
+  return [NSData dataWithBytes:digest length:sizeof(digest)];
+}
+
+static NSString *udid() {
+  NSMutableString *text = [NSMutableString string];
+  NSData *data = udid_data();
+  for (NSUInteger i = 0; i < data.length; i++) {
+    [text appendFormat:@"%02x", ((const uint8_t *) data.bytes)[i]];
+  }
+  return text;
 }
 
 API int gestalt_open() {
@@ -99,16 +142,12 @@ API int gestalt_refused() {
 // With the entitlement for all of them, or outside of a sandbox
 API int gestalt_allowed() {
   @autoreleasepool {
-    CHECK(answers(@"SerialNumber", @"888888888888") && answers(@"UniqueChipID", @0x8888888888));
-    CHECK(answers(@"WifiAddress", @"88:88:88:88:88:88") && answers(@"WifiAddressData", data_of("\x88\x88\x88\x88\x88\x88")));
-    CHECK(answers(@"BluetoothAddress", @"88:88:88:88:88:89") && answers(@"BluetoothAddressData", data_of("\x88\x88\x88\x88\x88\x89")));
+    CHECK(serial_number().length == 12 && answers(@"SerialNumber", serial_number()) && answers(@"UniqueChipID", chip_id()));
+    CHECK(answers(@"WifiAddress", text_of(wifi_address())) && answers(@"WifiAddressData", wifi_address()));
+    CHECK(answers(@"BluetoothAddress", text_of(bluetooth_address())) && answers(@"BluetoothAddressData", bluetooth_address()));
     CHECK(answers(@"InternationalMobileEquipmentIdentity", @"888888888888888"));
     CHECK(answers(@"IntegratedCircuitCardIdentifier", @"88888888888888888888") && answers(@"MobileEquipmentIdentifier", nil));
-
-    uint8_t digest[CC_SHA1_DIGEST_LENGTH];
-    NSData *seed = [[NSString stringWithFormat:@"%@%@%@%@", ask(@"SerialNumber"), ask(@"UniqueChipID"), ask(@"WifiAddress"), ask(@"BluetoothAddress")] dataUsingEncoding:NSUTF8StringEncoding];
-    CC_SHA1(seed.bytes, (CC_LONG) seed.length, digest);
-    CHECK(answers(@"UniqueDeviceIDData", [NSData dataWithBytes:digest length:sizeof(digest)]) && answers(@"UniqueDeviceID", UDID));
+    CHECK(answers(@"UniqueDeviceIDData", udid_data()) && answers(@"UniqueDeviceID", udid()));
   }
   return 0;
 }
@@ -117,9 +156,9 @@ API int gestalt_allowed() {
 API int gestalt_one() {
   @autoreleasepool {
     CHECK(refuses(@"SerialNumber") && refuses(@"WifiAddress"));
-    CHECK(answers(@"UniqueDeviceID", UDID) && answers(@"re6Zb+zwFKJNlkQTUeT+/w", UDID));
+    CHECK(answers(@"UniqueDeviceID", udid()) && answers(@"re6Zb+zwFKJNlkQTUeT+/w", udid()));
     CHECK(refuses(@"SerialNumber") && refuses(@"WifiAddress") && refuses(@"UniqueDeviceIDData"));
-    CHECK(answers(@"UniqueDeviceID", UDID) && answers(@"ProductType", @"iPhone6,2"));
+    CHECK(answers(@"UniqueDeviceID", udid()) && answers(@"ProductType", @"iPhone6,2"));
     xpc_object_t allowed = xpc_copy_entitlement_for_self(ALLOWED_KEYS);
     CHECK(allowed && xpc_get_type(allowed) == XPC_TYPE_ARRAY && xpc_array_get_count(allowed) == 1);
     CHECK(strcmp(xpc_array_get_string(allowed, 0), "UniqueDeviceID") == 0);

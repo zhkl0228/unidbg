@@ -213,12 +213,13 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
   - An image that is scaled gets colors that are only close to those of a device, which has other filters.
   - An image with an orientation other than up is drawn as it is stored, and a rectangle to clip to that is turned gives
     the one around it.
-- `IOKit` has the registry of an iPhone 5s, with made-up numbers for what identifies a device, but no drivers behind it:
+- `IOKit` has the registry of an iPhone 5s, but no drivers behind it:
   - `IOServiceOpen` fails for every service, and nothing is ever added to the registry or taken out of it.
   - The functions for events (`IOHIDEventSystemClient...`) give nothing.
 - `MGCopyAnswer` answers all of its questions, those for protected keys as the entitlements of the process allow. What is not
   known of the phone gives no answer, though a device has one: `MobileEquipmentIdentifier`, what the baseband was signed
-  with, the bundle of the carrier. `MGSetAnswer` cannot change the name of the device.
+  with, the bundle of the carrier. The IMEI and the ICCID are made up. `touch-id` is false, but true on the device that the
+  registry is from. `MGSetAnswer` cannot change the name of the device.
 - Of the entitlements only what MobileGestalt and `csops` or `xpc_copy_entitlement_for_self` tell of them has an effect. The
   sandbox is all or nothing: `sandbox_check` denies every operation or, outside of one, none.
 - `CoreMedia` has `CMTime` and `CMTimeRange` only: clocks, timebases, sample buffers, block buffers, format descriptions
