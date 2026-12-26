@@ -1,8 +1,75 @@
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 
 // What newer systems added to CoreFoundation, which that of iOS 7.1 does not have.
 
-const NSURLResourceKey NSURLVolumeAvailableCapacityForImportantUsageKey = @"NSURLVolumeAvailableCapacityForImportantUsageKey";
+#define RESOURCE_KEY(name) const NSURLResourceKey name = @#name
+RESOURCE_KEY(NSURLAddedToDirectoryDateKey);
+RESOURCE_KEY(NSURLCanonicalPathKey);
+RESOURCE_KEY(NSURLDocumentIdentifierKey);
+RESOURCE_KEY(NSURLFileContentIdentifierKey);
+RESOURCE_KEY(NSURLFileProtectionKey);
+RESOURCE_KEY(NSURLGenerationIdentifierKey);
+RESOURCE_KEY(NSURLIsPurgeableKey);
+RESOURCE_KEY(NSURLIsSparseKey);
+RESOURCE_KEY(NSURLMayHaveExtendedAttributesKey);
+RESOURCE_KEY(NSURLMayShareFileContentKey);
+RESOURCE_KEY(NSURLThumbnailDictionaryKey);
+RESOURCE_KEY(NSURLUbiquitousItemContainerDisplayNameKey);
+RESOURCE_KEY(NSURLUbiquitousItemDownloadRequestedKey);
+RESOURCE_KEY(NSURLUbiquitousItemIsExcludedFromSyncKey);
+RESOURCE_KEY(NSURLUbiquitousItemIsSharedKey);
+RESOURCE_KEY(NSURLUbiquitousSharedItemCurrentUserPermissionsKey);
+RESOURCE_KEY(NSURLUbiquitousSharedItemCurrentUserRoleKey);
+RESOURCE_KEY(NSURLUbiquitousSharedItemMostRecentEditorNameComponentsKey);
+RESOURCE_KEY(NSURLUbiquitousSharedItemOwnerNameComponentsKey);
+RESOURCE_KEY(NSURLVolumeAvailableCapacityForImportantUsageKey);
+RESOURCE_KEY(NSURLVolumeAvailableCapacityForOpportunisticUsageKey);
+RESOURCE_KEY(NSURLVolumeIsEncryptedKey);
+RESOURCE_KEY(NSURLVolumeIsRootFileSystemKey);
+RESOURCE_KEY(NSURLVolumeSupportsAccessPermissionsKey);
+RESOURCE_KEY(NSURLVolumeSupportsCompressionKey);
+RESOURCE_KEY(NSURLVolumeSupportsExclusiveRenamingKey);
+RESOURCE_KEY(NSURLVolumeSupportsFileCloningKey);
+RESOURCE_KEY(NSURLVolumeSupportsImmutableFilesKey);
+RESOURCE_KEY(NSURLVolumeSupportsSwapRenamingKey);
+const NSURLResourceKey NSURLIsApplicationKey = @"_NSURLIsApplicationKey";
+
+const NSCalendarIdentifier NSCalendarIdentifierIslamicTabular = @"islamic-tbla";
+const NSCalendarIdentifier NSCalendarIdentifierIslamicUmmAlQura = @"islamic-umalqura";
+NSString *const NSLocaleTemperatureUnitCelsius = @"Celsius";
+NSString *const NSLocaleTemperatureUnitFahrenheit = @"Fahrenheit";
+
+/** The value is that of the constant with the name of CoreFoundation. */
+#define TRANSFORM(name, cf_name) const NSStringTransform NSStringTransform##name = @")kCFStringTransform" #cf_name
+TRANSFORM(FullwidthToHalfwidth, FullwidthHalfwidth);
+TRANSFORM(HiraganaToKatakana, HiraganaKatakana);
+TRANSFORM(LatinToArabic, LatinArabic);
+TRANSFORM(LatinToCyrillic, LatinCyrillic);
+TRANSFORM(LatinToGreek, LatinGreek);
+TRANSFORM(LatinToHangul, LatinHangul);
+TRANSFORM(LatinToHebrew, LatinHebrew);
+TRANSFORM(LatinToHiragana, LatinHiragana);
+TRANSFORM(LatinToKatakana, LatinKatakana);
+TRANSFORM(LatinToThai, LatinThai);
+TRANSFORM(MandarinToLatin, MandarinLatin);
+TRANSFORM(StripCombiningMarks, StripCombiningMarks);
+TRANSFORM(StripDiacritics, StripDiacritics);
+TRANSFORM(ToLatin, ToLatin);
+TRANSFORM(ToUnicodeName, ToUnicodeName);
+TRANSFORM(ToXMLHex, ToXMLHex);
+
+/** The library of Swift asks CoreFoundation for the sets of NSCharacterSet, which is a class of Foundation. */
+#define ALLOWED_CHARACTERS(part) \
+CFCharacterSetRef _CFURLComponentsGetURL##part##AllowedCharacterSet(void) { \
+  return (CFCharacterSetRef) [(Class) objc_getClass("NSCharacterSet") URL##part##AllowedCharacterSet]; \
+}
+ALLOWED_CHARACTERS(User)
+ALLOWED_CHARACTERS(Password)
+ALLOWED_CHARACTERS(Host)
+ALLOWED_CHARACTERS(Path)
+ALLOWED_CHARACTERS(Query)
+ALLOWED_CHARACTERS(Fragment)
 
 // What the compiler makes of the literals @[...], @{...} of constants, with -fobjc-constant-literals. The layout of an array
 // (__objc_arrayobj):

@@ -41,3 +41,12 @@
     return nil;
 }
 @end
+
+// For the library of Swift
+NSString *const NSAffectedObjectsErrorKey = @"NSAffectedObjectsErrorKey";
+NSString *const NSAffectedStoresErrorKey = @"NSAffectedStoresErrorKey";
+NSString *const NSPersistentStoreSaveConflictsErrorKey = @"conflictList";
+NSString *const NSValidationKeyErrorKey = @"NSValidationErrorKey";
+NSString *const NSValidationObjectErrorKey = @"NSValidationErrorObject";
+NSString *const NSValidationPredicateErrorKey = @"NSValidationErrorPredicate";
+NSString *const NSValidationValueErrorKey = @"NSValidationErrorValue";

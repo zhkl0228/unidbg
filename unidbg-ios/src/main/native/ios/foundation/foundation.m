@@ -9,6 +9,15 @@
 
 const NSNotificationName NSProcessInfoThermalStateDidChangeNotification = @"NSProcessInfoThermalStateDidChangeNotification";
 const NSNotificationName NSProcessInfoPowerStateDidChangeNotification = @"NSProcessInfoPowerStateDidChangeNotification";
+NSString *const NSURLErrorBackgroundTaskCancelledReasonKey = @"NSURLErrorBackgroundTaskCancelledReasonKey";
+NSString *const NSURLErrorNetworkUnavailableReasonKey = @"NSURLErrorNetworkUnavailableReasonKey";
+const NSAttributedStringKey NSInflectionRuleAttributeName = @"NSInflect";
+const NSAttributedStringKey NSMorphologyAttributeName = @"NSMorphology";
+const NSAttributedStringKey NSInlinePresentationIntentAttributeName = @"NSInlinePresentationIntent";
+const NSAttributedStringKey NSPresentationIntentAttributeName = @"NSPresentationIntent";
+const NSAttributedStringKey NSMarkdownSourcePositionAttributeName = @"NSMarkdownSourcePosition";
+const NSAttributedStringKey NSAlternateDescriptionAttributeName = @"NSAlternateDescription";
+const NSAttributedStringKey NSImageURLAttributeName = @"NSImageURL";
 NSString *const NSExtensionHostDidEnterBackgroundNotification = @"NSExtensionHostDidEnterBackgroundNotification";
 NSString *const NSExtensionHostDidBecomeActiveNotification = @"NSExtensionHostDidBecomeActiveNotification";
 
@@ -146,10 +155,11 @@ static char encodedData;
     return nil;
   }
 }
-+ (id)unarchivedObjectOfClasses:(NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error {
+/** What a block decodes of the archive, or nil and the error when it raises an exception. */
++ (id)unarchive:(id (^)(NSKeyedUnarchiver *unarchiver))decode fromData:(NSData *)data error:(NSError **)error {
   NSKeyedUnarchiver *unarchiver = [[[self alloc] initForReadingFromData:data error:error] autorelease];
   @try {
-    id object = [unarchiver decodeObjectOfClasses:classes forKey:NSKeyedArchiveRootObjectKey];
+    id object = decode(unarchiver);
     [unarchiver finishDecoding];
     return object;
   } @catch (NSException *e) {
@@ -159,8 +169,100 @@ static char encodedData;
     return nil;
   }
 }
++ (id)unarchivedObjectOfClasses:(NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error {
+  return [self unarchive:^(NSKeyedUnarchiver *unarchiver) {
+    return [unarchiver decodeObjectOfClasses:classes forKey:NSKeyedArchiveRootObjectKey];
+  } fromData:data error:error];
+}
 + (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error {
   return [self unarchivedObjectOfClasses:[NSSet setWithObject:cls] fromData:data error:error];
+}
++ (NSArray *)unarchivedArrayOfObjectsOfClasses:(NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error {
+  return [self unarchive:^(NSKeyedUnarchiver *unarchiver) {
+    return [unarchiver decodeArrayOfObjectsOfClasses:classes forKey:NSKeyedArchiveRootObjectKey];
+  } fromData:data error:error];
+}
++ (NSArray *)unarchivedArrayOfObjectsOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error {
+  return [self unarchivedArrayOfObjectsOfClasses:[NSSet setWithObject:cls] fromData:data error:error];
+}
++ (NSDictionary *)unarchivedDictionaryWithKeysOfClasses:(NSSet<Class> *)keys objectsOfClasses:(NSSet<Class> *)objects
+                                               fromData:(NSData *)data error:(NSError **)error {
+  return [self unarchive:^(NSKeyedUnarchiver *unarchiver) {
+    return [unarchiver decodeDictionaryWithKeysOfClasses:keys objectsOfClasses:objects forKey:NSKeyedArchiveRootObjectKey];
+  } fromData:data error:error];
+}
++ (NSDictionary *)unarchivedDictionaryWithKeysOfClass:(Class)key objectsOfClass:(Class)object fromData:(NSData *)data
+                                                error:(NSError **)error {
+  return [self unarchivedDictionaryWithKeysOfClasses:[NSSet setWithObject:key] objectsOfClasses:[NSSet setWithObject:object]
+                                            fromData:data error:error];
+}
++ (id)unarchiveTopLevelObjectWithData:(NSData *)data error:(NSError **)error {
+  @try {
+    return [self unarchiveObjectWithData:data];
+  } @catch (NSException *e) {
+    if (error && ![e.name isEqual:NSInvalidArgumentException]) { // which is that of no archive at all
+      *error = coderError(NSCoderReadCorruptError, e);
+    }
+    return nil;
+  }
+}
+@end
+
+@implementation NSCoder (Newer)
+- (id)decodeTopLevel:(id (^)(void))decode error:(NSError **)error {
+  @try {
+    return decode();
+  } @catch (NSException *e) {
+    if (error) {
+      *error = coderError(NSCoderReadCorruptError, e);
+    }
+    return nil;
+  }
+}
+- (id)decodeTopLevelObjectAndReturnError:(NSError **)error {
+  return [self decodeTopLevel:^{ return [self decodeObject]; } error:error];
+}
+- (id)decodeTopLevelObjectForKey:(NSString *)key error:(NSError **)error {
+  return [self decodeTopLevel:^{ return [self decodeObjectForKey:key]; } error:error];
+}
+- (id)decodeTopLevelObjectOfClasses:(NSSet<Class> *)classes forKey:(NSString *)key error:(NSError **)error {
+  return [self decodeTopLevel:^{ return [self decodeObjectOfClasses:classes forKey:key]; } error:error];
+}
+- (id)decodeTopLevelObjectOfClass:(Class)cls forKey:(NSString *)key error:(NSError **)error {
+  return [self decodeTopLevelObjectOfClasses:[NSSet setWithObject:cls] forKey:key error:error];
+}
+- (id)decodeCollection:(Class)collection ofObjectsOfClasses:(NSSet<Class> *)classes forKey:(NSString *)key {
+  for (Class cls in classes) {
+    for (Class other in @[[NSArray class], [NSDictionary class], [NSSet class], [NSOrderedSet class], [NSHashTable class], [NSMapTable class]]) {
+      if ([cls isSubclassOfClass:other]) {
+        [NSException raise:NSInvalidArgumentException format:@"a collection within another one: %@", cls];
+      }
+    }
+  }
+  id object = [self decodeObjectOfClasses:[classes setByAddingObject:collection] forKey:key];
+  if (object && ![object isKindOfClass:collection]) {
+    [NSException raise:NSInvalidUnarchiveOperationException format:@"value for key '%@' was of unexpected class '%@', and not '%@'",
+                                                                   key, [object class], collection];
+  }
+  return object;
+}
+- (NSArray *)decodeArrayOfObjectsOfClasses:(NSSet<Class> *)classes forKey:(NSString *)key {
+  return [self decodeCollection:[NSArray class] ofObjectsOfClasses:classes forKey:key];
+}
+- (NSArray *)decodeArrayOfObjectsOfClass:(Class)cls forKey:(NSString *)key {
+  return [self decodeArrayOfObjectsOfClasses:[NSSet setWithObject:cls] forKey:key];
+}
+- (NSDictionary *)decodeDictionaryWithKeysOfClasses:(NSSet<Class> *)keys objectsOfClasses:(NSSet<Class> *)objects forKey:(NSString *)key {
+  return [self decodeCollection:[NSDictionary class] ofObjectsOfClasses:[keys setByAddingObjectsFromSet:objects] forKey:key];
+}
+- (NSDictionary *)decodeDictionaryWithKeysOfClass:(Class)keyClass objectsOfClass:(Class)objectClass forKey:(NSString *)key {
+  return [self decodeDictionaryWithKeysOfClasses:[NSSet setWithObject:keyClass] objectsOfClasses:[NSSet setWithObject:objectClass] forKey:key];
+}
+- (NSDecodingFailurePolicy)decodingFailurePolicy {
+  return NSDecodingFailurePolicyRaiseException;
+}
+- (void)failWithError:(NSError *)error {
+  [NSException raise:NSInvalidUnarchiveOperationException format:@"%@", error.userInfo[@"NSDebugDescription"] ?: error.localizedDescription];
 }
 @end
 
@@ -336,6 +438,64 @@ static NSString *componentOf(NSCalendarUnit unit) {
 }
 - (unsigned int)unsignedIntValue {
   return (unsigned int) [self intValue];
+}
+- (NSString *)stringByApplyingTransform:(NSStringTransform)transform reverse:(BOOL)reverse {
+  NSMutableString *string = [[self mutableCopy] autorelease];
+  return [string applyTransform:transform reverse:reverse range:NSMakeRange(0, string.length) updatedRange:NULL] ? string : nil;
+}
+@end
+
+@implementation NSMutableString (Newer)
+- (BOOL)applyTransform:(NSStringTransform)transform reverse:(BOOL)reverse range:(NSRange)range updatedRange:(NSRangePointer)result {
+  CFRange updated = CFRangeMake((CFIndex) range.location, (CFIndex) range.length);
+  if (!CFStringTransform((CFMutableStringRef) self, &updated, (CFStringRef) transform, reverse)) {
+    return NO;
+  }
+  if (result) {
+    *result = NSMakeRange((NSUInteger) updated.location, (NSUInteger) updated.length);
+  }
+  return YES;
+}
+@end
+
+@implementation NSValue (Newer)
+- (void)getValue:(void *)value size:(NSUInteger)size {
+  NSUInteger own;
+  NSGetSizeAndAlignment(self.objCType, &own, NULL);
+  if (size != own) {
+    [NSException raise:NSInvalidArgumentException format:@"Cannot get value with size %lu. The type encoded as %s is expected to be %lu bytes",
+                                                         (unsigned long) size, self.objCType, (unsigned long) own];
+  }
+  [self getValue:value];
+}
+@end
+
+@implementation NSUndoManager (Newer)
+- (void)registerUndoWithTarget:(id)target handler:(void (^)(id target))handler {
+  UniDbgBlockTarget *caller = [UniDbgBlockTarget targetWithBlock:handler];
+  objc_setAssociatedObject(target, caller, caller, OBJC_ASSOCIATION_RETAIN); // for as long as the target lives, which is not kept
+  [self registerUndoWithTarget:caller selector:@selector(call:) object:target];
+}
+@end
+
+/** iOS 7.1 only has these as the information for the user of a kind of progress. */
+#define USER_INFO(name, setter, key) \
+- (NSNumber *)name { \
+  return self.userInfo[key]; \
+} \
+- (void)setter:(NSNumber *)number { \
+  [self setUserInfoObject:number forKey:key]; \
+}
+
+@implementation NSProgress (Newer)
+USER_INFO(estimatedTimeRemaining, setEstimatedTimeRemaining, NSProgressEstimatedTimeRemainingKey)
+USER_INFO(throughput, setThroughput, NSProgressThroughputKey)
+USER_INFO(fileTotalCount, setFileTotalCount, NSProgressFileTotalCountKey)
+USER_INFO(fileCompletedCount, setFileCompletedCount, NSProgressFileCompletedCountKey)
++ (NSProgress *)discreteProgressWithTotalUnitCount:(int64_t)count {
+  NSProgress *progress = [[[self alloc] initWithParent:nil userInfo:nil] autorelease];
+  progress.totalUnitCount = count;
+  return progress;
 }
 @end
 

@@ -109,6 +109,102 @@ CGRect CGRectIntegral(CGRect rect) {
   return rectOfEdges(floor(CGRectGetMinX(rect)), floor(CGRectGetMinY(rect)), ceil(CGRectGetMaxX(rect)), ceil(CGRectGetMaxY(rect)));
 }
 
+void CGRectDivide(CGRect rect, CGRect *slice, CGRect *remainder, CGFloat amount, CGRectEdge edge) {
+  CGFloat minX = CGRectGetMinX(rect), minY = CGRectGetMinY(rect), maxX = CGRectGetMaxX(rect), maxY = CGRectGetMaxY(rect);
+  CGRect ignored;
+  slice = slice ?: &ignored;
+  remainder = remainder ?: &ignored;
+  if (CGRectIsNull(rect)) {
+    *slice = *remainder = CGRectNull;
+    return;
+  }
+  amount = fmax(0, fmin(amount, edge == CGRectMinXEdge || edge == CGRectMaxXEdge ? maxX - minX : maxY - minY));
+  switch (edge) {
+    case CGRectMinXEdge:
+      *slice = rectOfEdges(minX, minY, minX + amount, maxY);
+      *remainder = rectOfEdges(minX + amount, minY, maxX, maxY);
+      break;
+    case CGRectMaxXEdge:
+      *slice = rectOfEdges(maxX - amount, minY, maxX, maxY);
+      *remainder = rectOfEdges(minX, minY, maxX - amount, maxY);
+      break;
+    case CGRectMinYEdge:
+      *slice = rectOfEdges(minX, minY, maxX, minY + amount);
+      *remainder = rectOfEdges(minX, minY + amount, maxX, maxY);
+      break;
+    case CGRectMaxYEdge:
+      *slice = rectOfEdges(minX, maxY - amount, maxX, maxY);
+      *remainder = rectOfEdges(minX, minY, maxX, maxY - amount);
+      break;
+  }
+}
+
+static CFDictionaryRef dictionaryOf(CFIndex count, const CFStringRef names[], const CGFloat values[]) {
+  CFNumberRef numbers[count];
+  for (CFIndex i = 0; i < count; i++) {
+    numbers[i] = CFNumberCreate(NULL, kCFNumberCGFloatType, &values[i]);
+  }
+  CFDictionaryRef dictionary = CFDictionaryCreate(NULL, (const void **) names, (const void **) numbers, count,
+                                                  &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  for (CFIndex i = 0; i < count; i++) {
+    CFRelease(numbers[i]);
+  }
+  return dictionary;
+}
+
+static bool valuesOf(CFDictionaryRef dictionary, CFIndex count, const CFStringRef names[], CGFloat values[]) {
+  for (CFIndex i = 0; i < count; i++) {
+    CFTypeRef number = dictionary ? CFDictionaryGetValue(dictionary, names[i]) : NULL;
+    if (!number || CFGetTypeID(number) != CFNumberGetTypeID()) {
+      return false;
+    }
+    CFNumberGetValue(number, kCFNumberCGFloatType, &values[i]);
+  }
+  return true;
+}
+
+static const CFStringRef pointNames[] = {CFSTR("X"), CFSTR("Y")}, sizeNames[] = {CFSTR("Width"), CFSTR("Height")};
+static const CFStringRef rectNames[] = {CFSTR("X"), CFSTR("Y"), CFSTR("Width"), CFSTR("Height")};
+
+CFDictionaryRef CGPointCreateDictionaryRepresentation(CGPoint point) {
+  return dictionaryOf(2, pointNames, (CGFloat[]) {point.x, point.y});
+}
+
+CFDictionaryRef CGSizeCreateDictionaryRepresentation(CGSize size) {
+  return dictionaryOf(2, sizeNames, (CGFloat[]) {size.width, size.height});
+}
+
+CFDictionaryRef CGRectCreateDictionaryRepresentation(CGRect rect) {
+  return dictionaryOf(4, rectNames, (CGFloat[]) {rect.origin.x, rect.origin.y, rect.size.width, rect.size.height});
+}
+
+bool CGPointMakeWithDictionaryRepresentation(CFDictionaryRef dictionary, CGPoint *point) {
+  CGFloat values[2];
+  if (!valuesOf(dictionary, 2, pointNames, values)) {
+    return false;
+  }
+  *point = CGPointMake(values[0], values[1]);
+  return true;
+}
+
+bool CGSizeMakeWithDictionaryRepresentation(CFDictionaryRef dictionary, CGSize *size) {
+  CGFloat values[2];
+  if (!valuesOf(dictionary, 2, sizeNames, values)) {
+    return false;
+  }
+  *size = CGSizeMake(values[0], values[1]);
+  return true;
+}
+
+bool CGRectMakeWithDictionaryRepresentation(CFDictionaryRef dictionary, CGRect *rect) {
+  CGFloat values[4];
+  if (!valuesOf(dictionary, 4, rectNames, values)) {
+    return false;
+  }
+  *rect = CGRectMake(values[0], values[1], values[2], values[3]);
+  return true;
+}
+
 CGRect CGRectOffset(CGRect rect, CGFloat dx, CGFloat dy) {
   rect = CGRectStandardize(rect);
   return CGRectMake(rect.origin.x + dx, rect.origin.y + dy, rect.size.width, rect.size.height);

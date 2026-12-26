@@ -44,12 +44,22 @@ public class NewerFoundationTest extends AbstractNativeTest {
 
     @Test
     public void values() throws IOException {
-        check("foundation_dates", "foundation_urls", "foundation_texts");
+        check("foundation_dates", "foundation_urls", "foundation_texts", "foundation_more");
+    }
+
+    @Test
+    public void dates() throws IOException {
+        check("foundation_intervals", "foundation_iso8601", "foundation_calendars");
     }
 
     @Test
     public void files() throws IOException {
-        check("foundation_files");
+        check("foundation_files", "foundation_handles", "foundation_more_urls");
+    }
+
+    @Test
+    public void json() throws IOException {
+        check("foundation_json");
     }
 
     @Test
@@ -65,7 +75,7 @@ public class NewerFoundationTest extends AbstractNativeTest {
     @Test
     public void newerVersion() throws IOException {
         systemVersion = "18.2";
-        check("foundation_version", "foundation_available", "foundation_version_of_18_2");
+        check("foundation_version", "foundation_available", "foundation_version_of_18_2", "foundation_json");
     }
 
 }

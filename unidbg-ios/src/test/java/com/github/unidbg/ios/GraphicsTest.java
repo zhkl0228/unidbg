@@ -15,7 +15,7 @@ public class GraphicsTest extends AbstractNativeTest {
 
     @Test
     public void geometry() throws IOException {
-        check("cg_rects", "cg_transforms", "ui_geometry");
+        check("cg_rects", "cg_values", "cg_transforms", "ui_geometry");
     }
 
     @Test

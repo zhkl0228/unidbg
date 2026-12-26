@@ -221,6 +221,259 @@ API int foundation_texts() {
   return 0;
 }
 
+// A name of an exception that a block raises
+static NSString *raised(void (^block)(void)) {
+  @try {
+    block();
+    return nil;
+  } @catch (NSException *e) {
+    return e.name;
+  }
+}
+
+API int foundation_intervals() {
+  @autoreleasepool {
+    NSDate *start = [NSDate dateWithTimeIntervalSince1970:0], *end = [NSDate dateWithTimeIntervalSince1970:3600.25];
+    NSDateInterval *interval = [[NSDateInterval alloc] initWithStartDate:start endDate:end];
+    CHECK(interval.duration == 3600.25 && [interval.startDate isEqual:start] && [interval.endDate isEqual:end]);
+    CHECK([interval isEqual:[[NSDateInterval alloc] initWithStartDate:start duration:3600.25]] && [[interval copy] isEqual:interval]);
+    CHECK([interval containsDate:start] && [interval containsDate:end] && ![interval containsDate:[NSDate date]]);
+    CHECK([interval.description hasSuffix:@"(Start Date) 1970-01-01 00:00:00 +0000 + (Duration) 3600.250000 seconds = (End Date) 1970-01-01 01:00:00 +0000"]);
+    NSDateInterval *later = [[NSDateInterval alloc] initWithStartDate:[start dateByAddingTimeInterval:3000] duration:3600];
+    NSDateInterval *both = [interval intersectionWithDateInterval:later];
+    CHECK([interval intersectsDateInterval:later] && both.duration == 600.25 && [both.startDate isEqual:later.startDate]);
+    CHECK([interval compare:later] == NSOrderedAscending && [interval compare:both] == NSOrderedAscending && [interval compare:interval] == NSOrderedSame);
+    NSDateInterval *now = [NSDateInterval new];
+    CHECK(now.duration == 0 && close_to(now.startDate, 0) && ![now intersectsDateInterval:later] && ![now intersectionWithDateInterval:later]);
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:interval requiringSecureCoding:YES error:NULL];
+    CHECK([[NSKeyedUnarchiver unarchivedObjectOfClass:NSDateInterval.class fromData:data error:NULL] isEqual:interval]);
+    CHECK([raised(^{ (void) [[NSDateInterval alloc] initWithStartDate:end endDate:start]; }) isEqual:NSGenericException]);
+    CHECK([raised(^{ (void) [[NSDateInterval alloc] initWithStartDate:end duration:-1]; }) isEqual:NSInvalidArgumentException]);
+  }
+  return 0;
+}
+
+// The options of a format, and what they make of the same time in GMT, eight hours before and three and a half behind it
+static const struct { NSISO8601DateFormatOptions options; const char *texts[3]; } formats[] = {
+  { 0x773, { "2026-12-27T02:12:11Z", "2026-12-27T10:12:11+08:00", "2026-12-26T22:42:11-03:30" } },
+  { 0xf73, { "2026-12-27T02:12:11.750Z", "2026-12-27T10:12:11.750+08:00", "2026-12-26T22:42:11.750-03:30" } },
+  { 0x7f3, { "2026-12-27 02:12:11Z", "2026-12-27 10:12:11+08:00", "2026-12-26 22:42:11-03:30" } },
+  { 0x373, { "2026-12-27T02:12:11Z", "2026-12-27T10:12:11+0800", "2026-12-26T22:42:11-0330" } },
+  { 0x73, { "20261227T021211Z", "20261227T101211+0800", "20261226T224211-0330" } },
+  { 0x113, { "2026-12-27", "2026-12-27", "2026-12-26" } },
+  { 0x115, { "2026-W52-07", "2026-W52-07", "2026-W52-06" } },
+  { 0x117, { "2026-12-W52-07", "2026-12-W52-07", "2026-12-W52-06" } },
+  { 0x111, { "2026-361", "2026-361", "2026-360" } },
+  { 0x151, { "2026-361Z", "2026-361+0800", "2026-360-0330" } },
+  { 0x24, { "W52T021211", "W52T101211", "W52T224211" } },
+  { 0x3, { "202612", "202612", "202612" } },
+  { 0x12, { "1227", "1227", "1226" } },
+  { 0x820, { "021211.750", "101211.750", "224211.750" } },
+  { 0x440, { "Z", "+08:00", "-03:30" } },
+  { 0x220, { "02:12:11", "10:12:11", "22:42:11" } },
+  { 0x1, { "", "", "" } },
+  { 0x10, { "", "", "" } },
+  { 0x20, { "", "", "" } },
+};
+
+API int foundation_iso8601() {
+  @autoreleasepool {
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:1798337531.75];
+    for (int i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+      for (int zone = 0; zone < 3; zone++) {
+        NSString *text = [NSISO8601DateFormatter stringFromDate:date timeZone:[NSTimeZone timeZoneForSecondsFromGMT:(int[]) {0, 28800, -12600}[zone]]
+                                                  formatOptions:formats[i].options];
+        if (![text isEqual:@(formats[i].texts[zone])]) {
+          printf("%lx: %s instead of %s\n", (long) formats[i].options, text.UTF8String, formats[i].texts[zone]);
+          fflush(stdout);
+          return __LINE__;
+        }
+      }
+    }
+    NSISO8601DateFormatter *formatter = [NSISO8601DateFormatter new];
+    CHECK(formatter.formatOptions == NSISO8601DateFormatWithInternetDateTime && [formatter.timeZone.name isEqual:@"GMT"]);
+    CHECK([[formatter dateFromString:@"2026-12-27T02:12:11Z"] timeIntervalSince1970] == 1798337531);
+    CHECK([[formatter dateFromString:@"2026-12-27T02:12:11+08:00"] timeIntervalSince1970] == 1798308731);
+    CHECK([[formatter dateFromString:@"2026-12-27T02:12:11-00:00"] timeIntervalSince1970] == 1798337531);
+    for (NSString *wrong in @[@"", @"2026-12-27", @"2026-12-27T02:12:11", @"2026-12-27 02:12:11Z", @"2026-12-27T02:12:11.5Z", @"2026-13-27T02:12:11Z",
+                              @"2026-12-27T25:12:11Z", @"2026-12-27T02:12Z", @"20261227T021211Z"]) {
+      CHECK([formatter dateFromString:wrong] == nil);
+    }
+    CHECK([[[formatter copy] dateFromString:@"2026-12-27T02:12:11Z"] timeIntervalSince1970] == 1798337531); // that of Apple is no copy, but the same one
+    formatter.formatOptions |= NSISO8601DateFormatWithFractionalSeconds;
+    CHECK([[formatter dateFromString:@"2026-12-27T02:12:11.5Z"] timeIntervalSince1970] == 1798337531.5);
+    CHECK([formatter dateFromString:@"2026-12-27T02:12:11Z"] == nil);
+    formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:3600];
+    CHECK([[formatter stringFromDate:date] isEqual:@"2026-12-27T03:12:11.750+01:00"] && [[formatter stringForObjectValue:date] isEqual:[formatter stringFromDate:date]]);
+    formatter.timeZone = nil;
+    CHECK([formatter.timeZone.name isEqual:@"GMT"]);
+  }
+  return 0;
+}
+
+API int foundation_calendars() {
+  @autoreleasepool {
+    NSCalendar *calendar = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    calendar.locale = [NSLocale localeWithLocaleIdentifier:@"de_DE"];
+    calendar.timeZone = [NSTimeZone timeZoneWithName:@"Europe/Berlin"];
+    NSDate *date = [NSDate dateWithTimeIntervalSince1970:1700000000]; // 2023-11-14 23:13:20 in Berlin, a Tuesday
+    NSDateComponents *components = [calendar componentsInTimeZone:[NSTimeZone timeZoneWithName:@"Asia/Tokyo"] fromDate:date];
+    CHECK(components.day == 15 && components.hour == 7 && components.weekday == 4 && [components.timeZone.name isEqual:@"Asia/Tokyo"]);
+    NSDateComponents *to = [NSDateComponents new], *from = [NSDateComponents new];
+    from.year = 2023, from.month = 1, from.day = 31, to.year = 2024, to.month = 3, to.day = 1;
+    components = [calendar components:NSCalendarUnitMonth | NSCalendarUnitDay fromDateComponents:from toDateComponents:to options:0];
+    CHECK(components.month == 13 && components.day == 1);
+    components = [NSDateComponents new];
+    components.hour = 23;
+    CHECK([calendar date:date matchesComponents:components]);
+    components.weekday = 2;
+    CHECK(![calendar date:date matchesComponents:components]);
+
+    NSDate *saturday = [NSDate dateWithTimeIntervalSince1970:1700262000], *start = nil; // 2023-11-18 00:00:00 in Berlin
+    NSTimeInterval interval = 0;
+    CHECK(![calendar isDateInWeekend:date] && [calendar isDateInWeekend:saturday] && ![calendar isDateInWeekend:[saturday dateByAddingTimeInterval:-1]]);
+    CHECK([calendar isDateInWeekend:[saturday dateByAddingTimeInterval:172799]] && ![calendar isDateInWeekend:[saturday dateByAddingTimeInterval:172800]]);
+    CHECK([calendar rangeOfWeekendStartDate:&start interval:&interval containingDate:[saturday dateByAddingTimeInterval:100000]]);
+    CHECK([start isEqual:saturday] && interval == 172800 && ![calendar rangeOfWeekendStartDate:&start interval:&interval containingDate:date]);
+    CHECK([calendar nextWeekendStartDate:&start interval:&interval options:0 afterDate:date] && [start isEqual:saturday] && interval == 172800);
+    CHECK([calendar nextWeekendStartDate:&start interval:NULL options:0 afterDate:saturday] && [start timeIntervalSinceDate:saturday] == 7 * 86400);
+    CHECK([calendar nextWeekendStartDate:&start interval:NULL options:NSCalendarSearchBackwards afterDate:date] && [start timeIntervalSinceDate:saturday] == -7 * 86400);
+    calendar.locale = [NSLocale localeWithLocaleIdentifier:@"ar_EG"]; // where it is Friday and Saturday
+    CHECK([calendar isDateInWeekend:[saturday dateByAddingTimeInterval:-1]] && ![calendar isDateInWeekend:[saturday dateByAddingTimeInterval:100000]]);
+    CHECK([NSCalendarIdentifierIslamicUmmAlQura isEqual:@"islamic-umalqura"] && [NSCalendarIdentifierIslamicTabular isEqual:@"islamic-tbla"]);
+  }
+  return 0;
+}
+
+static int is_error(NSError *error, NSInteger code) {
+  NSError *underlying = error.userInfo[NSUnderlyingErrorKey];
+  return [error.domain isEqual:NSCocoaErrorDomain] && error.code == code && [underlying.domain isEqual:NSPOSIXErrorDomain] && underlying.code == EBADF;
+}
+
+API int foundation_handles() {
+  @autoreleasepool {
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"foundation_handles"];
+    CHECK([[NSFileManager defaultManager] createFileAtPath:path contents:[@"0123456789" dataUsingEncoding:NSUTF8StringEncoding] attributes:nil]);
+    NSFileHandle *file = [NSFileHandle fileHandleForUpdatingAtPath:path];
+    NSError *error = nil;
+    unsigned long long offset = 0;
+    CHECK([[file readDataUpToLength:4 error:&error] isEqual:[@"0123" dataUsingEncoding:NSUTF8StringEncoding]] && [file getOffset:&offset error:&error] && offset == 4);
+    CHECK([[file readDataToEndOfFileAndReturnError:&error] isEqual:[@"456789" dataUsingEncoding:NSUTF8StringEncoding]] && [file readDataUpToLength:4 error:&error].length == 0);
+    CHECK([file seekToOffset:2 error:&error] && [file writeData:[@"xy" dataUsingEncoding:NSUTF8StringEncoding] error:&error]);
+    CHECK([file seekToEndReturningOffset:&offset error:&error] && offset == 10 && [file truncateAtOffset:5 error:&error] && [file getOffset:&offset error:&error] && offset == 5);
+    CHECK([file synchronizeAndReturnError:&error] && [file closeAndReturnError:&error] && !error);
+    CHECK([[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL] isEqual:@"01xy4"]);
+
+    file = [NSFileHandle fileHandleForReadingAtPath:path];
+    CHECK(![file writeData:[@"xy" dataUsingEncoding:NSUTF8StringEncoding] error:&error] && is_error(error, NSFileWriteUnknownError));
+    close(file.fileDescriptor);
+    CHECK(![file readDataUpToLength:4 error:&error] && is_error(error, NSFileReadUnknownError));
+    CHECK(![file readDataToEndOfFileAndReturnError:&error] && is_error(error, NSFileReadUnknownError));
+    CHECK(![file seekToOffset:4 error:&error] && is_error(error, NSFileReadUnknownError));
+    CHECK(![file synchronizeAndReturnError:&error] && is_error(error, NSFileWriteUnknownError));
+    CHECK([[NSFileManager defaultManager] removeItemAtPath:path error:NULL]);
+  }
+  return 0;
+}
+
+static int range_is(NSURLComponents *components, NSRange range, NSString *text) {
+  return text ? [[components.string substringWithRange:range] isEqual:text] : range.location == NSNotFound;
+}
+
+API int foundation_more_urls() {
+  @autoreleasepool {
+    NSError *error;
+    NSURL *base = [NSURL fileURLWithPath:@"/usr/lib" isDirectory:YES];
+    NSURL *url = [NSURL fileURLWithPath:@"a/b" isDirectory:YES relativeToURL:base];
+    CHECK([url.absoluteString isEqual:@"file:///usr/lib/a/b/"] && [url.relativeString isEqual:@"a/b/"] && [url.baseURL isEqual:base] && url.hasDirectoryPath);
+    url = [NSURL fileURLWithPath:@"nothing" relativeToURL:base];
+    CHECK([url.path isEqual:@"/usr/lib/nothing"] && !url.hasDirectoryPath && [NSURL fileURLWithPath:@"lib/" relativeToURL:[NSURL fileURLWithPath:@"/usr/"]].hasDirectoryPath);
+    error = nil;
+    url = [NSFileManager.defaultManager URLForDirectory:NSDocumentDirectory inDomain:NSUserDomainMask appropriateForURL:nil create:NO error:&error];
+    CHECK([url.path isEqual:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents"]] && url.hasDirectoryPath && !error);
+    CHECK(![NSFileManager.defaultManager URLForDirectory:NSDocumentDirectory inDomain:NSLocalDomainMask appropriateForURL:nil create:NO error:&error]);
+    CHECK([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadUnknownError);
+    CHECK(![[NSURL URLWithString:@"https://a.b"] hasDirectoryPath] && [[NSURL URLWithString:@"https://a.b/"] hasDirectoryPath]);
+    NSData *data = [@"c?d" dataUsingEncoding:NSUTF8StringEncoding];
+    url = [NSURL URLWithDataRepresentation:data relativeToURL:[NSURL URLWithString:@"https://a.b/x"]];
+    CHECK([url.dataRepresentation isEqual:data] && [url.absoluteString isEqual:@"https://a.b/c?d"]);
+    url = [NSURL absoluteURLWithDataRepresentation:data relativeToURL:[NSURL URLWithString:@"https://a.b/x"]];
+    CHECK([url.relativeString isEqual:@"https://a.b/c?d"] && url.baseURL == nil);
+
+    NSURLComponents *components = [NSURLComponents componentsWithString:@"https://me:secret@example.com:81/a%20b?c=d#e"];
+    CHECK(range_is(components, components.rangeOfScheme, @"https") && range_is(components, components.rangeOfUser, @"me") &&
+          range_is(components, components.rangeOfPassword, @"secret") && range_is(components, components.rangeOfHost, @"example.com") &&
+          range_is(components, components.rangeOfPort, @"81") && range_is(components, components.rangeOfPath, @"/a%20b") &&
+          range_is(components, components.rangeOfQuery, @"c=d") && range_is(components, components.rangeOfFragment, @"e"));
+    components = [NSURLComponents componentsWithString:@"https://example.com?c#"];
+    CHECK(range_is(components, components.rangeOfUser, nil) && range_is(components, components.rangeOfPassword, nil) &&
+          range_is(components, components.rangeOfHost, @"example.com") && range_is(components, components.rangeOfPort, nil) &&
+          range_is(components, components.rangeOfPath, @"") && range_is(components, components.rangeOfQuery, @"c") && range_is(components, components.rangeOfFragment, @""));
+    components = [NSURLComponents componentsWithString:@"mailto:a@b.c"];
+    CHECK(range_is(components, components.rangeOfHost, nil) && range_is(components, components.rangeOfPath, @"a@b.c"));
+
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    CHECK(request.allowsExpensiveNetworkAccess && request.allowsConstrainedNetworkAccess && !request.assumesHTTP3Capable);
+    CHECK(request.attribution == NSURLRequestAttributionDeveloper);
+    request.allowsExpensiveNetworkAccess = NO;
+    request.assumesHTTP3Capable = YES;
+    request.attribution = NSURLRequestAttributionUser;
+    NSURLRequest *copy = [request copy];
+    CHECK(!copy.allowsExpensiveNetworkAccess && copy.allowsConstrainedNetworkAccess && copy.assumesHTTP3Capable && copy.attribution == NSURLRequestAttributionUser);
+  }
+  return 0;
+}
+
+API int foundation_more() {
+  @autoreleasepool {
+    CHECK([[@"\u5317\u4eac" stringByApplyingTransform:NSStringTransformToLatin reverse:NO] isEqual:@"b\u011bi j\u012bng"]);
+    CHECK([[@"Caf\u00e9" stringByApplyingTransform:NSStringTransformStripDiacritics reverse:NO] isEqual:@"Cafe"]);
+    CHECK([[@"\u30ab" stringByApplyingTransform:NSStringTransformHiraganaToKatakana reverse:YES] isEqual:@"\u304b"]);
+    NSMutableString *text = [@"\u00e9-\u00e9" mutableCopy];
+    NSRange updated;
+    CHECK([text applyTransform:NSStringTransformToXMLHex reverse:NO range:NSMakeRange(0, 1) updatedRange:&updated] && [text isEqual:@"&#xE9;-\u00e9"] && updated.length == 6);
+
+    double number = 0;
+    [@2.5 getValue:&number size:sizeof(number)];
+    CHECK(number == 2.5 && [raised(^{ float small; [@2.5 getValue:&small size:sizeof(small)]; }) isEqual:NSInvalidArgumentException]);
+
+    NSUndoManager *undo = [NSUndoManager new];
+    __block id seen = nil;
+    NSObject *target = [NSObject new];
+    [undo registerUndoWithTarget:target handler:^(id object) { seen = object; }];
+    CHECK(undo.canUndo);
+    [undo undo];
+    CHECK(seen == target && !undo.canUndo);
+
+    NSProgress *progress = [NSProgress discreteProgressWithTotalUnitCount:4];
+    progress.completedUnitCount = 1;
+    progress.fileTotalCount = @7;
+    progress.throughput = @1000;
+    CHECK(progress.fractionCompleted == 0.25 && [progress.fileTotalCount isEqual:@7] && [progress.userInfo[NSProgressFileTotalCountKey] isEqual:@7]);
+    CHECK([progress.throughput isEqual:@1000] && !progress.estimatedTimeRemaining);
+
+    NSError *error = nil;
+    NSSet *text_only = [NSSet setWithObject:NSString.class], *classes = [NSSet setWithObjects:NSString.class, NSNumber.class, nil];
+    NSData *data = [NSKeyedArchiver archivedDataWithRootObject:@{@"k": @"a", @"l": @1} requiringSecureCoding:YES error:&error];
+    NSDictionary *read = [NSKeyedUnarchiver unarchivedDictionaryWithKeysOfClasses:text_only objectsOfClasses:classes fromData:data error:&error];
+    CHECK([read isEqual:@{@"k": @"a", @"l": @1}] && !error);
+    CHECK(![NSKeyedUnarchiver unarchivedArrayOfObjectsOfClasses:classes fromData:data error:&error] && error.code == NSCoderReadCorruptError); // no array
+    classes = [classes setByAddingObject:NSArray.class], error = nil;
+    CHECK(![NSKeyedUnarchiver unarchivedDictionaryWithKeysOfClasses:text_only objectsOfClasses:classes fromData:data error:&error] && error.code == NSCoderReadCorruptError);
+    error = nil;
+    data = [NSKeyedArchiver archivedDataWithRootObject:@[@"a", @"b"] requiringSecureCoding:YES error:&error];
+    CHECK([[NSKeyedUnarchiver unarchivedArrayOfObjectsOfClass:NSString.class fromData:data error:&error] isEqual:(@[@"a", @"b"])] && !error);
+    CHECK([[NSKeyedUnarchiver unarchiveTopLevelObjectWithData:data error:&error] isEqual:(@[@"a", @"b"])] && !error);
+    CHECK(![NSKeyedUnarchiver unarchiveTopLevelObjectWithData:[@"no archive" dataUsingEncoding:NSUTF8StringEncoding] error:&error] && !error);
+    NSKeyedArchiver *archiver = [[NSKeyedArchiver alloc] initRequiringSecureCoding:NO];
+    [archiver setClassName:@"Unknown" forClass:Plain.class];
+    [archiver encodeObject:[Plain new] forKey:NSKeyedArchiveRootObjectKey];
+    CHECK(![NSKeyedUnarchiver unarchiveTopLevelObjectWithData:archiver.encodedData error:&error]);
+    CHECK([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSCoderReadCorruptError);
+  }
+  return 0;
+}
+
 // Nothing new, but it needs to know the volume, on which the file is made that takes the place of the old one
 API int foundation_files() {
   @autoreleasepool {
@@ -439,6 +692,49 @@ API int foundation_lists() {
     CHECK([[NSDictionary dictionaryWithDictionary:values] isEqual:values]);
     CHECK(CFArrayGetCount((__bridge CFArrayRef) list) == 6 && CFDictionaryGetCount((__bridge CFDictionaryRef) values) == 3);
     CHECK([NSJSONSerialization dataWithJSONObject:values options:0 error:NULL].length == 30);
+  }
+  return 0;
+}
+
+static NSString *json_of(id object, NSJSONWritingOptions options) {
+  return [[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:object options:options error:NULL] encoding:NSUTF8StringEncoding];
+}
+
+static NSString *problem_of(id object, NSJSONWritingOptions options) {
+  @try {
+    [NSJSONSerialization dataWithJSONObject:object options:options error:NULL];
+  } @catch (NSException *e) {
+    return [e.name isEqual:NSInvalidArgumentException] ? e.reason : nil;
+  }
+  return nil;
+}
+
+API int foundation_json() {
+  @autoreleasepool {
+    NSDictionary *values = @{@"b/": @"/\\\"\n\x01\u00e9", @"B": @YES, @"a10": @[], @"a2": @[@1, @{}], @"_": [NSNull null]};
+    CHECK([json_of(values, NSJSONWritingSortedKeys) isEqual:@"{\"_\":null,\"a2\":[1,{}],\"a10\":[],\"B\":true,\"b\\/\":\"\\/\\\\\\\"\\n\\u0001\u00e9\"}"]);
+    CHECK([json_of(@{@"b": @"/", @"a": @{@"y": @[], @"x": @-1.5}}, NSJSONWritingSortedKeys | NSJSONWritingPrettyPrinted | NSJSONWritingWithoutEscapingSlashes)
+        isEqual:@"{\n  \"a\" : {\n    \"x\" : -1.5,\n    \"y\" : [\n\n    ]\n  },\n  \"b\" : \"/\"\n}"]);
+    CHECK([json_of(@"a/b", NSJSONWritingFragmentsAllowed) isEqual:@"\"a\\/b\""] && [json_of(@NO, NSJSONWritingFragmentsAllowed) isEqual:@"false"]);
+    BOOL all = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 12; // digits of a number
+    CHECK([json_of(@[@(atof("0.1")), @(5.0), @(1e17), @ULLONG_MAX], 0) isEqual:all ? @"[0.10000000000000001,5,1e+17,18446744073709551615]" : @"[0.1,5,1e+17,18446744073709551615]"]);
+    CHECK([json_of(@[[NSDecimalNumber decimalNumberWithString:@"0.1"]], 0) isEqual:@"[0.1]"]);
+
+    CHECK([problem_of(@"a", 0) isEqual:@"*** +[NSJSONSerialization dataWithJSONObject:options:error:]: Invalid top-level type in JSON write"]);
+    CHECK([problem_of(@[@(NAN)], 0) isEqual:@"Invalid number value (NaN) in JSON write"] && [problem_of(@{@1: @2}, 0) isEqual:@"Invalid (non-string) key in JSON dictionary"]);
+    CHECK([problem_of(@[[NSSet set]], 0) hasPrefix:@"Invalid type in JSON write ("]);
+    unichar half = 0xd800;
+    NSError *error = nil;
+    CHECK(![NSJSONSerialization dataWithJSONObject:@[[NSString stringWithCharacters:&half length:1]] options:0 error:&error] && error.code == NSPropertyListWriteInvalidError);
+
+    NSOutputStream *stream = [NSOutputStream outputStreamToMemory];
+    [stream open];
+    CHECK([NSJSONSerialization writeJSONObject:@[@1, @2] toStream:stream options:0 error:&error] == 5);
+    CHECK([[stream propertyForKey:NSStreamDataWrittenToMemoryStreamKey] isEqual:[@"[1,2]" dataUsingEncoding:NSUTF8StringEncoding]]);
+    uint8_t small[4];
+    stream = [NSOutputStream outputStreamToBuffer:small capacity:sizeof(small)];
+    [stream open];
+    CHECK([NSJSONSerialization writeJSONObject:@[@1, @2] toStream:stream options:0 error:&error] == -1 && [error.domain isEqual:NSCocoaErrorDomain]);
   }
   return 0;
 }

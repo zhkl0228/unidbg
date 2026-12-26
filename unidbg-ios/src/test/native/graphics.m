@@ -95,6 +95,39 @@ API int cg_rects() {
   return 0;
 }
 
+API int cg_values() {
+  CGRect rect = CGRectMake(1, 2, 10, 20), slice, remainder;
+  CGRectDivide(rect, &slice, &remainder, 3, CGRectMinXEdge);
+  CHECK(is_rect(slice, 1, 2, 3, 20) && is_rect(remainder, 4, 2, 7, 20));
+  CGRectDivide(rect, &slice, &remainder, 3, CGRectMaxXEdge);
+  CHECK(is_rect(slice, 8, 2, 3, 20) && is_rect(remainder, 1, 2, 7, 20));
+  CGRectDivide(rect, &slice, &remainder, 5, CGRectMinYEdge);
+  CHECK(is_rect(slice, 1, 2, 10, 5) && is_rect(remainder, 1, 7, 10, 15));
+  CGRectDivide(rect, &slice, &remainder, 5, CGRectMaxYEdge);
+  CHECK(is_rect(slice, 1, 17, 10, 5) && is_rect(remainder, 1, 2, 10, 15));
+  CGRectDivide(rect, &slice, &remainder, 30, CGRectMinXEdge); // more than there is
+  CHECK(is_rect(slice, 1, 2, 10, 20) && is_rect(remainder, 11, 2, 0, 20));
+  CGRectDivide(rect, &slice, &remainder, -1, CGRectMinXEdge);
+  CHECK(is_rect(slice, 1, 2, 0, 20) && is_rect(remainder, 1, 2, 10, 20));
+
+  CFDictionaryRef dictionary = CGRectCreateDictionaryRepresentation(rect);
+  CHECK([(__bridge NSDictionary *) dictionary isEqual:@{@"X": @1, @"Y": @2, @"Width": @10, @"Height": @20}]);
+  CGPoint point = CGPointZero;
+  CGSize size = CGSizeZero;
+  CHECK(CGRectMakeWithDictionaryRepresentation(dictionary, &slice) && CGRectEqualToRect(slice, rect));
+  CHECK(CGPointMakeWithDictionaryRepresentation(dictionary, &point) && point.x == 1 && point.y == 2);
+  CHECK(CGSizeMakeWithDictionaryRepresentation(dictionary, &size) && size.width == 10 && size.height == 20);
+  CFRelease(dictionary);
+  dictionary = CGPointCreateDictionaryRepresentation(CGPointMake(1.5, -2));
+  CHECK([(__bridge NSDictionary *) dictionary isEqual:@{@"X": @1.5, @"Y": @-2}] && !CGRectMakeWithDictionaryRepresentation(dictionary, &slice));
+  CHECK(!CGSizeMakeWithDictionaryRepresentation(dictionary, &size) && !CGPointMakeWithDictionaryRepresentation(NULL, &point));
+  CFRelease(dictionary);
+  dictionary = CGSizeCreateDictionaryRepresentation(CGSizeMake(3, 4));
+  CHECK([(__bridge NSDictionary *) dictionary isEqual:@{@"Width": @3, @"Height": @4}]);
+  CFRelease(dictionary);
+  return 0;
+}
+
 static bool is_near(CGFloat one, CGFloat other) {
   return fabs(one - other) < 1e-9;
 }

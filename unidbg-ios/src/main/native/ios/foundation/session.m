@@ -30,6 +30,42 @@ const float NSURLSessionTaskPriorityHigh = 0.75f;
 }
 @end
 
+/** As above, but in the way that a copy of a request has it as well. */
+#define KEPT_BOOL(name, setter, unset) \
+@implementation NSURLRequest (name) \
+- (BOOL)name { \
+  id kept = [NSURLProtocol propertyForKey:@#name inRequest:self]; \
+  return kept ? [kept boolValue] : unset; \
+} \
+@end \
+@implementation NSMutableURLRequest (name) \
+- (void)setter:(BOOL)name { \
+  [NSURLProtocol setProperty:@(name) forKey:@#name inRequest:self]; \
+} \
+@end
+KEPT_BOOL(allowsExpensiveNetworkAccess, setAllowsExpensiveNetworkAccess, YES)
+KEPT_BOOL(allowsConstrainedNetworkAccess, setAllowsConstrainedNetworkAccess, YES)
+KEPT_BOOL(assumesHTTP3Capable, setAssumesHTTP3Capable, NO)
+KEPT_BOOL(requiresDNSSECValidation, setRequiresDNSSECValidation, NO)
+
+@implementation NSURLRequest (Attribution)
+- (NSURLRequestAttribution)attribution {
+  return [[NSURLProtocol propertyForKey:@"attribution" inRequest:self] unsignedIntegerValue];
+}
+@end
+
+@implementation NSMutableURLRequest (Attribution)
+- (void)setAttribution:(NSURLRequestAttribution)attribution {
+  [NSURLProtocol setProperty:@(attribution) forKey:@"attribution" inRequest:self];
+}
+@end
+
+@implementation NSURLCache (Newer)
+- (instancetype)initWithMemoryCapacity:(NSUInteger)memoryCapacity diskCapacity:(NSUInteger)diskCapacity directoryURL:(NSURL *)directory {
+  return [self initWithMemoryCapacity:memoryCapacity diskCapacity:diskCapacity diskPath:directory.path];
+}
+@end
+
 @interface UniDbgSessionConfiguration : NSObject
 @end
 

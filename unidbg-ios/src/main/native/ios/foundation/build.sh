@@ -12,5 +12,5 @@ function build() {
 }
 
 build libcorefoundation_additions.dylib core_foundation.m CoreFoundation
-build libfoundation_additions.dylib foundation.m Foundation session.m -framework CoreFoundation
+build libfoundation_additions.dylib foundation.m Foundation session.m dates.m files.m json.m -framework CoreFoundation -licucore
 build libsecurity_additions.dylib security.m Security security_keys.m -framework Foundation -framework CoreFoundation
