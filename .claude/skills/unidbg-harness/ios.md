@@ -2,7 +2,7 @@
 
 Read [SKILL.md](SKILL.md) first: the patching loop and its rules apply here.
 
-unidbg emulates arm64 iOS on the system libraries of iOS 7.1.2, among them Foundation, `CFNetwork` and `Security`, with stub `UIKit` and other frameworks, and implements the BSD syscalls and Mach traps itself. The Objective-C runtime (`libobjc` of iOS 15.4) and the Swift libraries are newer, so binaries linked for iOS 13 and later load too; the rest of the system stays 7.1, and a method or function added since then is there only if a stub provides it. An offset to hook inside `libobjc` has to come from the one that is loaded, not from that of 7.1.2. 32-bit iOS is barely usable: the ObjC bootstrap, the hook library and the class dumper exist only for arm64. Use 64-bit.
+unidbg emulates arm64 iOS on the system libraries of iOS 7.1.2, among them Foundation, `CFNetwork` and `Security`, with stub `UIKit` and other frameworks, and implements the BSD syscalls and Mach traps itself. The Objective-C runtime (`libobjc` of iOS 15.4) and the Swift libraries are newer, so binaries linked for iOS 13 and later load too; the rest of the system stays 7.1, and a method or function added since then is there only if a stub provides it. What the cryptographic libraries of 7.1.2 calculate wrong on the device too, such as the wrapping of a key with an own IV, is corrected. An offset to hook inside `libobjc` has to come from the one that is loaded, not from that of 7.1.2. 32-bit iOS is barely usable: the ObjC bootstrap, the hook library and the class dumper exist only for arm64. Use 64-bit.
 
 ## Choose how to load
 
