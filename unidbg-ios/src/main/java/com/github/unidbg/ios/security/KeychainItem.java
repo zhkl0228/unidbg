@@ -46,6 +46,18 @@ final class KeychainItem {
         return true;
     }
 
+    /**
+     * @return whether the user has to agree to that it is used, or to enter a password
+     */
+    boolean needsUser() {
+        byte[] accessControl = (byte[]) attributes.get(KeychainTable.ACCESS_CONTROL);
+        if (accessControl == null) {
+            return false;
+        }
+        Map<?, ?> operations = (Map<?, ?>) ((Map<?, ?>) DerPropertyList.decode(accessControl)).get("acl");
+        return operations.get("od") instanceof Map || operations.get("prp") == Boolean.TRUE;
+    }
+
     List<Object> getIdentity() {
         return table.getIdentity(attributes);
     }
@@ -81,6 +93,7 @@ final class KeychainItem {
             }
             all.clear();
         }
+        all.computeIfPresent(KeychainTable.ACCESS_CONTROL, (name, accessControl) -> DerPropertyList.decode((byte[]) accessControl));
         if ((query.returnData || query.returnReference) && data != null) {
             all.put(KeychainQuery.VALUE_DATA, data);
         }

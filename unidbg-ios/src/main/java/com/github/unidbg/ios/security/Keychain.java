@@ -20,6 +20,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 
@@ -31,7 +32,7 @@ final class Keychain {
 
     private static final Logger log = LoggerFactory.getLogger(Keychain.class);
 
-    private static final Collection<String> ACCESSIBLE = Arrays.asList("ak", "ck", "dk", "aku", "cku", "dku");
+    private static final Collection<String> ACCESSIBLE = Arrays.asList("ak", "ck", "dk", "aku", "cku", "dku", "akpu");
     private static final String ID = "rowid";
 
     private final File file;
@@ -107,11 +108,16 @@ final class Keychain {
         if (query.table == null || query.persistentReference != null) {
             throw new UnsupportedOperationException("Add to the keychain: identity=" + query.identity + ", attributes=" + query.attributes);
         }
+        checkIsNotSkipping(query);
+        Map<String, Object> given = new LinkedHashMap<>(query.attributes);
+        if (query.accessControl != null) {
+            putAccessControl(given, query.accessControl);
+        }
         Map<String, Object> attributes = new LinkedHashMap<>(query.table.getDefaults());
         attributes.put(KeychainTable.ACCESS_GROUP, groups.get(0));
         attributes.put(KeychainTable.ACCESSIBLE, query.table.accessible);
         attributes.put(KeychainTable.SYNCHRONIZABLE, 0L);
-        attributes.putAll(query.attributes);
+        attributes.putAll(given);
         attributes.put(KeychainTable.TOMBSTONE, 0L);
         Instant now = now();
         attributes.put(KeychainTable.CREATION_DATE, now);
@@ -133,6 +139,26 @@ final class Keychain {
         save();
         log.debug("add item={}", item);
         return query.returnsNothing() ? null : item.getResultOfAdd(query);
+    }
+
+    private static void checkIsNotSkipping(KeychainQuery query) throws KeychainException {
+        if (query.skipsForUser) {
+            throw new KeychainException(KeychainException.errSecParam, "kSecUseAuthenticationUISkip is allowed only for SecItemCopyMatching");
+        }
+    }
+
+    /**
+     * Has also the attribute that told before iOS 8 when an item is accessible.
+     */
+    private static void putAccessControl(Map<String, Object> attributes, Map<?, ?> accessControl) throws KeychainException {
+        if (attributes.containsKey(KeychainTable.ACCESSIBLE)) {
+            throw new KeychainException(KeychainException.errSecParam, "conflicting kSecAccess and kSecAccessControl attributes");
+        }
+        if (Objects.equals(attributes.get(KeychainTable.SYNCHRONIZABLE), 1L)) {
+            throw new KeychainException(KeychainException.errSecParam, "item with kSecAttrAccessControl is not synchronizable");
+        }
+        attributes.put(KeychainTable.ACCESS_CONTROL, DerPropertyList.encode(accessControl));
+        attributes.put(KeychainTable.ACCESSIBLE, accessControl.get("prot"));
     }
 
     private void checkAccess(Map<String, Object> attributes, String message) throws KeychainException {
@@ -168,6 +194,9 @@ final class Keychain {
     Object copyMatching(KeychainQuery query) throws KeychainException {
         long limit = query.limit == null ? 1 : query.limit;
         List<KeychainItem> found = query.identity ? findIdentities() : find(query);
+        if (query.skipsForUser) {
+            found.removeIf(KeychainItem::needsUser);
+        }
         if (limit >= 0 && limit < found.size()) {
             found = found.subList(0, (int) limit);
         }
@@ -175,11 +204,18 @@ final class Keychain {
         if (found.isEmpty()) {
             throw new KeychainException(KeychainException.errSecItemNotFound, "no matching items found");
         }
+        checkUser(query, found);
         if (query.returnsNothing()) {
             return null;
         }
         List<Object> results = found.stream().map(item -> item.getResult(query)).collect(Collectors.toList());
         return limit == 1 ? results.get(0) : results;
+    }
+
+    private static void checkUser(KeychainQuery query, List<KeychainItem> found) throws KeychainException {
+        if (query.failsForUser && found.stream().anyMatch(KeychainItem::needsUser)) {
+            throw new KeychainException(KeychainException.errSecInteractionNotAllowed, "User interaction is not allowed.");
+        }
     }
 
     /**
@@ -203,22 +239,31 @@ final class Keychain {
         if (query.limit != null || query.hasMatch) {
             throw new KeychainException(KeychainException.errSecParam, "match not supported in attributes to update");
         }
+        checkIsNotSkipping(query);
         List<KeychainItem> found = find(query);
         if (found.isEmpty()) {
             throw new KeychainException(KeychainException.errSecItemNotFound, "No items updated");
         }
+        checkUser(query, found);
         KeychainTable table = found.get(0).table;
         Map<String, Object> attributes = new LinkedHashMap<>();
+        Map<?, ?> accessControl = null;
         byte[] data = null;
         for (Map.Entry<?, ?> entry : changes.entrySet()) {
             String name = (String) entry.getKey();
             if (KeychainQuery.VALUE_DATA.equals(name)) {
                 data = KeychainQuery.toData(entry.getValue());
+            } else if (KeychainTable.ACCESS_CONTROL.equals(name)) {
+                accessControl = (Map<?, ?>) entry.getValue();
             } else if (table.hasColumn(name)) {
                 attributes.put(name, KeychainTable.toColumn(name, entry.getValue()));
             } else {
                 throw new KeychainException(KeychainException.errSecParam, "attribute " + name + " not found in class " + table);
             }
+        }
+        boolean isFreed = accessControl == null && attributes.containsKey(KeychainTable.ACCESSIBLE); // of an access control
+        if (accessControl != null) {
+            putAccessControl(attributes, accessControl);
         }
         checkAccess(attributes, "accessGroup " + attributes.get(KeychainTable.ACCESS_GROUP) + " not in " + groups);
         attributes.put(KeychainTable.MODIFICATION_DATE, now());
@@ -226,6 +271,9 @@ final class Keychain {
         Map<Long, KeychainItem> updated = new TreeMap<>(items.get(table));
         for (KeychainItem item : found) {
             KeychainItem changed = item.copy();
+            if (isFreed) {
+                changed.attributes.remove(KeychainTable.ACCESS_CONTROL);
+            }
             changed.attributes.putAll(attributes);
             changed.data = data == null ? item.data : data;
             updated.put(item.id, changed);
@@ -245,6 +293,7 @@ final class Keychain {
         if (query.limit != null) {
             throw new KeychainException(KeychainException.errSecParam, "match limit not supported by delete");
         }
+        checkIsNotSkipping(query);
         List<KeychainItem> found = find(query);
         if (found.isEmpty()) {
             throw new KeychainException(KeychainException.errSecItemNotFound, "Delete failed to delete anything");

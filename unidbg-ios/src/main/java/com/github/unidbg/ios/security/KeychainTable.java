@@ -29,6 +29,9 @@ enum KeychainTable {
 
     static final String ACCESS_GROUP = "agrp";
     static final String ACCESSIBLE = "pdmn";
+    static final String ACCESS_CONTROL = "accc"; // since iOS 8, as the next two
+    private static final String TOKEN = "tkid";
+    private static final String SYNC_VIEW_HINT = "vwht";
     static final String SYNCHRONIZABLE = "sync";
     static final String TOMBSTONE = "tomb";
     static final String CREATION_DATE = "cdat";
@@ -58,7 +61,7 @@ enum KeychainTable {
         }
         this.columns.addAll(Arrays.asList(columns.split(" ")));
         this.columns.addAll(this.keys.keySet());
-        this.columns.addAll(Arrays.asList(ACCESS_GROUP, ACCESSIBLE, SYNCHRONIZABLE, TOMBSTONE, CREATION_DATE, MODIFICATION_DATE));
+        this.columns.addAll(Arrays.asList(ACCESS_GROUP, ACCESSIBLE, ACCESS_CONTROL, TOKEN, SYNC_VIEW_HINT, SYNCHRONIZABLE, TOMBSTONE, CREATION_DATE, MODIFICATION_DATE));
     }
 
     /**

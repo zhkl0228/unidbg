@@ -5,6 +5,7 @@ package com.github.unidbg.ios.security;
  */
 final class KeychainException extends Exception {
 
+    static final int errSecInteractionNotAllowed = -25308;
     static final int errSecParam = -50;
     static final int errSecNoAccessForItem = -25243;
     static final int errSecDuplicateItem = -25299;

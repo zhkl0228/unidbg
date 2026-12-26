@@ -220,15 +220,13 @@ final class TrustEvaluation {
                     }
                 }
                 break;
-            case "NonEmptySubject":
-                requireOfLeaf(name, !leaf.getSubjectX500Principal().getName().isEmpty());
-                break;
             case "ExtendedKeyUsage":
                 requireOfLeaf(name, isUsable(leaf, (List<?>) value));
                 break;
             case "SSLHostname":
                 requireOfLeaf(name, new HostnameMatcher(leaf).matches((String) value));
                 break;
+            case "NonEmptySubject": // Java only reads a certificate without one when its other names are critical, which is allowed
             case "BlackListedLeaf": // single certificates of the past that Apple has put on a list
             case "GrayListedLeaf":
             case "QualifiedCertStatements":

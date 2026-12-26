@@ -1,6 +1,8 @@
 package com.github.unidbg.ios.security;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -18,6 +20,15 @@ final class KeychainQuery {
     private static final String MATCH_CASE_INSENSITIVE = "m_CaseInsensitive";
     private static final String RETURN_PREFIX = "r_";
     private static final String IDENTITY = "idnt";
+    private static final String USE_PREFIX = "u_";
+    private static final String USE_AUTHENTICATION_UI = "u_AuthUI";
+    private static final String USE_NO_AUTHENTICATION_UI = "u_NoAuthUI";
+    private static final String USE_AUTHENTICATION_CONTEXT = "u_AuthCtx"; // as LAContext gives it, true when the user may be asked
+
+    /**
+     * What makes no difference here: what the user, who agrees to everything, is told, and that it is the keychain of iOS.
+     */
+    private static final Collection<String> UNUSED = Arrays.asList("u_OpPrompt", "nleg");
 
     static final long LIMIT_ALL = -1; // as each other negative one
 
@@ -25,6 +36,8 @@ final class KeychainQuery {
     boolean identity; // is a certificate with its private key
     byte[] data;
     final Map<String, Object> attributes = new LinkedHashMap<>();
+    Map<?, ?> accessControl; // null when it was not given. It counts for a new item, and not for what is found
+    boolean failsForUser, skipsForUser; // when the user has to agree to that an item is used
     byte[] persistentReference; // null for a query by attributes
     boolean hasMatch; // whether one of the keys of kSecMatch* was given, apart from the limit
     boolean returnData, returnAttributes, returnReference, returnPersistentReference;
@@ -67,6 +80,19 @@ final class KeychainQuery {
             case VALUE_PERSISTENT_REFERENCE:
                 persistentReference = (byte[]) value;
                 break;
+            case KeychainTable.ACCESS_CONTROL:
+                accessControl = (Map<?, ?>) value;
+                break;
+            case USE_AUTHENTICATION_UI:
+                failsForUser |= "u_AuthUIF".equals(value);
+                skipsForUser = "u_AuthUIS".equals(value);
+                break;
+            case USE_NO_AUTHENTICATION_UI:
+                failsForUser |= (Boolean) value;
+                break;
+            case USE_AUTHENTICATION_CONTEXT:
+                failsForUser |= !(Boolean) value;
+                break;
             case MATCH_LIMIT:
                 limit = toLimit(value);
                 break;
@@ -77,9 +103,10 @@ final class KeychainQuery {
             default:
                 if (name.startsWith(RETURN_PREFIX)) {
                     addReturn(name, value);
-                } else if (name.startsWith(MATCH_PREFIX) || name.startsWith("u_") || name.startsWith("v_")) {
-                    throw new UnsupportedOperationException("Keychain query with " + name + "=" + value);
-                } else {
+                } else if (!UNUSED.contains(name)) {
+                    if (name.startsWith(MATCH_PREFIX) || name.startsWith(USE_PREFIX) || name.startsWith("v_")) {
+                        throw new UnsupportedOperationException("Keychain query with " + name + "=" + value);
+                    }
                     attributes.put(name, KeychainTable.toColumn(name, value));
                 }
                 break;

@@ -6,11 +6,11 @@ cd "$(dirname "$0")"
 # NAME SOURCE FRAMEWORK LIBRARY
 function build() {
   local output=../../../resources/ios/override/usr/lib/"$1"
-  xcrun -sdk iphoneos clang -target arm64-apple-ios12.0 -O2 -Wno-deprecated-declarations -dynamiclib -Wl,-not_for_dyld_shared_cache "-Wl,-upward_framework,$3" "${@:4}" -lobjc \
+  xcrun -sdk iphoneos clang -target arm64-apple-ios12.0 -O2 -Wno-deprecated-declarations -Wno-unguarded-availability-new -dynamiclib -Wl,-not_for_dyld_shared_cache "-Wl,-upward_framework,$3" "${@:4}" -lobjc \
     -install_name /usr/lib/"$1" -o "$output" "$2"
   xcrun strip -x "$output"
 }
 
 build libcorefoundation_additions.dylib core_foundation.m CoreFoundation
 build libfoundation_additions.dylib foundation.m Foundation session.m -framework CoreFoundation
-build libsecurity_additions.dylib security.m Security -framework Foundation -framework CoreFoundation
+build libsecurity_additions.dylib security.m Security security_keys.m -framework Foundation -framework CoreFoundation

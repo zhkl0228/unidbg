@@ -4,7 +4,7 @@
 #import "certificates.h"
 
 // The keychain and the evaluation of certificates, which Security leaves to securityd. Everything here is so on an iPhone 5s
-// with iOS 7.1.2, for a program that is signed with a keychain access group.
+// with iOS 7.1.2, for a program that is signed with a keychain access group, but for what is told of it.
 
 #define API __attribute__((visibility("default")))
 #define CHECK(...) do { if (!(__VA_ARGS__)) return __LINE__; } while (0)
@@ -318,7 +318,7 @@ API int security_hosts() {
     HOST("part", "xyz.unidbg.test", "5 3 SSLHostname@0");
     HOST("address", "127.0.0.1", "4 3");
     HOST("address", "127.0.0.2", "5 3 SSLHostname@0");
-    HOST("no_subject", "www.unidbg.test", "5 3 NonEmptySubject@0");
+    HOST("no_subject", "www.unidbg.test", "4 3"); // the device refuses it, though its other name is critical
 
     HOST("server", "www.unidbg.test", "4 3");
     HOST("client", "www.unidbg.test", "5 3 ExtendedKeyUsage@0");

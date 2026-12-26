@@ -173,11 +173,17 @@ take out what gets done, and add what a change leaves open.
 `CFNetwork`, `Security` and `SystemConfiguration` are those of iOS 7.1.2. What they ask the system for is played in Java
 (`configd`, `notifyd`, `securityd`, the routes), as far as a program needed it:
 
-- Of what newer systems added to `Security` there is only `SecKeyCreateWithData`. Others are not bound, and a call of one jumps
-  to the address 0: `SecKeyCreateRandomKey`, `SecKeyCopyExternalRepresentation`, `SecKeyCopyPublicKey`,
-  `SecKeyCreateSignature`, `SecKeyVerifySignature`, `SecKeyCreateEncryptedData`, `SecAccessControlCreateWithFlags`,
-  `SecTrustEvaluateWithError`, `SecTrustCopyKey`, `SecCertificateCopyKey`, `SecCopyErrorMessageString` and the constants
-  `kSecUse...`. Much of it can be made of `SecKeyRawSign` and its like.
+- What newer systems added to `Security` is in `libsecurity_additions` (`src/main/native/ios/foundation`). These functions are
+  missing, a call of which jumps to the address 0: those for the TLS of `Network` (`sec_protocol_options_...`,
+  `sec_protocol_metadata_...`), those for ALPN and the settings of a session of SecureTransport (`SSLSetALPNProtocols`,
+  `SSLCopyALPNProtocols`, `SSLSetSessionConfig`, `SSLReHandshake`, `SSLSetSessionTicketsEnabled`, `SSLSetError`,
+  `SSLSetOCSPResponse`, `SSLCopyRequestedPeerName`), and those for web credentials that an app shares with Safari
+  (`SecAddSharedWebCredential`, `SecRequestSharedWebCredential`, `SecCreateSharedWebCredentialPassword`).
+- The policies that a certificate is checked with are those of iOS 7.1.2. Newer systems refuse a server whose name is only the
+  common name of its certificate, a wildcard for a part of a name, a certificate that does not say that it is for a server,
+  and one that is valid for a long time.
+- A key of the Secure Enclave is an ordinary one, whose number the keychain file has. The keychain throws for
+  `kSecMatchHostOrSubdomainOfHost`, and tells of the access control of an item only when it was added with one.
 - An `NSURLSession` has HTTP/1.1 and TLS up to 1.2. The tasks for WebSocket and for streams, the metrics and the publishers
   of Combine are missing.
 - The trust of a certificate tells nothing about extended validation and asks for no revocation. A chain without its

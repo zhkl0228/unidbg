@@ -57,8 +57,8 @@ jobs:
             CommonCryptoTest ConfigurationTest ConnectionTest CoreMediaTest CppLibraryOlderTest CppLibraryTest
             DarwinFileSystemTest DarwinSignalsTest DarwinStatTest DlopenTest FileEventTest FixupsTest GCDTest
             GraphicsTest IOKitTest InitOrderTest KQueueIoTest LocalSocketTest MachPortTest MobileGestaltTest
-            NSBlockTest NameServiceTest NetworkCallsTest NewerFoundationTest NewerSystemTest ObjcClassesTest
-            PthreadJoinTest PthreadLocksTest ReachabilityTest RunLoopTest SecurityTest SimpleFileIOTest
+            NSBlockTest NameServiceTest NetworkCallsTest NewerFoundationTest NewerSecurityTest NewerSystemTest
+            ObjcClassesTest PthreadJoinTest PthreadLocksTest ReachabilityTest RunLoopTest SecurityTest SimpleFileIOTest
             SocketIoTest SocketMessageTest SwiftFunctionsTest SysctlTest TcpResetTest UnfairLocksTest
           )
           mvn -B -ntp -s "$RUNNER_TEMP/settings.xml" -pl unidbg-android,unidbg-ios -am \

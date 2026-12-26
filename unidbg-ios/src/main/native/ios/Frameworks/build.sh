@@ -79,7 +79,7 @@ build_framework CoreAudio "CoreFoundation"
 build_framework CloudKit "Foundation"
 build_framework CoreData "CoreFoundation"
 build_framework QuickLook "Foundation"
-build_framework LocalAuthentication "Foundation"
+build_framework LocalAuthentication "Foundation" -O2
 build_framework MapKit "Foundation"
 build_framework MessageUI "Foundation"
 build_framework SafariServices "Foundation"
