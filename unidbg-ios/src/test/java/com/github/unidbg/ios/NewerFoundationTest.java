@@ -44,7 +44,7 @@ public class NewerFoundationTest extends AbstractNativeTest {
 
     @Test
     public void values() throws IOException {
-        check("foundation_dates", "foundation_urls", "foundation_texts", "foundation_more");
+        check("foundation_dates", "foundation_urls", "foundation_texts", "foundation_dictionaries", "foundation_more");
     }
 
     @Test

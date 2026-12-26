@@ -1,0 +1,122 @@
+%{
+CONTEXT = 'authenticationContext: LAContext? = nil'
+CONTROL = 'accessControl: SecAccessControl = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, [], nil)!'
+}%
+import Foundation
+import LocalAuthentication
+import Security
+
+/// The keys here are ordinary ones: what a device gives for storing one, the key encrypted for this device alone, is the key itself.
+/// Neither the access control nor the context counts, as the user agrees to everything.
+public enum SecureEnclave: Sendable {
+  public static var isAvailable: Bool { true }
+
+  public enum P256: Sendable {
+    public enum Signing: Sendable {}
+    public enum KeyAgreement: Sendable {}
+  }
+
+% for name in ('MLDSA65', 'MLDSA87', 'MLKEM768', 'MLKEM1024'):
+  public enum ${name}: Sendable {}
+% end
+}
+
+/// The stored form of a key
+private enum Stored {
+  static let mark = Data("unidbg SecureEnclave".utf8)
+
+  static func data(of key: Data) -> Data {
+    mark + key
+  }
+
+  static func key<D: DataProtocol>(in data: D) throws -> Data {
+    guard data.starts(with: mark) else {
+      throw NSError(domain: "CryptoTokenKit", code: -3, userInfo: [NSLocalizedDescriptionKey: "corrupted objectID detected"])
+    }
+    return Data(data.dropFirst(mark.count))
+  }
+}
+
+% for usage in ('Signing', 'KeyAgreement'):
+extension SecureEnclave.P256.${usage} {
+  public struct PrivateKey: Sendable {
+    fileprivate let key: CryptoKit.P256.${usage}.PrivateKey
+    public let publicKey: CryptoKit.P256.${usage}.PublicKey
+    public let dataRepresentation: Data
+
+    private init(_ key: CryptoKit.P256.${usage}.PrivateKey) {
+      self.key = key
+      publicKey = key.publicKey
+      dataRepresentation = Stored.data(of: key.rawRepresentation)
+    }
+
+    public init(dataRepresentation: Data, ${CONTEXT}) throws {
+      self.init(try .init(rawRepresentation: Stored.key(in: dataRepresentation)))
+    }
+
+    public init(compactRepresentable: Bool = true, ${CONTROL}, ${CONTEXT}) throws {
+      self.init(.init(compactRepresentable: compactRepresentable))
+    }
+  }
+}
+
+% end
+extension SecureEnclave.P256.Signing.PrivateKey {
+  public func signature<D: Digest>(for digest: D) throws -> P256.Signing.ECDSASignature {
+    try key.signature(for: digest)
+  }
+
+  public func signature<D: DataProtocol>(for data: D) throws -> P256.Signing.ECDSASignature {
+    try key.signature(for: data)
+  }
+}
+
+extension SecureEnclave.P256.KeyAgreement.PrivateKey: DiffieHellmanKeyAgreement, HPKEDiffieHellmanPrivateKey {
+  public func sharedSecretFromKeyAgreement(with publicKeyShare: P256.KeyAgreement.PublicKey) throws -> SharedSecret {
+    try key.sharedSecretFromKeyAgreement(with: publicKeyShare)
+  }
+}
+
+% for name in ('MLDSA65', 'MLDSA87', 'MLKEM768', 'MLKEM1024'):
+extension SecureEnclave.${name} {
+  public struct PrivateKey: ${'KEMPrivateKey, ' if 'KEM' in name else ''}Sendable {
+    private let key: CryptoKit.${name}.PrivateKey
+    public let publicKey: CryptoKit.${name}.PublicKey
+    public let dataRepresentation: Data
+
+    private init(_ key: CryptoKit.${name}.PrivateKey) {
+      self.key = key
+      publicKey = key.publicKey
+      dataRepresentation = Stored.data(of: key.seedRepresentation)
+    }
+
+    public init(${CONTROL}, ${CONTEXT}) throws {
+      self.init(try .init())
+    }
+
+    public init<D: DataProtocol>(dataRepresentation: D, ${CONTEXT}) throws {
+      self.init(try .init(seedRepresentation: Stored.key(in: dataRepresentation), publicKey: nil))
+    }
+% if 'KEM' in name:
+
+    public static func generate() throws -> Self {
+      try Self()
+    }
+
+    public func decapsulate<D: DataProtocol>(_ encapsulated: D) throws -> SymmetricKey {
+      try key.decapsulate(encapsulated)
+    }
+% else:
+
+    public func signature<D: DataProtocol>(for data: D) throws -> Data {
+      try key.signature(for: data)
+    }
+
+    public func signature<D: DataProtocol, C: DataProtocol>(for data: D, context: C) throws -> Data {
+      try key.signature(for: data, context: context)
+    }
+% end
+  }
+}
+
+% end

@@ -1881,6 +1881,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 return verbose || LoggerFactory.getLogger("com.github.unidbg.ios.debug").isDebugEnabled() ? 1 : 0;
             }
             int[] found = getSysctlNumber(emulator, name);
+            if (found == null && name.startsWith(HW_OPTIONAL_PREFIX)) { // a feature that the CPU does not have
+                log.debug("{}", msg);
+                return -UnixEmulator.ENOENT;
+            }
             value = found == null ? null : Sysctls.ofInts(found);
         } else {
             value = getSysctl(emulator, number);

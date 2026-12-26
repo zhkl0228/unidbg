@@ -71,6 +71,21 @@ ALLOWED_CHARACTERS(Path)
 ALLOWED_CHARACTERS(Query)
 ALLOWED_CHARACTERS(Fragment)
 
+@implementation NSMutableDictionary (NewerDictionary)
++ (void)load {
+  method_exchangeImplementations(class_getInstanceMethod(self, @selector(setObject:forKeyedSubscript:)),
+                                 class_getInstanceMethod(self, @selector(unidbg_setObject:forKeyedSubscript:)));
+}
+/** That of iOS 7.1 throws without an object. Newer ones remove the key: this is dictionary[key] = nil in Swift. */
+- (void)unidbg_setObject:(id)object forKeyedSubscript:(id<NSCopying>)key {
+  if (object) {
+    [self unidbg_setObject:object forKeyedSubscript:key];
+  } else {
+    [self removeObjectForKey:key];
+  }
+}
+@end
+
 // What the compiler makes of the literals @[...], @{...} of constants, with -fobjc-constant-literals. The layout of an array
 // (__objc_arrayobj):
 //   isa | count | id *objs

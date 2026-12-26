@@ -2,7 +2,7 @@
 """Compares what the libraries of Swift here export with those that the SDK of Xcode lists.
 
 Usage: exports.py [name of a library]
-Without a name it counts the symbols that each library misses; with one, such as libswiftDispatch, it lists them.
+Without a name it counts the symbols that each library misses; with one, such as libswiftDispatch or CryptoKit, it lists them.
 """
 import json
 import pathlib
@@ -10,7 +10,9 @@ import re
 import subprocess
 import sys
 
-RESOURCES = pathlib.Path(__file__).resolve().parents[3] / 'resources/ios/override/usr/lib/swift'
+RESOURCES = pathlib.Path(__file__).resolve().parents[3] / 'resources/ios/override'
+LIBRARIES = 'usr/lib/swift'
+FRAMEWORKS = 'System/Library/Frameworks'
 
 
 def run(*command, text=None):
@@ -21,7 +23,7 @@ def exported(library):
     info = run('xcrun', 'dyld_info', '-arch', 'arm64', '-exports', '-linked_dylibs', str(library))
     symbols = set(re.findall(r'^\s+0x[0-9A-F]+\s+(\S+)', info, re.M))
     for name in re.findall(r'^\s+re-export\s+/usr/lib/swift/(\S+)', info, re.M):
-        symbols |= exported(RESOURCES / name)
+        symbols |= exported(RESOURCES / LIBRARIES / name)
     return symbols
 
 
@@ -39,16 +41,19 @@ def listed(stub):
     return {symbol for symbol in symbols if not symbol.startswith('$ld$')}
 
 
-sdk = pathlib.Path(run('xcrun', '-sdk', 'iphoneos', '--show-sdk-path').strip()) / 'usr/lib/swift'
+sdk = pathlib.Path(run('xcrun', '-sdk', 'iphoneos', '--show-sdk-path').strip())
+pairs = {path.stem: (path, RESOURCES / LIBRARIES / f'{path.stem}.dylib') for path in sorted((sdk / LIBRARIES).glob('*.tbd'))}
+for folder in sorted((RESOURCES / FRAMEWORKS).iterdir()):
+    pairs[folder.stem] = (sdk / FRAMEWORKS / folder.name / f'{folder.stem}.tbd', folder / folder.stem)
+
 if len(sys.argv) > 1:
-    name = sys.argv[1]
-    missing = sorted(listed(sdk / f'{name}.tbd') - exported(RESOURCES / f'{name}.dylib'))
+    stub, library = pairs[sys.argv[1]]
+    missing = sorted(listed(stub) - exported(library))
     print(run('xcrun', 'swift-demangle', '-compact', text='\n'.join(missing)), end='')
 else:
-    for path in sorted(sdk.glob('*.tbd')):
-        library = RESOURCES / f'{path.stem}.dylib'
-        symbols = listed(path)
+    for name, (stub, library) in pairs.items():
+        symbols = listed(stub)
         if library.exists():
-            print(f'{path.stem}: misses {len(symbols - exported(library))} of {len(symbols)}')
+            print(f'{name}: misses {len(symbols - exported(library))} of {len(symbols)}')
         else:
-            print(f'{path.stem}: not here, {len(symbols)} symbols')
+            print(f'{name}: not here, {len(symbols)} symbols')

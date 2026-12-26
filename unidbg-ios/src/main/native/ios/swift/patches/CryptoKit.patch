@@ -1,0 +1,323 @@
+--- a/CryptoKit/AEADs/ChachaPoly/BoringSSL/ChaChaPoly_boring.swift
++++ b/CryptoKit/AEADs/ChachaPoly/BoringSSL/ChaChaPoly_boring.swift
+@@ -87,8 +87,8 @@ extension BoringSSLAEAD {
+                 tag: tag,
+                 authenticatedData: authenticatedData
+             )
+-        } catch CryptoBoringWrapperError.underlyingCoreCryptoError(let errorCode) {
+-            throw CryptoKitError.underlyingCoreCryptoError(error: errorCode)
++        } catch CryptoBoringWrapperError.underlyingCoreCryptoError {
++            throw CryptoKitError.authenticationFailure
+         }
+     }
+ 
+@@ -111,8 +111,8 @@ extension BoringSSLAEAD {
+                 tag: tag,
+                 authenticatedData: authenticatedData
+             )
+-        } catch CryptoBoringWrapperError.underlyingCoreCryptoError(let errorCode) {
+-            throw CryptoKitError.underlyingCoreCryptoError(error: errorCode)
++        } catch CryptoBoringWrapperError.underlyingCoreCryptoError {
++            throw CryptoKitError.authenticationFailure
+         }
+     }
+ }
+--- a/CryptoKit/AEADs/Nonces.swift
++++ b/CryptoKit/AEADs/Nonces.swift
+@@ -117,8 +117,8 @@ extension AES.GCM {
+ 
+         /// The bytes stored in the nonce.
+         public var bytes: RawSpan {
+-            get {
+-                storage.span.bytes
++            _read {
++                yield storage.span.bytes
+             }
+         }
+ 
+@@ -241,8 +241,8 @@ extension ChaChaPoly {
+ 
+         /// The bytes stored in the nonce.
+         public var bytes: RawSpan {
+-            get {
+-                storage.span.bytes
++            _read {
++                yield storage.span.bytes
+             }
+         }
+ 
+--- a/CryptoKit/KEM/BoringSSL/MLKEM_boring.swift
++++ b/CryptoKit/KEM/BoringSSL/MLKEM_boring.swift
+@@ -113,7 +113,7 @@ extension MLKEM768 {
+             /// - Throws: `CryptoKitError.incorrectKeySize` if the seed is not 64 bytes long.
+             init(seedRepresentation: some DataProtocol) throws {
+                 guard seedRepresentation.count == MLKEM.seedByteCount else {
+-                    throw CryptoKitError.incorrectKeySize
++                    throw CryptoKitError.internalBoringSSLError()
+                 }
+ 
+                 self.key = .init()
+@@ -146,7 +146,7 @@ extension MLKEM768 {
+             /// - Returns: The symmetric key.
+             func decapsulate(_ encapsulated: some DataProtocol) throws -> SymmetricKey {
+                 guard encapsulated.count == MLKEM768.ciphertextByteCount else {
+-                    throw CryptoKitError.incorrectParameterSize
++                    throw CryptoKitError.internalBoringSSLError()
+                 }
+ 
+                 return try SymmetricKey(unsafeUninitializedCapacity: MLKEM.sharedSecretByteCount) {
+@@ -225,7 +225,7 @@ extension MLKEM768 {
+             /// - Throws: `CryptoKitError.incorrectKeySize` if the raw representation is not the correct size.
+             init(rawRepresentation: some DataProtocol) throws {
+                 guard rawRepresentation.count == MLKEM768.InternalPublicKey.byteCount else {
+-                    throw CryptoKitError.incorrectKeySize
++                    throw CryptoKitError.internalBoringSSLError()
+                 }
+ 
+                 self.key = .init()
+@@ -380,7 +380,7 @@ extension MLKEM1024 {
+             /// - Throws: `CryptoKitError.incorrectKeySize` if the seed is not 64 bytes long.
+             init(seedRepresentation: some DataProtocol) throws {
+                 guard seedRepresentation.count == MLKEM.seedByteCount else {
+-                    throw CryptoKitError.incorrectKeySize
++                    throw CryptoKitError.internalBoringSSLError()
+                 }
+ 
+                 self.key = .init()
+@@ -413,7 +413,7 @@ extension MLKEM1024 {
+             /// - Returns: The symmetric key.
+             func decapsulate(_ encapsulated: some DataProtocol) throws -> SymmetricKey {
+                 guard encapsulated.count == MLKEM1024.ciphertextByteCount else {
+-                    throw CryptoKitError.incorrectParameterSize
++                    throw CryptoKitError.internalBoringSSLError()
+                 }
+ 
+                 return try SymmetricKey(unsafeUninitializedCapacity: MLKEM.sharedSecretByteCount) {
+@@ -492,7 +492,7 @@ extension MLKEM1024 {
+             /// - Throws: `CryptoKitError.incorrectKeySize` if the raw representation is not the correct size.
+             init(rawRepresentation: some DataProtocol) throws {
+                 guard rawRepresentation.count == MLKEM1024.InternalPublicKey.byteCount else {
+-                    throw CryptoKitError.incorrectKeySize
++                    throw CryptoKitError.internalBoringSSLError()
+                 }
+ 
+                 self.key = .init()
+--- a/CryptoKit/KEM/BoringSSL/XWing_boring.swift
++++ b/CryptoKit/KEM/BoringSSL/XWing_boring.swift
+@@ -37,7 +37,7 @@ struct OpenSSLXWingPublicKeyImpl: Sendable {
+     init<D: ContiguousBytes>(rawRepresentation: D) throws {
+         self.publicKeyBytes = try rawRepresentation.withUnsafeBytes {
+             guard $0.count == XWING_PUBLIC_KEY_BYTES else {
+-                throw CryptoKitError.incorrectKeySize
++                throw CryptoKitError.internalBoringSSLError()
+             }
+             return Data($0)
+         }
+@@ -155,7 +155,7 @@ extension OpenSSLXWingPrivateKeyImpl {
+             // The first bytes are the private key (in "seed representation"), the latter bytes are the public key.
+             try bytes.withUnsafeBytes { ptr in
+                 guard ptr.count == Int(XWING_PRIVATE_KEY_BYTES) + Int(XWING_PUBLIC_KEY_BYTES) else {
+-                    throw CryptoKitError.incorrectKeySize
++                    throw CryptoKitError.incorrectParameterSize
+                 }
+                 let privateKeyBytes = UnsafeRawBufferPointer(rebasing: ptr.prefix(Int(XWING_PRIVATE_KEY_BYTES)))
+                 let publicKeyBytes = UnsafeRawBufferPointer(rebasing: ptr.suffix(Int(XWING_PUBLIC_KEY_BYTES)))
+@@ -181,7 +181,7 @@ extension OpenSSLXWingPrivateKeyImpl {
+ 
+             try seedRepresentation.withUnsafeBytes { privateKeyBytes in
+                 guard privateKeyBytes.count == Int(XWING_PRIVATE_KEY_BYTES) else {
+-                    throw CryptoKitError.incorrectKeySize
++                    throw CryptoKitError.incorrectParameterSize
+                 }
+ 
+                 var cbs = CBS()
+@@ -242,7 +242,7 @@ extension OpenSSLXWingPrivateKeyImpl {
+ 
+         func decapsulate(_ encapsulated: Data) throws -> SymmetricKey {
+             guard encapsulated.count == Int(XWING_CIPHERTEXT_BYTES) else {
+-                throw CryptoKitError.incorrectParameterSize
++                throw CryptoKitError.internalBoringSSLError()
+             }
+ 
+             return try SymmetricKey(unsafeUninitializedCapacity: Int(XWING_SHARED_SECRET_BYTES)) {
+--- a/CryptoKit/Key Wrapping/BoringSSL/AESWrap_boring.swift	
++++ b/CryptoKit/Key Wrapping/BoringSSL/AESWrap_boring.swift	
+@@ -46,7 +46,7 @@ enum BoringSSLAESWRAPImpl {
+         }
+ 
+         guard rc >= 0 else {
+-            throw CryptoKitError.internalBoringSSLError()
++            throw CryptoKitError.wrapFailure
+         }
+ 
+         // Assert our 8-byte overhead story was true.
+@@ -85,7 +85,7 @@ enum BoringSSLAESWRAPImpl {
+                 }
+ 
+                 guard rc > 0 else {
+-                    throw CryptoKitError.internalBoringSSLError()
++                    throw CryptoKitError.unwrapFailure
+                 }
+ 
+                 // Assert our 8-byte overhead story is true.
+--- a/CryptoKit/Keys/EC/BoringSSL/NISTCurvesKeys_boring.swift
++++ b/CryptoKit/Keys/EC/BoringSSL/NISTCurvesKeys_boring.swift
+@@ -70,11 +70,25 @@ struct OpenSSLNISTCurvePrivateKeyImpl<Curve: OpenSSLSupportedNISTCurve>: Sendabl
+     }
+ 
+     init<Bytes: ContiguousBytes>(x963: Bytes) throws {
+-        self.key = try BoringSSLECPrivateKeyWrapper(x963Representation: x963)
++        let bytes = x963.withUnsafeBytes { Data($0) }
++        guard bytes.first == 4 else {
++            throw CryptoKitError.internalBoringSSLError()
++        }
++        guard bytes.count == Curve.coordinateByteCount * 3 + 1 else {
++            throw CryptoKitError.underlyingCoreCryptoError(error: -170)
++        }
++        self.key = try BoringSSLECPrivateKeyWrapper(x963Representation: bytes)
+     }
+ 
+     init<Bytes: ContiguousBytes>(data: Bytes) throws {
+-        self.key = try BoringSSLECPrivateKeyWrapper(rawRepresentation: data)
++        guard data.withUnsafeBytes({ $0.count }) == Curve.coordinateByteCount else {
++            throw CryptoKitError.underlyingCoreCryptoError(error: -1)
++        }
++        do {
++            self.key = try BoringSSLECPrivateKeyWrapper(rawRepresentation: data)
++        } catch {
++            throw CryptoKitError.underlyingCoreCryptoError(error: -22)
++        }
+     }
+ 
+     init(seed: Data, compactRepresentable: Bool) throws {
+@@ -101,19 +115,30 @@ struct OpenSSLNISTCurvePublicKeyImpl<Curve: OpenSSLSupportedNISTCurve>: Sendable
+     var key: BoringSSLECPublicKeyWrapper<Curve>
+ 
+     init<Bytes: ContiguousBytes>(compactRepresentation: Bytes) throws {
+-        self.key = try BoringSSLECPublicKeyWrapper(compactRepresentation: compactRepresentation)
++        self.key = try Self.point { try BoringSSLECPublicKeyWrapper(compactRepresentation: compactRepresentation) }
+     }
+ 
+     init<Bytes: ContiguousBytes>(x963Representation: Bytes) throws {
+-        self.key = try BoringSSLECPublicKeyWrapper(x963Representation: x963Representation)
++        self.key = try Self.point { try BoringSSLECPublicKeyWrapper(x963Representation: x963Representation) }
+     }
+ 
+     init<Bytes: ContiguousBytes>(rawRepresentation: Bytes) throws {
+-        self.key = try BoringSSLECPublicKeyWrapper(rawRepresentation: rawRepresentation)
++        self.key = try Self.point { try BoringSSLECPublicKeyWrapper(rawRepresentation: rawRepresentation) }
+     }
+ 
+     init<Bytes: ContiguousBytes>(compressedRepresentation: Bytes) throws {
+-        self.key = try BoringSSLECPublicKeyWrapper(compressedRepresentation: compressedRepresentation)
++        self.key = try Self.point { try BoringSSLECPublicKeyWrapper(compressedRepresentation: compressedRepresentation) }
++    }
++
++    /// There is one error for bytes of a wrong length and for those that are not a point of the curve.
++    private static func point<T>(_ body: () throws -> T) throws -> T {
++        do {
++            return try body()
++        } catch CryptoKitError.invalidParameter {
++            throw CryptoKitError.invalidParameter
++        } catch {
++            throw CryptoKitError.incorrectParameterSize
++        }
+     }
+ 
+     @inlinable
+@@ -595,7 +620,7 @@ extension ContiguousBytes {
+         // of the public key, and the K value of the secret scalar. Let's load that in.
+         try self.withUnsafeBytes { bytesPtr in
+             guard bytesPtr.first == 0x04 else {
+-                throw CryptoKitError.incorrectKeySize  // This is the same error CryptoKit throws on Apple platforms.
++                throw CryptoKitError.invalidParameter
+             }
+ 
+             let stride = (bytesPtr.count - 1) / 3
+@@ -622,7 +647,7 @@ extension ContiguousBytes {
+         // of the public key. Let's load that in.
+         try self.withUnsafeBytes { bytesPtr in
+             guard bytesPtr.first == 0x04 else {
+-                throw CryptoKitError.incorrectKeySize  // This is the same error CryptoKit throws on Apple platforms.
++                throw CryptoKitError.invalidParameter
+             }
+ 
+             return try readRawPublicNumbers(
+@@ -644,7 +669,7 @@ extension ContiguousBytes {
+             case 0x02:
+                 yBit = false
+             default:
+-                throw CryptoKitError.incorrectKeySize  // This is the same error CryptoKit throws on Apple platforms.
++                throw CryptoKitError.invalidParameter
+             }
+ 
+             let xBytes = UnsafeRawBufferPointer(rebasing: bytesPtr.dropFirst())
+--- a/CryptoKit/Signatures/BoringSSL/MLDSA_boring.swift
++++ b/CryptoKit/Signatures/BoringSSL/MLDSA_boring.swift
+@@ -121,7 +121,7 @@ extension MLDSA65 {
+             /// - Throws: `CryptoKitError.incorrectKeySize` if the seed is not 32 bytes long.
+             init(seedRepresentation: some DataProtocol) throws {
+                 guard seedRepresentation.count == MLDSA.seedByteCount else {
+-                    throw CryptoKitError.incorrectKeySize
++                    throw CryptoKitError.incorrectParameterSize
+                 }
+ 
+                 self.key = .init()
+@@ -251,7 +251,7 @@ extension MLDSA65 {
+             /// - Throws: `CryptoKitError.incorrectKeySize` if the raw representation is not the correct size.
+             init(rawRepresentation: some DataProtocol) throws {
+                 guard rawRepresentation.count == MLDSA65.InternalPublicKey.Backing.byteCount else {
+-                    throw CryptoKitError.incorrectKeySize
++                    throw CryptoKitError.internalBoringSSLError()
+                 }
+ 
+                 self.key = .init()
+@@ -417,7 +417,7 @@ extension MLDSA87 {
+             /// - Throws: `CryptoKitError.incorrectKeySize` if the seed is not 32 bytes long.
+             init(seedRepresentation: some DataProtocol) throws {
+                 guard seedRepresentation.count == MLDSA.seedByteCount else {
+-                    throw CryptoKitError.incorrectKeySize
++                    throw CryptoKitError.incorrectParameterSize
+                 }
+ 
+                 self.key = .init()
+@@ -547,7 +547,7 @@ extension MLDSA87 {
+             /// - Throws: `CryptoKitError.incorrectKeySize` if the raw representation is not the correct size.
+             init(rawRepresentation: some DataProtocol) throws {
+                 guard rawRepresentation.count == MLDSA87.InternalPublicKey.Backing.byteCount else {
+-                    throw CryptoKitError.incorrectKeySize
++                    throw CryptoKitError.internalBoringSSLError()
+                 }
+ 
+                 self.key = .init()
+--- a/CryptoKit/Util/BoringSSL/CryptoKitErrors_boring.swift
++++ b/CryptoKit/Util/BoringSSL/CryptoKitErrors_boring.swift
+@@ -22,10 +22,11 @@
+ 
+ @available(macOS 10.15, iOS 13, watchOS 6, tvOS 13, macCatalyst 13, visionOS 1.0, *)
+ extension CryptoKitError {
+-    /// A helper function that packs the value of `ERR_get_error` into the internal error field.
++    /// What CryptoKit gives when a parameter is wrong: the codes of BoringSSL say nothing to anyone.
+     @usableFromInline
+     static func internalBoringSSLError() -> CryptoKitError {
+-        .underlyingCoreCryptoError(error: Int32(bitPattern: ERR_get_error()))
++        ERR_clear_error()
++        return .underlyingCoreCryptoError(error: -7)
+     }
+ }
+ #endif  // canImport(CryptoKit)
+--- a/CryptoBoringWrapper/CryptoKitErrors_boring.swift
++++ b/CryptoBoringWrapper/CryptoKitErrors_boring.swift
+@@ -39,9 +39,10 @@ public enum CryptoBoringWrapperError: Error {
+ 
+ @available(macOS 10.15, iOS 13, watchOS 6, tvOS 13, macCatalyst 13, visionOS 1.0, *)
+ extension CryptoBoringWrapperError {
+-    /// A helper function that packs the value of `ERR_get_error` into the internal error field.
++    /// What CryptoKit gives when a parameter is wrong: the codes of BoringSSL say nothing to anyone.
+     @usableFromInline
+     package static func internalBoringSSLError() -> CryptoBoringWrapperError {
+-        .underlyingCoreCryptoError(error: Int32(bitPattern: ERR_get_error()))
++        ERR_clear_error()
++        return .underlyingCoreCryptoError(error: -7)
+     }
+ }

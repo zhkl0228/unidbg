@@ -31,6 +31,7 @@ sources regex/swift-experimental-string-processing swiftlang/swift-experimental-
 sources swift-foundation swiftlang/swift-foundation "swift-$VERSION-RELEASE" \
   Sources/FoundationEssentials/Locale Sources/FoundationInternationalization/Locale
 sources swift-system apple/swift-system 1.9.1 Sources
+sources swift-crypto apple/swift-crypto 5.4.0 Sources
 sources swift-5.4.3 swiftlang/swift swift-5.4.3-RELEASE stdlib/public/Darwin stdlib/public/Platform stdlib/public/SwiftShims
 sources swift-5.2.5 swiftlang/swift swift-5.2.5-RELEASE stdlib/public/Darwin
 
@@ -83,6 +84,8 @@ for module in "${FROM_5_2_5[@]}"; do
 done
 cp -R "$WORK/swift-5.4.3/stdlib/public/SwiftShims" "$OVERLAYS/shims"
 cp -R Darwin Foundation "$OVERLAYS/"
+cp -R "$WORK/swift-crypto/Sources/Crypto" "$OVERLAYS/CryptoKit"
+cp -R "$WORK/swift-crypto/Sources/CryptoBoringWrapper" "$OVERLAYS/"
 cp "$WORK"/swift-5.4.3/stdlib/public/Platform/{Darwin.swift.gyb,MachError.swift,POSIXError.swift,Platform.swift,TiocConstants.swift,tgmath.swift.gyb} "$OVERLAYS/Darwin/"
 cp "$SWIFT"/stdlib/private/OSLog/OSLog*.swift "$OVERLAYS/os/"
 find "$WORK/swift-system/Sources/System" -name "*.swift" -not -path "*/IORing/*" -exec cp {} "$OVERLAYS/System/" \;
@@ -168,3 +171,46 @@ done
 mv "$OVERLAYS/Foundation" "$OVERLAYS/Foundation_additions"
 overlay Foundation_additions -module-name FoundationNewer -package-name unidbg -enable-experimental-feature "AvailabilityMacro=FoundationPreview 6.2:iOS 8.0" \
   -I "$OVERLAYS/Foundation_additions/shims" "$PWD/../../../resources/ios/7.1/usr/lib/libicucore.A.dylib" -lc++ "${CODED[@]}"
+
+# CryptoKit is swift-crypto, which has BoringSSL and XKCP inside where that of Apple uses corecrypto
+
+CRYPTO="$OBJECTS/crypto"
+FRAMEWORK="$RESOURCES/../../../System/Library/Frameworks/CryptoKit.framework"
+mkdir -p "$CRYPTO" "$FRAMEWORK"
+
+# crypto_objects FOLDER [argument of clang...]: compiles the files whose names it reads
+crypto_objects() {
+  local file
+  while read -r file; do
+    (cd "$WORK/swift-crypto/Sources/$1" && xcrun -sdk iphoneos clang -target "$TARGET" -Os -fvisibility=hidden -w "-ffile-prefix-map=$WORK/=" -I include "${@:2}" \
+      -c -o "$CRYPTO/$1-${file//\//_}.o" "$file")
+  done
+}
+
+(cd "$WORK/swift-crypto/Sources/CCryptoBoringSSL" && find crypto gen third_party -name "*.cc" -o -name "*-apple.S") |
+  grep -v -e x86 -e 586 -e "^crypto/bio/connect.cc" -e "^crypto/bio/socket" | crypto_objects CCryptoBoringSSL -std=c++17 -fno-exceptions -fno-rtti
+(cd "$WORK/swift-crypto/Sources/CXKCP" && find . -name "*.c") | crypto_objects CXKCP -DXKCP_has_KeccakP1600 -I FIPS202-opt64
+(cd "$WORK/swift-crypto/Sources/CXKCPShims" && find . -name "*.c") | crypto_objects CXKCPShims -I ../CXKCP/include
+
+find "$OVERLAYS/CryptoKit" -name "*.gyb" -delete # what comes out of them is there as well
+python3 "$SWIFT/utils/gyb" --line-directive= -o "$OVERLAYS/CryptoKit/SecureEnclave.swift" CryptoKit/SecureEnclave.swift.gyb
+# These are the sources of the module itself, not of the one that passes on the CryptoKit of the system
+find "$OVERLAYS/CryptoKit" "$OVERLAYS/CryptoBoringWrapper" -name "*.swift" -exec perl -pi -e \
+  's/canImport\((?:CryptoKit|FoundationEssentials)\)/UNIDBG_NEVER/g; s/(?<![\w.])Crypto\.(?=[DEKM])/CryptoKit./g' {} +
+# Nothing that uses BoringSSL can be inlined into a target, which is an error for a library that may change
+find "$OVERLAYS/CryptoKit" -path "*BoringSSL/*" -name "*.swift" -exec perl -pi -e 's/^ *\@(?:inlinable|usableFromInline)\n//; s/\@(?:inlinable|usableFromInline) //g' {} +
+
+# crypto_swift MODULE [argument of the compiler...]
+crypto_swift() {
+  find "$OVERLAYS/$1" -name "*.swift" -print0 | xargs -0 xcrun -sdk iphoneos swiftc -target "$TARGET" -O -wmo -parse-as-library -swift-version 5 "${SWIFT_FLAGS[@]}" \
+    -suppress-warnings -module-name "$1" -package-name swift_crypto -D CRYPTO_IN_SWIFTPM -enable-experimental-feature CheckImplementationOnly \
+    -enable-experimental-feature Lifetimes -enable-experimental-feature SourceWarningControl -enable-upcoming-feature MemberImportVisibility \
+    -I "$WORK/swift-crypto/Sources/CCryptoBoringSSL/include" -I "$WORK/swift-crypto/Sources/CXKCP/include" -I "$WORK/swift-crypto/Sources/CXKCPShims/include" \
+    -I "$CRYPTO" "${@:2}"
+}
+
+crypto_swift CryptoBoringWrapper -static -emit-module -emit-module-path "$CRYPTO/CryptoBoringWrapper.swiftmodule" -c -o "$CRYPTO/CryptoBoringWrapper.o"
+crypto_swift CryptoKit -enable-library-evolution -emit-library -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -lc++ \
+  -Xlinker -unexported_symbol -Xlinker '_$s19CryptoBoringWrapper*' -Xlinker -install_name -Xlinker /System/Library/Frameworks/CryptoKit.framework/CryptoKit \
+  -o "$OBJECTS/CryptoKit" "$CRYPTO"/*.o
+xcrun strip -x -o "$FRAMEWORK/CryptoKit" "$OBJECTS/CryptoKit"

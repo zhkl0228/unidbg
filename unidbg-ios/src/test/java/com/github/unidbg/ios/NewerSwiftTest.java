@@ -8,7 +8,7 @@ import java.io.IOException;
 
 /**
  * The libraries of Swift that src/main/native/ios/swift builds, of which the older part of a target uses those that the frameworks have
- * by now as well. The functions are in src/test/native/newer_swift.swift.
+ * by now as well, and CryptoKit and Combine. The functions are in src/test/native/newer_swift.swift and newer_frameworks.swift.
  */
 @RunWith(Parameterized.class)
 public class NewerSwiftTest extends AbstractNativeTest {
@@ -51,6 +51,16 @@ public class NewerSwiftTest extends AbstractNativeTest {
     @Test
     public void locales() throws IOException {
         check("newer_locales");
+    }
+
+    @Test
+    public void crypto() throws IOException {
+        check("newer_digests", "newer_ciphers", "newer_curves", "newer_invalid_keys", "newer_encapsulation", "newer_enclave");
+    }
+
+    @Test
+    public void publishers() throws IOException {
+        check("newer_publishers", "newer_foundation_publishers", "newer_publisher_values");
     }
 
 }

@@ -8,17 +8,17 @@ import simd
 
 // What the Swift libraries have had since iOS 15. A function returns 0, or the line of what is not as it should be. They run the same on a Mac.
 
-private struct Failure: Error {
+struct Failure: Error {
   let line: Int32
 }
 
-private func expect(_ condition: Bool, line: Int32 = #line) throws {
+func expect(_ condition: Bool, line: Int32 = #line) throws {
   if !condition {
     throw Failure(line: line)
   }
 }
 
-private func run(_ body: () throws -> Void) -> Int32 {
+func run(_ body: () throws -> Void) -> Int32 {
   do {
     try body()
     return 0
@@ -30,7 +30,7 @@ private func run(_ body: () throws -> Void) -> Int32 {
   }
 }
 
-private func runTask(_ body: @escaping @Sendable () async throws -> Void) -> Int32 {
+func runTask(_ body: @escaping @Sendable () async throws -> Void) -> Int32 {
   let result = Box<Int32>(-1)
   let done = DispatchSemaphore(value: 0)
   Task.detached {
@@ -47,7 +47,7 @@ private func runTask(_ body: @escaping @Sendable () async throws -> Void) -> Int
   return done.wait(timeout: .now() + 30) == .success ? result.value : -2
 }
 
-private final class Box<T>: @unchecked Sendable {
+final class Box<T>: @unchecked Sendable {
   var value: T
 
   init(_ value: T) {

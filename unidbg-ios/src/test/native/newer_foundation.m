@@ -424,6 +424,19 @@ API int foundation_more_urls() {
   return 0;
 }
 
+API int foundation_dictionaries() {
+  @autoreleasepool {
+    NSMutableDictionary *dictionary = [NSMutableDictionary dictionaryWithObject:@1 forKey:@"a"];
+    dictionary[@"b"] = @2;
+    dictionary[@"a"] = nil;
+    dictionary[@"none"] = nil;
+    CHECK([dictionary isEqual:@{@"b": @2}]);
+    NSThread.currentThread.threadDictionary[@"b"] = nil;
+    CHECK(!NSThread.currentThread.threadDictionary[@"b"]);
+    return 0;
+  }
+}
+
 API int foundation_more() {
   @autoreleasepool {
     CHECK([[@"\u5317\u4eac" stringByApplyingTransform:NSStringTransformToLatin reverse:NO] isEqual:@"b\u011bi j\u012bng"]);

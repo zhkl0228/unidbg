@@ -158,10 +158,12 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
   `NSPersonNameComponents` and `NSMorphology`. ICU 51 also knows less of locales: "en" is the parent of "en-AU", not "en-GB".
 - `Accelerate` misses 358 functions of vDSP, vForce and vImage, `Network` 152 of `nw_*`, and `CoreGraphics` 40 for paths and
   contexts, as the stand-ins do not have them.
-- `AppleArchive` needs `CryptoKit` for encrypted archives, and `WebKit` the `ProxyConfiguration` of `Network`.
-- Without a library here: `CarPlay`, `Combine`, `CoreMIDI`, `CryptoKit`, `CryptoTokenKit`, `ExtensionFoundation`, `HealthKit`,
-  `IdentityLookup`, `MLCompute`, `NearbyInteraction`, `OSLog`, `PassKit`, `PencilKit`, `QuickLook`, `ShazamKit`,
-  `SoundAnalysis`, `Spatial`, `Speech` and `VideoToolbox`.
+- `WebKit` needs the `ProxyConfiguration` of `Network`.
+- Without a library here: `CarPlay`, `CoreMIDI`, `CryptoTokenKit`, `ExtensionFoundation`, `HealthKit`, `IdentityLookup`,
+  `MLCompute`, `NearbyInteraction`, `OSLog`, `PassKit`, `PencilKit`, `QuickLook`, `ShazamKit`, `SoundAnalysis`, `Spatial`,
+  `Speech` and `VideoToolbox`.
+- `CryptoKit` has the public interface only: what Apple keeps for its own frameworks is missing. A key of its `SecureEnclave`
+  is an ordinary one, and neither its access control nor the `LAContext` counts.
 - A `Logger` and an `OSSignposter` are always disabled, just as `os_log` is.
 
 ### Libdispatch and system services
@@ -201,8 +203,7 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
   and one that is valid for a long time.
 - A key of the Secure Enclave is an ordinary one, whose number the keychain file has. The keychain throws for
   `kSecMatchHostOrSubdomainOfHost`, and tells of the access control of an item only when it was added with one.
-- An `NSURLSession` has HTTP/1.1 and TLS up to 1.2. The tasks for WebSocket and for streams, the metrics and the publishers
-  of Combine are missing.
+- An `NSURLSession` has HTTP/1.1 and TLS up to 1.2. The tasks for WebSocket and for streams and the metrics are missing.
 - The trust of a certificate tells nothing about extended validation and asks for no revocation. A chain without its
   intermediates fails, which a device may complete with those that it has seen before. A certificate that Java does not read
   throws, for example one without a subject whose alternative names are not critical.
