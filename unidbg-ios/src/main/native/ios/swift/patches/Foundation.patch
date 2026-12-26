@@ -1,0 +1,101 @@
+--- a/Foundation/Locale+Components_ICU.swift
++++ b/Foundation/Locale+Components_ICU.swift
+@@ -91,24 +91,8 @@
+     /// - Parameter locale: The locale whose identifier is used to create the component. If `Locale.current` or `Locale.autoupdatingCurrent` is specified, the created `Locale.Components` will contain user's preferred values as set in the system settings if available.
+     public init(locale: Locale) {
+         self = .init(identifier: locale.identifier)
+-
+-        // Special case: the current locale may have user preferences override. These values should be reflected in the created Locale.Components too.
+-        applyPreferencesOverride(locale)
+     }
+ 
+-    private mutating func applyPreferencesOverride(_ locale: Locale) {
+-        if hourCycle == nil, let hc = locale.forceHourCycle {
+-            hourCycle = hc
+-        }
+-        
+-        if measurementSystem == nil, let ms = locale.forceMeasurementSystem {
+-            measurementSystem = ms
+-        }
+-
+-        if firstDayOfWeek == nil, let weekday = locale.forceFirstWeekday(locale._calendarIdentifier) {
+-            firstDayOfWeek = weekday
+-        }
+-    }
+ }
+ 
+ @available(macOS 13, iOS 16, tvOS 16, watchOS 9, *)
+@@ -577,60 +561,6 @@
+         return Locale.NumberingSystem(String(cString: name))
+     }
+ 
+-    internal static func validNumberingSystems(for localeId: String) -> [Locale.NumberingSystem] {
+-        // The result is ordered
+-        var result: [Locale.NumberingSystem] = []
+-        var components = Locale.Components(identifier: localeId)
+-
+-        // 1. If there is an explicitly defined override numbering system, add it first to the list.
+-        if let numbers = components.numberingSystem {
+-            result.append(numbers)
+-        }
+-
+-        // 2. Query ICU for additional supported numbering systems
+-        let queryList: [String]
+-        // For Chinese & Thai, although there is a traditional numbering system, it is not one that users will expect to use as a numbering system in the system. (cf. <rdar://problem/19742123&20068835>)
+-        if let languageCode = components.languageComponents.languageCode, !(languageCode == .thai || languageCode == .chinese || languageCode.identifier == "wuu" || languageCode == .cantonese) {
+-            queryList = ["default", "native", "traditional", "finance"]
+-        } else {
+-            queryList = ["default"]
+-        }
+-
+-        for q in queryList {
+-            components.numberingSystem = .init(q)
+-            let localeIDWithNumbers = components.icuIdentifier
+-
+-            var status = U_ZERO_ERROR
+-            let numberingSystem = unumsys_open(localeIDWithNumbers, &status)
+-            defer { unumsys_close(numberingSystem) }
+-            guard status.isSuccess else {
+-                continue
+-            }
+-
+-            // We do not support numbering systems that are algorithmic (like the traditional ones for Hebrew, etc.) and ones that are not base 10.
+-            guard !unumsys_isAlgorithmic(numberingSystem).boolValue && unumsys_getRadix(numberingSystem) == 10 else {
+-                continue
+-            }
+-
+-            guard let name = unumsys_getName(numberingSystem) else {
+-                continue
+-            }
+-
+-            let ns = Locale.NumberingSystem(String(cString: name))
+-            if !result.contains(ns) {
+-                result.append(ns)
+-            }
+-        }
+-
+-         // 3. Add `latn` (if required) which we support that for all languages.
+-        let latn = Locale.NumberingSystem("latn")
+-        if !result.contains(latn) {
+-            result.append(latn)
+-        }
+-
+-        return result
+-    }
+-    
+     /// Create a `NumberingSystem` from a complete Locale identifier, or nil if does not explicitly specify one.
+     internal init?(localeIdentifierIfSpecified localeIdentifier: String) {
+         // Just verify it has a value at all, but pass the whole identifier to `NumberingSystem`
+@@ -689,9 +619,9 @@
+     ///
+     /// If the system can't determine a parent language, this value is `nil`.
+     public var parent: Locale.Language? {
+-        let parentID = _withFixedCharBuffer { buffer, size, status in
+-            return ualoc_getAppleParent(components.identifier, buffer, size, &status)
+-        }
++        let parentID: String? = _withFixedCharBuffer { buffer, size, status in
++            return uloc_getParent(components.identifier, buffer, size, &status)
++        } ?? "root"
+ 
+         if let parentID {
+             let comp = Locale.Language.Components(identifier: parentID)

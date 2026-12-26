@@ -1,0 +1,27 @@
+--- a/os/os_signpost.swift
++++ b/os/os_signpost.swift
+@@ -118,7 +118,7 @@
+     public let rawValue: String
+     public static let pointsOfInterest =
+         Category(string: String(cString: _swift_os_signpost_points_of_interest()))
+-    private init(string: String) {
++    internal init(string: String) {
+       self.rawValue = string
+     }
+   }
+--- a/os/thunks.mm
++++ b/os/thunks.mm
+@@ -10,11 +10,11 @@
+ //
+ //===----------------------------------------------------------------------===//
+ 
+-#include <swift/Runtime/Debug.h>
++extern "C" void swift_reportError(unsigned flags, const char *message);
+ #include "thunks.h"
+ 
+ extern "C" void
+ _swift_os_log_reportError(uint32_t flags, const char *message)
+ {
+-	swift::swift_reportError(flags, message);
++	swift_reportError(flags, message);
+ }

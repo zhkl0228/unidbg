@@ -64,6 +64,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -370,6 +371,11 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             image.exportDylibs.add(additions);
         }
 
+        Map<String, String> swiftLibraries = findSwiftLibraries(libraryFile, layout, image.neededList);
+        for (String swiftLibrary : swiftLibraries.values()) {
+            image.neededList.add(new NeedLibrary(swiftLibrary, false, false));
+        }
+
         Logger log = LoggerFactory.getLogger("com.github.unidbg.ios." + dyId);
         if (!log.isDebugEnabled()) {
             log = MachOLoader.log;
@@ -382,11 +388,20 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         if (runPaths.isEmpty()) {
             runPaths.add(new RunPath(libraryFile, FilenameUtils.getFullPathNoEndSeparator(layout.dylibPath)));
         }
+        loadingPaths.add(layout.installPath);
         Map<String, Module> exportModules = loadExportModules(log, libraryFile, dyId, image.exportDylibs, runPaths);
 
         Map<String, Module> neededLibraries = new LinkedHashMap<>();
         Map<String, Module> upwardLibraries = new LinkedHashMap<>();
         final List<NeedLibrary> lazyLoadNeededList = loadNeeded ? loadNeededLibraries(log, libraryFile, dyId, image.neededList, runPaths, neededLibraries) : image.neededList;
+
+        for (Map.Entry<String, String> entry : swiftLibraries.entrySet()) {
+            MachOModule framework = modules.get(entry.getKey());
+            MachOModule swiftLibrary = modules.get(FilenameUtils.getName(entry.getValue()));
+            if (framework != null && swiftLibrary != null) { // none is loaded without the needed libraries
+                framework.exportModules.put(FilenameUtils.getBaseName(swiftLibrary.name), swiftLibrary);
+            }
+        }
 
         if (log.isDebugEnabled()) {
             log.debug("load dyId={}, base=0x{}, neededLibraries={}, upwardLibraries={}", dyId, Long.toHexString(loadBase), neededLibraries, upwardLibraries);
@@ -399,6 +414,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 image.fEHFrameSection, image.fUnwindInfoSection, image.threadLocalSection, image.objcSections, image.segments.toArray(new Segment[0]), libraryFile, initFunctionFilter);
         module.runPaths = runPaths;
         addModule(module, layout.dylibPath, isExecutable, layout.subModule);
+        loadingPaths.remove(layout.installPath);
         processRebase(log, module);
         onSystemModuleLoaded(module);
 
@@ -489,6 +505,35 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         ADDITIONS.put("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", "/usr/lib/libcorefoundation_additions.dylib");
         ADDITIONS.put("/System/Library/Frameworks/Foundation.framework/Foundation", "/usr/lib/libfoundation_additions.dylib");
         ADDITIONS.put("/System/Library/Frameworks/Security.framework/Security", "/usr/lib/libsecurity_additions.dylib");
+        ADDITIONS.put("/usr/lib/swift/libswiftFoundation.dylib", "/usr/lib/swift/libswiftFoundation_additions.dylib");
+    }
+
+    private static final String FRAMEWORKS = "/System/Library/Frameworks/";
+    private static final String SWIFT_LIBRARIES = "/usr/lib/swift/";
+    private static final String SWIFT_CORE = SWIFT_LIBRARIES + "libswiftCore.dylib";
+
+    /**
+     * The Swift part of a framework used to be a library in /usr/lib/swift. Since iOS 16 it has been moving into the framework itself,
+     * where a program made for such a system looks for it. Here it still is that library, which the framework exports to programs in Swift.
+     *
+     * @return the library by the name of the framework, for each one that the image links
+     */
+    private Map<String, String> findSwiftLibraries(LibraryFile libraryFile, ImageLayout layout, List<NeedLibrary> neededList) throws IOException {
+        if (emulator.is32Bit() || neededList.stream().noneMatch(library -> SWIFT_CORE.equals(library.path)) ||
+                layout.installPath != null && layout.installPath.startsWith(SWIFT_LIBRARIES)) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> swiftLibraries = new LinkedHashMap<>();
+        for (NeedLibrary library : neededList) {
+            if (library.path.startsWith(FRAMEWORKS)) {
+                String framework = FilenameUtils.getName(library.path);
+                String swiftLibrary = SWIFT_LIBRARIES + "libswift" + framework + ".dylib";
+                if (resolveLibrary(libraryFile, swiftLibrary, Collections.emptySet()) != null) {
+                    swiftLibraries.put(framework, swiftLibrary);
+                }
+            }
+        }
+        return swiftLibraries;
     }
 
     private static final String UI_KIT = "/System/Library/Frameworks/UIKit.framework/UIKit";
@@ -2039,6 +2084,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     final Map<String, MachOModule> modules = new LinkedHashMap<>();
     final Map<String, MachOModule> path_modules = new HashMap<>();
+    /** The install paths of the libraries that are mapped, but wait for others to be loaded before they are modules. */
+    final Set<String> loadingPaths = new HashSet<>();
 
     private int get_segment_protection(MachO.VmProt vmProt) {
         int prot = UnicornConst.UC_PROT_NONE;

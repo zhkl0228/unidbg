@@ -149,7 +149,9 @@ final class FixupChains {
                     return null;
                 }
                 if (targetImage == null) {
-                    log.info("resolveSymbol libraryOrdinal={}, symbolName={}, path={}, module={}", libraryOrdinal, symbolName, path, mm.getPath());
+                    if (!loader.loadingPaths.contains(path)) { // otherwise it is bound as soon as that library is there
+                        log.info("resolveSymbol libraryOrdinal={}, symbolName={}, path={}, module={}", libraryOrdinal, symbolName, path, mm.getPath());
+                    }
                     return null;
                 }
                 return loader.findSymbolInternal(targetImage, symbolName);

@@ -1,0 +1,31 @@
+--- a/XPC/XPC.swift
++++ b/XPC/XPC.swift
+@@ -11,7 +11,7 @@
+ //===----------------------------------------------------------------------===//
+ 
+ @_exported import XPC
+-import _SwiftXPCOverlayShims
++import _SwiftXPCOverlayShimsForDevices
+ 
+ //===----------------------------------------------------------------------===//
+ // XPC Types
+@@ -80,9 +80,6 @@
+ 	return _swift_xpc_type_ERROR()
+ }
+ 
+-public var XPC_TYPE_ACTIVITY: xpc_type_t {
+-	return _swift_xpc_type_ACTIVITY()
+-}
+ 
+ //===----------------------------------------------------------------------===//
+ // Macros
+--- a/shims/XPCOverlayShims.h
++++ b/shims/XPCOverlayShims.h
+@@ -52,7 +52,6 @@
+ SWIFT_XPC_TYPE(ARRAY)
+ SWIFT_XPC_TYPE(DICTIONARY)
+ SWIFT_XPC_TYPE(ERROR)
+-SWIFT_XPC_TYPE(ACTIVITY)
+ 
+ #undef SWIFT_XPC_TYPE
+ 

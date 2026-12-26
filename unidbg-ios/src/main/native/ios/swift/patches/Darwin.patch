@@ -1,0 +1,35 @@
+--- a/Darwin/POSIXError.swift
++++ b/Darwin/POSIXError.swift
+@@ -259,8 +259,15 @@
+   /// Must be equal largest errno.
+   public static var ELAST: POSIXErrorCode { return EQFULL }
+     
+-  // FIXME: EOPNOTSUPP has different values depending on __DARWIN_UNIX03 and
+-  // KERNEL.
++  /// Operation not supported on socket. Not a case, as it is ENOTSUP in the kernel.
++  public static var EOPNOTSUPP: POSIXErrorCode { return unsafeBitCast(102 as Int32, to: POSIXErrorCode.self) }
++
++  public init?(rawValue: Int32) {
++    if rawValue < 1 || rawValue > 106 {
++      return nil
++    }
++    self = unsafeBitCast(rawValue, to: POSIXErrorCode.self)
++  }
+ }
+ 
+ #elseif os(Linux) || os(Android)
+--- a/Darwin/Platform.swift
++++ b/Darwin/Platform.swift
+@@ -426,8 +426,11 @@
+ 
+ // Some platforms don't have `extern char** environ` imported from C.
+ #if os(macOS) || os(iOS) || os(watchOS) || os(tvOS) || os(FreeBSD) || os(OpenBSD) || os(PS4)
++@_silgen_name("_NSGetEnviron")
++private func _NSGetEnviron() -> UnsafeMutablePointer<UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>>
++
+ public var environ: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?> {
+-  return _swift_stdlib_getEnviron()
++  return _NSGetEnviron().pointee
+ }
+ #elseif os(Linux)
+ public var environ: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?> {

@@ -1,0 +1,65 @@
+--- a/Dispatch/Block.swift
++++ b/Dispatch/Block.swift
+@@ -49,6 +49,10 @@
+ 			qos.qosClass.rawValue, Int32(qos.relativePriority), block)
+ 	}
+ 
++	public init(flags: DispatchWorkItemFlags = [], block: @escaping @convention(block) () -> Void) {
++		_block = _swift_dispatch_block_create_noescape(__dispatch_block_flags_t(rawValue: flags.rawValue), block)
++	}
++
+ 	// Used by DispatchQueue.synchronously<T> to provide a path through
+ 	// dispatch_block_t, as we know the lifetime of the block in question.
+ 	internal init(flags: DispatchWorkItemFlags = [], noescapeBlock: () -> Void) {
+--- a/Dispatch/Dispatch.mm
++++ b/Dispatch/Dispatch.mm
+@@ -10,7 +10,7 @@
+ //
+ //===----------------------------------------------------------------------===//
+ 
+-#include <swift/Runtime/Debug.h>
++extern "C" void swift_reportError(unsigned flags, const char *message);
+ #include <dispatch/dispatch.h>
+ #include <objc/runtime.h>
+ #include <stdio.h>
+@@ -51,7 +51,7 @@
+ extern "C" void
+ _swift_dispatch_source_create_abort(void)
+ {
+-  swift::swift_reportError(0,
++  swift_reportError(0,
+       "dispatch_source_create returned NULL, invalid parameters passed to dispatch_source_create");
+   abort();
+ }
+--- a/Dispatch/Queue.swift
++++ b/Dispatch/Queue.swift
+@@ -33,7 +33,7 @@
+ 		@available(macOS 10.12, iOS 10.0, tvOS 10.0, watchOS 3.0, *)
+ 		public static let initiallyInactive = Attributes(rawValue: 1<<2)
+ 
+-		fileprivate func _attr() -> __OS_dispatch_queue_attr? {
++		internal func _attr() -> __OS_dispatch_queue_attr? {
+ 			var attr: __OS_dispatch_queue_attr?
+ 
+ 			if self.contains(.concurrent) {
+--- a/shims/DispatchOverlayShims.h
++++ b/shims/DispatchOverlayShims.h
+@@ -163,6 +163,18 @@
+   dispatch_sync(queue, block);
+ }
+ 
++static inline void _swift_dispatch_async_and_wait(
++    dispatch_queue_t queue,
++    __swift_shims_dispatch_block_t SWIFT_DISPATCH_NOESCAPE block) {
++  dispatch_async_and_wait(queue, block);
++}
++
++static inline void _swift_dispatch_barrier_async_and_wait(
++    dispatch_queue_t queue,
++    __swift_shims_dispatch_block_t SWIFT_DISPATCH_NOESCAPE block) {
++  dispatch_barrier_async_and_wait(queue, block);
++}
++
+ static inline void _swift_dispatch_barrier_async(
+     dispatch_queue_t queue,
+     __swift_shims_dispatch_block_t block) {

@@ -1,0 +1,99 @@
+--- a/CoreGraphics/CoreGraphics.swift
++++ b/CoreGraphics/CoreGraphics.swift
+@@ -20,7 +20,7 @@
+ extension CGAffineTransform: Equatable {
+   public static func ==(lhs: CGAffineTransform,
+                         rhs: CGAffineTransform) -> Bool {
+-    return lhs.__equalTo(rhs)
++    return CGAffineTransformEqualToTransform(lhs, rhs)
+   }
+ }
+ 
+@@ -252,7 +252,7 @@
+   
+   init?(dictionaryRepresentation dict: CFDictionary) {
+     var point = CGPoint()
+-    if CGPoint.__setFromDictionaryRepresentation(dict, &point) {
++    if CGPointMakeWithDictionaryRepresentation(dict, &point) {
+       self = point
+     } else {
+       return nil
+@@ -319,7 +319,7 @@
+ 
+   init?(dictionaryRepresentation dict: CFDictionary) {
+     var size = CGSize()
+-    if CGSize.__setFromDictionaryRepresentation(dict, &size) {
++    if CGSizeMakeWithDictionaryRepresentation(dict, &size) {
+       self = size
+     } else {
+       return nil
+@@ -442,7 +442,7 @@
+ 
+   init?(dictionaryRepresentation dict: CFDictionary) {
+     var rect = CGRect()
+-    if CGRect.__setFromDictionaryRepresentation(dict, &rect) {
++    if CGRectMakeWithDictionaryRepresentation(dict, &rect) {
+       self = rect
+     } else {
+       return nil
+@@ -455,16 +455,15 @@
+   {
+     var slice = CGRect.zero
+     var remainder = CGRect.zero
+-    self.__divided(slice: &slice, remainder: &remainder, atDistance: atDistance,
+-           from: fromEdge)
++    __CGRectDivide(self, &slice, &remainder, atDistance, fromEdge)
+     return (slice, remainder)
+   }
+ 
+   @available(*, unavailable, renamed: "minX")
+-  var x: CGFloat { return minX }
++  var x: CGFloat { return origin.x }
+ 
+   @available(*, unavailable, renamed: "minY")
+-  var y: CGFloat { return minY }
++  var y: CGFloat { return origin.y }
+ }
+ 
+ extension CGRect : CustomReflectable {
+@@ -494,7 +493,7 @@
+ extension CGRect : Equatable {
+   @_transparent // @fragile
+   public static func == (lhs: CGRect, rhs: CGRect) -> Bool {
+-    return lhs.equalTo(rhs)
++    return CGRectEqualToRect(lhs, rhs)
+   }
+ }
+ 
+--- a/CoreGraphics/Private.swift
++++ b/CoreGraphics/Private.swift
+@@ -14,10 +14,6 @@
+ // so that tools can help with migration
+ 
+ // @available(*, unavailable, renamed:"DispatchQueue.init(label:attributes:target:)")
+-@available(*, unavailable, message:"Use == instead")
+-public func CGAffineTransformEqualToTransform(_ t1: CGAffineTransform, _ t2: CGAffineTransform) -> Bool
+-  { fatalError() }
+-
+ @available(*, unavailable, message:"Use class var white/black/clear instead")
+ public func CGColorGetConstantColor(_ colorName: CFString?) -> CGColor? 
+   { fatalError() }
+@@ -128,18 +124,6 @@
+ 
+ @available(*, unavailable, message:"Use divided(atDistance:from:)")
+ public func CGRectDivide(_ rect: CGRect, _ slice: UnsafeMutablePointer<CGRect>, _ remainder: UnsafeMutablePointer<CGRect>, _ amount: CGFloat, _ edge: CGRectEdge) 
+-  { fatalError() }
+-
+-@available(*, unavailable, message:"Use CGPoint.init(dictionaryRepresentation:)")
+-public func CGPointMakeWithDictionaryRepresentation(_ dict: CFDictionary?, _ point: UnsafeMutablePointer<CGPoint>) -> Bool 
+-  { fatalError() }
+-
+-@available(*, unavailable, message:"Use CGSize.init(dictionaryRepresentation:)")
+-public func CGSizeMakeWithDictionaryRepresentation(_ dict: CFDictionary?, _ size: UnsafeMutablePointer<CGSize>) -> Bool 
+-  { fatalError() }
+-
+-@available(*, unavailable, message:"Use CGRect.init(dictionaryRepresentation:)")
+-public func CGRectMakeWithDictionaryRepresentation(_ dict: CFDictionary?, _ rect: UnsafeMutablePointer<CGRect>) -> Bool 
+   { fatalError() }
+ 
+ @available(*, unavailable, renamed:"CGImage.copy(self:maskingColorComponents:)")

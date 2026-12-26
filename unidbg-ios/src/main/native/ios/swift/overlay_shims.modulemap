@@ -1,0 +1,20 @@
+// The headers of swift-5.4.3's SwiftShims that the overlays need. The rest of its modules are in the SDK, as is one named _SwiftXPCOverlayShims.
+
+module _SwiftCoreFoundationOverlayShims {
+  header "CoreFoundationOverlayShims.h"
+}
+module _SwiftCoreMediaOverlayShims {
+  header "CoreMediaOverlayShims.h"
+}
+module _SwiftDispatchOverlayShims {
+  header "DispatchOverlayShims.h"
+}
+module _SwiftObjectiveCOverlayShims {
+  header "ObjectiveCOverlayShims.h"
+}
+module _SwiftUIKitOverlayShims {
+  header "UIKitOverlayShims.h"
+}
+module _SwiftXPCOverlayShimsForDevices {
+  header "XPCOverlayShims.h"
+}

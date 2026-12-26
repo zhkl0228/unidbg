@@ -1,0 +1,12 @@
+--- a/CloudKit/NestedNames.swift
++++ b/CloudKit/NestedNames.swift
+@@ -19,9 +19,6 @@
+ extension CKContainer {
+     @available(swift 4.2)
+     public enum Application {
+-        public typealias Permissions = CKContainer_Application_Permissions
+-        public typealias PermissionStatus = CKContainer_Application_PermissionStatus
+-        public typealias PermissionBlock = CKContainer_Application_PermissionBlock
+     }
+ }
+ 

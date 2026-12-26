@@ -1,0 +1,20 @@
+--- a/System/FileOperations.swift
++++ b/System/FileOperations.swift
+@@ -230,7 +230,7 @@
+   internal func _read(
+     into buffer: UnsafeMutableRawBufferPointer,
+     retryOnInterrupt: Bool
+-  ) -> Result<Int, Errno> {
++  ) throws -> Result<Int, Errno> {
+     valueOrErrno(retryOnInterrupt: retryOnInterrupt) {
+       system_read(self.rawValue, buffer.baseAddress, buffer.count)
+     }
+@@ -464,7 +464,7 @@
+   internal func _duplicate(
+     as target: FileDescriptor?,
+     retryOnInterrupt: Bool
+-  ) -> Result<FileDescriptor, Errno> {
++  ) throws -> Result<FileDescriptor, Errno> {
+     valueOrErrno(retryOnInterrupt: retryOnInterrupt) {
+       if let target {
+         system_dup2(self.rawValue, target.rawValue)

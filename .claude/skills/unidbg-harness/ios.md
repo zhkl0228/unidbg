@@ -2,7 +2,7 @@
 
 Read [SKILL.md](SKILL.md) first: the patching loop and its rules apply here.
 
-unidbg emulates arm64 iOS on the system libraries of iOS 7.1.2, among them Foundation, `CFNetwork` and `Security`, with stub `UIKit` and other frameworks, and implements the BSD syscalls and Mach traps itself. The Objective-C runtime (`libobjc` of iOS 15.4) and the Swift libraries are newer, so binaries linked for iOS 13 and later load too; the rest of the system stays 7.1, and a method or function added since then is there only if a stub provides it. What the cryptographic libraries of 7.1.2 calculate wrong on the device too, such as the wrapping of a key with an own IV, is corrected. An offset to hook inside `libobjc` has to come from the one that is loaded, not from that of 7.1.2. 32-bit iOS is barely usable: the ObjC bootstrap, the hook library and the class dumper exist only for arm64. Use 64-bit.
+unidbg emulates arm64 iOS on the system libraries of iOS 7.1.2, among them Foundation, `CFNetwork` and `Security`, with stub `UIKit` and other frameworks, and implements the BSD syscalls and Mach traps itself. The Objective-C runtime (`libobjc` of iOS 15.4) and the Swift libraries are newer, so binaries linked for iOS 13 and later load too, in Swift as well as in Objective-C, with async functions, actors, `Logger`, regular expressions and most of what Foundation has got for Swift since; the rest of the system stays 7.1, and a method or function added since then is there only if a stub provides it. What the cryptographic libraries of 7.1.2 calculate wrong on the device too, such as the wrapping of a key with an own IV, is corrected. An offset to hook inside `libobjc` has to come from the one that is loaded, not from that of 7.1.2. 32-bit iOS is barely usable: the ObjC bootstrap, the hook library and the class dumper exist only for arm64. Use 64-bit.
 
 ## Choose how to load
 
@@ -276,9 +276,13 @@ proxies.put("HTTPSPort", 8080);
 ((ARM64SyscallHandler) emulator.getSyscallHandler()).getDynamicStore().set("State:/Network/Global/Proxies", proxies);
 ```
 
+### Swift
+
+A Swift target that jumps to the address 0, or reads from a low one inside of `libswiftCore` (`swift_getWitnessTable` and the like), uses a symbol that no library here has. Code behind `#available` goes by `setSystemVersion`, so a lower version may avoid it. Otherwise find the symbol: `nm -m` of the target names what it takes from each library, and `unidbg-ios/src/main/native/ios/swift/exports.py <library>` lists what the one here misses. Hook the function of the target that uses it, if the result does not need it.
+
 ### Threads and dispatch queues
 
-Keep `setEnableThreadDispatcher(true)`: without it neither a thread the target starts nor a block it sends to a global queue ever runs. With it both run while the function that is called waits, as for a semaphore, or in turns with it once it has run for 100 ms, and go on with the next call. Blocks sent to dispatch queues can also be steered:
+Keep `setEnableThreadDispatcher(true)`: without it neither a thread the target starts nor a block it sends to a global queue ever runs. With it both run while the function that is called waits, as for a semaphore, or in turns with it once it has run for 100 ms, and go on with the next call. `dispatch_sync` waits for what is on the queue before it, but runs its block at once when the queue is the main one, or without the dispatcher. Blocks sent to dispatch queues can also be steered:
 
 ```java
 HookLoader.load(emulator).hookDispatchAsync((emu, dq, fun, isBarrierAsync) -> DispatchAsyncCallback.Result.direct_run);

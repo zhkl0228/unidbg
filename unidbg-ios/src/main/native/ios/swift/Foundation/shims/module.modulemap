@@ -1,0 +1,4 @@
+module _FoundationICU {
+    header "icu.h"
+    export *
+}

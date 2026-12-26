@@ -8,6 +8,9 @@ take out what gets done, and add what a change leaves open.
 - Without the thread dispatcher a thread of the guest never runs, so a call that waits for one waits for good. This
   includes `pthread_join`. On Android the log warns of it.
 - The handler of a signal runs on a stack of its own, neither on that of the thread nor on the one that `sigaltstack` sets.
+- A file of the guest has the same name on the host. One that is not ASCII ends the call of the function with an exception of
+  Java on a Linux host whose locale is not UTF-8, as in many containers. `LC_ALL` with a UTF-8 locale that the host has avoids
+  that.
 
 ## unidbg-android
 
@@ -133,26 +136,40 @@ take out what gets done, and add what a change leaves open.
 - A library with a strong symbol that no other library has is loaded, where a device does not load it. Its initializers do
   not run then, which the log warns of, unless `forceCallInit` is true. Those of one with chained fixups run in any case.
 - `libsystem_additions` (`src/main/native/ios/libsystem`) has the functions since iOS 8 that programs use most. Others are
-  missing: `fmemopen`, `open_memstream`, `renamex_np`, `os_sync_wait_on_address`, those of CommonCrypto for GCM, ChaCha20 and
-  HKDF, and the math of `simd.h` such as `_simd_sin_f4`.
+  missing: `fmemopen`, `open_memstream`, `renamex_np`, `os_sync_wait_on_address`, and those of CommonCrypto for GCM, ChaCha20
+  and HKDF.
 
 ### Swift
 
-- The libraries for the frameworks lack what the stand-ins for these lack: `libswiftFoundation` 79 symbols, `libswiftNetwork`
-  80, `libswiftUniformTypeIdentifiers` 167, `libswiftCoreGraphics` 17, `libswiftAVFoundation` 13, `libswiftUIKit` 5. The use
-  of one jumps to the address 0 or reads there.
-- `libswiftDispatch` is that of the SDK of iOS 12. A newer compiler takes `DispatchWorkItem.init(flags:block:)` for
-  `DispatchWorkItem { ... }` without a `qos`, which is not there, and its use jumps to the address 0. `asyncAndWait`,
-  `DispatchTime.advanced(by:)`, the workloops and what Combine needs of a queue are missing too.
-- `libswiftos` is that of the SDK of iOS 12: `Logger` and `OSSignposter` are not there, and their use jumps to the address 0
-  as well. `os_log` and the signposts of `libswift_Concurrency` are taken for disabled.
+`src/main/native/ios/swift/README.md` tells where each library is from. `exports.py` next to it lists what one of them misses of
+the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
+
+- What newer systems added to the overlays is there for `Foundation`, `Dispatch`, `os`, `Darwin`, `ModelIO` and `QuartzCore`, as
+  far as it is used most. The other ones are as of Swift 5.2: `CloudKit`, `Accelerate`, `AVFoundation`, `CoreLocation`,
+  `HomeKit`, `Photos`, `XPC` and `UniformTypeIdentifiers` miss most, and `Network` nearly all of the API of iOS 26. `simd` has no
+  math of vectors in Swift (`simd.sin`).
+- Of Foundation these are missing: the formats of `Duration`, `Calendar.RecurrenceRule`, `Predicate` and `Expression`,
+  `LocalizedStringResource`, `URL.FormatStyle` and `URL.Template`, `ProgressManager`, `Morphology`, the typed notifications and
+  the attributed strings of iOS 26.
+- `libswiftFoundation` behaves as that of iOS 15: `URL(string:)` gives nil for characters that are not allowed, where a target
+  for iOS 17 gets them encoded, and `JSONEncoder` sorts keys as `NSJSONSerialization` does, where iOS 17 goes by their bytes.
+- `Date.FormatStyle`, the formats of numbers and lists and the like need 25 functions that ICU 51 does not have (`unumf_*`,
+  `ulistfmt_*`, `ureldatefmt_*`, `ufieldpositer_*`), and classes that Foundation does not have, such as `NSMeasurement`,
+  `NSPersonNameComponents` and `NSMorphology`. ICU 51 also knows less of locales: "en" is the parent of "en-AU", not "en-GB".
+- `Accelerate` misses 358 functions of vDSP, vForce and vImage, `Network` 152 of `nw_*`, and `CoreGraphics` 40 for paths and
+  contexts, as the stand-ins do not have them.
+- `AppleArchive` needs `CryptoKit` for encrypted archives, and `WebKit` the `ProxyConfiguration` of `Network`.
+- Without a library here: `CarPlay`, `Combine`, `CoreMIDI`, `CryptoKit`, `CryptoTokenKit`, `ExtensionFoundation`, `HealthKit`,
+  `IdentityLookup`, `MLCompute`, `NearbyInteraction`, `OSLog`, `PassKit`, `PencilKit`, `QuickLook`, `ShazamKit`,
+  `SoundAnalysis`, `Spatial`, `Speech` and `VideoToolbox`.
+- A `Logger` and an `OSSignposter` are always disabled, just as `os_log` is.
 
 ### Libdispatch and system services
 
 - Without the thread dispatcher no thread runs the blocks of a global queue. With it nothing limits how many threads there
   are at a time: the kernel has a limit.
-- `dispatch_sync` does not wait for the blocks that are on the queue before it: `LibDispatchPatcher` makes every queue
-  look empty to it.
+- `dispatch_sync` waits for what is on the queue before it only with the thread dispatcher, and never on the main queue, whose
+  blocks nobody runs while the harness waits for a function. A workload loop is a serial queue.
 - `EVFILT_VNODE` only tells of what the guest does to a file, not of what the host does. For messages, of UDP or `AF_UNIX`,
   the low water mark of `NOTE_LOWAT` is ignored. A kqueue never tells of the end of the standard input, and a poll always
   tells that there is some.
@@ -207,11 +224,13 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
 
 - What newer systems added to Foundation is in `libfoundation_additions` and `libcorefoundation_additions`
   (`src/main/native/ios/foundation`), as far as it is used most:
-  - 279 of the methods that iOS 8 and later added to the classes of iOS 7.1 are missing, a call of which raises an exception
-    with their name. So are 67 classes, such as `NSISO8601DateFormatter`, `NSDateInterval`, `NSMeasurement` and
-    `NSItemProvider`: they are nil, and so is all that they are asked for.
+  - Many of the methods that iOS 8 and later added to the classes of iOS 7.1 are missing, a call of which raises an exception
+    with their name. So are most of the newer classes, such as `NSMeasurement`, `NSItemProvider`, `NSPersonNameComponents`,
+    `NSDateComponentsFormatter` and `NSOrderedCollectionDifference`: they are nil, and so is all that they are asked for.
   - An unarchiver of `initForReadingFromData:error:` raises an exception for wrong data, where a device sets its `error`.
   - The quality of service and the underlying queue of an `NSOperationQueue` are ignored.
+  - `NSJSONSerialization` writes as newer systems do, but does not read JSON5 (`NSJSONReadingJSON5Allowed`,
+    `NSJSONReadingTopLevelDictionaryAssumed`). A `description` or `stringValue` of an `NSNumber` has 16 digits as in iOS 7.1.
 - `Network` tells of a WiFi network that never changes, and a harness cannot choose another one. There is only the path
   monitor: no `nw_connection`, `nw_endpoint` or `nw_parameters`.
 - `UIKit` and `CoreGraphics` read and draw images, but no paths, gradients or text, and there is no `UIFont` and no

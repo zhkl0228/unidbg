@@ -1,0 +1,29 @@
+--- a/Compression/Compression.swift
++++ b/Compression/Compression.swift
+@@ -30,12 +30,17 @@
+   /// LZMA in a XZ container
+   case lzma
+ 
++  case brotli
++  case lzbitmap
++
+   public init?(rawValue: compression_algorithm) {
+     switch rawValue {
+     case COMPRESSION_LZFSE: self = .lzfse
+     case COMPRESSION_ZLIB: self = .zlib
+     case COMPRESSION_LZ4: self = .lz4
+     case COMPRESSION_LZMA: self = .lzma
++    case COMPRESSION_BROTLI: self = .brotli
++    case COMPRESSION_LZBITMAP: self = .lzbitmap
+     default: return nil
+     }
+   }
+@@ -46,6 +51,8 @@
+     case .zlib: return COMPRESSION_ZLIB
+     case .lz4: return COMPRESSION_LZ4
+     case .lzma: return COMPRESSION_LZMA
++    case .brotli: return COMPRESSION_BROTLI
++    case .lzbitmap: return COMPRESSION_LZBITMAP
+     }
+   }
+ }
