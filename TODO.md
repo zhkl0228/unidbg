@@ -156,8 +156,8 @@ take out what gets done, and add what a change leaves open.
 - `EVFILT_VNODE` only tells of what the guest does to a file, not of what the host does. For messages, of UDP or `AF_UNIX`,
   the low water mark of `NOTE_LOWAT` is ignored. A kqueue never tells of the end of the standard input, and a poll always
   tells that there is some.
-- Launchd knows the notification center and the system log only, and of these nothing but the messages in
-  `mach_msg_trap`. `NSFileCoordinator` does nothing, by a default in `.GlobalPreferences.plist`, as there is no
+- Launchd knows the services `notifyd`, `configd`, `securityd` and the system log only, and of the log nothing but the
+  messages in `mach_msg_trap`. `NSFileCoordinator` does nothing, by a default in `.GlobalPreferences.plist`, as there is no
   `filecoordinationd`.
 - `thread_get_state`, `thread_info` and the other requests about a thread tell of the one that runs, whatever port they
   are sent to, and `task_threads` gives no threads.
@@ -170,21 +170,29 @@ take out what gets done, and add what a change leaves open.
 
 ### CFNetwork and Security
 
-Both frameworks are stand-ins with a few functions (`src/main/native/ios/Frameworks`), not those of iOS 7.1. A function that
-they lack is not bound: a call of it jumps to the address 0, and nothing tells its name.
+`CFNetwork`, `Security` and `SystemConfiguration` are those of iOS 7.1.2. What they ask the system for is played in Java
+(`configd`, `notifyd`, `securityd`, the routes), as far as a program needed it:
 
-- Foundation uses 283 symbols of `CFNetwork`, of which 269 are missing. Among them are `CFURLRequestCreate`, so that
-  `[NSURLRequest requestWithURL:]` fails, and all of the connections, the cookies, the cache and `CFHTTPMessage`:
-  `NSURLConnection` makes no request.
-- The tasks of an `NSURLSession` are `nil`, so no completion handler is called.
-- `CFURLRequestSetTimeoutInterval` does nothing, and `CFNetworkCopySystemProxySettings` always tells of a device without a
-  proxy.
-- The keychain knows an item by `kSecClass` and `kSecAttrAccount` alone: `kSecAttrService` and the access groups are
-  ignored, and a query without an account finds nothing. It gives the data only, and that only for `kSecMatchLimitOne`.
-  `SecItemAdd` replaces an item where a device fails with `errSecDuplicateItem`, and `SecItemUpdate` is missing.
-- `SecKeyRawVerify` succeeds with any signature, and a `SecKey` does not keep what it was made from.
-- `SecRandomCopyBytes` always gives the bytes 0, 1, 2 and so on.
-- `SecTrust`, `SecPolicy`, `SSLContext`, and all of `SecCertificate` but `SecCertificateCreateWithData` are missing.
+- Of what newer systems added to `Security` there is only `SecKeyCreateWithData`. Others are not bound, and a call of one jumps
+  to the address 0: `SecKeyCreateRandomKey`, `SecKeyCopyExternalRepresentation`, `SecKeyCopyPublicKey`,
+  `SecKeyCreateSignature`, `SecKeyVerifySignature`, `SecKeyCreateEncryptedData`, `SecAccessControlCreateWithFlags`,
+  `SecTrustEvaluateWithError`, `SecTrustCopyKey`, `SecCertificateCopyKey`, `SecCopyErrorMessageString` and the constants
+  `kSecUse...`. Much of it can be made of `SecKeyRawSign` and its like.
+- An `NSURLSession` has HTTP/1.1 and TLS up to 1.2. The tasks for WebSocket and for streams, the metrics and the publishers
+  of Combine are missing.
+- The trust of a certificate tells nothing about extended validation and asks for no revocation. A chain without its
+  intermediates fails, which a device may complete with those that it has seen before. A certificate that Java does not read
+  throws, for example one without a subject whose alternative names are not critical.
+- The keychain throws for an identity, that is a certificate with its private key, and for `kSecUseItemList`. Items with
+  `kSecAttrSynchronizable` stay on the device.
+- The services `com.apple.networkd` and `com.apple.SystemConfiguration.SCNetworkReachability` are not there. The frameworks go
+  on without them, but `CFNetwork` prints lines to the standard error output for each connection.
+- `notifyd` throws for a registration that wants a signal or writes to a file descriptor, and knows only of what the process
+  itself posts.
+- `SCNetworkReachability` and the dynamic store follow `getNetworkInterfaces`, but the WiFi network of
+  `CNCopyCurrentNetworkInfo` and that of `Network` are always the same.
+- `close` closes a descriptor that has a guard, where the kernel ends the program. The system call `disconnectx` is missing,
+  and `connectx` throws for more than one address.
 
 ### Other stand-in frameworks
 
@@ -198,13 +206,8 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
     `NSItemProvider`: they are nil, and so is all that they are asked for.
   - An unarchiver of `initForReadingFromData:error:` raises an exception for wrong data, where a device sets its `error`.
   - The quality of service and the underlying queue of an `NSOperationQueue` are ignored.
-- `SystemConfiguration` and `Network` tell of a WiFi network that never changes, and a harness cannot choose another one. A
-  name counts as reachable without a look whether there is such a host. Of `Network` there is only the path monitor: no
-  `nw_connection`, `nw_endpoint` or `nw_parameters`.
-- The interfaces that `getifaddrs` gives are those of the host with their names, so there is an `en0` only on a Mac: a
-  target that looks there for the address of the WiFi network finds none on Linux and Windows. A harness cannot give others,
-  as it can on Android with `AndroidSyscallHandler.getNetworkIFs`. The IPv6 addresses and the loopback interface are left
-  out.
+- `Network` tells of a WiFi network that never changes, and a harness cannot choose another one. There is only the path
+  monitor: no `nw_connection`, `nw_endpoint` or `nw_parameters`.
 - `UIKit` and `CoreGraphics` read and draw images, but no paths, gradients or text, and there is no `UIFont` and no
   `UIGraphicsImageRenderer`:
   - Only PNG files are read and written: no JPEG, and an asset catalog gives no image.
@@ -236,26 +239,14 @@ empty or have what `libMobileGestalt` uses. Of the libraries here only `liblockd
 
 ### The frameworks of iOS 7.1.2 in place of the stand-ins
 
-The shared cache of an iPhone 5s with iOS 7.1.2 (one file of 373 MB, 702 images) has the real `CFNetwork`, `Security`,
-`SystemConfiguration`, `UIKit`, `CoreGraphics` and the rest, of the same versions as the libraries here: Foundation 1047.25,
-libobjc 228, libpthread 57.10.3. The disk of the device has none of them as files. A library of its own can be made out of
-an image of the cache, which `MachOLoader` loads as it is. It was tried in December 2026 with a script of 240 lines:
+The shared cache of an iPhone 5s with iOS 7.1.2 (one file of 373 MB, 702 images) has the real frameworks, of the same versions
+as the libraries here: Foundation 1047.25, libobjc 228, libpthread 57.10.3. The disk of the device has none of them as files.
+`src/main/native/ios/shared_cache/convert.py` makes a library of its own out of an image of the cache, which `MachOLoader`
+loads as it is, so far of `CFNetwork`, `Security` and `SystemConfiguration`.
 
-- The slide info (version 1) tells where every pointer is. One into the image itself is a rebase, one into another image is
-  bound to the symbol that is exported at that address: for `CFNetwork` 11945 and 3234, none is left over. The segments move
-  together again, for which the page of an `ADRP` that asks for the data is changed. The names of selectors, which the cache
-  has once for all images, are those of the image again, and the lists of methods lose the mark that they are sorted.
 - A cache that is read on the device itself has been slid by the kernel in the pages that were in use, by an amount that
-  changes with every start. Each page has to be looked at, and the pointers of 5848 of the 9079 be moved back.
-- With the real `CFNetwork` (2.0 MB), `Security` (0.5 MB) and `SystemConfiguration` (0.6 MB), `SecRandomCopyBytes` gives
-  random bytes, and `CFHTTPMessage`, `NSURLRequest`, `NSHTTPCookie` and `NSHTTPURLResponse` work, with nothing else changed.
-
-What is left to do for these three:
-
-- `CFNetworkCopySystemProxySettings` and all else of the network asks `configd`, and the keychain asks `securityd`. Both have
-  to be played, as `mDNSResponder` is. A connection was not made yet.
-- With the stand-in for `SystemConfiguration` a connection ends at the address 0, for a function that it lacks, so the three
-  belong together.
+  changes with every start. Each page has to be looked at, and the pointers of 5848 of the 9079 be moved back. The script does
+  not do that: the cache of a firmware has no such pages.
 - Converting `CoreTelephony` failed at a pointer that is not understood yet. `UIKit` and `CoreGraphics` were not tried.
 
 ### The dyld shared cache of a device

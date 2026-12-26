@@ -10,6 +10,7 @@ import com.github.unidbg.ios.DarwinErrno;
 import com.github.unidbg.ios.DarwinSyscall;
 import com.github.unidbg.ios.file.DirectoryFileIO;
 import com.github.unidbg.ios.file.DriverFileIO;
+import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.mach.MachMessenger;
 import com.github.unidbg.ios.mach.PortSet;
 import com.github.unidbg.ios.mach.PortSpace;
@@ -41,6 +42,7 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
     private static final short EVFILT_USER = -10; /* User events */
     private static final short EVFILT_UNUSED = -11; // which iOS 7 has nothing for
     private static final short EVFILT_VM = -12; /* Virtual memory events */
+    static final short EVFILT_SOCK = -13; /* Socket events */
     private static final short EVFILT_MEMORYSTATUS = -14; /* Memorystatus events */
     private static final int EVFILT_SYSCOUNT = 14; // iOS 7 has that many
 
@@ -146,7 +148,7 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
             return -UnixEmulator.EINVAL;
         }
         removeClosed();
-        boolean forFile = kev.filter == EVFILT_READ || kev.filter == EVFILT_WRITE || kev.filter == EVFILT_VNODE;
+        boolean forFile = kev.filter == EVFILT_READ || kev.filter == EVFILT_WRITE || kev.filter == EVFILT_VNODE || kev.filter == EVFILT_SOCK;
         if (forFile && !files.containsKey((int) kev.ident)) {
             return -UnixEmulator.EBADF;
         }
@@ -167,7 +169,12 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
             case EVFILT_READ:
             case EVFILT_WRITE:
             case EVFILT_VNODE:
-                note = createFileKnote(emulator, kev, files.get((int) kev.ident));
+            case EVFILT_SOCK:
+                DarwinFileIO file = files.get((int) kev.ident);
+                if (file instanceof KQueue && kev.filter != EVFILT_READ) {
+                    return -UnixEmulator.EPERM; // the other events of a queue do not exist
+                }
+                note = createFileKnote(emulator, kev, file);
                 if (note == null) {
                     return -UnixEmulator.EINVAL;
                 }
@@ -223,6 +230,9 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
         if (kev.filter == EVFILT_VNODE) {
             DarwinInode inode = file.getInode(emulator);
             return inode == null ? null : new VnodeKnote(kev, file, inode);
+        }
+        if (kev.filter == EVFILT_SOCK) {
+            return file.isSocket() ? new SocketKnote(kev, (SocketIO) file) : null;
         }
         if (file instanceof KEventSource) {
             return new StreamKnote(kev, (KEventSource) file);

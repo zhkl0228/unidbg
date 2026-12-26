@@ -7,7 +7,7 @@ import org.junit.runners.Parameterized;
 import java.io.IOException;
 
 /**
- * What newer systems added to Foundation, and the literals that the compiler makes for an older or a newer iOS. The functions are
+ * What newer systems added to Foundation and Security, and the literals that the compiler makes for an older or a newer iOS. The functions are
  * in src/test/native/newer_foundation.m.
  */
 @RunWith(Parameterized.class)
@@ -50,6 +50,11 @@ public class NewerFoundationTest extends AbstractNativeTest {
     @Test
     public void files() throws IOException {
         check("foundation_files");
+    }
+
+    @Test
+    public void sessionsAndKeys() throws IOException {
+        check("foundation_sessions", "foundation_keys");
     }
 
     @Test

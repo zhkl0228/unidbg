@@ -5,7 +5,7 @@ import org.junit.Test;
 import java.io.IOException;
 
 /**
- * SystemConfiguration and Network, whose stand-ins tell that the device is in a WiFi network. The functions are in
+ * SystemConfiguration and Network, which tell that the device is in a WiFi network. The functions are in
  * src/test/native/reachability.m.
  */
 public class ReachabilityTest extends AbstractNativeTest {

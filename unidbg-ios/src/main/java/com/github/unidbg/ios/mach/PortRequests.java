@@ -3,8 +3,6 @@ package com.github.unidbg.ios.mach;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -48,7 +46,7 @@ final class PortRequests implements Mach {
             case NAMES:
                 return getNames(request);
             case RENAME:
-                return reply(request, KERN_NOT_SUPPORTED);
+                return request.createReply(KERN_NOT_SUPPORTED);
             case REQUEST_NOTIFICATION:
                 return requestNotification(request, getBody(request));
             case TYPE:
@@ -81,7 +79,7 @@ final class PortRequests implements Mach {
         switch (request.id) {
             case TYPE: {
                 int type = ports.getType(name) & ~(MACH_PORT_TYPE_SPREQUEST | MACH_PORT_TYPE_SPREQUEST_DELAYED);
-                return type == 0 ? reply(request, KERN_INVALID_NAME) : reply(request, KERN_SUCCESS, type);
+                return type == 0 ? request.createReply(KERN_INVALID_NAME) : request.createReply(KERN_SUCCESS, type);
             }
             case GET_REFS:
                 return getReferences(request, name, body.getInt(ARGUMENTS + 4));
@@ -91,7 +89,7 @@ final class PortRequests implements Mach {
                 return extractRight(request, name, body.getInt(ARGUMENTS + 4));
             default: {
                 int result = ports.checkReceive(name);
-                return result == KERN_SUCCESS ? handle(request, body, name, ports.getPort(name)) : reply(request, result);
+                return result == KERN_SUCCESS ? handle(request, body, name, ports.getPort(name)) : request.createReply(result);
             }
         }
     }
@@ -103,31 +101,25 @@ final class PortRequests implements Mach {
         switch (request.id) {
             case SET_MSCOUNT:
                 port.makeSendCount = body.getInt(ARGUMENTS + 4);
-                return reply(request, KERN_SUCCESS);
+                return request.createReply(KERN_SUCCESS);
             case SET_SEQNO:
                 port.sequence = body.getInt(ARGUMENTS + 4);
-                return reply(request, KERN_SUCCESS);
+                return request.createReply(KERN_SUCCESS);
             case GET_ATTRIBUTES:
                 return getAttributes(request, port, body.getInt(ARGUMENTS + 4));
             case SET_ATTRIBUTES:
                 return setAttributes(request, port, body.getInt(ARGUMENTS + 4), body);
             case GET_SRIGHTS:
-                return reply(request, KERN_SUCCESS, port.sendRights);
+                return request.createReply(KERN_SUCCESS, port.sendRights);
             case GET_CONTEXT: {
                 long context = port.strictGuard ? 0 : port.context;
-                return reply(request, KERN_SUCCESS, (int) context, (int) (context >>> 32));
+                return request.createReply(KERN_SUCCESS, (int) context, (int) (context >>> 32));
             }
             case SET_CONTEXT:
-                return reply(request, ports.setContext(name, body.getLong(ARGUMENTS + 4)));
+                return request.createReply(ports.setContext(name, body.getLong(ARGUMENTS + 4)));
             default:
                 throw new IllegalStateException("request=" + request);
         }
-    }
-
-    private static MachMessage reply(MachMessage request, int result, int... values) {
-        ByteBuffer body = MachMessage.putNdr(MachMessage.allocate(MachMessage.NDR_SIZE + 4 + values.length * 4)).putInt(result);
-        Arrays.stream(values).forEach(body::putInt);
-        return request.createReply(false, body.array(), Collections.emptyList());
     }
 
     private static byte[] toBytes(List<Integer> values) {
@@ -136,68 +128,42 @@ final class PortRequests implements Mach {
         return buffer.array();
     }
 
-    /**
-     * Replies with arrays in memory of their own, each of which has as many elements.
-     */
-    private static MachMessage replyArrays(MachMessage request, byte[]... arrays) {
-        ByteBuffer body = MachMessage.allocate(COUNT_SIZE + arrays.length * (MessageDescriptor.Memory.SIZE + 4) + MachMessage.NDR_SIZE);
-        body.putInt(arrays.length);
-        List<MessageDescriptor> descriptors = new ArrayList<>();
-        for (byte[] array : arrays) {
-            descriptors.add(new MessageDescriptor.Memory(COUNT_SIZE + descriptors.size() * MessageDescriptor.Memory.SIZE, array, MACH_MSG_VIRTUAL_COPY));
-        }
-        body.position(COUNT_SIZE + arrays.length * MessageDescriptor.Memory.SIZE);
-        MachMessage.putNdr(body);
-        for (byte[] array : arrays) {
-            body.putInt(array.length / 4);
-        }
-        return request.createReply(true, body.array(), descriptors);
-    }
-
     private MachMessage getNames(MachMessage request) {
         List<Integer> names = ports.getNames();
         List<Integer> types = new ArrayList<>();
         names.forEach(name -> types.add(ports.getType(name)));
-        return replyArrays(request, toBytes(names), toBytes(types));
+        return request.createReply(new byte[][]{toBytes(names), toBytes(types)}, names.size(), types.size());
     }
 
     private MachMessage getSetStatus(MachMessage request, int name) {
         int result = ports.checkSet(name);
         if (result != KERN_SUCCESS) {
-            return reply(request, result);
+            return request.createReply(result);
         }
         List<Integer> members = new ArrayList<>();
         ports.getSet(name).getMembers().forEach(port -> members.add(port.getName()));
-        return replyArrays(request, toBytes(members));
+        return request.createReply(new byte[][]{toBytes(members)}, members.size());
     }
 
     private MachMessage getReferences(MachMessage request, int name, int right) {
         if (Integer.compareUnsigned(right, MACH_PORT_RIGHT_NUMBER) >= 0) {
-            return reply(request, KERN_INVALID_VALUE);
+            return request.createReply(KERN_INVALID_VALUE);
         }
         if (Mach.isValid(name)) {
-            return ports.hasName(name) ? reply(request, KERN_SUCCESS, ports.getReferences(name, right)) : reply(request, KERN_INVALID_NAME);
+            return ports.hasName(name) ? request.createReply(KERN_SUCCESS, ports.getReferences(name, right)) : request.createReply(KERN_INVALID_NAME);
         }
-        return right == MACH_PORT_RIGHT_SEND || right == MACH_PORT_RIGHT_SEND_ONCE ? reply(request, KERN_SUCCESS, 1) : reply(request, KERN_INVALID_NAME);
-    }
-
-    /**
-     * Replies with the descriptor of a right.
-     */
-    private static MachMessage replyRight(MachMessage request, PortRight right) {
-        byte[] body = MachMessage.allocate(COUNT_SIZE + MessageDescriptor.Right.SIZE).putInt(1).array();
-        return request.createReply(true, body, Collections.singletonList(new MessageDescriptor.Right(COUNT_SIZE, right)));
+        return right == MACH_PORT_RIGHT_SEND || right == MACH_PORT_RIGHT_SEND_ONCE ? request.createReply(KERN_SUCCESS, 1) : request.createReply(KERN_INVALID_NAME);
     }
 
     private MachMessage extractRight(MachMessage request, int name, int disposition) {
         if (!Mach.isValid(name)) {
-            return reply(request, KERN_INVALID_RIGHT);
+            return request.createReply(KERN_INVALID_RIGHT);
         }
         if (!ports.hasName(name)) {
-            return reply(request, KERN_INVALID_NAME);
+            return request.createReply(KERN_INVALID_NAME);
         }
         PortRight right = ports.copyIn(name, disposition);
-        return right == null ? reply(request, KERN_INVALID_RIGHT) : replyRight(request, right);
+        return right == null ? request.createReply(KERN_INVALID_RIGHT) : request.createReply(right);
     }
 
     /**
@@ -211,7 +177,7 @@ final class PortRequests implements Mach {
         MessageDescriptor descriptor = request.descriptors.get(0);
         PortRight notify = ((MessageDescriptor.Right) descriptor).getRight();
         if (notify.name == MACH_PORT_DEAD) {
-            return reply(request, KERN_INVALID_CAPABILITY);
+            return request.createReply(KERN_INVALID_CAPABILITY);
         }
         MachPort port = ports.getPort(name);
         MachPort previous = null;
@@ -241,21 +207,21 @@ final class PortRequests implements Mach {
         }
         if (result != KERN_SUCCESS) {
             descriptor.release();
-            return reply(request, result);
+            return request.createReply(result);
         }
-        return replyRight(request, previous == null ? PortRight.createInvalid(MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_PORT_NULL) : new PortRight(previous, MACH_MSG_TYPE_MOVE_SEND_ONCE));
+        return request.createReply(previous == null ? PortRight.createInvalid(MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_PORT_NULL) : new PortRight(previous, MACH_MSG_TYPE_MOVE_SEND_ONCE));
     }
 
     private static MachMessage getAttributes(MachMessage request, MachPort port, int flavor) {
         switch (flavor) {
             case MACH_PORT_LIMITS_INFO:
-                return reply(request, KERN_SUCCESS, 1, port.limit);
+                return request.createReply(KERN_SUCCESS, 1, port.limit);
             case MACH_PORT_RECEIVE_STATUS: { // mach_port_status_t
                 int flags = (port.temporaryOwner ? MACH_PORT_STATUS_FLAG_TEMPOWNER | MACH_PORT_STATUS_FLAG_IMP_DONATION : 0) |
                         (port.guarded ? MACH_PORT_STATUS_FLAG_GUARDED : 0) |
                         (port.strictGuard ? MACH_PORT_STATUS_FLAG_STRICT_GUARD : 0);
                 port.refresh();
-                return reply(request, KERN_SUCCESS, 10, port.getSets().size(), port.sequence, port.makeSendCount, port.limit, port.getMessageCount(), port.sendOnceRights,
+                return request.createReply(KERN_SUCCESS, 10, port.getSets().size(), port.sequence, port.makeSendCount, port.limit, port.getMessageCount(), port.sendOnceRights,
                         port.sendRights > 0 ? 1 : 0, port.destroyedRequest == null ? 0 : 1, port.noSendersRequest == null ? 0 : 1, flags);
             }
             default:
@@ -271,14 +237,14 @@ final class PortRequests implements Mach {
             case MACH_PORT_LIMITS_INFO: {
                 int limit = body.getInt(ARGUMENTS + 12);
                 if (PortSpace.isInvalidLimit(limit)) {
-                    return reply(request, KERN_INVALID_VALUE);
+                    return request.createReply(KERN_INVALID_VALUE);
                 }
                 port.limit = limit;
-                return reply(request, KERN_SUCCESS);
+                return request.createReply(KERN_SUCCESS);
             }
             case MACH_PORT_TEMPOWNER:
                 port.temporaryOwner = true;
-                return reply(request, KERN_SUCCESS);
+                return request.createReply(KERN_SUCCESS);
             default:
                 throw new UnsupportedOperationException("mach_port_set_attributes flavor=" + flavor + ", port=" + port);
         }

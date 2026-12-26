@@ -24,6 +24,7 @@ import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.ios.file.ByteArrayFileIO;
 import com.github.unidbg.ios.file.ControlSocket;
 import com.github.unidbg.ios.file.DriverFileIO;
+import com.github.unidbg.ios.file.RouteSocket;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.file.TcpSocket;
 import com.github.unidbg.ios.file.UdpSocket;
@@ -55,16 +56,6 @@ import com.github.unidbg.ios.struct.kernel.MachVmMapReply;
 import com.github.unidbg.ios.struct.kernel.MachVmMapRequest;
 import com.github.unidbg.ios.struct.kernel.MakeMemoryEntryReply;
 import com.github.unidbg.ios.struct.kernel.MakeMemoryEntryRequest;
-import com.github.unidbg.ios.struct.kernel.NotifyServerCancelReply;
-import com.github.unidbg.ios.struct.kernel.NotifyServerCancelRequest;
-import com.github.unidbg.ios.struct.kernel.NotifyServerGetStateReply;
-import com.github.unidbg.ios.struct.kernel.NotifyServerGetStateRequest;
-import com.github.unidbg.ios.struct.kernel.NotifyServerRegisterCheck64Request;
-import com.github.unidbg.ios.struct.kernel.NotifyServerRegisterCheckReply;
-import com.github.unidbg.ios.struct.kernel.NotifyServerRegisterMachPort64Request;
-import com.github.unidbg.ios.struct.kernel.NotifyServerRegisterMachPortReply;
-import com.github.unidbg.ios.struct.kernel.NotifyServerRegisterPlain64Request;
-import com.github.unidbg.ios.struct.kernel.NotifyServerRegisterPlainReply;
 import com.github.unidbg.ios.struct.kernel.ProcBsdShortInfo;
 import com.github.unidbg.ios.struct.kernel.Pthread;
 import com.github.unidbg.ios.struct.kernel.Pthread64;
@@ -89,6 +80,7 @@ import com.github.unidbg.ios.struct.kernel.TaskThreadsReply64;
 import com.github.unidbg.ios.struct.kernel.TaskVmInfoReply64;
 import com.github.unidbg.ios.struct.kernel.ThreadBasicInfoReply;
 import com.github.unidbg.ios.struct.kernel.ThreadInfoRequest;
+import com.github.unidbg.ios.struct.kernel.ThreadPolicyRequest;
 import com.github.unidbg.ios.struct.kernel.ThreadStateReply64;
 import com.github.unidbg.ios.struct.kernel.ThreadStateRequest;
 import com.github.unidbg.ios.struct.kernel.VmCopy64Request;
@@ -746,8 +738,20 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 428:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, audit_session_self());
                     return;
+                case 441:
+                    returnResult(emulator, guarded_open_np(emulator));
+                    return;
+                case 442:
+                    returnResult(emulator, guarded_close_np(emulator));
+                    return;
                 case 443:
                     returnResult(emulator, guarded_kqueue_np(emulator));
+                    return;
+                case 444:
+                    returnResult(emulator, change_fdguard_np(emulator));
+                    return;
+                case 447:
+                    returnResult(emulator, connectx(emulator));
                     return;
                 case 482: // thread_selfusage
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, emulator.getThreadDispatcher().getRunNanos(emulator.get(Task.TASK_KEY)));
@@ -1960,7 +1964,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
         if (number.length == 6 && number[0] == CTL_NET && number[1] == AF_ROUTE && number[4] == NET_RT_IFLIST) {
             try {
-                return DarwinUtils.getInterfaceList(isVerbose());
+                return RouteMessages.getInterfaceList(getNetworkInterfaces());
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             }
@@ -2685,138 +2689,13 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 return MACH_MSG_SUCCESS;
             }
             case 404: { // vproc_mig_look_up2
-                return vproc_mig_look_up2(request, header);
-            }
-            case 78945669: { // notify_server_register_plain
-                NotifyServerRegisterPlain64Request args = new NotifyServerRegisterPlain64Request(request);
-                args.unpack();
-                if (log.isDebugEnabled()) {
-                    Pointer pointer = UnidbgPointer.pointer(emulator, args.nameLow | (long) args.nameHigh << 32L);
-                    log.debug("notify_server_register_plain args={}, name={}", args, pointer == null ? null : new String(pointer.getByteArray(0, args.nameCnt), StandardCharsets.UTF_8));
-                }
-
-                NotifyServerRegisterPlainReply reply = new NotifyServerRegisterPlainReply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
-                reply.body.msgh_descriptor_count = 1;
-                reply.ret = 0;
-                reply.code = 0;
-                reply.clientId = NOTIFY_CLIENT_ID;
-                reply.status = NOTIFY_STATUS_OK;
-                reply.pack();
-
-                if (log.isDebugEnabled()) {
-                    log.debug("notify_server_register_plain reply={}", reply);
-                }
-                return MACH_MSG_SUCCESS;
-            }
-            case 78945681: { // notify_server_get_state
-                NotifyServerGetStateRequest args = new NotifyServerGetStateRequest(request);
-                args.unpack();
-                if (log.isDebugEnabled()) {
-                    log.debug("notify_server_get_state args={}", args);
-                }
-
-                NotifyServerGetStateReply reply = new NotifyServerGetStateReply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
-                reply.body.msgh_descriptor_count = 1;
-                reply.ret = 0;
-                reply.code = 0;
-                reply.version = 0;
-                reply.pid = emulator.getPid();
-                reply.status = NOTIFY_STATUS_OK;
-                reply.pack();
-
-                if (log.isDebugEnabled()) {
-                    log.debug("notify_server_get_state reply={}", reply);
-                }
-                return MACH_MSG_SUCCESS;
-            }
-            case 78945679: { // notify_server_cancel
-                NotifyServerCancelRequest args = new NotifyServerCancelRequest(request);
-                args.unpack();
-                if (log.isDebugEnabled()) {
-                    log.debug("notify_server_cancel args={}", args);
-                }
-
-                NotifyServerCancelReply reply = new NotifyServerCancelReply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
-                reply.body.msgh_descriptor_count = 1;
-                reply.ret = 0;
-                reply.code = 0;
-                reply.status = NOTIFY_STATUS_OK;
-                reply.pack();
-
-                if (log.isDebugEnabled()) {
-                    log.debug("notify_server_cancel reply={}", reply);
-                }
-                return MACH_MSG_SUCCESS;
-            }
-            case 78945670: { // notify_server_register_check
-                NotifyServerRegisterCheck64Request args = new NotifyServerRegisterCheck64Request(request);
-                args.unpack();
-                if (log.isDebugEnabled()) {
-                    Pointer pointer = UnidbgPointer.pointer(emulator, (args.nameLow & 0xffffffffL) | (long) args.nameHigh << 32L);
-                    log.debug("notify_server_register_check args={}, name={}", args, pointer == null ? null : new String(pointer.getByteArray(0, args.namelen), StandardCharsets.UTF_8));
-                }
-
-                NotifyServerRegisterCheckReply reply = new NotifyServerRegisterCheckReply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
-                reply.body.msgh_descriptor_count = 1;
-                reply.ret = 0;
-                reply.code = 0;
-                reply.shmsize = 0;
-                reply.slot = 0;
-                reply.clientId = NOTIFY_CLIENT_ID;
-                reply.status = NOTIFY_STATUS_OK;
-                reply.pack();
-
-                if (log.isDebugEnabled()) {
-                    log.debug("notify_server_register_check reply={}", reply);
-                }
-                return MACH_MSG_SUCCESS;
+                return vproc_mig_look_up2(emulator, request, header);
             }
             case 118: { // asl_server_message
                 AslServerMessageRequest args = new AslServerMessageRequest(request);
                 args.unpack();
                 if (log.isDebugEnabled()) {
                     log.debug("asl_server_message args={}", args);
-                }
-                return MACH_MSG_SUCCESS;
-            }
-            case 78945673: { // notify_server_register_mach_port
-                NotifyServerRegisterMachPort64Request args = new NotifyServerRegisterMachPort64Request(request);
-                args.unpack();
-                if (log.isDebugEnabled()) {
-                    Pointer pointer = UnidbgPointer.pointer(emulator, args.nameLow | (long) args.nameHigh << 32L);
-                    log.debug("notify_server_register_mach_port args={}, name={}", args, pointer == null ? null : new String(pointer.getByteArray(0, args.namelen), StandardCharsets.UTF_8));
-                }
-
-                NotifyServerRegisterMachPortReply reply = new NotifyServerRegisterMachPortReply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
-                reply.body.msgh_descriptor_count = 1;
-                reply.ret = 0;
-                reply.code = 0;
-                reply.clientId = NOTIFY_CLIENT_ID;
-                reply.status = NOTIFY_STATUS_OK;
-                reply.pack();
-
-                if (log.isDebugEnabled()) {
-                    log.debug("notify_server_register_mach_port reply={}", reply);
                 }
                 return MACH_MSG_SUCCESS;
             }
@@ -3096,6 +2975,15 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 }
                 return MACH_MSG_SUCCESS;
             }
+            case 3616: { // thread_policy, the old call that gives a thread a priority
+                ThreadPolicyRequest args = new ThreadPolicyRequest(request);
+                args.unpack();
+                if (args.isFixingPriority()) {
+                    log.debug("thread_policy args={}", args);
+                    return replyResult(request, header, Mach.KERN_SUCCESS); // the threads take turns, whatever their priorities are
+                }
+                break;
+            }
             case 3612: { // _thread_info
                 ThreadInfoRequest args = new ThreadInfoRequest(request);
                 args.unpack();
@@ -3222,7 +3110,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return -1;
     }
 
-    private static final int NOTIFY_CLIENT_ID = 0x88;
 
     private int task_self_trap() {
         int name = ports.copyOut(taskPort.makeSend());
@@ -3599,6 +3486,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (domain == SocketIO.AF_SYSTEM && type == SocketIO.SOCK_DGRAM && protocol == ControlSocket.SYSPROTO_CONTROL) {
             return addFileIO(new ControlSocket());
         }
+        if (domain == SocketIO.AF_ROUTE && type == SocketIO.SOCK_RAW) {
+            return addFileIO(new RouteSocket(this));
+        }
         if (protocol == SocketIO.IPPROTO_ICMP) {
             throw new UnsupportedOperationException();
         }
@@ -3623,7 +3513,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 }
                 break;
         }
-        throw new UnsupportedOperationException("socket domain=" + domain + ", type=" + type + ", protocol=" + protocol);
+        throw new UnsupportedOperationException("socket domain=" + domain + ", type=" + type + ", protocol=" + protocol + ", LR=" + context.getLRPointer());
     }
 
     private int write(Emulator<?> emulator, int offset) {

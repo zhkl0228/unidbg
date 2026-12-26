@@ -70,7 +70,7 @@ abstract class AndroidLD extends Dlfcn {
             case "dl_iterate_phdr":
                 return createIterateSvc(new PhdrIterator());
             case "dlerror":
-                return createSvc(emulator -> error.getByte(0) == 0 ? 0 : error.peer);
+                return createSvc(emulator -> takeError());
             case "dlclose":
                 return createSvc(this::dlclose);
             case "dlopen":
@@ -140,7 +140,7 @@ abstract class AndroidLD extends Dlfcn {
             } else if (log.isDebugEnabled()) {
                 log.debug("dlopen failed: {}", filename);
             }
-            error.setString(0, "Resolve library " + filename + " failed");
+            setError("Resolve library " + filename + " failed");
             sp = push(emulator, sp, null); // return value
             sp = push(emulator, sp, null); // NULL-terminated
             setStackPointer(emulator, sp);
@@ -170,7 +170,7 @@ abstract class AndroidLD extends Dlfcn {
         if (emulator.getMemory().dlclose(handle)) {
             return 0;
         } else {
-            error.setString(0, "dlclose 0x" + Long.toHexString(handle) + " failed");
+            setError("dlclose 0x" + Long.toHexString(handle) + " failed");
             return -1;
         }
     }

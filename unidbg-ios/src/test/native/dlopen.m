@@ -115,6 +115,22 @@ API int dlopen_init_order(void) {
   return 0;
 }
 
+// What went wrong is told once, for names of any length as well
+API int dlopen_errors(void) {
+  char name[400] = "/unidbg/";
+  memset(name + strlen(name), 'x', 300);
+  dlerror();
+  CHECK(!dlopen(name, RTLD_NOW));
+  const char *error = dlerror();
+  CHECK(error && strstr(error, "/unidbg/xxx") && !dlerror());
+  CHECK(!dlsym(RTLD_DEFAULT, name));
+  error = dlerror();
+  CHECK(error && strstr(error, "/unidbg/xxx") && !dlerror());
+  CHECK(!dlopen("/unidbg/none.dylib", RTLD_NOW) && (error = dlerror()) && strstr(error, "/unidbg/none.dylib"));
+  CHECK(dlsym(RTLD_DEFAULT, "strlen") && !dlerror());
+  return 0;
+}
+
 static void *load(void *path) {
   return dlopen(path, RTLD_NOW);
 }

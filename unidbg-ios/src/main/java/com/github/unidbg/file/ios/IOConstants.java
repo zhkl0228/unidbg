@@ -13,5 +13,6 @@ public interface IOConstants {
     int O_EXCL = 0x0800; /* error if already exists */
 
     int O_DIRECTORY = 0x100000;
+    int O_CLOEXEC = 0x1000000; /* implicitly set FD_CLOEXEC */
 
 }

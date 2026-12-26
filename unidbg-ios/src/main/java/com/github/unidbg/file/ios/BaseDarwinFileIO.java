@@ -64,7 +64,7 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         if(cmd == F_SINGLE_WRITER) {
             return 0;
         }
-        if (cmd == F_PREALLOCATE) {
+        if (cmd == F_PREALLOCATE || cmd == F_FULLFSYNC) {
             return 0;
         }
 

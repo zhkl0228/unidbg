@@ -517,7 +517,7 @@ public class Dyld64 extends Dyld {
         __dyld_dlerror = svcMemory.registerSvc(new Arm64Svc("dyld_dlerror") {
             @Override
             public long handle(Emulator<?> emulator) {
-                return 0;
+                return takeError();
             }
         });
         __dyld_dlopen_preflight = svcMemory.registerSvc(new Arm64Svc("dyld_dlopen_preflight") {
@@ -697,10 +697,11 @@ public class Dyld64 extends Dyld {
     }
 
     private void dlopenFailed(Emulator<?> emulator, String path) {
-        this.error.setString(0, "Resolve library " + path + " failed");
+        setError("Resolve library " + path + " failed");
         if ("/usr/sbin/aslmanager".equals(path) ||
                 "/System/Library/PrivateFrameworks/Librarian.framework/Librarian".equals(path) ||
-                "/System/Library/PrivateFrameworks/CloudDocs.framework/CloudDocs".equals(path)) {
+                "/System/Library/PrivateFrameworks/CloudDocs.framework/CloudDocs".equals(path) ||
+                "/System/Library/PrivateFrameworks/Symptoms.framework/Frameworks/SymptomReporter.framework/SymptomReporter".equals(path)) {
             return;
         }
         log.info("dlopen failed: {}", path);

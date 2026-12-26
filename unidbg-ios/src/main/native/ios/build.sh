@@ -16,3 +16,7 @@ mv libclassdump.dylib ../../resources/ios/lib/
 xcrun -sdk iphoneos clang -o libMobileCheckpoint.dylib mobile_checkpoint.c -shared -m64 -arch arm64 -miphoneos-version-min=7.1 \
   -install_name /usr/lib/libMobileCheckpoint.dylib && \
 mv libMobileCheckpoint.dylib ../../resources/ios/7.1/usr/lib/
+
+xcrun -sdk iphoneos clang -o libcupolicy.dylib cellular_policy.c -O2 -shared -m64 -arch arm64 -miphoneos-version-min=7.1 \
+  -install_name /usr/lib/libcupolicy.dylib && \
+mv libcupolicy.dylib ../../resources/ios/7.1/usr/lib/

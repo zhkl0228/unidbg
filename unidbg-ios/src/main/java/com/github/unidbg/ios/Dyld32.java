@@ -553,7 +553,7 @@ public class Dyld32 extends Dyld {
                 pointer.setInt(0, 0);
 
                 if (ret == 0) {
-                    this.error.setString(0, "Resolve library " + path + " failed");
+                    setError("Resolve library " + path + " failed");
                     if ("/usr/sbin/aslmanager".equals(path)) {
                         return 0;
                     }

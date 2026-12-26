@@ -488,6 +488,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         ADDITIONS.put(LIB_SYSTEM, "/usr/lib/system/libsystem_additions.dylib");
         ADDITIONS.put("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", "/usr/lib/libcorefoundation_additions.dylib");
         ADDITIONS.put("/System/Library/Frameworks/Foundation.framework/Foundation", "/usr/lib/libfoundation_additions.dylib");
+        ADDITIONS.put("/System/Library/Frameworks/Security.framework/Security", "/usr/lib/libsecurity_additions.dylib");
     }
 
     private static final String UI_KIT = "/System/Library/Frameworks/UIKit.framework/UIKit";

@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <QuartzCore/QuartzCore.h>
+#import <Security/Security.h>
 #import <dlfcn.h>
 #import <sys/sysctl.h>
 #import "io_test.h"
@@ -240,6 +241,74 @@ API int foundation_files() {
   }
   return 0;
 }
+
+API int foundation_sessions() {
+  @autoreleasepool {
+    CHECK([[NSURLSessionConfiguration backgroundSessionConfigurationWithIdentifier:@"unidbg"].identifier isEqualToString:@"unidbg"]);
+    NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    CHECK(!configuration.waitsForConnectivity && configuration.allowsExpensiveNetworkAccess && configuration.allowsConstrainedNetworkAccess);
+    CHECK(!configuration.sharedContainerIdentifier && !configuration.shouldUseExtendedBackgroundIdleMode);
+    configuration.waitsForConnectivity = YES;
+    configuration.allowsExpensiveNetworkAccess = NO;
+    configuration.sharedContainerIdentifier = @"container";
+    CHECK(configuration.waitsForConnectivity && !configuration.allowsExpensiveNetworkAccess && [configuration.sharedContainerIdentifier isEqualToString:@"container"]);
+
+    int server = socket(AF_INET, SOCK_STREAM, 0); // which never answers
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    socklen_t size = sizeof(address);
+    CHECK(!bind(server, (struct sockaddr *) &address, size) && !listen(server, 5) && !getsockname(server, (struct sockaddr *) &address, &size));
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration];
+    NSURLSessionTask *task = [session dataTaskWithURL:[NSURL URLWithString:[NSString stringWithFormat:@"http://127.0.0.1:%d/", ntohs(address.sin_port)]]];
+    CHECK(task.priority == NSURLSessionTaskPriorityDefault);
+    task.priority = NSURLSessionTaskPriorityHigh;
+    CHECK(task.priority == 0.75f);
+    [task resume]; // the session tells only of those that run
+    dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+    __block NSArray *all = nil;
+    [session getAllTasksWithCompletionHandler:^(NSArray *tasks) {
+      all = tasks;
+      dispatch_semaphore_signal(semaphore);
+    }];
+    CHECK(!dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) && all.count == 1 && all[0] == task);
+    [session invalidateAndCancel];
+    close(server);
+    return 0;
+  }
+}
+
+#if TARGET_OS_IPHONE
+// A key of the curve P-256: the point, and the number that makes it a private one
+static const unsigned char key[] = {
+  0x04, 0x47, 0x1c, 0x3e, 0x75, 0x8c, 0x49, 0x04, 0x28, 0x5b, 0xba, 0x7e, 0x53, 0x11, 0x8e, 0xd0,
+  0xf5, 0x24, 0xad, 0xeb, 0x07, 0x57, 0xd2, 0x5b, 0xd2, 0xf8, 0xe7, 0xb0, 0xd7, 0x6d, 0xfa, 0x71,
+  0x4c, 0xdd, 0x52, 0x0f, 0x7a, 0xca, 0x8a, 0x8b, 0x91, 0x7a, 0xcc, 0x37, 0xf5, 0x1d, 0xe8, 0xf0,
+  0xc9, 0xbb, 0xe3, 0xad, 0x85, 0x83, 0x82, 0xe7, 0x02, 0xdc, 0x25, 0xa1, 0x2d, 0x09, 0xf7, 0xa8,
+  0x58, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd,
+  0xef, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd,
+  0xef
+};
+
+static SecKeyRef create_key(CFTypeRef class, long size, CFErrorRef *error) {
+  NSDictionary *attributes = @{(id) kSecAttrKeyType: (id) kSecAttrKeyTypeECSECPrimeRandom, (id) kSecAttrKeyClass: (__bridge id) class};
+  return SecKeyCreateWithData((__bridge CFDataRef) [NSData dataWithBytes:key length:size], (__bridge CFDictionaryRef) attributes, error);
+}
+
+API int foundation_keys() {
+  @autoreleasepool {
+    CFErrorRef error = NULL;
+    SecKeyRef public = create_key(kSecAttrKeyClassPublic, 65, &error), private = create_key(kSecAttrKeyClassPrivate, sizeof(key), &error);
+    CHECK(public && private && !error);
+    unsigned char digest[20] = {1, 2, 3}, signature[80];
+    size_t size = sizeof(signature);
+    CHECK(SecKeyRawSign(private, kSecPaddingPKCS1, digest, sizeof(digest), signature, &size) == errSecSuccess);
+    CHECK(SecKeyRawVerify(public, kSecPaddingPKCS1, digest, sizeof(digest), signature, size) == errSecSuccess);
+    digest[0]++;
+    CHECK(SecKeyRawVerify(public, kSecPaddingPKCS1, digest, sizeof(digest), signature, size) != errSecSuccess);
+    CHECK(!create_key(kSecAttrKeyClassPublic, 5, &error) && error);
+    return 0;
+  }
+}
+#endif
 
 API int foundation_version() {
   @autoreleasepool {

@@ -21,13 +21,16 @@ import com.github.unidbg.ios.file.ReceiveWaiter;
 import com.github.unidbg.ios.file.SimpleFileIO;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.kevent.KQueue;
+import com.github.unidbg.ios.mach.DynamicStore;
 import com.github.unidbg.ios.mach.Mach;
 import com.github.unidbg.ios.mach.MachMessage;
 import com.github.unidbg.ios.mach.MachMessenger;
 import com.github.unidbg.ios.mach.MachPort;
+import com.github.unidbg.ios.mach.NotificationCenter;
 import com.github.unidbg.ios.mach.PortSpace;
 import com.github.unidbg.ios.mach.SemaphorePort;
 import com.github.unidbg.ios.mach.ThreadPort;
+import com.github.unidbg.ios.security.SecurityService;
 import com.github.unidbg.ios.signal.SigAction;
 import com.github.unidbg.ios.signal.Signals;
 import com.github.unidbg.ios.struct.VMStatistics;
@@ -57,6 +60,7 @@ import com.github.unidbg.unix.struct.TimeSpec;
 import com.github.unidbg.unix.thread.MaskedPollWaiter;
 import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.unix.thread.WriteWaiter;
+import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
@@ -64,11 +68,11 @@ import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -581,7 +585,13 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      */
     final int open(Emulator<DarwinFileIO> emulator, String pathname, int oflags, int mode) {
         int fd = open(emulator, pathname, oflags);
-        if (fd == -1 || (oflags & (IOConstants.O_CREAT | IOConstants.O_TRUNC)) == 0) {
+        if (fd == -1) {
+            return fd;
+        }
+        if ((oflags & IOConstants.O_CLOEXEC) != 0) {
+            fdMap.get(fd).fcntl(emulator, DarwinFileIO.F_SETFD, DarwinFileIO.FD_CLOEXEC);
+        }
+        if ((oflags & (IOConstants.O_CREAT | IOConstants.O_TRUNC)) == 0) {
             return fd;
         }
         DarwinInode inode = fdMap.get(fd).getInode(emulator);
@@ -958,12 +968,45 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     private static final int BOOTSTRAP_UNKNOWN_SERVICE = 1102;
 
-    /**
-     * The services of launchd that answer here, by the ids of their messages in mach_msg_trap.
-     */
-    private static final Set<String> SERVICES = new HashSet<>(Arrays.asList("com.apple.system.logger", "com.apple.system.notification_center"));
+    private static final String LOGGER = "com.apple.system.logger"; // is answered by the ids of its messages in handleMessage
 
-    final int vproc_mig_look_up2(Pointer request, MachMsgHeader header) {
+    private final Map<String, MachPort> services = new HashMap<>(); // of launchd
+    private final Set<String> missingServices = new HashSet<>(); // that have been logged
+    private DynamicStore dynamicStore;
+
+    /**
+     * What SCDynamicStore reads and watches. Values that are to be other ones can be set before the process starts, or later.
+     */
+    public final DynamicStore getDynamicStore() {
+        if (dynamicStore == null) {
+            try {
+                dynamicStore = NetworkConfiguration.createStore(getNetworkInterfaces());
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return dynamicStore;
+    }
+
+    /**
+     * @return a service of launchd, null when there is none of the name
+     */
+    private MachPort findService(Emulator<?> emulator, String name) {
+        switch (name) {
+            case LOGGER:
+                return new MachPort(name);
+            case NotificationCenter.SERVICE_NAME:
+                return new MachPort(name, new NotificationCenter());
+            case SecurityService.SERVICE_NAME:
+                return new MachPort(name, new SecurityService(emulator.getFileSystem().getRootDir(), getEntitlements(emulator)));
+            case DynamicStore.SERVICE_NAME:
+                return new MachPort(name, getDynamicStore());
+            default:
+                return null;
+        }
+    }
+
+    final int vproc_mig_look_up2(Emulator<?> emulator, Pointer request, MachMsgHeader header) {
         VprocMigLookupRequest args = new VprocMigLookupRequest(request);
         args.unpack();
         String serviceName = args.getServiceName();
@@ -974,8 +1017,11 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if ("cy:com.saurik.substrated".equals(serviceName)) {
             return -1;
         }
-        if (!SERVICES.contains(serviceName)) { // else it would wait for an answer that never comes
-            log.info("No such service: {}", serviceName);
+        MachPort service = services.computeIfAbsent(serviceName, name -> findService(emulator, name));
+        if (service == null) {
+            if (missingServices.add(serviceName)) {
+                log.info("No such service: {}", serviceName);
+            }
             return replyResult(request, header, BOOTSTRAP_UNKNOWN_SERVICE);
         }
 
@@ -985,7 +1031,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         header.toReply(true, reply.size());
 
         reply.body.msgh_descriptor_count = 1;
-        reply.sp.setSendRight(getServicePort(serviceName));
+        reply.sp.setSendRight(ports.copyOut(service.makeSend()));
         reply.pack();
 
         log.debug("vproc_mig_look_up2 reply={}", reply);
@@ -995,7 +1041,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     final Map<String, MachPort> servicePorts = new HashMap<>();
 
     /**
-     * @return the name of the port of a service or of an object of the kernel, for which there is one reference more
+     * @return the name of the port of an object of the kernel, for which there is one reference more
      */
     final int getServicePort(String serviceName) {
         return ports.copyOut(servicePorts.computeIfAbsent(serviceName, MachPort::new).makeSend());
@@ -1414,15 +1460,107 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return set.getInt(0) & 0xffffffffL;
     }
 
+    /**
+     * The network interfaces that native code sees with getifaddrs, ioctl and lookups of routes. Override this to give others.
+     */
+    public List<DarwinInterface> getNetworkInterfaces() throws IOException {
+        return DarwinInterface.getDefaults();
+    }
+
+    /**
+     * A connect that can also bind the socket. The interface to use means nothing here.
+     */
+    protected final int connectx(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int sockfd = context.getIntArg(0);
+        Pointer src = context.getPointerArg(1);
+        int srclen = context.getIntArg(2);
+        Pointer dst = context.getPointerArg(3);
+        int dstlen = context.getIntArg(4);
+        int scope = context.getIntArg(5);
+        int association = context.getIntArg(6);
+        Pointer connection = context.getPointerArg(7);
+        if (log.isDebugEnabled()) {
+            log.debug("connectx sockfd={}, src={}, srclen={}, dst={}, dstlen={}, scope={}, association={}, connection={}, LR={}", sockfd, src, srclen, dst, dstlen, scope, association, connection, context.getLRPointer());
+        }
+        DarwinFileIO file = fdMap.get(sockfd);
+        if (file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        if (dst == null) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (dstlen > (dst.getByte(0) & 0xff)) {
+            throw new UnsupportedOperationException(Inspector.inspectString(dst.getByteArray(0, dstlen), "connectx to more than one address"));
+        }
+        if (connection != null) {
+            connection.setInt(0, 1); // the only one of the socket, also when the call has yet to wait for it
+        }
+        int result = src == null ? 0 : file.bind(src, srclen);
+        if (result == 0) {
+            result = connect(emulator, file, dst, dstlen);
+        }
+        if (connection != null && result != 0 && result != -UnixEmulator.EINPROGRESS) {
+            connection.setInt(0, 0);
+        }
+        return result;
+    }
+
     protected final int kqueue(Emulator<?> emulator) {
         KQueue queue = new KQueue(fdMap, getMessenger(emulator));
         log.debug("kqueue {}", queue);
         return addFileIO(queue);
     }
 
+    private final DescriptorGuards guards = new DescriptorGuards(fdMap);
+
+    protected final int guarded_open_np(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        String pathname = context.getPointerArg(0).getString(0);
+        Pointer guard = context.getPointerArg(1);
+        int guardFlags = context.getIntArg(2);
+        int oflags = context.getIntArg(3);
+        int mode = context.getIntArg(4);
+        if (log.isDebugEnabled()) {
+            log.debug("guarded_open_np pathname={}, guard={}, guardFlags=0x{}, oflags=0x{}, mode={}, LR={}", pathname, guard, Integer.toHexString(guardFlags), Integer.toHexString(oflags), Integer.toOctalString(mode), context.getLRPointer());
+        }
+        if (DescriptorGuards.isInvalid(guard, guardFlags) || (oflags & IOConstants.O_CLOEXEC) == 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        int fd = open(emulator, pathname, oflags, mode);
+        if (fd != -1) {
+            guards.add(fd, guard, guardFlags);
+        }
+        return fd;
+    }
+
+    protected final int guarded_close_np(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int fd = context.getIntArg(0);
+        Pointer guard = context.getPointerArg(1);
+        int error = guards.check(fd, guard);
+        log.debug("guarded_close_np fd={}, guard={}, error={}", fd, guard, error);
+        return error == 0 ? close(emulator, fd) : resultOf(emulator, error);
+    }
+
+    protected final int change_fdguard_np(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int fd = context.getIntArg(0);
+        int result = guards.change(emulator, fd, context.getPointerArg(1), context.getIntArg(2), context.getPointerArg(3), context.getIntArg(4), context.getPointerArg(5));
+        log.debug("change_fdguard_np fd={}, result={}", fd, result);
+        return resultOf(emulator, result);
+    }
+
     /**
-     * Only the owner of the guard may close it, which nobody else tries.
+     * @param result one for {@link #returnResult}, but it may also be EPERM, whose negative is -1 and tells nothing there
      */
+    private static int resultOf(Emulator<?> emulator, int result) {
+        if (result == -UnixEmulator.EPERM) {
+            emulator.getMemory().setErrno(UnixEmulator.EPERM);
+        }
+        return result;
+    }
+
     protected final int guarded_kqueue_np(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         Pointer guard = context.getPointerArg(0);
@@ -1430,7 +1568,12 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (log.isDebugEnabled()) {
             log.debug("guarded_kqueue_np guard={}, guardFlags=0x{}, LR={}", guard, Integer.toHexString(guardFlags), context.getLRPointer());
         }
-        return kqueue(emulator);
+        if (DescriptorGuards.isInvalid(guard, guardFlags)) {
+            return -UnixEmulator.EINVAL;
+        }
+        int fd = kqueue(emulator);
+        guards.add(fd, guard, guardFlags);
+        return fd;
     }
 
     /**
@@ -1454,7 +1597,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
         int ret = queue.change(emulator, changelist, nchanges, eventlist, nevents);
         if (ret != 0 || nevents == 0) {
-            return ret;
+            return resultOf(emulator, ret);
         }
         long waitMillis = -1;
         if (timeout != null) {

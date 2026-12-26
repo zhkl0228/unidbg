@@ -2,7 +2,7 @@
 
 Read [SKILL.md](SKILL.md) first: the patching loop and its rules apply here.
 
-unidbg emulates arm64 iOS on the system libraries of iOS 7.1.2, with stub `UIKit`, `Security` and other frameworks, and implements the BSD syscalls and Mach traps itself. The Objective-C runtime (`libobjc` of iOS 15.4) and the Swift libraries are newer, so binaries linked for iOS 13 and later load too; the rest of the system stays 7.1, and a method or function added since then is there only if a stub provides it. An offset to hook inside `libobjc` has to come from the one that is loaded, not from that of 7.1.2. 32-bit iOS is barely usable: the ObjC bootstrap, the hook library and the class dumper exist only for arm64. Use 64-bit.
+unidbg emulates arm64 iOS on the system libraries of iOS 7.1.2, among them Foundation, `CFNetwork` and `Security`, with stub `UIKit` and other frameworks, and implements the BSD syscalls and Mach traps itself. The Objective-C runtime (`libobjc` of iOS 15.4) and the Swift libraries are newer, so binaries linked for iOS 13 and later load too; the rest of the system stays 7.1, and a method or function added since then is there only if a stub provides it. An offset to hook inside `libobjc` has to come from the one that is loaded, not from that of 7.1.2. 32-bit iOS is barely usable: the ObjC bootstrap, the hook library and the class dumper exist only for arm64. Use 64-bit.
 
 ## Choose how to load
 
@@ -64,7 +64,7 @@ public class FooHarness implements EmulatorConfigurator {
 - The app is found as the first `Payload/<name>.app/` in the IPA. The root directory is `rootDir/<CFBundleVersion>`; the bundle lives at `/var/containers/Bundle/Application/<UUID>/<name>.app` and the home directory at `/var/mobile/Containers/Data/Application/<UUID>`, with UUIDs derived from the bundle, so they stay the same from run to run.
 - `callEntry()` runs `main()`. The stub `UIApplicationMain` creates the app delegate, and calls `application:didFinishLaunchingWithOptions:` only after `ipa.setCallFinishLaunchingWithOptions(true)`. Skip `callEntry()` when the target does not depend on what launching sets up.
 - Device values the stub `UIDevice` reports reach the app through `callEntry`: `ipa.setSystemVersion("16.6")`, `setModel`, `setName`, `setIdentifierForVendor`, `setAdvertisingIdentifier`, `setCarrierName`, called before `callEntry()`.
-- The iOS version is 7.1.2 unless you set the device's: `((MachOLoader) emulator.getMemory()).setSystemVersion("16.6")` before the target is loaded, for an IPA in `EmulatorConfigurator.configure`, since initializers ask too (`ipa.setSystemVersion` is the same, but comes after them). `UIDevice`, `NSProcessInfo`, `SystemVersion.plist`, `sysctlbyname("kern.osproductversion")` and `@available` / `#available` all answer with it. The libraries stay those of iOS 7.1, except for `libobjc` (iOS 15.4), `libc++` (LLVM 23) and what was added of the C functions that came until iOS 14, such as `clock_gettime`, `openat` and `dispatch_block_create`, and of Foundation: a target that is told a newer version takes the way that may call what they do not have.
+- The iOS version is 7.1.2 unless you set the device's: `((MachOLoader) emulator.getMemory()).setSystemVersion("16.6")` before the target is loaded, for an IPA in `EmulatorConfigurator.configure`, since initializers ask too (`ipa.setSystemVersion` is the same, but comes after them). `UIDevice`, `NSProcessInfo`, `SystemVersion.plist`, `sysctlbyname("kern.osproductversion")` and `@available` / `#available` all answer with it. The libraries stay those of iOS 7.1, except for `libobjc` (iOS 15.4), `libc++` (LLVM 23) and what was added of the C functions that came until iOS 14, such as `clock_gettime`, `openat` and `dispatch_block_create`, and of Foundation and Security: a target that is told a newer version takes the way that may call what they do not have.
 - A custom syscall handler needs a subclass of `IpaLoader64` overriding `createEmulator` (see "Syscalls and Mach traps").
 
 ## Scaffold: one binary
@@ -140,7 +140,7 @@ substrate.hookMessageEx(objc.getClass("UIDevice"), objc.registerName("systemVers
 
 For a class method (`+[Foo sharedInstance]`) hook `cls.getMeta()`. `HookStatus.RET(emulator, originFunction)` runs the original after you read the arguments (`context.getPointerArg(2)` is the first argument after `self` and `_cmd`).
 
-The stub frameworks answer with fixed values unless replaced: `UIDevice` reports model "iPhone", an all-zero `identifierForVendor`; the screen is that of an iPhone 5s, 320 x 568 points at a scale of 2; the advertising identifier is `00000000-1111-0000-1111-000000000000`; the network is WiFi (`SCNetworkReachabilityGetFlags` gives 2 for other hosts, `nw_path_monitor` a satisfied path over `en0`), with the SSID "SSID" and the BSSID "00:00:00:00:00:01"; the carrier is 中国联通, with the codes 460 and 01 (`[[[CTTelephonyNetworkInfo alloc] init] subscriberCellularProvider]` always gives the same `CTCarrier`, whose properties can be set). Give the ones the target reads the device's values.
+The stub frameworks answer with fixed values unless replaced: `UIDevice` reports model "iPhone", an all-zero `identifierForVendor`; the screen is that of an iPhone 5s, 320 x 568 points at a scale of 2; the advertising identifier is `00000000-1111-0000-1111-000000000000`; the device is in a WiFi network (see "The network"); the carrier is 中国联通, with the codes 460 and 01 (`[[[CTTelephonyNetworkInfo alloc] init] subscriberCellularProvider]` always gives the same `CTCarrier`, whose properties can be set). Give the ones the target reads the device's values.
 
 ### Device identity: MobileGestalt, IOKit and entitlements
 
@@ -187,14 +187,14 @@ fishHook.rebindSymbolImage(module, "_sysctlbyname", new ReplaceCallback() { ... 
 
 ```
 File opened '/etc/master.passwd' with oflags=0x0 from RX@0x100481230[libsystem_kernel.dylib]0x19230
-File stat '/var/mobile/Documents/__ignore.unidbg_keychain.plist' errno is 2 from RX@0x1020127b8[CoreServicesInternal]0x127b8
+File stat '/Library/Managed Preferences' errno is 2 from RX@0x1009ee488[CoreFoundation]0x46488
 ```
 
 An `IOResolver<DarwinFileIO>`, registered in `configure` (or before loading), answers them; it works as on Android (see [android.md](android.md), "Files"), with the classes of `com.github.unidbg.ios.file`: `ByteArrayFileIO(oflags, path, bytes)`, `SimpleFileIO(oflags, file, path)`, `DirectoryFileIO(oflags, path, dir)`. Files placed under the root directory at the same path are served too.
 
 - **`NSUserDefaults`** of the app: `emulator.getSyscallHandler().addIOResolver(new NSUserDefaultsResolver(bundleIdentifier, map))` serves `Library/Preferences/<bundle id>.plist` from a `Map<String, Object>` (dump the device's with Frida, below).
 - **The iOS version** follows `setSystemVersion` (see above), but the build number stays 11D257, in `/System/Library/CoreServices/SystemVersion.plist` and in `kern.osversion`: answer that path with the device's file and override `getBuildVersion` of the syscall handler when the target reads it.
-- **The keychain** of the stub `Security` framework is the file `Documents/__ignore.unidbg_keychain.plist` in the home directory.
+- **The keychain** is the file `private/var/Keychains/keychain-2.plist` under the root directory, one array of items for each class with the attributes by the names that `Security` has for them (`acct`, `svce`, `agrp`, `v_Data`). It stays from run to run, and is read when the target first asks for an item: let it save one, and edit the file to give it the items of the device. A process sees the items of its access groups only, those of `keychain-access-groups` and `application-identifier` in its entitlements; without entitlements the group is `unidbg`.
 
 ### Syscalls and Mach traps
 
@@ -245,7 +245,36 @@ Emulator<DarwinFileIO> emulator = new DarwinARM64Emulator("Foo", new File("targe
 
 For an IPA, override `createEmulator` in a subclass of `IpaLoader64` and return such an emulator, passing `executableBundlePath` as the process name and `getEnvs(rootDir)` as the environment.
 
-TCP and UDP sockets of the target are real ones of the host: what it sends leaves the machine, and an answer has to come from the peer. To keep a connection from being made, answer `connect` (98, and 409 for `connect$NOCANCEL`) with `-UnixEmulator.ECONNREFUSED`.
+### The network
+
+TCP and UDP sockets of the target are real ones of the host: what it sends leaves the machine, and an answer has to come from the peer. That goes for `NSURLConnection` and `NSURLSession` as well, which make their requests as on iOS 7.1.2: HTTP/1.1, TLS up to 1.2, no App Transport Security. Their delegates and completion handlers need the thread dispatcher, and a run loop that runs for a connection of the main thread. To keep a connection from being made, answer `connect` (98, and 409 for `connect$NOCANCEL`) and `connectx` (447) with `-UnixEmulator.ECONNREFUSED`.
+
+The certificates that the system trusts are those that Java trusts by default. To have it trust another one, such as that of a proxy, put it into a copy of `lib/security/cacerts` of the JDK with `keytool -importcert`, and start Java with `-Djavax.net.ssl.trustStore=<file> -Djavax.net.ssl.trustStorePassword=changeit`. A target that pins its certificates refuses it all the same.
+
+The device has the interfaces `lo0` and `en0`, which has the address with which the host reaches the internet, and is in the WiFi network "SSID" with the BSSID `00:00:00:00:00:01`: `SCNetworkReachabilityGetFlags` gives 2 for other hosts, `nw_path_monitor` a satisfied path over `en0`. Override `getNetworkInterfaces` of the syscall handler for others:
+
+```java
+@Override
+public List<DarwinInterface> getNetworkInterfaces() throws IOException {
+    int flags = DarwinInterface.IFF_UP | DarwinInterface.IFF_BROADCAST | DarwinInterface.IFF_RUNNING | DarwinInterface.IFF_SIMPLEX | DarwinInterface.IFF_MULTICAST;
+    return Arrays.asList(
+            new DarwinInterface("lo0", 1, DarwinInterface.IFF_UP | DarwinInterface.IFF_LOOPBACK | DarwinInterface.IFF_RUNNING, 16384, new byte[0], new DarwinInterface.Address(InetAddress.getByName("127.0.0.1"), 8)),
+            new DarwinInterface("en0", 8, flags, 1500, new byte[]{2, 0, 0, 0, 0, 0}, new DarwinInterface.Address(InetAddress.getByName("192.168.1.23"), 24)));
+}
+```
+
+What `SCDynamicStore` and `CFNetworkCopySystemProxySettings` tell comes from `getDynamicStore()` of the syscall handler. `set` changes a value of it at any time, and the target gets the notifications that it asked for:
+
+```java
+Map<String, Object> proxies = new HashMap<>();
+proxies.put("HTTPEnable", 1);
+proxies.put("HTTPProxy", "192.168.1.2");
+proxies.put("HTTPPort", 8080);
+proxies.put("HTTPSEnable", 1);
+proxies.put("HTTPSProxy", "192.168.1.2");
+proxies.put("HTTPSPort", 8080);
+((ARM64SyscallHandler) emulator.getSyscallHandler()).getDynamicStore().set("State:/Network/Global/Proxies", proxies);
+```
 
 ### Threads and dispatch queues
 
@@ -257,7 +286,7 @@ HookLoader.load(emulator).hookDispatchAsync((emu, dq, fun, isBarrierAsync) -> Di
 
 `direct_run` runs the block at once, `thread_run` on a thread of its own, `skip` drops it (a timer, analytics, networking the target does not need for the result).
 
-There are no system daemons: an XPC connection to one becomes invalid, logged as `No such service: <name>`, and the target gets the error. Hook the function that asks the daemon if the result needs its answer.
+Of the system daemons there are those for names (`mDNSResponder`), for the configuration of the network (`configd`), for notifications (`notifyd`, within the process) and for the keychain and certificates (`securityd`). An XPC connection to another one becomes invalid, logged once as `No such service: <name>`, and the target gets the error. Hook the function that asks the daemon if the result needs its answer.
 
 ## Capturing values with Frida
 

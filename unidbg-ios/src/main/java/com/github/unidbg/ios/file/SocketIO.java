@@ -60,6 +60,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
     private static final int SO_NREAD = 0x1020;
     private static final int SO_NOSIGPIPE = 0x1022;
     private static final int SO_NWRITE = 0x1024;
+    private static final int SO_TRAFFIC_CLASS = 0x1086;
     private static final int SO_DEFUNCTOK = 0x1100;
     private static final int SO_ISDEFUNCT = 0x1101;
 
@@ -90,7 +91,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
 
     protected SocketIO(int sendBufferSize, int receiveBufferSize) {
         super(IOConstants.O_RDWR);
-        for (int option : new int[]{SO_REUSEADDR, SO_KEEPALIVE, SO_DONTROUTE, SO_BROADCAST, SO_REUSEPORT, SO_NOSIGPIPE, SO_DEFUNCTOK}) {
+        for (int option : new int[]{SO_REUSEADDR, SO_KEEPALIVE, SO_DONTROUTE, SO_BROADCAST, SO_REUSEPORT, SO_NOSIGPIPE, SO_TRAFFIC_CLASS, SO_DEFUNCTOK}) {
             options.put(option, 0);
         }
         options.put(SO_SNDBUF, sendBufferSize);
@@ -146,6 +147,19 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
      * @return whether there is another end, or will be once a connection that was started is there
      */
     protected abstract boolean isConnected();
+
+    /**
+     * What EVFILT_SOCK tells as data, unless there is an error.
+     */
+    public static final int SOCKEV_CONNECTED = 0x1;
+    public static final int SOCKEV_DISCONNECTED = 0x2;
+
+    /**
+     * @return SOCKEV_CONNECTED, SOCKEV_DISCONNECTED, or 0 before there was a connection
+     */
+    public int getConnectionState() {
+        return isConnected() ? SOCKEV_CONNECTED : isInputEnded() && isOutputEnded() ? SOCKEV_DISCONNECTED : 0;
+    }
 
     protected abstract void endInput();
 
@@ -376,6 +390,9 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
         try {
             switch (level) {
                 case SOL_SOCKET:
+                    if (optname == SO_TRAFFIC_CLASS && isUnknownTrafficClass(optval.getInt(0))) {
+                        return -UnixEmulator.EINVAL;
+                    }
                     if (setSocketOption(optname, optval)) {
                         return 0;
                     }
@@ -398,6 +415,13 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
 
         log.warn("setsockopt level=0x{}, optname=0x{}, optval={}, optlen={}", Integer.toHexString(level), Integer.toHexString(optname), optval, optlen);
         return 0;
+    }
+
+    /**
+     * There are ten, from SO_TC_BE 0 to SO_TC_CTL 900.
+     */
+    private static boolean isUnknownTrafficClass(int value) {
+        return value < 0 || value > 900 || value % 100 != 0;
     }
 
     private boolean setSocketOption(int optname, Pointer optval) throws IOException {
@@ -497,6 +521,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
                 return allocate(4).putInt(options.get(optname) == 0 ? 0 : 1);
             case SO_SNDBUF:
             case SO_RCVBUF:
+            case SO_TRAFFIC_CLASS:
                 return allocate(4).putInt(options.get(optname));
         }
         // the others are flags, and give their own bit

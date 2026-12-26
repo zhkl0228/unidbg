@@ -1,12 +1,17 @@
 package com.github.unidbg.ios.file;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.ios.DarwinErrno;
+import com.github.unidbg.ios.DarwinInterface;
+import com.github.unidbg.ios.struct.kernel.ConnectionInfoRequest;
+import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.StreamSocket;
 import com.github.unidbg.unix.file.TcpChannel;
 import com.sun.jna.Pointer;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketOption;
 import java.net.StandardSocketOptions;
@@ -47,8 +52,11 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
         return channel.bind(address);
     }
 
+    private boolean boundByConnect; // not by a bind, nor by the listener that accepted it
+
     @Override
     protected int connect(InetSocketAddress address) throws IOException {
+        boundByConnect |= channel.getLocalAddress().getPort() == 0;
         return channel.connect(address);
     }
 
@@ -73,6 +81,11 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     }
 
     @Override
+    public int getConnectionState() {
+        return channel.isConnected() ? SOCKEV_CONNECTED : channel.isDisconnected() ? SOCKEV_DISCONNECTED : 0;
+    }
+
+    @Override
     protected InetSocketAddress getLocalSocketAddress() throws IOException {
         return channel.getLocalAddress();
     }
@@ -85,6 +98,75 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     @Override
     public int getpeername(Pointer addr, Pointer addrlen) {
         return channel.isDisconnected() ? -UnixEmulator.EINVAL : super.getpeername(addr, addrlen);
+    }
+
+    private static final int SIOCGCONNINFO64 = 0xc0407398;
+
+    private static final int CIF_CONNECTING = 0x1; /* connection is being connected */
+    private static final int CIF_CONNECTED = 0x2; /* connection is connected */
+    private static final int CIF_DISCONNECTED = 0x8; /* connection is disconnected */
+    private static final int CIF_BOUND = 0x20 | 0x40; /* bound to an address and to a port */
+    private static final int CIF_PREFERRED = 0x80; /* connection is preferred */
+
+    private static final int CIAUX_TCP = 0x1; /* TCP auxiliary data */
+    private static final int TCP_INFO_SIZE = 212;
+
+    @Override
+    public int ioctl(Emulator<?> emulator, long request, long argp) {
+        if ((int) request == SIOCGCONNINFO64) {
+            ConnectionInfoRequest info = new ConnectionInfoRequest(UnidbgPointer.pointer(emulator, argp));
+            info.unpack();
+            try {
+                fillConnectionInfo(info);
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+            info.pack();
+            return 0;
+        }
+        return super.ioctl(emulator, request, argp);
+    }
+
+    /**
+     * What copyconninfo gives, which calls twice: first without room, for the sizes. The statistics of TCP are all 0 on an iPhone 5s
+     * with iOS 7.1.2 as well.
+     */
+    private void fillConnectionInfo(ConnectionInfoRequest info) throws IOException {
+        InetSocketAddress remote = getRemoteSocketAddress();
+        int state = getConnectionState();
+        info.flags = state == SOCKEV_CONNECTED ? CIF_CONNECTED | CIF_PREFERRED : state == SOCKEV_DISCONNECTED ? CIF_DISCONNECTED : channel.isConnecting() ? CIF_CONNECTING : 0;
+        if (!boundByConnect) {
+            info.flags |= CIF_BOUND;
+        }
+        info.ifindex = remote == null ? 0 : getInterfaceIndex(getLocalSocketAddress().getAddress());
+        info.error = DarwinErrno.fromLinux(channel.getError());
+        info.src_len = copyOut(toSockaddr(getLocalSocketAddress()), info.src, info.src_len);
+        info.dst_len = copyOut(toSockaddr(remote == null ? new InetSocketAddress(0) : remote), info.dst, info.dst_len);
+        info.aux_type = CIAUX_TCP;
+        info.aux_len = copyOut(new byte[TCP_INFO_SIZE], info.aux_data, info.aux_len);
+    }
+
+    /**
+     * @return 0 when no interface has the address
+     */
+    private int getInterfaceIndex(InetAddress local) {
+        for (DarwinInterface networkInterface : getNetworkInterfaces(emulator)) {
+            if (networkInterface.hasAddress(local)) {
+                return networkInterface.getIndex();
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * @return the size that the whole data has
+     */
+    private int copyOut(byte[] data, long address, int size) {
+        Pointer buffer = UnidbgPointer.pointer(emulator, address);
+        if (buffer != null) {
+            buffer.write(0, data, 0, Math.min(size, data.length));
+        }
+        return data.length;
     }
 
     @Override

@@ -24,6 +24,7 @@ abstract class AbstractNativeTest {
     String loadedBefore; // another library
     String systemVersion = "7.1.2";
     DarwinResolver libraryResolver = new DarwinResolver();
+    Object[] arguments = {}; // of each function
 
     AbstractNativeTest(String libraryName) {
         this.libraryName = libraryName;
@@ -49,7 +50,7 @@ abstract class AbstractNativeTest {
                 }
                 Module module = memory.load(new File("src/test/resources/example_binaries", libraryName));
                 for (String symbolName : symbolNames) {
-                    assertEquals(symbolName + " on " + emulator.getBackend().getClass().getSimpleName(), 0, module.callFunction(emulator, "_" + symbolName).intValue());
+                    assertEquals(symbolName + " on " + emulator.getBackend().getClass().getSimpleName(), 0, module.callFunction(emulator, "_" + symbolName, arguments).intValue());
                 }
             }
         }

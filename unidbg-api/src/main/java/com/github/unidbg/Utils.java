@@ -101,7 +101,7 @@ public class Utils {
                  *        the gap.
                  */
                 if (count < 0) {
-                    log.warn("read path={}, fp={}, _count={}, length={}, buffer={}", openFile, openFile.getFilePointer(), _count, openFile.length(), buffer);
+                    log.debug("read path={}, fp={}, _count={}, length={}, buffer={}", openFile, openFile.getFilePointer(), _count, openFile.length(), buffer);
                     return 0;
                 }
             }

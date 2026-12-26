@@ -238,8 +238,13 @@ public final class MachMessenger implements Mach {
      */
     private int request(MachMessage request, byte[] data) {
         request.releaseDestination();
-        MachMessage reply = request.destination.port == task ? portRequests.handle(request) : null;
+        MachPort port = request.destination.port;
+        MachService service = port.getService();
+        MachMessage reply = service != null ? service.handle(request) : port == task ? portRequests.handle(request) : null;
         if (reply == null) {
+            if (service != null) {
+                return MACH_MSG_SUCCESS;
+            }
             UnidbgPointer message = getServerBuffer(data);
             int result = server.handle(message, request);
             if (result != MACH_MSG_SUCCESS) {

@@ -20,6 +20,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.ToLongFunction;
 
@@ -67,10 +68,13 @@ public class DlfcnTest {
     private void check(AndroidEmulatorBuilder builder, String abi) throws IOException {
         try (AndroidEmulator emulator = build(builder, abi)) {
             Memory memory = emulator.getMemory();
-            assertEquals(0, call("dlopen", "libmissing.so", 0));
-            UnidbgPointer error = UnidbgPointer.pointer(emulator, call("dlerror"));
-            assertNotNull(error);
-            assertEquals("Resolve library libmissing.so failed", error.getString(0));
+            for (String name : new String[]{"libmissing.so", "lib" + String.join("", Collections.nCopies(300, "x")) + ".so"}) {
+                assertEquals(0, call("dlopen", name, 0));
+                UnidbgPointer error = UnidbgPointer.pointer(emulator, call("dlerror"));
+                assertNotNull(error);
+                assertEquals("Resolve library " + name + " failed", error.getString(0));
+                assertEquals(0, call("dlerror")); // only once
+            }
 
             long handle = call("dlopen", "libinit_order.so", 0);
             Module module = memory.findModule("libinit_order.so");

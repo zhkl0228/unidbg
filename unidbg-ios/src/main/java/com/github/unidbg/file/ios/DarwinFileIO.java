@@ -8,11 +8,16 @@ import com.sun.jna.Pointer;
 
 public interface DarwinFileIO extends NewFileIO {
 
+    int F_GETFD = 1; /* get file descriptor flags */
+    int F_SETFD = 2; /* set file descriptor flags */
+    int FD_CLOEXEC = 1; /* close-on-exec flag */
+
     int F_DUPFD_CLOEXEC = 67; /* duplicate file descriptor with close-on-exec set */
     int F_PREALLOCATE = 42; /* Preallocate storage */
     int F_RDADVISE = 44; /* Issue an advisory read async with no copy to user */
     int F_NOCACHE = 48; /* turn data caching off/on for this fd */
     int F_GETPATH = 50; /* return the full path of the fd */
+    int F_FULLFSYNC = 51; /* fsync + ask the drive to flush to the media */
     int F_SINGLE_WRITER = 76; /* file being written to a by single writer... if throttling enabled, writes */
 
     /*

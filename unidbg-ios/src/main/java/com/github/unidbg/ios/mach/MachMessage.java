@@ -2,6 +2,9 @@ package com.github.unidbg.ios.mach;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -17,6 +20,7 @@ public final class MachMessage implements Mach {
      */
     private static final int[] KERNEL_SENDER = {0, 1, 0, 0, 0, 0, 0, 0, 0, 0};
 
+    private static final int COUNT_SIZE = 4; // msgh_descriptor_count
     static final int NDR_SIZE = 8;
     private static final int REPLY_ID_OFFSET = 100;
 
@@ -58,6 +62,71 @@ public final class MachMessage implements Mach {
         return new MachMessage(id + REPLY_ID_OFFSET, complex, reply, body, descriptors);
     }
 
+    /**
+     * The reply of a mig routine that has no descriptors.
+     *
+     * @param result a KERN_*
+     */
+    MachMessage createReply(int result, int... values) {
+        ByteBuffer body = putNdr(allocate(NDR_SIZE + 4 + values.length * 4)).putInt(result);
+        Arrays.stream(values).forEach(body::putInt);
+        return createReply(false, body.array(), Collections.emptyList());
+    }
+
+    /**
+     * The reply of a mig routine that gives memory.
+     *
+     * @param values the sizes of the memory, and what else there is
+     */
+    MachMessage createReply(byte[][] contents, int... values) {
+        ByteBuffer body = allocate(COUNT_SIZE + contents.length * MessageDescriptor.Memory.SIZE + NDR_SIZE + values.length * 4);
+        body.putInt(contents.length);
+        List<MessageDescriptor> descriptors = new ArrayList<>();
+        for (byte[] content : contents) {
+            descriptors.add(new MessageDescriptor.Memory(COUNT_SIZE + descriptors.size() * MessageDescriptor.Memory.SIZE, content, MACH_MSG_VIRTUAL_COPY));
+        }
+        body.position(COUNT_SIZE + contents.length * MessageDescriptor.Memory.SIZE);
+        putNdr(body);
+        Arrays.stream(values).forEach(body::putInt);
+        return createReply(true, body.array(), descriptors);
+    }
+
+    /**
+     * The reply of a mig routine that gives a right.
+     */
+    MachMessage createReply(PortRight right, int... values) {
+        ByteBuffer body = allocate(COUNT_SIZE + MessageDescriptor.Right.SIZE + (values.length == 0 ? 0 : NDR_SIZE + values.length * 4));
+        body.putInt(1);
+        body.position(COUNT_SIZE + MessageDescriptor.Right.SIZE);
+        if (values.length > 0) {
+            putNdr(body);
+            Arrays.stream(values).forEach(body::putInt);
+        }
+        return createReply(true, body.array(), Collections.singletonList(new MessageDescriptor.Right(COUNT_SIZE, right)));
+    }
+
+    /**
+     * @return an argument of a mig routine: those that are neither rights nor memory count, and one of 64 bits takes two
+     */
+    int getArgument(int index) {
+        int offset = complex ? COUNT_SIZE + descriptors.stream().mapToInt(MessageDescriptor::getSize).sum() : 0;
+        return ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN).getInt(offset + NDR_SIZE + index * 4);
+    }
+
+    /**
+     * @return the memory of a descriptor
+     */
+    byte[] getMemory(int index) {
+        return ((MessageDescriptor.Memory) descriptors.get(index)).getData();
+    }
+
+    /**
+     * @return the text in the memory of a descriptor
+     */
+    String getString(int index) {
+        return new String(getMemory(index), StandardCharsets.UTF_8);
+    }
+
     static ByteBuffer allocate(int size) {
         return ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN);
     }
@@ -80,11 +149,15 @@ public final class MachMessage implements Mach {
         return body;
     }
 
+    PortRight getRight(int index) {
+        return ((MessageDescriptor.Right) descriptors.get(index)).getRight();
+    }
+
     /**
      * @return the port whose right a descriptor carries, null without one
      */
     public MachPort getPort(int index) {
-        return ((MessageDescriptor.Right) descriptors.get(index)).getRight().port;
+        return getRight(index).port;
     }
 
     /**

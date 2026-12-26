@@ -26,6 +26,11 @@ abstract class MessageDescriptor implements Mach {
     abstract void copyOut(Emulator<?> emulator, PortSpace ports, ByteBuffer body);
 
     /**
+     * @return how many bytes of the body it takes
+     */
+    abstract int getSize();
+
+    /**
      * Nobody gets it.
      */
     void release() {
@@ -47,6 +52,11 @@ abstract class MessageDescriptor implements Mach {
 
         PortRight getRight() {
             return right;
+        }
+
+        @Override
+        int getSize() {
+            return SIZE;
         }
 
         @Override
@@ -83,6 +93,15 @@ abstract class MessageDescriptor implements Mach {
             this.copy = copy;
         }
 
+        byte[] getData() {
+            return data;
+        }
+
+        @Override
+        int getSize() {
+            return SIZE;
+        }
+
         @Override
         void copyOut(Emulator<?> emulator, PortSpace ports, ByteBuffer body) {
             body.putLong(offset, allocate(emulator, data));
@@ -110,6 +129,11 @@ abstract class MessageDescriptor implements Mach {
             super(offset);
             this.type = type;
             this.rights = rights;
+        }
+
+        @Override
+        int getSize() {
+            return SIZE;
         }
 
         @Override

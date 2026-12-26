@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds what the CoreFoundation and the Foundation of 64-bit code have on top of those of iOS 7.1
+# Builds what the frameworks of 64-bit code have on top of those of iOS 7.1
 set -e
 cd "$(dirname "$0")"
 
@@ -12,4 +12,5 @@ function build() {
 }
 
 build libcorefoundation_additions.dylib core_foundation.m CoreFoundation
-build libfoundation_additions.dylib foundation.m Foundation -framework CoreFoundation
+build libfoundation_additions.dylib foundation.m Foundation session.m -framework CoreFoundation
+build libsecurity_additions.dylib security.m Security -framework Foundation -framework CoreFoundation

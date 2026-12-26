@@ -3,7 +3,6 @@ package com.github.unidbg.ios.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixEmulator;
-import com.github.unidbg.unix.file.DataQueue;
 import com.github.unidbg.unix.file.TcpChannel;
 import com.github.unidbg.unix.file.UdpChannel;
 import com.github.unidbg.utils.Inspector;
@@ -23,7 +22,7 @@ import java.util.Objects;
  * A socket for AF_SYSTEM that is connected to a control of the kernel, as its kern_control.c has them. There is one here:
  * com.apple.netsrc, which getaddrinfo asks to put the addresses in front that can be reached, see netsrc.c.
  */
-public final class ControlSocket extends SocketIO {
+public final class ControlSocket extends KernelSocket {
 
     private static final Logger log = LoggerFactory.getLogger(ControlSocket.class);
 
@@ -38,22 +37,15 @@ public final class ControlSocket extends SocketIO {
 
     private static final String NETSRC_CTLNAME = "com.apple.netsrc";
     private static final int NETSRC_ID = 7;
+    private static final String NSTAT_CTLNAME = "com.apple.network.statistics"; // counts the traffic, and CFNetwork can do without
     private static final int NETSRC_CURVERS = 1;
     private static final int REQUEST_SIZE = 36; // struct netsrc_req
     private static final int REPLY_SIZE = 40; // struct netsrc_rep
 
-    private final DataQueue incoming = new DataQueue();
     private boolean connected;
-    private boolean inputEnded;
-    private long totalReceived;
 
     public ControlSocket() {
         super(SEND_SIZE, RECEIVE_SIZE);
-    }
-
-    @Override
-    public boolean hasMessages() {
-        return true;
     }
 
     /**
@@ -67,7 +59,11 @@ public final class ControlSocket extends SocketIO {
         UnidbgPointer info = Objects.requireNonNull(UnidbgPointer.pointer(emulator, argp));
         String name = info.getString(4);
         if (!NETSRC_CTLNAME.equals(name)) {
-            log.warn("There is no control {} in the kernel", name);
+            if (NSTAT_CTLNAME.equals(name)) {
+                log.debug("There is no control {} in the kernel", name);
+            } else {
+                log.warn("There is no control {} in the kernel", name);
+            }
             return -UnixEmulator.ENOENT;
         }
         info.setInt(0, NETSRC_ID);
@@ -146,8 +142,7 @@ public final class ControlSocket extends SocketIO {
         if (source == null) {
             return -UnixEmulator.EHOSTUNREACH;
         }
-        incoming.add(createReply(destination, source), 0, REPLY_SIZE);
-        totalReceived++;
+        answer(createReply(destination, source));
         return data.length;
     }
 
@@ -195,102 +190,13 @@ public final class ControlSocket extends SocketIO {
     }
 
     @Override
-    protected int receive(Pointer buf, int len, boolean peek, Pointer src_addr, Pointer addrlen) {
-        if (!connected) {
-            return -UnixEmulator.ENOTCONN;
-        }
-        checkInput();
-        if (incoming.count() == 0) {
-            return 0; // the end
-        }
-        int size = incoming.getFirstSize();
-        byte[] data = incoming.read(Math.min(len, size), true);
-        buf.write(0, data, 0, data.length);
-        if (!peek) {
-            incoming.removeFirst();
-        }
-        return size;
-    }
-
-    @Override
     public int shutdown(int how) {
         return connected && how == TcpChannel.SHUT_WR ? -UnixEmulator.EOPNOTSUPP : super.shutdown(how);
     }
 
     @Override
-    public int getPendingError() {
-        return 0;
-    }
-
-    @Override
-    public long getTotalInput() {
-        return totalReceived;
-    }
-
-    @Override
-    public long getTotalSpace() {
-        return 0; // there always is some
-    }
-
-    @Override
-    public boolean canRead() {
-        return inputEnded || isClosed() || hasInput();
-    }
-
-    @Override
-    protected boolean hasInput() {
-        return !connected || incoming.count() > 0; // a read without a connection has an error to give
-    }
-
-    @Override
-    protected int available() {
-        return incoming.available();
-    }
-
-    @Override
-    protected int getNextSize() {
-        return Math.max(incoming.getFirstSize(), 0);
-    }
-
-    @Override
-    protected boolean hasSpace() {
-        return connected;
-    }
-
-    @Override
     protected boolean isConnected() {
         return connected;
-    }
-
-    @Override
-    protected boolean isInputEnded() {
-        return inputEnded;
-    }
-
-    @Override
-    protected boolean isOutputEnded() {
-        return false;
-    }
-
-    @Override
-    protected void endInput() {
-        incoming.clear();
-        inputEnded = true;
-    }
-
-    @Override
-    protected void endOutput() {
-        throw new UnsupportedOperationException("shutdown " + this);
-    }
-
-    @Override
-    protected int takeError() {
-        return 0;
-    }
-
-    @Override
-    public String toString() {
-        return "ControlSocket@" + Integer.toHexString(hashCode());
     }
 
 }

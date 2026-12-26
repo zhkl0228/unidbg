@@ -97,6 +97,7 @@ public interface DarwinSyscall {
     int STATIC_PORT = 0x88;
 
     // where they differ from those of Linux in UnixEmulator
+    int ENXIO = 6; /* Device not configured */
     int ENOTSUP = 45; /* Operation not supported */
     int EADDRINUSE = 48; /* Address already in use */
     int ETIMEDOUT = 60; /* Operation timed out */

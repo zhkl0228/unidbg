@@ -13,7 +13,7 @@
 
 #define REACHABLE kSCNetworkReachabilityFlagsReachable
 #define DIRECT (REACHABLE | kSCNetworkReachabilityFlagsIsDirect)
-#define OWN (DIRECT | kSCNetworkReachabilityFlagsIsLocalAddress)
+#define OWN (REACHABLE | kSCNetworkReachabilityFlagsIsLocalAddress) // newer systems and macOS add that it is direct
 
 static struct sockaddr_in ipv4(const char *text) {
   struct sockaddr_in address = {.sin_len = sizeof(address), .sin_family = AF_INET};
@@ -45,10 +45,11 @@ static int flags_of(SCNetworkReachabilityRef target) {
 
 API int reach_flags() {
   @autoreleasepool {
-    CHECK(flags_of(with_address("0.0.0.0")) == REACHABLE && flags_of(with_address("17.253.144.10")) == REACHABLE);
+    CHECK(flags_of(with_address("0.0.0.0")) == OWN && flags_of(with_address("17.253.144.10")) == REACHABLE); // newer systems tell of any address that it is not an own one
     CHECK(flags_of(with_address("127.0.0.1")) == OWN && flags_of(with_address("127.0.0.2")) == OWN);
     CHECK(flags_of(with_address("169.254.0.0")) == DIRECT);
-    CHECK(flags_of(with_ipv6("::")) == REACHABLE && flags_of(with_ipv6("::1")) == OWN);
+    int any = flags_of(with_ipv6("::"));
+    CHECK((any == 0 || any == REACHABLE) && flags_of(with_ipv6("::1")) == OWN); // it depends on the network whether there is IPv6
     CHECK(flags_of(with_name("www.apple.com")) == REACHABLE && flags_of(with_name("17.253.144.10")) == REACHABLE);
     CHECK(flags_of(with_name("localhost")) == OWN && flags_of(with_name("127.0.0.1")) == OWN);
 
@@ -63,7 +64,7 @@ API int reach_flags() {
         CHECK(first.sin_addr.s_addr == own->sin_addr.s_addr || flags_of(SCNetworkReachabilityCreateWithAddress(NULL, (struct sockaddr *) &first)) == DIRECT);
         struct sockaddr_in other = ipv4("17.253.144.10");
         CHECK(flags_of(SCNetworkReachabilityCreateWithAddressPair(NULL, entry->ifa_addr, (struct sockaddr *) &other)) == REACHABLE);
-        CHECK(flags_of(SCNetworkReachabilityCreateWithAddressPair(NULL, entry->ifa_addr, NULL)) == REACHABLE);
+        CHECK(flags_of(SCNetworkReachabilityCreateWithAddressPair(NULL, entry->ifa_addr, NULL)) == OWN);
         CHECK(flags_of(SCNetworkReachabilityCreateWithAddressPair(NULL, (struct sockaddr *) &other, (struct sockaddr *) &other)) == 0);
         count++;
       }
@@ -191,10 +192,8 @@ API int reach_run_loop() {
     CHECK(SCNetworkReachabilitySetCallback(name, changed, &context) && SCHEDULE(name) && calls == 0);
     run_loop(1);
     CHECK(calls == 1 && last_flags == REACHABLE && last_info == &calls);
-    CHECK(UNSCHEDULE(name) && retained > released);
+    CHECK(UNSCHEDULE(name) && retained > released); // a query for the name may have it for longer
     CFRelease(name);
-    run_loop(0.1);
-    CHECK(retained == released);
   }
   return 0;
 }
@@ -303,21 +302,26 @@ API int reach_settings() {
     CHECK(none && SCError() == 3003 && strcmp(SCErrorString(3003), "Configuration file not found") == 0);
     CHECK(!get(none, CFSTR("Name")) && SCError() == kSCStatusNoKey);
     CHECK(set(none, CFSTR("Name"), CFSTR("mine")) && CFEqual(get(none, CFSTR("Name")), CFSTR("mine")));
-    CHECK(!lock(none, true) && SCError() == kSCStatusAccessError);
+    BOOL allowed = getuid() == 0;
+    if (!allowed) {
+      CHECK(!lock(none, true) && SCError() == kSCStatusAccessError);
+      CHECK(!commit(none) && SCError() == kSCStatusAccessError);
+    }
     CHECK(!unlock(none) && SCError() == kSCStatusNeedLock);
-    CHECK(!commit(none) && SCError() == kSCStatusAccessError);
     NSString *text = CFBridgingRelease(CFCopyDescription(none));
     CHECK([text hasSuffix:@"{name = test, id = com.example.none.plist, path = /Library/Preferences/SystemConfiguration/com.example.none.plist, accessed, changed}"]);
     CFRelease(none);
     CFTypeRef system = create(NULL, CFSTR("test"), NULL);
     text = CFBridgingRelease(CFCopyDescription(system));
-    CHECK([text hasSuffix:@"{name = test, id = [default], path = /Library/Preferences/SystemConfiguration/preferences.plist}"]);
+    CHECK([text hasSuffix:@"{name = test, id = (null), path = /Library/Preferences/SystemConfiguration/preferences.plist}"]);
     CFRelease(system);
 
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"settings.plist"];
     CHECK([@{@"Name": @"value"} writeToFile:path atomically:YES]);
     CFTypeRef some = create(NULL, CFSTR("test"), (__bridge CFStringRef) path);
     CHECK(some && SCError() == kSCStatusOK && CFEqual(get(some, CFSTR("Name")), CFSTR("value")));
+    CHECK(lock(some, true) == allowed && set(some, CFSTR("Name"), CFSTR("new")) && commit(some) == allowed && unlock(some) == allowed);
+    CHECK([[NSDictionary dictionaryWithContentsOfFile:path][@"Name"] isEqual:allowed ? @"new" : @"value"]);
     CFRelease(some);
     CHECK([@[@"Name"] writeToFile:path atomically:YES]);
     some = create(NULL, CFSTR("test"), (__bridge CFStringRef) path);

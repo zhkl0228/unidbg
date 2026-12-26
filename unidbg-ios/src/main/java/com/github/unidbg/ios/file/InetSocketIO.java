@@ -1,5 +1,10 @@
 package com.github.unidbg.ios.file;
 
+import com.github.unidbg.Emulator;
+import com.github.unidbg.ios.DarwinInterface;
+import com.github.unidbg.ios.DarwinSyscall;
+import com.github.unidbg.ios.DarwinSyscallHandler;
+import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.SocketAddresses;
 import com.github.unidbg.unix.file.SocketErrors;
@@ -11,6 +16,8 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Objects;
 
 /**
  * A socket of the internet.
@@ -61,13 +68,43 @@ public abstract class InetSocketIO extends SocketIO {
     }
 
     protected final void writeAddress(InetSocketAddress address, Pointer addr, Pointer addrlen) {
+        writeAddress(toSockaddr(address), addr, addrlen);
+    }
+
+    protected final byte[] toSockaddr(InetSocketAddress address) {
         boolean ipv4 = family == AF_INET;
         ByteBuffer buffer = ByteBuffer.allocate(ipv4 ? IPV4_ADDR_LEN : IPV6_ADDR_LEN);
         buffer.put((byte) buffer.capacity()).put((byte) family);
         buffer.putShort((short) address.getPort());
         buffer.position(ipv4 ? 4 : 8);
         buffer.put(SocketAddresses.getIp(address.getAddress(), !ipv4));
-        writeAddress(buffer.array(), addr, addrlen);
+        return buffer.array();
+    }
+
+    private static final int SIOCGIFFLAGS = 0xc0206911;
+
+    @Override
+    public int ioctl(Emulator<?> emulator, long request, long argp) {
+        if ((int) request == SIOCGIFFLAGS) {
+            UnidbgPointer ifreq = Objects.requireNonNull(UnidbgPointer.pointer(emulator, argp));
+            String name = ifreq.getString(0);
+            for (DarwinInterface networkInterface : getNetworkInterfaces(emulator)) {
+                if (networkInterface.getName().equals(name)) {
+                    ifreq.setShort(16, (short) networkInterface.getFlags());
+                    return 0;
+                }
+            }
+            return -DarwinSyscall.ENXIO;
+        }
+        return super.ioctl(emulator, request, argp);
+    }
+
+    protected static List<DarwinInterface> getNetworkInterfaces(Emulator<?> emulator) {
+        try {
+            return ((DarwinSyscallHandler) emulator.getSyscallHandler()).getNetworkInterfaces();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     protected abstract int bind(InetSocketAddress address) throws IOException;

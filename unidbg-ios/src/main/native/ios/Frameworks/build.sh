@@ -56,14 +56,11 @@ build_framework GLKit "Foundation"
 build_framework MediaPlayer "Foundation"
 build_framework SceneKit "Foundation"
 build_framework Metal "Foundation"
-build_framework SystemConfiguration "CoreFoundation" -O2
 build_framework CoreTelephony "Foundation" -framework IOKit CoreTelephony/server_connection.m -O2
 build_framework PassKit "Foundation"
 build_framework Contacts "Foundation"
 build_framework AssetsLibrary "Foundation"
 build_framework GSS "Foundation"
-build_framework Security "CoreFoundation"
-build_framework CFNetwork "CoreFoundation" CFNetwork/session.m -Wl,-upward_framework,Foundation
 build_CoreGraphics CoreGraphics "CoreFoundation"
 build_framework Accelerate "Foundation"
 build_framework VideoToolbox "Foundation"

@@ -14,6 +14,7 @@ import java.util.Set;
 public class MachPort implements MessageSource, Mach {
 
     private final String description; // of one that the process does not receive from, else null
+    private MachService service; // that answers, null for another port
 
     private boolean active = true;
     private final Deque<MachMessage> messages = new ArrayDeque<>();
@@ -50,17 +51,36 @@ public class MachPort implements MessageSource, Mach {
     }
 
     /**
-     * A port of the kernel or of a service.
+     * A port of the kernel.
      */
     public MachPort(String description) {
+        this(description, null);
+    }
+
+    /**
+     * A port of a service.
+     */
+    public MachPort(String description, MachService service) {
         this.description = description;
+        this.service = service;
     }
 
     /**
      * @return whether messages go to the kernel or to a service
      */
     final boolean isOutside() {
-        return description != null;
+        return description != null || service != null;
+    }
+
+    final MachService getService() {
+        return service;
+    }
+
+    /**
+     * Gives a service the receive right, which came to it with a message.
+     */
+    final void setService(MachService service) {
+        this.service = service;
     }
 
     @Override
@@ -170,6 +190,9 @@ public class MachPort implements MessageSource, Mach {
     }
 
     private void notifyNoSenders() {
+        if (service != null) {
+            service.close();
+        }
         if (noSendersRequest != null) {
             MachPort request = noSendersRequest;
             noSendersRequest = null;
@@ -241,6 +264,6 @@ public class MachPort implements MessageSource, Mach {
 
     @Override
     public String toString() {
-        return isOutside() ? description : "MachPort{entry=0x" + (entry == null ? "0" : Integer.toHexString(entry.name)) + ", messages=" + messages.size() + '}';
+        return description != null ? description : "MachPort{entry=0x" + (entry == null ? "0" : Integer.toHexString(entry.name)) + ", messages=" + messages.size() + '}';
     }
 }

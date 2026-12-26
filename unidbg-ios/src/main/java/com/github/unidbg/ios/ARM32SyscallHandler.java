@@ -102,7 +102,7 @@ import org.slf4j.LoggerFactory;
 import unicorn.ArmConst;
 import unicorn.UnicornConst;
 
-import java.net.SocketException;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
@@ -1515,7 +1515,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 int rt = name.getInt(0x10);
                 if(action == AF_ROUTE && rt == NET_RT_IFLIST) {
                     try {
-                        List<DarwinUtils.NetworkIF> networkIFList = DarwinUtils.getNetworkIFs(isVerbose());
+                        List<DarwinInterface> networkIFList = getNetworkInterfaces();
                         int sizeOfSDL = UnidbgStructure.calculateSize(SockAddrDL.class);
                         int entrySize = UnidbgStructure.calculateSize(IfMsgHeader.class) + sizeOfSDL;
                         if (bufferSize != null) {
@@ -1523,25 +1523,24 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                         }
                         if (buffer != null) {
                             Pointer pointer = buffer;
-                            short index = 0;
-                            for (DarwinUtils.NetworkIF networkIF : networkIFList) {
+                            for (DarwinInterface networkIF : networkIFList) {
                                 IfMsgHeader header = new IfMsgHeader(pointer);
                                 SockAddrDL sockAddr = new SockAddrDL(pointer.share(header.size()));
                                 header.ifm_msglen = (short) entrySize;
                                 header.ifm_version = 5;
                                 header.ifm_type = RTM_IFINFO;
                                 header.ifm_addrs = 0x10;
-                                header.ifm_index = ++index;
+                                header.ifm_index = (short) networkIF.index;
                                 header.ifm_data.ifi_type = 6; // ethernet
                                 header.pack();
-                                byte[] networkInterfaceName = networkIF.networkInterface.getName().getBytes();
+                                byte[] networkInterfaceName = networkIF.name.getBytes();
                                 sockAddr.sdl_len = (byte) sizeOfSDL;
                                 sockAddr.sdl_family = AF_LINK;
-                                sockAddr.sdl_index = index;
+                                sockAddr.sdl_index = header.ifm_index;
                                 sockAddr.sdl_type = 6; // ethernet
                                 sockAddr.sdl_nlen = (byte) networkInterfaceName.length;
                                 System.arraycopy(networkInterfaceName, 0, sockAddr.sdl_data, 0, networkInterfaceName.length);
-                                byte[] macAddress = networkIF.networkInterface.getHardwareAddress();
+                                byte[] macAddress = networkIF.mac;
                                 sockAddr.sdl_alen = (byte) macAddress.length;
                                 System.arraycopy(macAddress, 0, sockAddr.sdl_data, networkInterfaceName.length, macAddress.length);
                                 sockAddr.pack();
@@ -1549,7 +1548,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                             }
                         }
                         return 0;
-                    } catch (SocketException e) {
+                    } catch (IOException e) {
                         throw new IllegalStateException(e);
                     }
                 }
@@ -2089,7 +2088,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 return MACH_MSG_SUCCESS;
             }
             case 404: { // vproc_mig_look_up2
-                int result = vproc_mig_look_up2(request, header);
+                int result = vproc_mig_look_up2(emulator, request, header);
                 if (result == MACH_MSG_SUCCESS && (header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0) { // it has the port
                     VprocMigLookupData data = new VprocMigLookupData(request.share(header.msgh_size - header.size()));
                     data.size = 0x20;
