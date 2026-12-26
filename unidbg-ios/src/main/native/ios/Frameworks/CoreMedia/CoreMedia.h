@@ -53,3 +53,17 @@ typedef struct {
                                                                 Additions/subtraction is only possible within a single epoch,
                                                                 however, since epoch length may be unknown/variable */
 } CMTime;
+
+typedef struct {
+        CMTime          start;          /*!< The start time of the time range. */
+        CMTime          duration;       /*!< The duration of the time range. */
+} CMTimeRange;
+
+typedef CF_ENUM( uint32_t, CMTimeRoundingMethod ) {
+        kCMTimeRoundingMethod_RoundHalfAwayFromZero = 1,
+        kCMTimeRoundingMethod_RoundTowardZero = 2,
+        kCMTimeRoundingMethod_RoundAwayFromZero = 3,
+        kCMTimeRoundingMethod_QuickTime = 4,
+        kCMTimeRoundingMethod_RoundTowardPositiveInfinity = 5,
+        kCMTimeRoundingMethod_RoundTowardNegativeInfinity = 6
+};

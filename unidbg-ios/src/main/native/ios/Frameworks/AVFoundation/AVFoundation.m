@@ -26,11 +26,11 @@
 
 @implementation AVCaptureDeviceFormat
 - (CMTime)minExposureDuration {
-  const CMTime time = { 10000, 4000 };
+  const CMTime time = { 10000, 4000, kCMTimeFlags_Valid };
   return time;
 }
 - (CMTime)maxExposureDuration {
-  const CMTime time = { 10000, 2000 };
+  const CMTime time = { 10000, 2000, kCMTimeFlags_Valid };
   return time;
 }
 - (BOOL) isVideoStabilizationModeSupported:(AVCaptureVideoStabilizationMode) videoStabilizationMode {

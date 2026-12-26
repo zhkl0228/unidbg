@@ -216,8 +216,9 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
   with, the bundle of the carrier. `MGSetAnswer` cannot change the name of the device.
 - Of the entitlements only what MobileGestalt and `csops` or `xpc_copy_entitlement_for_self` tell of them has an effect. The
   sandbox is all or nothing: `sandbox_check` denies every operation or, outside of one, none.
-- `CoreMedia`: `CMTimeMake` and `CMTimeMakeWithSeconds` leave the result as it was, since they take it for an argument, and
-  `CMTimeGetSeconds` drops the fraction. The other functions for a `CMTime` are missing.
+- `CoreMedia` has `CMTime` and `CMTimeRange` only: clocks, timebases, sample buffers, block buffers, format descriptions
+  and `CMTimeMapping` are missing. The functions answer as those of macOS 26. The last digits may differ when a value does
+  not fit into 64 bits at the timescale that the result should have.
 - `CoreTelephony` has `CTCarrier` and `CTTelephonyNetworkInfo`, for one SIM, but none of its other classes, such as
   `CTCellularData`, `CTCallCenter` and `CTSubscriberInfo`.
 - `JavaScriptCore` has no `JSContext`: a script gives nil.

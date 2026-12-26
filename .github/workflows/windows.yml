@@ -54,8 +54,8 @@ jobs:
             ApkManifestTest DirectByteBufferTest JniFunctionsTest JniIdTest JniLocalRefTest JniNestedCallTest
             JniStringTest ReleasedCopiesTest SplitApkTest
             # com.github.unidbg.ios
-            DarwinFileSystemTest DarwinSignalsTest DarwinStatTest DlopenTest FileEventTest FixupsTest GCDTest
-            GraphicsTest IOKitTest KQueueIoTest LocalSocketTest MachPortTest MobileGestaltTest NSBlockTest
+            CoreMediaTest DarwinFileSystemTest DarwinSignalsTest DarwinStatTest DlopenTest FileEventTest FixupsTest
+            GCDTest GraphicsTest IOKitTest KQueueIoTest LocalSocketTest MachPortTest MobileGestaltTest NSBlockTest
             NameServiceTest NewerFoundationTest ObjcClassesTest PthreadJoinTest ReachabilityTest RunLoopTest
             SimpleFileIOTest SocketIoTest SocketMessageTest TcpResetTest
           )

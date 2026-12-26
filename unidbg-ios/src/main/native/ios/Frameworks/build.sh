@@ -72,7 +72,7 @@ build_framework MobileCoreServices "CoreFoundation"
 build_framework CoreImage "CoreFoundation"
 build_framework ImageIO "Foundation"
 build_framework CoreVideo "CoreFoundation"
-build_framework CoreMedia "CoreFoundation"
+build_framework CoreMedia "CoreFoundation" -O2
 build_framework QuartzCore "CoreFoundation"
 build_framework OpenGLES "CoreFoundation"
 build_framework IOKit "CoreFoundation" -O2
