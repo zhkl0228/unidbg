@@ -138,7 +138,7 @@ substrate.hookMessageEx(objc.getClass("UIDevice"), objc.registerName("systemVers
 
 For a class method (`+[Foo sharedInstance]`) hook `cls.getMeta()`. `HookStatus.RET(emulator, originFunction)` runs the original after you read the arguments (`context.getPointerArg(2)` is the first argument after `self` and `_cmd`).
 
-The stub frameworks answer with fixed values unless replaced: `UIDevice` reports model "iPhone", an all-zero `identifierForVendor`; the advertising identifier is `00000000-1111-0000-1111-000000000000`; the network is WiFi (`SCNetworkReachabilityGetFlags` gives 2 for other hosts, `nw_path_monitor` a satisfied path over `en0`), with the SSID "SSID" and the BSSID "00:00:00:00:00:01". Give the ones the target reads the device's values.
+The stub frameworks answer with fixed values unless replaced: `UIDevice` reports model "iPhone", an all-zero `identifierForVendor`; the screen is that of an iPhone 5s, 320 x 568 points at a scale of 2; the advertising identifier is `00000000-1111-0000-1111-000000000000`; the network is WiFi (`SCNetworkReachabilityGetFlags` gives 2 for other hosts, `nw_path_monitor` a satisfied path over `en0`), with the SSID "SSID" and the BSSID "00:00:00:00:00:01". Give the ones the target reads the device's values.
 
 ### C functions
 

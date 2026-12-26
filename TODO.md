@@ -172,15 +172,14 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
   target that looks there for the address of the WiFi network finds none on Linux and Windows. A harness cannot give others,
   as it can on Android with `AndroidSyscallHandler.getNetworkIFs`. The IPv6 addresses and the loopback interface are left
   out.
-- `UIKit`: the device says that it is an iPad, as `UIUserInterfaceIdiomPhone` is 1 instead of 0, and the values of
-  `UIAccessibilityContrast` and `UIUserInterfaceLevel` are one too high too. The screen has 768 x 1024 points at a scale of
-  1, where the iPhone 5s that the other answers tell of has 320 x 568 at 2. `beginBackgroundTaskWithExpirationHandler:`
-  and `beginGeneratingDeviceOrientationNotifications` throw, `UIPasteboard` is missing, a `UIColor` forgets its color, and
-  `+[UIImage imageWithContentsOfFile:]` crashes when there is no such file.
-- `CoreGraphics`: `CGRectEqualToRect` is always true and `CGColorEqualToColor` always false. The objects are no CF
-  objects, so `CFRetain` crashes. `CGContextDrawImage` copies the whole image as RGBA, whatever the rectangle, the format
-  and the size of the bitmap are, and so writes past the end of a smaller one. `CGImageRelease`, `CGRectNull` and all of
-  the transforms and paths are missing.
+- `UIKit` and `CoreGraphics` read and draw images, but no paths, gradients or text, and there is no `UIFont` and no
+  `UIGraphicsImageRenderer`:
+  - Only PNG files are read and written: no JPEG, and an asset catalog gives no image.
+  - Every image and bitmap has 8 bits for a component, in gray or RGB. The colors of one color space are not converted to
+    those of another, Display P3 for example.
+  - An image that is scaled gets colors that are only close to those of a device, which has other filters.
+  - An image with an orientation other than up is drawn as it is stored, and a rectangle to clip to that is turned gives
+    the one around it.
 - `IOKit` is empty. `libMobileGestalt` uses 32 of its functions and `Foundation` 5. `MGCopyAnswer` knows `ProductType`,
   `ProductVersion` and `DeviceClass`, but crashes for `UniqueDeviceID`, `SerialNumber`, `WifiAddress` and
   `UserAssignedDeviceName`, for which it asks a helper.

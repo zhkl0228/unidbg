@@ -1,9 +1,8 @@
-#import <Foundation/Foundation.h>
-#import <CoreGraphics/CoreGraphics.h>
+#import "graphics.h"
 #import "../frameworks.h"
 
 typedef NSString *NSNotificationName;
-const NSNotificationName UIAccessibilityVoiceOverStatusDidChangeNotification = @"UIAccessibilityVoiceOverStatusDidChangeNotification";
+const NSNotificationName UIAccessibilityVoiceOverStatusDidChangeNotification = @"UIAccessibilityVoiceOverTouchStatusChanged";
 const NSNotificationName UIApplicationDidReceiveMemoryWarningNotification = @"UIApplicationDidReceiveMemoryWarningNotification";
 const NSNotificationName UIApplicationDidEnterBackgroundNotification = @"UIApplicationDidEnterBackgroundNotification";
 const NSNotificationName UIApplicationDidBecomeActiveNotification = @"UIApplicationDidBecomeActiveNotification";
@@ -20,7 +19,7 @@ const NSNotificationName UIApplicationBackgroundRefreshStatusDidChangeNotificati
 const NSNotificationName UIApplicationProtectedDataWillBecomeUnavailable = @"UIApplicationProtectedDataWillBecomeUnavailable";
 const NSNotificationName UIApplicationProtectedDataDidBecomeAvailable = @"UIApplicationProtectedDataDidBecomeAvailable";
 const NSNotificationName UIApplicationUserDidTakeScreenshotNotification = @"UIApplicationUserDidTakeScreenshotNotification";
-const NSNotificationName UIAccessibilityVoiceOverStatusChanged = @"UIAccessibilityVoiceOverStatusChanged";
+const NSNotificationName UIAccessibilityVoiceOverStatusChanged = @"UIAccessibilityVoiceOverTouchStatusChanged";
 const NSNotificationName UIKeyboardWillShowNotification = @"UIKeyboardWillShowNotification";
 const NSNotificationName UIKeyboardWillHideNotification = @"UIKeyboardWillHideNotification";
 const NSNotificationName NSProcessInfoThermalStateDidChangeNotification = @"NSProcessInfoThermalStateDidChangeNotification";
@@ -43,13 +42,13 @@ const UIApplicationLaunchOptionsKey UIApplicationLaunchOptionsRemoteNotification
 const UIApplicationLaunchOptionsKey UIApplicationLaunchOptionsURLKey = @"UIApplicationLaunchOptionsURLKey";
 
 typedef CGFloat UIScrollViewDecelerationRate;
-const UIScrollViewDecelerationRate UIScrollViewDecelerationRateNormal = 0.0;
-const UIScrollViewDecelerationRate UIScrollViewDecelerationRateFast = 0.0;
+const UIScrollViewDecelerationRate UIScrollViewDecelerationRateNormal = 0.998;
+const UIScrollViewDecelerationRate UIScrollViewDecelerationRateFast = 0.99;
 
 typedef CGFloat UIWindowLevel;
 const UIWindowLevel UIWindowLevelNormal = 0.0;
-const UIWindowLevel UIWindowLevelStatusBar = 0.0;
-const UIWindowLevel UIWindowLevelAlert = 0.0;
+const UIWindowLevel UIWindowLevelStatusBar = 1000;
+const UIWindowLevel UIWindowLevelAlert = 2000;
 
 typedef double NSTimeInterval;
 const NSTimeInterval UIApplicationBackgroundFetchIntervalMinimum = 0.0;
@@ -58,23 +57,23 @@ typedef NSUInteger UIBackgroundTaskIdentifier;
 const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid = 0;
 
 typedef NSString *UIFontTextStyle;
-const UIFontTextStyle UIFontTextStyleSubheadline = @"UIFontTextStyleSubheadline";
-const UIFontTextStyle UIFontTextStyleCaption1 = @"UIFontTextStyleCaption1";
-const UIFontTextStyle UIFontTextStyleBody = @"UIFontTextStyleBody";
-const UIFontTextStyle UIFontTextStyleFootnote = @"UIFontTextStyleFootnote";
-const UIFontTextStyle UIFontTextStyleTitle2 = @"UIFontTextStyleTitle2";
-const UIFontTextStyle UIFontTextStyleCallout = @"UIFontTextStyleCallout";
-const UIFontTextStyle UIFontTextStyleHeadline = @"UIFontTextStyleHeadline";
+const UIFontTextStyle UIFontTextStyleSubheadline = @"UICTFontTextStyleSubhead";
+const UIFontTextStyle UIFontTextStyleCaption1 = @"UICTFontTextStyleCaption1";
+const UIFontTextStyle UIFontTextStyleBody = @"UICTFontTextStyleBody";
+const UIFontTextStyle UIFontTextStyleFootnote = @"UICTFontTextStyleFootnote";
+const UIFontTextStyle UIFontTextStyleTitle2 = @"UICTFontTextStyleTitle2";
+const UIFontTextStyle UIFontTextStyleCallout = @"UICTFontTextStyleCallout";
+const UIFontTextStyle UIFontTextStyleHeadline = @"UICTFontTextStyleHeadline";
 
 typedef NSString *UIFontDescriptorFeatureKey;
-const UIFontDescriptorFeatureKey UIFontFeatureTypeIdentifierKey = @"UIFontFeatureTypeIdentifierKey";
-const UIFontDescriptorFeatureKey UIFontFeatureSelectorIdentifierKey = @"UIFontFeatureSelectorIdentifierKey";
+const UIFontDescriptorFeatureKey UIFontFeatureTypeIdentifierKey = @"CTFeatureTypeIdentifier";
+const UIFontDescriptorFeatureKey UIFontFeatureSelectorIdentifierKey = @"CTFeatureSelectorIdentifier";
 
 typedef NSString *UIFontDescriptorAttributeName;
-const UIFontDescriptorAttributeName UIFontDescriptorFeatureSettingsAttribute = @"UIFontDescriptorFeatureSettingsAttribute";
+const UIFontDescriptorAttributeName UIFontDescriptorFeatureSettingsAttribute = @"NSCTFontFeatureSettingsAttribute";
 
 typedef NSString *NSAttributedStringKey;
-const NSAttributedStringKey NSForegroundColorAttributeName = @"NSForegroundColorAttributeName";
+const NSAttributedStringKey NSForegroundColorAttributeName = @"NSColor";
 
 typedef NSString *NSURLResourceKey;
 const NSURLResourceKey NSURLVolumeAvailableCapacityForImportantUsageKey = @"NSURLVolumeAvailableCapacityForImportantUsageKey";
@@ -85,52 +84,11 @@ typedef enum UIApplicationState : NSInteger {
     UIApplicationStateBackground
 } UIApplicationState;
 
-typedef enum UIUserInterfaceStyle : NSInteger {
-    UIUserInterfaceStyleUnspecified,
-    UIUserInterfaceStyleLight,
-    UIUserInterfaceStyleDark
-} UIUserInterfaceStyle;
-
-typedef struct UIEdgeInsets {
-    CGFloat top, left, bottom, right;  // specify amount to inset (positive) for each of the edges. values can be negative to 'outset'
-} UIEdgeInsets;
-
 const UIEdgeInsets UIEdgeInsetsZero = { 0.0, 0.0, 0.0, 0.0 };
 
 typedef enum UIViewAutoresizing : NSUInteger {
     UIViewAutoresizingNone
 } UIViewAutoresizing;
-
-typedef enum UIUserInterfaceLevel : NSInteger {
-    UIUserInterfaceLevelUnspecified,
-    UIUserInterfaceLevelBase,
-    UIUserInterfaceLevelElevated
-} UIUserInterfaceLevel;
-
-typedef enum UIAccessibilityContrast : NSInteger {
-    UIAccessibilityContrastUnspecified,
-    UIAccessibilityContrastNormal,
-    UIAccessibilityContrastHigh
-} UIAccessibilityContrast;
-
-@interface UITraitCollection : NSObject
-@property(nonatomic) UIUserInterfaceStyle userInterfaceStyle;
-@property(nonatomic) UIUserInterfaceLevel userInterfaceLevel;
-@property(nonatomic) UIAccessibilityContrast accessibilityContrast;
-@end
-
-@interface UIColor : NSObject
-- (UIColor *)initWithDynamicProvider:(UIColor * (^)(UITraitCollection *traitCollection))dynamicProvider;
-- (UIColor *)resolvedColorWithTraitCollection:(UITraitCollection *)traitCollection;
-- (CGColorRef)CGColor;
-- (void)setFill;
-- (UIColor *)colorWithAlphaComponent:(CGFloat)alpha;
-- (UIColor *)initWithWhite:(CGFloat)white alpha:(CGFloat)alpha;
-- (UIColor *)initWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
-@end
-
-@interface UIImageAsset : NSObject
-@end
 
 @interface UIResponder : NSObject
 @end
@@ -221,6 +179,8 @@ typedef enum UIUserInterfaceLayoutDirection : NSInteger {
 @property(nonatomic, getter=isStatusBarHidden) BOOL statusBarHidden;
 @property(nonatomic) UIStatusBarStyle statusBarStyle;
 @property(nonatomic, getter=isIgnoringInteractionEvents) BOOL ignoringInteractionEvents;
+@property(nonatomic, getter=isIdleTimerDisabled) BOOL idleTimerDisabled;
+@property(nonatomic, getter=isNetworkActivityIndicatorVisible) BOOL networkActivityIndicatorVisible;
 @property(nonatomic, getter=isProtectedDataAvailable) BOOL protectedDataAvailable;
 @property(nonatomic) NSInteger applicationIconBadgeNumber;
 @property(nonatomic) UIBackgroundRefreshStatus backgroundRefreshStatus;
@@ -243,13 +203,25 @@ typedef enum UIUserInterfaceLayoutDirection : NSInteger {
 
 - (void)beginIgnoringInteractionEvents;
 
+- (void)endIgnoringInteractionEvents;
+
 - (void)registerForRemoteNotifications;
 
 - (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender forEvent:(UIEvent *)event;
 
 - (UIBackgroundTaskIdentifier)beginBackgroundTaskWithName:(NSString *)taskName expirationHandler:(void (^)(void))handler;
 
+- (UIBackgroundTaskIdentifier)beginBackgroundTaskWithExpirationHandler:(void (^)(void))handler;
+
+- (void)endBackgroundTask:(UIBackgroundTaskIdentifier)task;
+
+- (NSTimeInterval)backgroundTimeRemaining;
+
 - (BOOL)canOpenURL:(NSURL *)url;
+
+- (BOOL)openURL:(NSURL *)url;
+
+- (void)openURL:(NSURL *)url options:(NSDictionary *)options completionHandler:(void (^)(BOOL success))completion;
 
 @end
 
@@ -269,11 +241,6 @@ typedef enum UIDeviceBatteryState : NSInteger {
   UIDeviceBatteryStateFull
 } UIDeviceBatteryState;
 
-typedef enum UIUserInterfaceIdiom : NSInteger {
-    UIUserInterfaceIdiomUnspecified,
-    UIUserInterfaceIdiomPhone
-} UIUserInterfaceIdiom;
-
 typedef enum UIDeviceOrientation : NSInteger {
     UIDeviceOrientationUnknown,
     UIDeviceOrientationPortrait,
@@ -289,17 +256,24 @@ typedef enum UIDeviceOrientation : NSInteger {
 @property(nonatomic, getter=isBatteryMonitoringEnabled) BOOL batteryMonitoringEnabled;
 @property(nonatomic) UIUserInterfaceIdiom userInterfaceIdiom;
 @property(nonatomic) float batteryLevel;
+@property(nonatomic, getter=isProximityMonitoringEnabled) BOOL proximityMonitoringEnabled;
 
 + (UIDevice *)currentDevice;
 
 - (NSString *)systemVersion;
 - (NSString *)model;
+- (NSString *)localizedModel;
 - (NSUUID *)identifierForVendor;
 - (NSString *)systemName;
 - (NSString *)name;
 
 - (UIDeviceBatteryState)batteryState;
 - (UIDeviceOrientation)orientation;
+- (BOOL)isGeneratingDeviceOrientationNotifications;
+- (void)beginGeneratingDeviceOrientationNotifications;
+- (void)endGeneratingDeviceOrientationNotifications;
+- (BOOL)isMultitaskingSupported;
+- (BOOL)proximityState;
 
 @end
 
@@ -311,23 +285,34 @@ typedef enum UIDeviceOrientation : NSInteger {
 @end
 
 @interface NSIndexPath (UIKit)
-+ (id)indexPathForRow:(NSInteger)row inSection:(NSInteger)section;
+@property(nonatomic, readonly) NSInteger section;
+@property(nonatomic, readonly) NSInteger row;
+@property(nonatomic, readonly) NSInteger item;
++ (NSIndexPath *)indexPathForRow:(NSInteger)row inSection:(NSInteger)section;
++ (NSIndexPath *)indexPathForItem:(NSInteger)item inSection:(NSInteger)section;
+@end
+
+@interface UIScreenMode : NSObject
+@property(nonatomic, readonly) CGSize size;
+@property(nonatomic, readonly) CGFloat pixelAspectRatio;
 @end
 
 @interface UIScreen : NSObject
 @property(nonatomic, readonly, getter=isCaptured) BOOL captured;
+@property(nonatomic) CGFloat brightness;
 + (UIScreen *)mainScreen;
++ (NSArray *)screens;
 - (CGRect)bounds;
+- (CGRect)nativeBounds;
+- (CGRect)applicationFrame;
 - (CGFloat)scale;
 - (CGFloat)nativeScale;
-@end
-
-@protocol UIAccessibilityIdentification
-@property(nonatomic, copy) NSString *accessibilityIdentifier;
-@end
-
-@interface UIImage : NSObject <UIAccessibilityIdentification>
-@property(nonatomic) CGImageRef CGImage;
+- (NSInteger)maximumFramesPerSecond;
+- (UIScreenMode *)currentMode;
+- (UIScreenMode *)preferredMode;
+- (NSArray *)availableModes;
+- (UIScreen *)mirroredScreen;
+- (UITraitCollection *)traitCollection;
 @end
 
 

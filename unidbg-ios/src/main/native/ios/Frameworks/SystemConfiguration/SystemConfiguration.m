@@ -1,48 +1,13 @@
-#import <CoreFoundation/CoreFoundation.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #import <SystemConfiguration/CaptiveNetwork.h>
 #import <arpa/inet.h>
 #import <ifaddrs.h>
 #import <netinet/in.h>
 #import <pthread.h>
-#import "../frameworks.h"
+#import "../cf_object.h"
 
 // The device is in a WiFi network, over which it reaches every host. That never changes, so a callback is only called for a name,
 // once it is found. What a device answers was sampled with macOS.
-
-#define TRACE(format, ...) do { \
-  if (is_debug()) { \
-    char lr[512]; \
-    print_lr(lr, (uintptr_t) __builtin_return_address(0)); \
-    fprintf(stderr, "%s " format ", LR=%s\n", __func__, ##__VA_ARGS__, lr); \
-  } \
-} while (0)
-
-// From the private CFRuntime.h
-typedef struct {
-  uintptr_t isa;
-  uint8_t info[4];
-#if __LP64__
-  uint32_t retainCount;
-#endif
-} CFRuntimeBase;
-
-typedef struct {
-  CFIndex version;
-  const char *className;
-  void (*init)(CFTypeRef object);
-  CFTypeRef (*copy)(CFAllocatorRef allocator, CFTypeRef object);
-  void (*finalize)(CFTypeRef object);
-  Boolean (*equal)(CFTypeRef one, CFTypeRef other);
-  CFHashCode (*hash)(CFTypeRef object);
-  CFStringRef (*copyFormattingDescription)(CFTypeRef object, CFDictionaryRef options);
-  CFStringRef (*copyDebugDescription)(CFTypeRef object);
-} CFRuntimeClass;
-
-extern CFTypeID _CFRuntimeRegisterClass(const CFRuntimeClass *class);
-extern CFTypeRef _CFRuntimeCreateInstance(CFAllocatorRef allocator, CFTypeID type, CFIndex extraBytes, unsigned char *category);
-
-#define CREATE(allocator, type, size) ((void *) _CFRuntimeCreateInstance(allocator, type, (size) - sizeof(CFRuntimeBase), NULL))
 
 #pragma mark - Errors
 
@@ -140,22 +105,10 @@ static CFStringRef describeReachability(CFTypeRef object) {
   return text;
 }
 
-static CFTypeID reachabilityType;
-
-static void registerReachability() {
-  static const CFRuntimeClass class = {0, "SCNetworkReachability", NULL, NULL, finalizeReachability, NULL, NULL, NULL, describeReachability};
-  reachabilityType = _CFRuntimeRegisterClass(&class);
-}
-
-CFTypeID SCNetworkReachabilityGetTypeID() {
-  static pthread_once_t once = PTHREAD_ONCE_INIT;
-  pthread_once(&once, registerReachability);
-  return reachabilityType;
-}
+DEFINE_TYPE(SCNetworkReachabilityGetTypeID, "SCNetworkReachability", .finalize = finalizeReachability, .copyDebugDescription = describeReachability)
 
 static Reachability *createReachability(CFAllocatorRef allocator) {
-  Reachability *target = CREATE(allocator, SCNetworkReachabilityGetTypeID(), sizeof(Reachability));
-  memset((char *) target + sizeof(CFRuntimeBase), 0, sizeof(Reachability) - sizeof(CFRuntimeBase));
+  Reachability *target = createObject(allocator, SCNetworkReachabilityGetTypeID(), sizeof(Reachability));
   target->schedules = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
   return target;
 }
@@ -402,23 +355,12 @@ CFDictionaryRef CNCopyCurrentNetworkInfo(CFStringRef interfaceName) {
 
 const CFStringRef kSCPropNetProxiesFTPPassive = CFSTR("FTPPassive");
 
-static CFTypeID storeType;
-
-static void registerStore() {
-  static const CFRuntimeClass class = {0, "SCDynamicStore"};
-  storeType = _CFRuntimeRegisterClass(&class);
-}
-
-static CFTypeID getStoreType() {
-  static pthread_once_t once = PTHREAD_ONCE_INIT;
-  pthread_once(&once, registerStore);
-  return storeType;
-}
+static DEFINE_TYPE(getStoreType, "SCDynamicStore")
 
 /** Nothing in the store ever changes, so that the callback is never called. */
 SCDynamicStoreRef SCDynamicStoreCreate(CFAllocatorRef allocator, CFStringRef name, SCDynamicStoreCallBack callback, SCDynamicStoreContext *context) {
   TRACE("name=%p, callback=%p", name, callback);
-  return CREATE(allocator, getStoreType(), sizeof(CFRuntimeBase));
+  return createObject(allocator, getStoreType(), sizeof(CFRuntimeBase));
 }
 
 static void performNothing(void *info) {

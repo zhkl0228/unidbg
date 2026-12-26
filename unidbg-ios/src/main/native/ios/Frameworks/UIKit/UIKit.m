@@ -1,5 +1,6 @@
 #import "UIKit.h"
 #import "new_foundation.h"
+#import <libkern/OSAtomic.h>
 #import "../AdSupport/AdSupport.h"
 #import "../CoreTelephony/CoreTelephony.h"
 
@@ -75,7 +76,14 @@ int UIApplicationMain(int argc, char *argv[], NSString *principalClassName, NSSt
   return 0;
 }
 
-const CGRect g_frame = { 0, 0, 768, 1024 };
+@implementation UIScreenMode
+- (CGSize)size {
+    return [UIScreen mainScreen].nativeBounds.size;
+}
+- (CGFloat)pixelAspectRatio {
+    return 1.0;
+}
+@end
 
 @implementation UIScreen
 + (UIScreen *)mainScreen {
@@ -84,84 +92,101 @@ const CGRect g_frame = { 0, 0, 768, 1024 };
     dispatch_once(&once, ^{ instance = [[UIScreen alloc] init]; });
     return instance;
 }
++ (NSArray *)screens {
+    return @[[self mainScreen]];
+}
+- (id)init {
+    if(self = [super init]) {
+        self.brightness = 0.5;
+    }
+    return self;
+}
 - (CGRect)bounds {
-    return g_frame;
+    return SCREEN_BOUNDS;
+}
+- (CGRect)nativeBounds {
+    return CGRectMake(0, 0, SCREEN_BOUNDS.size.width * SCREEN_SCALE, SCREEN_BOUNDS.size.height * SCREEN_SCALE);
+}
+- (CGRect)applicationFrame {
+    return SCREEN_BOUNDS; // as the status bar is hidden
 }
 - (CGFloat)scale {
-    return 1.0;
+    return SCREEN_SCALE;
 }
 - (CGFloat)nativeScale {
-    return 1.0;
+    return SCREEN_SCALE;
+}
+- (NSInteger)maximumFramesPerSecond {
+    return 60;
+}
+- (UIScreenMode *)currentMode {
+    return self.availableModes[0];
+}
+- (UIScreenMode *)preferredMode {
+    return self.availableModes[0];
+}
+- (NSArray *)availableModes {
+    static dispatch_once_t once;
+    static NSArray *modes;
+    dispatch_once(&once, ^{ modes = [@[[[UIScreenMode new] autorelease]] retain]; });
+    return modes;
+}
+- (UIScreen *)mirroredScreen {
+    return nil;
+}
+- (UITraitCollection *)traitCollection {
+    return [UITraitCollection currentTraitCollection];
 }
 @end
 
 @implementation UITraitCollection
+// Nothing is known of a new one but that it has none of the traits
 - (id)init {
     if(self = [super init]) {
-        self.userInterfaceStyle = UIUserInterfaceStyleLight;
-        self.userInterfaceLevel = UIUserInterfaceLevelBase;
-        self.accessibilityContrast = UIAccessibilityContrastNormal;
+        _userInterfaceIdiom = UIUserInterfaceIdiomUnspecified;
+        _userInterfaceLevel = UIUserInterfaceLevelUnspecified;
+        _accessibilityContrast = UIAccessibilityContrastUnspecified;
     }
     return self;
 }
-+ (UITraitCollection *)traitCollectionWithUserInterfaceStyle:(UIUserInterfaceStyle)_userInterfaceStyle {
-    UITraitCollection *trait = [UITraitCollection new];
-    trait.userInterfaceStyle = _userInterfaceStyle;
-    return trait;
+#define WITH(type, field, name) \
++ (UITraitCollection *)traitCollectionWith##name:(type)value { \
+    UITraitCollection *traits = [[UITraitCollection new] autorelease]; \
+    traits->field = value; \
+    return traits; \
 }
+WITH(UIUserInterfaceIdiom, _userInterfaceIdiom, UserInterfaceIdiom)
+WITH(CGFloat, _displayScale, DisplayScale)
+WITH(UIUserInterfaceSizeClass, _horizontalSizeClass, HorizontalSizeClass)
+WITH(UIUserInterfaceSizeClass, _verticalSizeClass, VerticalSizeClass)
+WITH(UIUserInterfaceStyle, _userInterfaceStyle, UserInterfaceStyle)
+WITH(UIUserInterfaceLevel, _userInterfaceLevel, UserInterfaceLevel)
+WITH(UIAccessibilityContrast, _accessibilityContrast, AccessibilityContrast)
+// Those of an iPhone that is held upright
 + (UITraitCollection *)currentTraitCollection {
-    return [UITraitCollection traitCollectionWithUserInterfaceStyle: UIUserInterfaceStyleLight];
+    UITraitCollection *traits = [[UITraitCollection new] autorelease];
+    traits->_userInterfaceIdiom = UIUserInterfaceIdiomPhone;
+    traits->_displayScale = SCREEN_SCALE;
+    traits->_horizontalSizeClass = UIUserInterfaceSizeClassCompact;
+    traits->_verticalSizeClass = UIUserInterfaceSizeClassRegular;
+    traits->_userInterfaceStyle = UIUserInterfaceStyleLight;
+    traits->_userInterfaceLevel = UIUserInterfaceLevelBase;
+    traits->_accessibilityContrast = UIAccessibilityContrastNormal;
+    return traits;
 }
-+ (UITraitCollection *)traitCollectionWithDisplayScale:(CGFloat)scale {
-    return [UITraitCollection traitCollectionWithUserInterfaceStyle: UIUserInterfaceStyleLight];
-}
-+ (UITraitCollection *)traitCollectionWithTraitsFromCollections:(NSArray<UITraitCollection *> *)traitCollections {
-    return [UITraitCollection traitCollectionWithUserInterfaceStyle: UIUserInterfaceStyleLight];
-}
-- (CGFloat)displayScale {
-    return 1.0;
-}
-@end
-
-@implementation UIColor
-+ (UIColor *)clearColor {
-    return [[UIColor alloc] init];
-}
-+ (UIColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
-    return [[UIColor alloc] init];
-}
-+ (UIColor *)whiteColor {
-    return [UIColor new];
-}
-+ (UIColor *)blackColor {
-    return [UIColor new];
-}
-+ (UIColor *)colorNamed:(NSString *)name inBundle:(NSBundle *)bundle compatibleWithTraitCollection:(UITraitCollection *)traitCollection {
-    return [UIColor new];
-}
-- (UIColor *)initWithDynamicProvider:(UIColor * (^)(UITraitCollection *traitCollection))dynamicProvider {
-    return dynamicProvider([UITraitCollection new]);
-}
-- (UIColor *)resolvedColorWithTraitCollection:(UITraitCollection *)traitCollection {
-    return [UIColor new];
-}
-- (CGColorRef)CGColor {
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    CGFloat components[] = { 0.0, 0.0, 0.0, 0.0 };
-    CGColorRef color = CGColorCreate(colorSpace, components);
-    CGColorSpaceRelease(colorSpace);
-    return color;
-}
-- (void)setFill {
-}
-- (UIColor *)colorWithAlphaComponent:(CGFloat)alpha {
-    return [UIColor new];
-}
-- (UIColor *)initWithWhite:(CGFloat)white alpha:(CGFloat)alpha {
-    return [UIColor new];
-}
-- (UIColor *)initWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
-    return [UIColor new];
++ (UITraitCollection *)traitCollectionWithTraitsFromCollections:(NSArray<UITraitCollection *> *)collections {
+    UITraitCollection *all = [[UITraitCollection new] autorelease];
+    for(UITraitCollection *traits in collections) {
+        #define TAKE(field, unspecified) if(traits->field != unspecified) all->field = traits->field
+        TAKE(_userInterfaceIdiom, UIUserInterfaceIdiomUnspecified);
+        TAKE(_displayScale, 0);
+        TAKE(_horizontalSizeClass, UIUserInterfaceSizeClassUnspecified);
+        TAKE(_verticalSizeClass, UIUserInterfaceSizeClassUnspecified);
+        TAKE(_userInterfaceStyle, UIUserInterfaceStyleUnspecified);
+        TAKE(_userInterfaceLevel, UIUserInterfaceLevelUnspecified);
+        TAKE(_accessibilityContrast, UIAccessibilityContrastUnspecified);
+    }
+    return all;
 }
 @end
 
@@ -212,7 +237,7 @@ const CGRect g_frame = { 0, 0, 768, 1024 };
 @implementation UIWindow
 - (id)init {
     if(self = [super init]) {
-        self.frame = g_frame;
+        self.frame = SCREEN_BOUNDS;
     }
     return self;
 }
@@ -301,6 +326,10 @@ static UIApplication *sharedApplication;
   self.ignoringInteractionEvents = true;
 }
 
+- (void)endIgnoringInteractionEvents {
+  self.ignoringInteractionEvents = false;
+}
+
 - (void)registerForRemoteNotifications {
     NSLog(@"registerForRemoteNotifications delegate=%@", delegate);
 }
@@ -310,16 +339,40 @@ static UIApplication *sharedApplication;
 }
 
 - (UIBackgroundTaskIdentifier)beginBackgroundTaskWithName:(NSString *)taskName expirationHandler:(void (^)(void))handler {
-    return UIBackgroundTaskInvalid;
+    static int32_t tasks;
+    return OSAtomicIncrement32(&tasks); // never expires, as the application stays active
+}
+
+- (UIBackgroundTaskIdentifier)beginBackgroundTaskWithExpirationHandler:(void (^)(void))handler {
+    return [self beginBackgroundTaskWithName:nil expirationHandler:handler];
+}
+
+- (void)endBackgroundTask:(UIBackgroundTaskIdentifier)task {
+}
+
+- (NSTimeInterval)backgroundTimeRemaining {
+    return DBL_MAX;
 }
 
 - (BOOL)canOpenURL:(NSURL *)url {
     return NO;
 }
 
+- (BOOL)openURL:(NSURL *)url {
+    return NO;
+}
+
+- (void)openURL:(NSURL *)url options:(NSDictionary *)options completionHandler:(void (^)(BOOL success))completion {
+    if(completion) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
+    }
+}
+
 @end
 
-@implementation UIDevice
+@implementation UIDevice {
+    int32_t orientationNotifications; // how often they were begun
+}
 
 + (UIDevice *)currentDevice {
     static dispatch_once_t once;
@@ -341,6 +394,9 @@ static UIApplication *sharedApplication;
     return productVersion();
 }
 - (NSString *)model {
+    return model;
+}
+- (NSString *)localizedModel {
     return model;
 }
 - (NSString *)systemName {
@@ -370,6 +426,24 @@ static UIApplication *sharedApplication;
     return UIDeviceOrientationPortrait;
 }
 
+- (BOOL)isGeneratingDeviceOrientationNotifications {
+    return orientationNotifications > 0;
+}
+- (void)beginGeneratingDeviceOrientationNotifications {
+    OSAtomicIncrement32(&orientationNotifications);
+}
+- (void)endGeneratingDeviceOrientationNotifications {
+    if(orientationNotifications > 0) {
+        OSAtomicDecrement32(&orientationNotifications);
+    }
+}
+- (BOOL)isMultitaskingSupported {
+    return YES;
+}
+- (BOOL)proximityState {
+    return NO;
+}
+
 @end
 
 #pragma clang diagnostic push
@@ -390,8 +464,20 @@ static UIApplication *sharedApplication;
 #pragma clang diagnostic pop
 
 @implementation NSIndexPath (UIKit)
-+ (id)indexPathForRow:(NSInteger)row inSection:(NSInteger)section {
-  return nil;
++ (NSIndexPath *)indexPathForRow:(NSInteger)row inSection:(NSInteger)section {
+  return [NSIndexPath indexPathWithIndexes:(NSUInteger[]) {section, row} length:2];
+}
++ (NSIndexPath *)indexPathForItem:(NSInteger)item inSection:(NSInteger)section {
+  return [self indexPathForRow:item inSection:section];
+}
+- (NSInteger)section {
+  return [self indexAtPosition:0];
+}
+- (NSInteger)row {
+  return [self indexAtPosition:1];
+}
+- (NSInteger)item {
+  return [self indexAtPosition:1];
 }
 @end
 
@@ -409,53 +495,13 @@ static UIApplication *sharedApplication;
 - (void)setExtendedLayoutIncludesOpaqueBars: (BOOL)flag {
 }
 - (UITraitCollection *)traitCollection {
-  return [UITraitCollection new];
+  return [UITraitCollection currentTraitCollection];
 }
 - (void) viewWillAppear:(BOOL) animated {
 }
 @end
 
 @implementation UIResponder
-@end
-
-@implementation UIImage
-@synthesize accessibilityIdentifier;
-+ (UIImage *)imageWithContentsOfFile: (NSString *)path {
-  UIImage *image = [UIImage new];
-  CGDataProviderRef provider = CGDataProviderCreateWithFilename([path UTF8String]);
-  image.CGImage = CGImageCreateWithPNGDataProvider(provider, NULL, true, kCGRenderingIntentDefault);
-  CGDataProviderRelease(provider);
-  return image;
-}
-+ (UIImage *)imageNamed:(NSString *)name {
-  return nil;
-}
-+ (UIImage *)imageNamed:(NSString *)name inBundle:(NSBundle *)bundle compatibleWithTraitCollection:(UITraitCollection *)traitCollection {
-  return nil;
-}
-- (UIImage *)resizableImageWithCapInsets:(UIEdgeInsets)capInsets {
-  return self;
-}
-- (CGFloat)scale {
-  return 1.0;
-}
-- (CGSize)size {
-  return CGSizeZero;
-}
-- (UITraitCollection *)traitCollection {
-  return [UITraitCollection new];
-}
-- (UIImageAsset *)imageAsset {
-  return [UIImageAsset new];
-}
-@end
-
-@implementation UIImageAsset
-- (UIImage *)imageWithTraitCollection:(UITraitCollection *)traitCollection {
-  return [UIImage new];
-}
-- (void)registerImage:(UIImage *)image withTraitCollection:(UITraitCollection *)traitCollection {
-}
 @end
 
 @implementation UICollectionReusableView
@@ -503,19 +549,6 @@ static UIApplication *sharedApplication;
 - (void)encodeWithCoder:(NSCoder *)coder {
 }
 @end
-
-void UIGraphicsBeginImageContextWithOptions(CGSize size, BOOL opaque, CGFloat scale) {
-}
-
-void UIRectFill(CGRect rect) {
-}
-
-UIImage *UIGraphicsGetImageFromCurrentImageContext() {
-  return [UIImage new];
-}
-
-void UIGraphicsEndImageContext() {
-}
 
 BOOL UIAccessibilityDarkerSystemColorsEnabled() {
   return NO;

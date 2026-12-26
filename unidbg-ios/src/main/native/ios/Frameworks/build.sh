@@ -4,10 +4,11 @@ set -e
 # -Wl,-install_name,/System/Library/Frameworks/"$1".framework/Versions/A/"$1"
 # -Wl,-install_name,/System/Library/Frameworks/"$1".framework/"$1"
 
+# NAME FRAMEWORK [FLAG...]
 function build_framework() {
-  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m -shared -lobjc -m32 -arch armv7 -miphoneos-version-min=7.1 -framework "$2" && \
+  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m -shared -lobjc -m32 -arch armv7 -miphoneos-version-min=7.1 -framework "$2" "${@:3}" && \
   mv "$1"/"$1" "$1"/"$1"32 && \
-  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m -shared -lobjc -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" && \
+  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m -shared -lobjc -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" "${@:3}" && \
   mv "$1"/"$1" "$1"/"$1"64 && \
   lipo -create "$1"/"$1"32 "$1"/"$1"64 -output "$1"/"$1" && \
   rm "$1"/"$1"32 "$1"/"$1"64 && \
@@ -15,9 +16,9 @@ function build_framework() {
   mv "$1"/"$1" ../../../resources/ios/7.1/System/Library/Frameworks/"$1".framework/
 }
 function build_CoreGraphics() {
-  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m "$1"/spng.c -shared -lobjc -lz -m32 -arch armv7 -miphoneos-version-min=7.1 -framework "$2" && \
+  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m "$1"/spng.c -O2 -shared -lobjc -lz -m32 -arch armv7 -miphoneos-version-min=7.1 -framework "$2" && \
   mv "$1"/"$1" "$1"/"$1"32 && \
-  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m "$1"/spng.c -shared -lobjc -lz -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" && \
+  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m "$1"/spng.c -O2 -shared -lobjc -lz -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" && \
   mv "$1"/"$1" "$1"/"$1"64 && \
   lipo -create "$1"/"$1"32 "$1"/"$1"64 -output "$1"/"$1" && \
   rm "$1"/"$1"32 "$1"/"$1"64 && \
@@ -25,10 +26,10 @@ function build_CoreGraphics() {
   mv "$1"/"$1" ../../../resources/ios/7.1/System/Library/Frameworks/"$1".framework/
 }
 function build_UIKit() {
-  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/CFNetwork.m UIKit/new_foundation.m UIKit/new_symbol.mm -shared -lstdc++ -lobjc -m32 -arch armv7 -miphoneos-version-min=7.1 -framework "$2" \
+  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/CFNetwork.m UIKit/new_foundation.m UIKit/new_symbol.mm -O2 -shared -lstdc++ -lobjc -lz -m32 -arch armv7 -miphoneos-version-min=7.1 -framework "$2" \
   -framework CoreGraphics -framework AdSupport -framework CoreTelephony && \
   mv "$1"/"$1" "$1"/"$1"32 && \
-  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/CFNetwork.m UIKit/new_foundation.m UIKit/new_symbol.mm -shared -lstdc++ -lobjc -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" \
+  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/CFNetwork.m UIKit/new_foundation.m UIKit/new_symbol.mm -O2 -shared -lstdc++ -lobjc -lz -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" \
   -framework CoreGraphics -framework AdSupport -framework CoreTelephony && \
   mv "$1"/"$1" "$1"/"$1"64 && \
   lipo -create "$1"/"$1"32 "$1"/"$1"64 -output "$1"/"$1" && \
@@ -55,7 +56,7 @@ build_framework GLKit "Foundation"
 build_framework MediaPlayer "Foundation"
 build_framework SceneKit "Foundation"
 build_framework Metal "Foundation"
-build_framework SystemConfiguration "CoreFoundation"
+build_framework SystemConfiguration "CoreFoundation" -O2
 build_framework CoreTelephony "CoreFoundation"
 build_framework PassKit "Foundation"
 build_framework Contacts "Foundation"
@@ -116,4 +117,4 @@ build_framework NetworkExtension "Foundation"
 build_framework DeviceCheck "Foundation"
 build_framework Messages "Foundation"
 build_framework CarPlay "Foundation"
-build_framework Network "Foundation"
+build_framework Network "Foundation" -O2
