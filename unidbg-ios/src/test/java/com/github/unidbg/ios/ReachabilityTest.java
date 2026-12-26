@@ -26,7 +26,7 @@ public class ReachabilityTest extends AbstractNativeTest {
 
     @Test
     public void store() throws IOException {
-        check("reach_store", "reach_wifi");
+        check("reach_store", "reach_settings", "reach_wifi");
     }
 
 }

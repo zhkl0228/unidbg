@@ -289,6 +289,53 @@ API int reach_store() {
   return 0;
 }
 
+// The settings of the system are not public on iOS either. MobileGestalt reads there how the user calls the device
+API int reach_settings() {
+  @autoreleasepool {
+    CFTypeRef (*create)(CFAllocatorRef, CFStringRef, CFStringRef) = dlsym(RTLD_DEFAULT, "SCPreferencesCreate");
+    CFPropertyListRef (*get)(CFTypeRef, CFStringRef) = dlsym(RTLD_DEFAULT, "SCPreferencesGetValue");
+    Boolean (*set)(CFTypeRef, CFStringRef, CFPropertyListRef) = dlsym(RTLD_DEFAULT, "SCPreferencesSetValue");
+    Boolean (*lock)(CFTypeRef, Boolean) = dlsym(RTLD_DEFAULT, "SCPreferencesLock");
+    Boolean (*unlock)(CFTypeRef) = dlsym(RTLD_DEFAULT, "SCPreferencesUnlock");
+    Boolean (*commit)(CFTypeRef) = dlsym(RTLD_DEFAULT, "SCPreferencesCommitChanges");
+
+    CFTypeRef none = create(NULL, CFSTR("test"), CFSTR("com.example.none.plist"));
+    CHECK(none && SCError() == 3003 && strcmp(SCErrorString(3003), "Configuration file not found") == 0);
+    CHECK(!get(none, CFSTR("Name")) && SCError() == kSCStatusNoKey);
+    CHECK(set(none, CFSTR("Name"), CFSTR("mine")) && CFEqual(get(none, CFSTR("Name")), CFSTR("mine")));
+    CHECK(!lock(none, true) && SCError() == kSCStatusAccessError);
+    CHECK(!unlock(none) && SCError() == kSCStatusNeedLock);
+    CHECK(!commit(none) && SCError() == kSCStatusAccessError);
+    NSString *text = CFBridgingRelease(CFCopyDescription(none));
+    CHECK([text hasSuffix:@"{name = test, id = com.example.none.plist, path = /Library/Preferences/SystemConfiguration/com.example.none.plist, accessed, changed}"]);
+    CFRelease(none);
+    CFTypeRef system = create(NULL, CFSTR("test"), NULL);
+    text = CFBridgingRelease(CFCopyDescription(system));
+    CHECK([text hasSuffix:@"{name = test, id = [default], path = /Library/Preferences/SystemConfiguration/preferences.plist}"]);
+    CFRelease(system);
+
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"settings.plist"];
+    CHECK([@{@"Name": @"value"} writeToFile:path atomically:YES]);
+    CFTypeRef some = create(NULL, CFSTR("test"), (__bridge CFStringRef) path);
+    CHECK(some && SCError() == kSCStatusOK && CFEqual(get(some, CFSTR("Name")), CFSTR("value")));
+    CFRelease(some);
+    CHECK([@[@"Name"] writeToFile:path atomically:YES]);
+    some = create(NULL, CFSTR("test"), (__bridge CFStringRef) path);
+    CHECK(some && SCError() == kSCStatusOK && !get(some, CFSTR("Name")));
+    CFRelease(some);
+    [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+
+    CHECK(!get(NULL, CFSTR("Name")) && SCError() == 3001 && strcmp(SCErrorString(3001), "Preference session not active") == 0);
+    CHECK(!lock(NULL, true) && SCError() == 3001 && !commit(NULL) && SCError() == 3001);
+
+    CFStringRef (*copy_name)(CFTypeRef, CFStringEncoding *) = dlsym(RTLD_DEFAULT, "SCDynamicStoreCopyComputerName");
+    CFStringEncoding encoding = 1;
+    NSString *name = CFBridgingRelease(copy_name(NULL, &encoding));
+    CHECK(name.length > 0 && encoding != 1);
+  }
+  return 0;
+}
+
 // What a Mac does not tell
 API int reach_wifi() {
 #if TARGET_OS_IPHONE

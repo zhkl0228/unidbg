@@ -1,35 +1,21 @@
 #import <Foundation/Foundation.h>
 #import "../frameworks.h"
 
-NSString * _Nonnull const CTRadioAccessTechnologyLTE = @"CTRadioAccessTechnologyLTE";
-NSString * _Nonnull const CTRadioAccessTechnologyGPRS = @"CTRadioAccessTechnologyGPRS";
-NSString * _Nonnull const CTRadioAccessTechnologyEdge = @"CTRadioAccessTechnologyEdge";
-NSString * _Nonnull const CTRadioAccessTechnologyWCDMA = @"CTRadioAccessTechnologyWCDMA";
-NSString * _Nonnull const CTRadioAccessTechnologyHSDPA = @"CTRadioAccessTechnologyHSDPA";
-NSString * _Nonnull const CTRadioAccessTechnologyHSUPA = @"CTRadioAccessTechnologyHSUPA";
-NSString * _Nonnull const CTRadioAccessTechnologyCDMA1x = @"CTRadioAccessTechnologyCDMA1x";
-NSString * _Nonnull const CTRadioAccessTechnologyeHRPD = @"CTRadioAccessTechnologyeHRPD";
-NSString * _Nonnull const CTRadioAccessTechnologyCDMAEVDORev0 = @"CTRadioAccessTechnologyCDMAEVDORev0";
-NSString * _Nonnull const CTRadioAccessTechnologyCDMAEVDORevA = @"CTRadioAccessTechnologyCDMAEVDORevA";
-NSString * _Nonnull const CTRadioAccessTechnologyCDMAEVDORevB = @"CTRadioAccessTechnologyCDMAEVDORevB";
-
-NSString * _Nonnull const CTCallStateDisconnected = @"CTCallStateDisconnected";
-NSString * _Nonnull const CTServiceRadioAccessTechnologyDidChangeNotification = @"CTServiceRadioAccessTechnologyDidChangeNotification";
-NSString * _Nonnull const CTRadioAccessTechnologyDidChangeNotification = @"CTRadioAccessTechnologyDidChangeNotification";
-
+/** What a harness sets here is also what the connection to CommCenter tells of. */
 @interface CTCarrier : NSObject
-@property(nonatomic, assign) NSString * _Nonnull carrierName;
-- (NSString * _Nonnull) isoCountryCode;
-- (NSString * _Nonnull)mobileCountryCode;
-- (NSString * _Nonnull)mobileNetworkCode;
+@property(nonatomic, copy, nullable) NSString *carrierName;
+@property(nonatomic, copy, nullable) NSString *mobileCountryCode;
+@property(nonatomic, copy, nullable) NSString *mobileNetworkCode;
+@property(nonatomic, copy, nullable) NSString *isoCountryCode;
+@property(nonatomic, assign) BOOL allowsVOIP;
 @end
 
 @interface CTTelephonyNetworkInfo : NSObject
-@property(nonatomic, retain, nullable) NSDictionary<NSString *, NSString *> *serviceCurrentRadioAccessTechnology;
-@property(copy, nullable) NSString *dataServiceIdentifier;
+@property(nonatomic, copy, nullable) NSString *dataServiceIdentifier;
+@property(nonatomic, copy, nullable) NSString *currentRadioAccessTechnology;
 @property(nonatomic, copy, nullable) void (^subscriberCellularProviderDidUpdateNotifier)(CTCarrier * _Nonnull);
 @property(nonatomic, copy, nullable) void (^serviceSubscriberCellularProvidersDidUpdateNotifier)(NSString * _Nonnull);
-@property(readonly, retain, nullable) NSDictionary<NSString *,CTCarrier *> *serviceSubscriberCellularProviders;
-- (CTCarrier * _Nullable)subscriberCellularProvider;
-- (NSString * _Nullable)currentRadioAccessTechnology;
+- (CTCarrier * _Nonnull)subscriberCellularProvider;
+- (NSDictionary<NSString *, CTCarrier *> * _Nonnull)serviceSubscriberCellularProviders;
+- (NSDictionary<NSString *, NSString *> * _Nullable)serviceCurrentRadioAccessTechnology;
 @end

@@ -427,7 +427,7 @@ public class Dyld64 extends Dyld {
                 if (log.isDebugEnabled()) {
                     log.debug("sandbox_check pid={}, operation={}, type={}", pid, operation == null ? null : operation.getString(0), type);
                 }
-                return 1;
+                return ((DarwinSyscallHandler) emulator.getSyscallHandler()).isSandboxed() ? 1 : 0;
             }
         }).peer;
 
@@ -867,8 +867,32 @@ public class Dyld64 extends Dyld {
             if (_xpc_copy_entitlement_for_self == 0) {
                 _xpc_copy_entitlement_for_self = svcMemory.registerSvc(new Arm64Svc("xpc_copy_entitlement_for_self") {
                     @Override
+                    public UnidbgPointer onRegister(SvcMemory svcMemory, int svcNumber) {
+                        try (Keystone keystone = new Keystone(KeystoneArchitecture.Arm64, KeystoneMode.LittleEndian)) {
+                            KeystoneEncoded encoded = keystone.assemble(Arrays.asList(
+                                    "sub sp, sp, #0x30",
+                                    "stp x29, x30, [sp, #0x20]",
+                                    "mov x1, sp",
+                                    "svc #0x" + Integer.toHexString(svcNumber),
+                                    "blr x13", // xpc_copy_entitlement_for_token(const char *name, audit_token_t *token)
+                                    "ldp x29, x30, [sp, #0x20]",
+                                    "add sp, sp, #0x30",
+                                    "ret"));
+                            byte[] code = encoded.getMachineCode();
+                            UnidbgPointer pointer = svcMemory.allocate(code.length, "xpc_copy_entitlement_for_self");
+                            pointer.write(0, code, 0, code.length);
+                            return pointer;
+                        }
+                    }
+                    @Override
                     public long handle(Emulator<?> emulator) {
-                        return 0;
+                        EditableArm64RegisterContext context = emulator.getContext();
+                        Pointer token = context.getPointerArg(1);
+                        token.setInt(0x14, emulator.getPid());
+                        token.setInt(0x1c, -1); // no version of the pid: only that counts
+                        Symbol forToken = loader.modules.get("libxpc.dylib").findSymbolByName("_xpc_copy_entitlement_for_token", false);
+                        context.setXLong(13, forToken.getAddress());
+                        return context.getLongArg(0);
                     }
                 }).peer;
             }

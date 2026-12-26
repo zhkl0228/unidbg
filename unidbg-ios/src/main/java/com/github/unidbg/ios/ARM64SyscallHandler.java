@@ -124,6 +124,7 @@ import unicorn.Arm64Const;
 import unicorn.UnicornConst;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Arrays;
@@ -529,7 +530,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, unmount(emulator));
                     return;
                 case 169:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, csops(emulator));
+                case 170: // csops_audittoken, which has the audit token too
+                    returnResult(emulator, csops(emulator));
                     return;
                 case 194:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getrlimit(emulator));
@@ -837,8 +839,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int CS_SIGNED = 0x20000000; /* process has a signature (may have gone invalid) */
 
     private static final int CS_OPS_CDHASH = 5; /* get code directory hash */
+    private static final int CS_OPS_ENTITLEMENTS_BLOB = 7; /* get entitlements blob */
 
-    private long csops(Emulator<DarwinFileIO> emulator) {
+    private int csops(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int pid = context.getIntArg(0);
         int op = context.getIntArg(1);
@@ -857,14 +860,38 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             }
             addr.write(0, cdhash, 0, length);
             return 0;
+        } else if (op == CS_OPS_ENTITLEMENTS_BLOB) {
+            return copyEntitlements(getEntitlements(emulator), addr, length);
         } else {
             log.info("csops pid={}, op={}, addr={}, length={}", pid, op, addr, length);
             Logger log = LoggerFactory.getLogger(AbstractEmulator.class);
             if (log.isDebugEnabled()) {
                 emulator.attach().debug("csops pid=" + pid + ", op=" + op);
             }
-            return -1;
+            return -UnixEmulator.EINVAL;
         }
+    }
+
+    private static final int CS_MAGIC_EMBEDDED_ENTITLEMENTS = 0xfade7171;
+    private static final int BLOB_HEADER_SIZE = 8; // magic and length, both big endian
+
+    /**
+     * A buffer that is too small gets a header that only has the length.
+     */
+    private static int copyEntitlements(byte[] entitlements, Pointer addr, int size) {
+        if (size < BLOB_HEADER_SIZE) {
+            return -UnixEmulator.ERANGE;
+        }
+        ByteBuffer blob = ByteBuffer.allocate(BLOB_HEADER_SIZE + (entitlements == null ? 0 : entitlements.length));
+        if (entitlements != null) {
+            blob.putInt(CS_MAGIC_EMBEDDED_ENTITLEMENTS).putInt(blob.capacity()).put(entitlements);
+        }
+        boolean fits = size >= blob.capacity();
+        if (!fits) {
+            blob.putInt(0, 0);
+        }
+        addr.write(0, blob.array(), 0, fits ? blob.capacity() : BLOB_HEADER_SIZE);
+        return fits ? 0 : -UnixEmulator.ERANGE;
     }
 
     private long msync(Emulator<?> emulator) {
@@ -1632,7 +1659,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             log.debug("sandbox_ms policyName={}, call={}, args={}", policyName.getString(0), call, args);
         }
         if (call == SANDBOX_CHECK) {
-            args.getPointer(0).setLong(0, 1); // in the sandbox of an app
+            args.getPointer(0).setLong(0, isSandboxed() ? 1 : 0);
         }
         return 0;
     }

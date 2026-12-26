@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Model</key>
+	<string>iPhone6,2</string>
+	<key>System</key>
+	<dict>
+		<key>System</key>
+		<dict>
+			<key>ComputerName</key>
+			<string>iPhone5S</string>
+			<key>HostName</key>
+			<string>iPhone5S</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

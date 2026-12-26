@@ -103,6 +103,24 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     /**
+     * The entitlements of the process, which decide what the system lets it do: those that the executable is signed with. An
+     * executable that is not signed has none, and neither has the process when only a library is loaded.
+     *
+     * @return the property list, or null for none
+     */
+    protected byte[] getEntitlements(Emulator<?> emulator) {
+        return ((MachOLoader) emulator.getMemory()).executableModule.getEntitlements();
+    }
+
+    /**
+     * Whether the process is in a sandbox, which denies it every operation that it asks about, as an app is. Programs of the system
+     * can be outside of one.
+     */
+    protected boolean isSandboxed() {
+        return true;
+    }
+
+    /**
      * sysctl kern.boottime
      */
     protected abstract void fillKernelBootTime(Pointer buffer);

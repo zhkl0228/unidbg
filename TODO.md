@@ -208,17 +208,24 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
   - An image that is scaled gets colors that are only close to those of a device, which has other filters.
   - An image with an orientation other than up is drawn as it is stored, and a rectangle to clip to that is turned gives
     the one around it.
-- `IOKit` is empty. `libMobileGestalt` uses 32 of its functions and `Foundation` 5. `MGCopyAnswer` knows `ProductType`,
-  `ProductVersion` and `DeviceClass`, but crashes for `UniqueDeviceID`, `SerialNumber`, `WifiAddress` and
-  `UserAssignedDeviceName`, for which it asks a helper.
+- `IOKit` has the registry of an iPhone 5s, with made-up numbers for what identifies a device, but no drivers behind it:
+  - `IOServiceOpen` fails for every service, and nothing is ever added to the registry or taken out of it.
+  - The functions for events (`IOHIDEventSystemClient...`) give nothing.
+- `MGCopyAnswer` answers all of its questions, those for protected keys as the entitlements of the process allow. What is not
+  known of the phone gives no answer, though a device has one: `MobileEquipmentIdentifier`, what the baseband was signed
+  with, the bundle of the carrier. `MGSetAnswer` cannot change the name of the device.
+- Of the entitlements only what MobileGestalt and `csops` or `xpc_copy_entitlement_for_self` tell of them has an effect. The
+  sandbox is all or nothing: `sandbox_check` denies every operation or, outside of one, none.
 - `CoreMedia`: `CMTimeMake` and `CMTimeMakeWithSeconds` leave the result as it was, since they take it for an argument, and
   `CMTimeGetSeconds` drops the fraction. The other functions for a `CMTime` are missing.
-- `CoreTelephony`: the codes of the carrier are the texts "MCC" and "MNC". Only its name can be set from outside.
+- `CoreTelephony` has `CTCarrier` and `CTTelephonyNetworkInfo`, for one SIM, but none of its other classes, such as
+  `CTCellularData`, `CTCallCenter` and `CTSubscriberInfo`.
 - `JavaScriptCore` has no `JSContext`: a script gives nil.
 
 Not worth it as long as nothing asks for them: `AppKit`, `AVFoundation`, `CoreData` and `CoreText`, which hold a few
 classes or names each, and the private frameworks. But for `CoreServicesInternal`, which is that of iOS 7.1, these are
-empty, and of the libraries here only `liblockdown` uses one: two functions of `MobileKeyBag`.
+empty or have what `libMobileGestalt` uses. Of the libraries here only `liblockdown` uses more: two functions of
+`MobileKeyBag`.
 
 ### The dyld shared cache of a device
 

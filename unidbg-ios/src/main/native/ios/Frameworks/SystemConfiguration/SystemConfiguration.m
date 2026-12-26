@@ -48,6 +48,9 @@ const char *SCErrorString(int status) {
     case kSCStatusNoStoreSession: return "Configuration daemon session not active";
     case kSCStatusNoStoreServer: return "Configuration daemon not (no longer) available";
     case kSCStatusNotifierActive: return "Notifier is currently active";
+    case kSCStatusNoPrefsSession: return "Preference session not active";
+    case kSCStatusPrefsBusy: return "Preferences update currently in progress";
+    case kSCStatusNoConfigFile: return "Configuration file not found";
     case kSCStatusReachabilityUnknown: return "Network reachability cannot be determined";
     default: return status > 0 && status < sys_nerr ? strerror(status) : "unknown error code";
   }
@@ -398,4 +401,138 @@ CFDictionaryRef SCDynamicStoreCopyProxies(SCDynamicStoreRef store) {
   CFRelease(exceptions);
   CFRelease(passive);
   return proxies;
+}
+
+#pragma mark - The settings of the system, which an app can read but not write
+
+typedef struct {
+  CFRuntimeBase base;
+  CFStringRef name;
+  CFStringRef id; // or NULL
+  CFStringRef path;
+  CFMutableDictionaryRef values;
+  bool accessed;
+  bool changed;
+} Preferences;
+
+static void finalizePreferences(CFTypeRef object) {
+  const Preferences *preferences = object;
+  CFRelease(preferences->name);
+  if (preferences->id) {
+    CFRelease(preferences->id);
+  }
+  CFRelease(preferences->path);
+  CFRelease(preferences->values);
+}
+
+static CFStringRef describePreferences(CFTypeRef object) {
+  const Preferences *preferences = object;
+  return CFStringCreateWithFormat(NULL, NULL, CFSTR("<SCPreferences %p [%p]> {name = %@, id = %@, path = %@%s%s}"),
+      object, CFGetAllocator(object), preferences->name, preferences->id ? preferences->id : CFSTR("[default]"), preferences->path,
+      preferences->accessed ? ", accessed" : "", preferences->changed ? ", changed" : "");
+}
+
+DEFINE_TYPE(SCPreferencesGetTypeID, "SCPreferences", .finalize = finalizePreferences, .copyDebugDescription = describePreferences)
+
+/** Gives an empty dictionary for a file that is none of settings, and tells whether there is a file. */
+static CFMutableDictionaryRef copyValues(CFStringRef path, bool *exists) {
+  CFURLRef url = CFURLCreateWithFileSystemPath(NULL, path, kCFURLPOSIXPathStyle, FALSE);
+  CFReadStreamRef stream = CFReadStreamCreateWithFile(NULL, url);
+  CFRelease(url);
+  *exists = CFReadStreamOpen(stream);
+  CFPropertyListRef values = *exists ? CFPropertyListCreateWithStream(NULL, stream, 0, kCFPropertyListImmutable, NULL, NULL) : NULL;
+  CFRelease(stream);
+  CFMutableDictionaryRef copy;
+  if (values && CFGetTypeID(values) == CFDictionaryGetTypeID()) {
+    copy = CFDictionaryCreateMutableCopy(NULL, 0, values);
+  } else {
+    copy = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+  }
+  if (values) {
+    CFRelease(values);
+  }
+  return copy;
+}
+
+SCPreferencesRef SCPreferencesCreate(CFAllocatorRef allocator, CFStringRef name, CFStringRef prefsID) {
+  TRACE("prefsID=%p", prefsID);
+  Preferences *preferences = createObject(allocator, SCPreferencesGetTypeID(), sizeof(Preferences));
+  preferences->name = CFStringCreateCopy(NULL, name);
+  preferences->id = prefsID ? CFStringCreateCopy(NULL, prefsID) : NULL;
+  if (prefsID && CFStringHasPrefix(prefsID, CFSTR("/"))) {
+    preferences->path = CFStringCreateCopy(NULL, prefsID);
+  } else {
+    preferences->path = CFStringCreateWithFormat(NULL, NULL, CFSTR("/Library/Preferences/SystemConfiguration/%@"), prefsID ? prefsID : CFSTR("preferences.plist"));
+  }
+  bool exists;
+  preferences->values = copyValues(preferences->path, &exists);
+  fail(exists ? kSCStatusOK : kSCStatusNoConfigFile);
+  return (SCPreferencesRef) preferences;
+}
+
+CFPropertyListRef SCPreferencesGetValue(SCPreferencesRef ref, CFStringRef key) {
+  Preferences *preferences = (Preferences *) ref;
+  if (!preferences) {
+    fail(kSCStatusNoPrefsSession);
+    return NULL;
+  }
+  preferences->accessed = true;
+  CFPropertyListRef value = CFDictionaryGetValue(preferences->values, key);
+  if (!value) {
+    fail(kSCStatusNoKey);
+  }
+  return value;
+}
+
+/** Only this object has the new value, as long as it is not written. */
+Boolean SCPreferencesSetValue(SCPreferencesRef ref, CFStringRef key, CFPropertyListRef value) {
+  Preferences *preferences = (Preferences *) ref;
+  if (!preferences) {
+    return fail(kSCStatusNoPrefsSession);
+  }
+  preferences->accessed = true;
+  preferences->changed = true;
+  CFDictionarySetValue(preferences->values, key, value);
+  return TRUE;
+}
+
+Boolean SCPreferencesLock(SCPreferencesRef preferences, Boolean wait) {
+  return fail(preferences ? kSCStatusAccessError : kSCStatusNoPrefsSession);
+}
+
+Boolean SCPreferencesUnlock(SCPreferencesRef preferences) {
+  return fail(preferences ? kSCStatusNeedLock : kSCStatusNoPrefsSession);
+}
+
+Boolean SCPreferencesCommitChanges(SCPreferencesRef preferences) {
+  return fail(preferences ? kSCStatusAccessError : kSCStatusNoPrefsSession);
+}
+
+Boolean SCPreferencesApplyChanges(SCPreferencesRef preferences) {
+  return fail(preferences ? kSCStatusAccessError : kSCStatusNoPrefsSession);
+}
+
+/** The files do not change, so the callback is never called. */
+Boolean SCPreferencesSetCallback(SCPreferencesRef preferences, SCPreferencesCallBack callback, SCPreferencesContext *context) {
+  TRACE("callback=%p", callback);
+  return preferences ? TRUE : fail(kSCStatusNoPrefsSession);
+}
+
+Boolean SCPreferencesSetDispatchQueue(SCPreferencesRef preferences, dispatch_queue_t queue) {
+  TRACE("queue=%p", queue);
+  return preferences ? TRUE : fail(kSCStatusNoPrefsSession);
+}
+
+/** The name that the user gave the device. */
+CFStringRef SCDynamicStoreCopyComputerName(SCDynamicStoreRef store, CFStringEncoding *encoding) {
+  TRACE("store=%p", store);
+  bool exists;
+  CFMutableDictionaryRef settings = copyValues(CFSTR("/Library/Preferences/SystemConfiguration/preferences.plist"), &exists);
+  CFDictionaryRef system = CFDictionaryGetValue(settings, CFSTR("System"));
+  CFStringRef name = CFRetain(CFDictionaryGetValue(CFDictionaryGetValue(system, CFSTR("System")), CFSTR("ComputerName")));
+  if (encoding) {
+    *encoding = kCFStringEncodingUTF8;
+  }
+  CFRelease(settings);
+  return name;
 }

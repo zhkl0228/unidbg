@@ -138,7 +138,36 @@ substrate.hookMessageEx(objc.getClass("UIDevice"), objc.registerName("systemVers
 
 For a class method (`+[Foo sharedInstance]`) hook `cls.getMeta()`. `HookStatus.RET(emulator, originFunction)` runs the original after you read the arguments (`context.getPointerArg(2)` is the first argument after `self` and `_cmd`).
 
-The stub frameworks answer with fixed values unless replaced: `UIDevice` reports model "iPhone", an all-zero `identifierForVendor`; the screen is that of an iPhone 5s, 320 x 568 points at a scale of 2; the advertising identifier is `00000000-1111-0000-1111-000000000000`; the network is WiFi (`SCNetworkReachabilityGetFlags` gives 2 for other hosts, `nw_path_monitor` a satisfied path over `en0`), with the SSID "SSID" and the BSSID "00:00:00:00:00:01". Give the ones the target reads the device's values.
+The stub frameworks answer with fixed values unless replaced: `UIDevice` reports model "iPhone", an all-zero `identifierForVendor`; the screen is that of an iPhone 5s, 320 x 568 points at a scale of 2; the advertising identifier is `00000000-1111-0000-1111-000000000000`; the network is WiFi (`SCNetworkReachabilityGetFlags` gives 2 for other hosts, `nw_path_monitor` a satisfied path over `en0`), with the SSID "SSID" and the BSSID "00:00:00:00:00:01"; the carrier is 中国联通, with the codes 460 and 01 (`[[[CTTelephonyNetworkInfo alloc] init] subscriberCellularProvider]` always gives the same `CTCarrier`, whose properties can be set). Give the ones the target reads the device's values.
+
+### Device identity: MobileGestalt, IOKit and entitlements
+
+`MGCopyAnswer` and the functions of `IOKit` answer from the registry of an iPhone 5s (`iPhone6,2`), with numbers of eights where a device has its own: serial number 888888888888, WiFi address 88:88:88:88:88:88, IMEI 888888888888888. The registry is two property lists that the target opens as files, in the format of `ioreg`, so those of the device can take their place unchanged:
+
+```bash
+ioreg -a -l -i -w0 -p IOService > IOService.plist        # on the jailbroken device
+ioreg -a -l -i -w0 -p IODeviceTree > IODeviceTree.plist
+```
+
+```java
+emulator.getSyscallHandler().addIOResolver((emu, path, oflags) -> {
+    String folder = "/System/Library/Frameworks/IOKit.framework/";
+    if (path.equals(folder + "IOService.plist") || path.equals(folder + "IODeviceTree.plist")) {
+        return FileResult.<DarwinFileIO>success(new SimpleFileIO(oflags, new File("dump", path.substring(folder.length())), path));
+    }
+    return null;
+});
+```
+
+To change only a number, edit a copy of the ones in `unidbg-ios/src/main/resources/ios/7.1/System/Library/Frameworks/IOKit.framework/`. In `IODeviceTree.plist`, `device-tree` has the serial number (`IOPlatformSerialNumber`), its entry `chosen` has `unique-chip-id` and the addresses of WiFi and Bluetooth, its entry `baseband` the IMEI (`device-imei`). `UniqueDeviceID` is computed from them as on a device. The name that the user gave the device is in `/Library/Preferences/SystemConfiguration/com.apple.mobilegestalt.plist`. What none of these has, such as the ICCID, takes a hook of `MGCopyAnswer`, which returns an object that the caller releases. Hook it with Substrate, not with Dobby: the function has two instructions only, and the patch of Dobby overwrites the one after it, which it calls, so the original never returns.
+
+An app gets nothing for **protected keys**, such as `UniqueDeviceID`, `SerialNumber` and `WifiAddress`: `MGCopyAnswer` gives NULL, as on a device. Which ones a process may know is a matter of its entitlements:
+
+- A program that is signed with entitlements, such as `mobileactivationd`, brings them along: load the executable, and it gets the keys that its `com.apple.private.MobileGestalt.AllowedProtectedKeys` lists.
+- To load only a library of such a program, or to allow more, override `getEntitlements` of the syscall handler (see "Syscalls and Mach traps") and return the property list: `codesign -d --entitlements - --xml <file>` prints that of an executable.
+- For a program that runs outside of a sandbox override `isSandboxed` to return `false`: then there are no protected keys, and `sandbox_check` allows everything.
+
+`csops` and `xpc_copy_entitlement_for_self` tell of the same entitlements.
 
 ### C functions
 

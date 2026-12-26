@@ -26,10 +26,10 @@ function build_CoreGraphics() {
   mv "$1"/"$1" ../../../resources/ios/7.1/System/Library/Frameworks/"$1".framework/
 }
 function build_UIKit() {
-  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/CFNetwork.m UIKit/new_foundation.m UIKit/new_symbol.mm -O2 -shared -lstdc++ -lobjc -lz -m32 -arch armv7 -miphoneos-version-min=7.1 -framework "$2" \
+  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/CFNetwork.m UIKit/mobile_gestalt.m UIKit/new_foundation.m UIKit/new_symbol.mm -O2 -shared -lstdc++ -lobjc -lz -m32 -arch armv7 -miphoneos-version-min=7.1 -framework "$2" \
   -framework CoreGraphics -framework AdSupport -framework CoreTelephony && \
   mv "$1"/"$1" "$1"/"$1"32 && \
-  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/CFNetwork.m UIKit/new_foundation.m UIKit/new_symbol.mm -O2 -shared -lstdc++ -lobjc -lz -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" \
+  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/CFNetwork.m UIKit/mobile_gestalt.m UIKit/new_foundation.m UIKit/new_symbol.mm -O2 -shared -lstdc++ -lobjc -lz -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" \
   -framework CoreGraphics -framework AdSupport -framework CoreTelephony && \
   mv "$1"/"$1" "$1"/"$1"64 && \
   lipo -create "$1"/"$1"32 "$1"/"$1"64 -output "$1"/"$1" && \
@@ -57,7 +57,7 @@ build_framework MediaPlayer "Foundation"
 build_framework SceneKit "Foundation"
 build_framework Metal "Foundation"
 build_framework SystemConfiguration "CoreFoundation" -O2
-build_framework CoreTelephony "CoreFoundation"
+build_framework CoreTelephony "Foundation" -framework IOKit CoreTelephony/server_connection.m -O2
 build_framework PassKit "Foundation"
 build_framework Contacts "Foundation"
 build_framework AssetsLibrary "Foundation"
@@ -75,7 +75,7 @@ build_framework CoreVideo "CoreFoundation"
 build_framework CoreMedia "CoreFoundation"
 build_framework QuartzCore "CoreFoundation"
 build_framework OpenGLES "CoreFoundation"
-build_framework IOKit "CoreFoundation"
+build_framework IOKit "CoreFoundation" -O2
 build_framework UserNotifications "Foundation"
 build_framework AVKit "Foundation"
 build_framework CoreAudio "CoreFoundation"

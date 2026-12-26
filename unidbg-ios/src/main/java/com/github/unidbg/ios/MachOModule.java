@@ -634,6 +634,23 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         return null;
     }
 
+    /**
+     * @return the property list with the entitlements in the code signature, or null
+     */
+    final byte[] getEntitlements() {
+        for (MachO.LoadCommand command : machO.loadCommands()) {
+            if (command.type() == MachO.LoadCommandType.CODE_SIGNATURE) {
+                MachO.CsBlob signature = ((MachO.CodeSignatureCommand) command.body()).codeSignature();
+                for (MachO.CsBlob.BlobIndex index : ((MachO.CsBlob.SuperBlob) signature.body()).blobs()) {
+                    if (index.type() == MachO.CsBlob.BlobIndex.CsslotType.ENTITLEMENTS) {
+                        return ((MachO.CsBlob.Entitlement) index.blob().body()).data();
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     private List<InitFunction> parseRoutines(MachO machO) {
         List<InitFunction> routines = new ArrayList<>();
         for (MachO.LoadCommand command : machO.loadCommands()) {
