@@ -69,7 +69,7 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
 
     @Override
     protected boolean isConnected() {
-        return channel.isConnected() || channel.isConnecting();
+        return channel.isConnecting() || channel.isConnected(); // in this order, as it may connect in between
     }
 
     @Override
@@ -163,6 +163,11 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     @Override
     protected void waitForInput(int count) {
         channel.waitForInput(count, getReceiveTimeout());
+    }
+
+    @Override
+    public int getPollEvents() {
+        return channel.inOneLook(super::getPollEvents);
     }
 
     @Override

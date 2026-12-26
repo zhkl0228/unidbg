@@ -132,6 +132,10 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
 
     @Override
     public int getPollEvents() {
+        return channel.inOneLook(this::lookForEvents);
+    }
+
+    private int lookForEvents() {
         if (channel.isListening()) {
             return channel.hasConnection() ? POLLIN : 0;
         }

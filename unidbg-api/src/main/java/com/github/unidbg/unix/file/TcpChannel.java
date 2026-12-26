@@ -21,6 +21,7 @@ import java.nio.channels.SocketChannel;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntSupplier;
 
 /**
  * What is behind a TCP socket of the guest: a channel of Java that does not block, and the state that the guest sees. Errors
@@ -195,10 +196,29 @@ public class TcpChannel {
     private int error; // an errno, which the next call that asks gives once
     private ByteBuffer receiveBuffer;
 
+    private boolean looked;
+
+    /**
+     * Has several questions answered from one look at the connection. Otherwise the answers may not fit together, as the peer can
+     * end it between two of them.
+     */
+    public final int inOneLook(IntSupplier questions) {
+        update();
+        looked = true;
+        try {
+            return questions.getAsInt();
+        } finally {
+            looked = false;
+        }
+    }
+
     /**
      * Looks at what has happened to the connection since the last call.
      */
     private void update() {
+        if (looked) {
+            return;
+        }
         if (state == State.CONNECTING) {
             try {
                 if (channel.finishConnect()) {

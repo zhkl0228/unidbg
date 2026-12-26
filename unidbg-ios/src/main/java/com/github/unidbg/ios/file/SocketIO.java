@@ -274,7 +274,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
      * @return whether a receive that has taken all there was, and wants more, gets no more
      */
     protected boolean isReceiveOver() {
-        return available() == 0 && (isInputEnded() || getPendingError() != 0);
+        return (isInputEnded() || getPendingError() != 0) && available() == 0; // in this order, as the last data may come in between
     }
 
     /**

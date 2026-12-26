@@ -60,7 +60,7 @@ abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO, 
     protected abstract int getBlockSize();
 
     @Override
-    public final int getPollEvents() {
+    public int getPollEvents() {
         int input = isInputEnded() ? POLLIN | INPUT_ENDED : hasInput() ? POLLIN : 0;
         int output = isOutputEnded() ? POLLOUT | OUTPUT_ENDED : hasSpace() ? POLLOUT : 0;
         return input | output;
