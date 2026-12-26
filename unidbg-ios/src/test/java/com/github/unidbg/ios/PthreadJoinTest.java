@@ -100,6 +100,11 @@ public class PthreadJoinTest {
         });
     }
 
+    @Test
+    public void dataOfEachThread() throws IOException {
+        check(() -> assertEquals(0, call("_thread_data_of_each")));
+    }
+
     /** A time slice has 100 ms, so 100 of them if the thread that waits used up its own. */
     @Test
     public void threadThatWaitsLetsTheOtherRun() throws IOException {

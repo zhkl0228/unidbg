@@ -15,7 +15,7 @@ import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.pointer.UnidbgStructure;
-import com.github.unidbg.spi.InitFunction;
+import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.struct.DlInfo64;
 import com.sun.jna.Pointer;
 import keystone.Keystone;
@@ -377,16 +377,14 @@ public class Dyld64 extends Dyld {
                             "stp x29, x30, [sp]",
                             "svc #0x" + Integer.toHexString(svcNumber),
 
-                            "ldr x13, [sp]",
-                            "add sp, sp, #0x8", // manipulated stack in dlopen
-                            "cmp x13, #0",
-                            "b.eq #0x28",
-                            "adr lr, #-0xf", // jump to ldr x13, [sp]
-                            "bic lr, lr, #0x1",
-                            "br x13", // call init array
-
-                            "ldr x0, [sp]", // with return address
-                            "add sp, sp, #0x8",
+                            // the calls that dlopen left on the stack: the function and x0 to x4
+                            "ldp x13, x0, [sp]",
+                            "ldp x1, x2, [sp, #0x10]",
+                            "ldp x3, x4, [sp, #0x20]",
+                            "add sp, sp, #0x30",
+                            "cbz x13, #0x28", // the last one, whose x0 is what dlopen returns
+                            "blr x13",
+                            "b #0xc", // the next call
 
                             "ldp x29, x30, [sp]",
                             "add sp, sp, #0x10",
@@ -662,82 +660,108 @@ public class Dyld64 extends Dyld {
 
     private long dlopen(Emulator<?> emulator, String path, int mode) {
         Memory memory = emulator.getMemory();
-        EditableArm64RegisterContext context = emulator.getContext();
-        Pointer pointer = context.getStackPointer();
-        try {
-            Collection<Module> loaded = memory.getLoadedModules();
-            Module module = path == null ? null : memory.dlopen(path, false);
-            if (module == null) {
-                int ret;
-                if (path == null) {
-                    if ((mode & RTLD_FIRST) != 0) {
-                        ret = RTLD_MAIN_ONLY;
-                    } else {
-                        ret = RTLD_DEFAULT;
-                    }
-                } else {
-                    ret = 0;
+        Collection<Module> loaded = memory.getLoadedModules();
+        Module module = path == null ? null : memory.dlopen(path, false);
+        List<long[]> calls;
+        long ret;
+        if (module != null) {
+            List<MachOModule> added = new ArrayList<>();
+            for (Module m : memory.getLoadedModules()) {
+                if (!loaded.contains(m)) {
+                    added.add((MachOModule) m);
                 }
-
-                pointer = pointer.share(-8); // return value
-                pointer.setLong(0, ret);
-
-                pointer = pointer.share(-8); // NULL-terminated
-                pointer.setLong(0, 0);
-
-                if (ret == 0) {
-                    this.error.setString(0, "Resolve library " + path + " failed");
-                    if ("/usr/sbin/aslmanager".equals(path) ||
-                            "/System/Library/PrivateFrameworks/Librarian.framework/Librarian".equals(path) ||
-                            "/System/Library/PrivateFrameworks/CloudDocs.framework/CloudDocs".equals(path)) {
-                        return 0;
-                    }
-                    log.info("dlopen failed: {}", path);
-                    if (log.isDebugEnabled()) {
-                        emulator.attach().debug("dlopen failed: " + path);
-                    }
-                }
-                return 0;
-            } else {
-                pointer = pointer.share(-8); // return value
-                pointer.setLong(0, module.base);
-
-                pointer = pointer.share(-8); // NULL-terminated
-                pointer.setLong(0, 0);
-
-                Set<Module> newLoaded = new HashSet<>(memory.getLoadedModules());
-                newLoaded.removeAll(loaded);
-                if (log.isDebugEnabled()) {
-                    log.debug("newLoaded={}, contains={}", newLoaded, loaded.contains(module));
-                }
-                for (Module m : newLoaded) {
-                    MachOModule mm = (MachOModule) m;
-                    if (mm.hasUnresolvedSymbol()) {
-                        continue;
-                    }
-                    for (InitFunction initFunction : mm.routines) {
-                        if (log.isDebugEnabled()) {
-                            log.debug("[{}]PushRoutineFunction: 0x{}", mm.name, Long.toHexString(initFunction.getAddress()));
-                        }
-                        pointer = pointer.share(-8); // routine
-                        pointer.setLong(0, initFunction.getAddress());
-                    }
-                    mm.routines.clear();
-                    for (InitFunction initFunction : mm.initFunctionList) {
-                        if (log.isDebugEnabled()) {
-                            log.debug("[{}]PushModInitFunction: 0x{}", mm.name, Long.toHexString(initFunction.getAddress()));
-                        }
-                        pointer = pointer.share(-8); // init array
-                        pointer.setLong(0, initFunction.getAddress());
-                    }
-                    mm.initFunctionList.clear();
-                }
-
-                return ((MachOModule) module).machHeader;
             }
-        } finally {
-            context.setStackPointer(pointer);
+            if (log.isDebugEnabled()) {
+                log.debug("dlopen path={}, added={}", path, added);
+            }
+            calls = getCallsForAdded(emulator, added);
+            ret = ((MachOModule) module).machHeader;
+        } else {
+            calls = Collections.emptyList();
+            if (path == null) {
+                ret = (mode & RTLD_FIRST) != 0 ? RTLD_MAIN_ONLY : RTLD_DEFAULT;
+            } else {
+                ret = 0;
+                dlopenFailed(emulator, path);
+            }
         }
+
+        EditableArm64RegisterContext context = emulator.getContext();
+        Pointer pointer = pushCall(context.getStackPointer(), 0, ret);
+        for (int i = calls.size() - 1; i >= 0; i--) {
+            pointer = pushCall(pointer, calls.get(i));
+        }
+        context.setStackPointer(pointer);
+        return 0;
+    }
+
+    private void dlopenFailed(Emulator<?> emulator, String path) {
+        this.error.setString(0, "Resolve library " + path + " failed");
+        if ("/usr/sbin/aslmanager".equals(path) ||
+                "/System/Library/PrivateFrameworks/Librarian.framework/Librarian".equals(path) ||
+                "/System/Library/PrivateFrameworks/CloudDocs.framework/CloudDocs".equals(path)) {
+            return;
+        }
+        log.info("dlopen failed: {}", path);
+        if (log.isDebugEnabled()) {
+            emulator.attach().debug("dlopen failed: " + path);
+        }
+    }
+
+    /**
+     * What has to be called for modules that dlopen added, in the order of a device: who asked for new images is told, then the
+     * Objective-C runtime, and then each module is initialized, its +load methods first.
+     *
+     * @param added a module comes after those it needs
+     */
+    private List<long[]> getCallsForAdded(Emulator<?> emulator, List<MachOModule> added) {
+        List<long[]> calls = new ArrayList<>();
+        for (int i = added.size() - 1; i >= 0; i--) {
+            MachOModule mm = added.get(i);
+            for (UnidbgPointer callback : loader.addImageCallbacks) {
+                if (mm.addImageCallSet.add(callback)) {
+                    calls.add(new long[]{callback.peer, mm.machHeader, mm.slide});
+                }
+            }
+        }
+        if (loader._objcNotifyMapped != null && !added.isEmpty()) {
+            calls.add(mapForObjc(emulator.getSvcMemory(), added));
+        }
+        for (MachOModule mm : added) {
+            if (loader._objcNotifyInit != null) {
+                calls.add(new long[]{loader._objcNotifyInit.peer, UnidbgPointer.nativeValue(mm.createPathMemory(emulator.getSvcMemory())), mm.machHeader});
+                mm.objcNotifyInit = true;
+            }
+            if (mm.symbolNotBound.isEmpty()) {
+                calls.addAll(mm.takeInitCalls(emulator));
+            }
+        }
+        return calls;
+    }
+
+    // void (*_dyld_objc_notify_mapped)(unsigned count, const char* const paths[], const struct mach_header* const mh[])
+    private long[] mapForObjc(SvcMemory svcMemory, List<MachOModule> added) {
+        int count = added.size();
+        UnidbgPointer paths = svcMemory.allocate(16 * count, "dyld_objc_notify_mapped");
+        UnidbgPointer headers = paths.share(8L * count, 0);
+        for (int i = 0; i < count; i++) {
+            MachOModule mm = added.get(count - 1 - i);
+            paths.setPointer(i * 8L, mm.createPathMemory(svcMemory));
+            headers.setLong(i * 8L, mm.machHeader);
+            mm.objcNotifyMapped = true;
+        }
+        return new long[]{loader._objcNotifyMapped.peer, count, paths.peer, headers.peer};
+    }
+
+    /**
+     * @param call the function and up to five arguments
+     */
+    private static Pointer pushCall(Pointer stack, long... call) {
+        Pointer pointer = stack.share(-0x30);
+        for (int i = 0; i < 6; i++) {
+            pointer.setLong(i * 8L, i < call.length ? call[i] : 0);
+        }
+        return pointer;
     }
 
     private long _abort;
@@ -766,6 +790,7 @@ public class Dyld64 extends Dyld {
     private long __os_log_set_nscf_formatter;
     private long _dyld_has_inserted_or_interposing_libraries;
     private long __pthread_setspecific_static;
+    private static final int STATIC_THREAD_KEYS = 256; // those that pthread_key_create does not give
     private long _os_log_shim_enabled;
     private long _os_unfair_lock_assert_owner;
     private long _os_unfair_lock_assert_not_owner;
@@ -907,13 +932,16 @@ public class Dyld64 extends Dyld {
         if ("__pthread_setspecific_static".equals(symbolName)) {
             if (__pthread_setspecific_static == 0) {
                 __pthread_setspecific_static = svcMemory.registerSvc(new Arm64Svc("pthread_setspecific_static") {
-                    private final long[] tsd = new long[128];
                     @Override
                     public long handle(Emulator<?> emulator) {
                         RegisterContext context = emulator.getContext();
-                        int key = context.getIntArg(0);
+                        long key = context.getLongArg(0);
                         long value = context.getLongArg(1);
-                        tsd[key] = value;
+                        if (Long.compareUnsigned(key, STATIC_THREAD_KEYS) >= 0) {
+                            return UnixEmulator.EINVAL;
+                        }
+                        UnidbgPointer tsd = UnidbgPointer.register(emulator, Arm64Const.UC_ARM64_REG_TPIDRRO_EL0);
+                        tsd.setLong(key * 8, value);
                         return 0;
                     }
                 }).peer;

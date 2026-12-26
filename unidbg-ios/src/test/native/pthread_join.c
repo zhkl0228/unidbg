@@ -4,6 +4,7 @@
 #include <mach/mach.h>
 #include <mach/thread_switch.h>
 #include <pthread.h>
+#include <string.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -107,6 +108,43 @@ API long errno_of_each(void) {
   errno = 0;
   open("/missing", O_RDONLY);
   return (long) other * 100 + errno;
+}
+
+extern int _pthread_setspecific_static(unsigned long key, const void *value);
+
+#define FREE_KEY 110 // of the garbage collector that no system has any more
+
+static void **thread_data(void) {
+  void **data;
+  __asm__("mrs %0, TPIDRRO_EL0" : "=r"(data));
+  return data;
+}
+
+static void *sets_data(void *arg) {
+  void *before = thread_data()[FREE_KEY];
+  int ret = _pthread_setspecific_static(FREE_KEY, arg);
+  return before || ret ? NULL : thread_data()[FREE_KEY];
+}
+
+// The number of the first check that is wrong, or 0
+API int thread_data_of_each(void) {
+  pthread_t id;
+  void *other = NULL;
+  if (_pthread_setspecific_static(FREE_KEY, "this") || strcmp(thread_data()[FREE_KEY], "this")) {
+    return 1;
+  }
+  pthread_create(&id, NULL, sets_data, "other");
+  pthread_join(id, &other);
+  if (!other || strcmp(other, "other")) {
+    return 2;
+  }
+  if (strcmp(thread_data()[FREE_KEY], "this")) {
+    return 3;
+  }
+  if (_pthread_setspecific_static(256, "this") != EINVAL || _pthread_setspecific_static(-1L, "this") != EINVAL) {
+    return 4;
+  }
+  return _pthread_setspecific_static(FREE_KEY, NULL) || thread_data()[FREE_KEY] ? 5 : 0;
 }
 
 static long millis(void) {

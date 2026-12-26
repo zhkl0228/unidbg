@@ -148,8 +148,15 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     public static final long __TSD_MIG_REPLY = 2;
 //    private static final int __PTK_FRAMEWORK_OBJC_KEY5 = 0x2d;
 
+    /** What the newer Objective-C runtime needs with the frameworks of iOS 7.1, and without a dyld shared cache. */
+    private static final List<String> OBJC_ENV = Arrays.asList(
+            "OBJC_DISABLE_PREOPTIMIZATION=YES",
+            "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES",
+            "OBJC_DISABLE_TAGGED_POINTERS=YES",
+            "OBJC_DISABLE_TAG_OBFUSCATION=YES");
+
     private void initializeTSD(String[] envs) {
-        List<String> envList = new ArrayList<>();
+        List<String> envList = new ArrayList<>(OBJC_ENV);
         envList.add("MallocCorruptionAbort=0");
         for (String env : envs) {
             int index = env.indexOf('=');
@@ -1419,7 +1426,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             return;
         }
 
-        ByteBuffer buffer = module.buffer;
+        ByteBuffer buffer = module.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN);
         buffer.limit((int) (dysymtabCommand.locRelOff() + dysymtabCommand.nLocRel() * 8));
         buffer.position((int) dysymtabCommand.locRelOff());
         ByteBuffer slice = buffer.slice();
@@ -1455,7 +1462,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             return;
         }
 
-        ByteBuffer buffer = module.buffer;
+        ByteBuffer buffer = module.buffer.duplicate();
         buffer.limit((int) (dysymtabCommand.extRelOff() + dysymtabCommand.nExtRel() * 8));
         buffer.position((int) dysymtabCommand.extRelOff());
         ByteBuffer slice = buffer.slice();
@@ -2172,6 +2179,12 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         for (MachOModule m : modules.values()) {
             processBind(m);
         }
+        if (callInit) {
+            for (MachOModule m : modules.values()) {
+                m.callObjcNotifyMapped(_objcNotifyMapped);
+            }
+            notifySingle(Dyld.dyld_image_state_bound, module);
+        }
 
         if (!callInitFunction) { // No need call init array
             for (MachOModule m : modules.values()) {
@@ -2180,7 +2193,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
 
         if (callInit) {
-            for (MachOModule m : modules.values()) {
+            for (MachOModule m : modules.values().toArray(new MachOModule[0])) {
+                m.callObjcNotifyInit(_objcNotifyInit);
                 if (m.symbolNotBound.isEmpty()) {
                     m.doInitialization(emulator);
                 }

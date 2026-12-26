@@ -257,9 +257,10 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         }
 
         if (symtabCommand != null) {
-            buffer.limit((int) (symtabCommand.strOff() + symtabCommand.strSize()));
-            buffer.position((int) symtabCommand.strOff());
-            ByteBuffer strBuffer = buffer.slice();
+            ByteBuffer strings = buffer.duplicate();
+            strings.limit((int) (symtabCommand.strOff() + symtabCommand.strSize()));
+            strings.position((int) symtabCommand.strOff());
+            ByteBuffer strBuffer = strings.slice();
             try (ByteBufferKaitaiStream io = new ByteBufferKaitaiStream(strBuffer)) {
                 for (MachO.SymtabCommand.Nlist nlist : symtabCommand.symbols()) {
                     int type = nlist.type() & N_TYPE;
@@ -439,6 +440,25 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
                 initFunction.call(emulator);
             }
         }
+    }
+
+    /**
+     * Takes the functions that initialize this module, for a guest that calls them itself.
+     *
+     * @return for each the function and its arguments (int argc, const char* argv[], const char* envp[], const char* apple[], const struct ProgramVars* vars)
+     */
+    final List<long[]> takeInitCalls(Emulator<?> emulator) {
+        List<InitFunction> functions = new ArrayList<>(routines);
+        functions.addAll(initFunctionList);
+        routines.clear();
+        initFunctionList.clear();
+        List<long[]> calls = new ArrayList<>(functions.size());
+        for (InitFunction function : functions) {
+            if (initFunctionFilter == null || initFunctionFilter.accept(emulator, function.getAddress())) {
+                calls.add(new long[]{function.getAddress(), 0, 0, UnidbgPointer.nativeValue(envp), UnidbgPointer.nativeValue(apple), UnidbgPointer.nativeValue(vars)});
+            }
+        }
+        return calls;
     }
 
     private void processExportNode(Logger log, ByteBuffer buffer, byte[] cummulativeString, int curStrOffset, Map<String, ExportSymbol> map) {

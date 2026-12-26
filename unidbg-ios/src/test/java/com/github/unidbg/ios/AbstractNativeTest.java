@@ -23,16 +23,25 @@ abstract class AbstractNativeTest {
     boolean threads = true;
     String loadedBefore; // another library
     String systemVersion = "7.1.2";
+    DarwinResolver libraryResolver = new DarwinResolver();
 
     AbstractNativeTest(String libraryName) {
         this.libraryName = libraryName;
     }
 
+    static BackendFactory[] backendFactories() {
+        return new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)};
+    }
+
+    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
+        return DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build();
+    }
+
     final void check(String... symbolNames) throws IOException {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
-            try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
+        for (BackendFactory factory : backendFactories()) {
+            try (Emulator<DarwinFileIO> emulator = createEmulator(factory)) {
                 Memory memory = emulator.getMemory();
-                memory.setLibraryResolver(new DarwinResolver());
+                memory.setLibraryResolver(libraryResolver);
                 ((MachOLoader) memory).setSystemVersion(systemVersion);
                 emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
                 if (loadedBefore != null) {
