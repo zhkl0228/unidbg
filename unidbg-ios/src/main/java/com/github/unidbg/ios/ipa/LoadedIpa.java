@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.ios.MachOLoader;
 
 public class LoadedIpa {
 
@@ -34,7 +35,6 @@ public class LoadedIpa {
     }
 
     private String systemName; // iPhone OS
-    private String systemVersion; // 8.3
     private String model; // iPhone
     private String name; // My iPhone
     private String identifierForVendor;
@@ -45,7 +45,6 @@ public class LoadedIpa {
         ArgsRequest args = new ArgsRequest();
         args.setCallFinishLaunchingWithOptions(callFinishLaunchingWithOptions);
         args.setSystemName(systemName);
-        args.setSystemVersion(systemVersion);
         args.setModel(model);
         args.setName(name);
         args.setIdentifierForVendor(identifierForVendor);
@@ -66,8 +65,12 @@ public class LoadedIpa {
         this.systemName = systemName;
     }
 
+    /**
+     * The initializers of the app have run already: set it in {@link EmulatorConfigurator#configure} if they ask for it.
+     * @see MachOLoader#setSystemVersion(String)
+     */
     public void setSystemVersion(String systemVersion) {
-        this.systemVersion = systemVersion;
+        ((MachOLoader) emulator.getMemory()).setSystemVersion(systemVersion);
     }
 
     public void setModel(String model) {

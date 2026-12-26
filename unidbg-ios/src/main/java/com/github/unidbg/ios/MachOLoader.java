@@ -59,9 +59,11 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -112,6 +114,21 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      */
     public void setObjcRuntime(boolean objcRuntime) {
         this.objcRuntime = objcRuntime;
+    }
+
+    private String systemVersion = "7.1.2";
+
+    /**
+     * The version of iOS that a 64-bit target is told, such as "16.6": by NSProcessInfo, UIDevice, SystemVersion.plist, the sysctl
+     * kern.osproductversion, and by @available and #available, which decide with it whether to use what that version has. The
+     * libraries stay those of iOS 7.1. The initializers of the target ask too, so set it before it is loaded.
+     */
+    public void setSystemVersion(String systemVersion) {
+        this.systemVersion = systemVersion;
+    }
+
+    public String getSystemVersion() {
+        return systemVersion;
     }
 
     private UnidbgPointer vars;
@@ -1854,15 +1871,24 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         doBindAt(type, pointer, addend, module, targetImage, symbolName, true);
     }
 
+    /** What newer systems have in CoreFoundation and Foundation, and the stand-in for UIKit has here. */
+    private static final Set<String> NEWER_SYMBOLS = new HashSet<>(Arrays.asList(
+            "___NSArray0__",
+            "___NSDictionary0__",
+            "___NSArray0__struct",
+            "___NSDictionary0__struct",
+            "_OBJC_CLASS_$_NSConstantArray",
+            "_OBJC_CLASS_$_NSConstantDictionary",
+            "_OBJC_CLASS_$_NSConstantIntegerNumber",
+            "_OBJC_CLASS_$_NSConstantFloatNumber",
+            "_OBJC_CLASS_$_NSConstantDoubleNumber",
+            "_OBJC_CLASS_$_NSURLQueryItem",
+            "_NSProcessInfoPowerStateDidChangeNotification",
+            "_NSExtensionHostDidEnterBackgroundNotification",
+            "_NSExtensionHostDidBecomeActiveNotification"));
+
     final MachOModule fakeTargetImage(MachOModule targetImage, String symbolName) {
-        if ("___NSArray0__".equals(symbolName) ||
-                "___NSDictionary0__".equals(symbolName) ||
-                "_OBJC_CLASS_$_NSConstantIntegerNumber".equals(symbolName) ||
-                "_OBJC_CLASS_$_NSConstantArray".equals(symbolName) ||
-                "_OBJC_CLASS_$_NSConstantDictionary".equals(symbolName) ||
-                "_NSProcessInfoPowerStateDidChangeNotification".equals(symbolName) ||
-                "_NSExtensionHostDidEnterBackgroundNotification".equals(symbolName) ||
-                "_NSExtensionHostDidBecomeActiveNotification".equals(symbolName)) {
+        if (NEWER_SYMBOLS.contains(symbolName)) {
             MachOModule fakeImage = this.modules.get("UIKit");
             if (fakeImage == null) {
                 fakeImage = this.modules.get("AppKit");

@@ -49,6 +49,7 @@ public interface DarwinSyscall {
     int KERN_PROCARGS2 = 49;
     int KERN_USRSTACK64 = 59;/* LP64 user stack query */
     int KERN_OSVERSION = 65; /* for build number i.e. 9A127 */
+    int KERN_OSPRODUCTVERSION = 138; /* found by its name only: the kernel gives it a number when it starts */
 
     int HW_MACHINE	 = 1;		/* string: machine class */
     int HW_MODEL =	 2;		/* string: specific machine model */

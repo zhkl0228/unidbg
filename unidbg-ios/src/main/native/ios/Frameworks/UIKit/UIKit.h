@@ -303,15 +303,6 @@ typedef enum UIDeviceOrientation : NSInteger {
 
 @end
 
-@interface NSString (Fix)
-- (unsigned int)unsignedIntValue;
-- (BOOL)containsString:(NSString *)str;
-@end
-
-@interface NSCalendar (Fix)
-+ (NSCalendar *)calendarWithIdentifier:(NSCalendarIdentifier)calendarIdentifierConstant;
-@end
-
 @interface NSURLSessionConfiguration (CFNetwork)
 + (NSURLSessionConfiguration *)defaultSessionConfiguration;
 + (NSURLSessionConfiguration *)ephemeralSessionConfiguration;
@@ -319,56 +310,8 @@ typedef enum UIDeviceOrientation : NSInteger {
 - (void) setShouldUseExtendedBackgroundIdleMode: (BOOL) flag;
 @end
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wunguarded-availability-new"
-@interface NSProcessInfo (Foundation)
-- (NSOperatingSystemVersion) operatingSystemVersion;
-- (NSProcessInfoThermalState) thermalState;
-- (BOOL) isLowPowerModeEnabled;
-- (BOOL) isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion) version;
-@end
-#pragma clang diagnostic pop
-
-@interface NSTimerInvocation : NSObject
-@property(nonatomic, copy) void (^block)(NSTimer *timer);
-+ (NSTimerInvocation *)invocationWithBlock: (void (^)(NSTimer *timer))block;
-- (void) callWithTimer: (NSTimer *) timer;
-@end
-
-@interface NSTimer (Foundation)
-+ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)interval repeats:(BOOL)repeats block:(void (^)(NSTimer *timer))block;
-- (void) callWithInvocation: (NSTimerInvocation *) invocation;
-@end
-
-@interface NSIndexPath (Foundation)
+@interface NSIndexPath (UIKit)
 + (id)indexPathForRow:(NSInteger)row inSection:(NSInteger)section;
-@end
-
-@interface NSError (Foundation)
-+ (id (^)(NSError *, NSErrorUserInfoKey))userInfoValueProviderForDomain:(NSErrorDomain)errorDomain;
-+ (void)setUserInfoValueProviderForDomain:(NSErrorDomain)errorDomain
-                                 provider:(id (^)(NSError *err, NSErrorUserInfoKey userInfoKey))provider;
-@end
-
-@interface NSOperationQueue (Foundation)
-- (void) setQualityOfService: (NSQualityOfService) qualityOfService;
-- (void) setUnderlyingQueue: (dispatch_queue_t) queue;
-@end
-
-@interface NSOperation (Foundation)
-- (void) setQualityOfService: (NSQualityOfService) qualityOfService;
-@end
-
-@interface NSDateFormatter (Foundation)
-- (void)setLocalizedDateFormatFromTemplate:(NSString *)dateFormatTemplate;
-@end
-
-@interface NSKeyedArchiver (Foundation)
-- (id)initRequiringSecureCoding:(BOOL)requiresSecureCoding;
-@end
-
-@interface NSDate (Foundation)
-+ (id)now;
 @end
 
 @interface UIScreen : NSObject
@@ -387,8 +330,6 @@ typedef enum UIDeviceOrientation : NSInteger {
 @property(nonatomic) CGImageRef CGImage;
 @end
 
-id __NSArray0__;
-id __NSDictionary0__;
 
 @interface UICollectionReusableView : UIView
 @end
@@ -431,39 +372,6 @@ BOOL UIAccessibilityDarkerSystemColorsEnabled();
 @end
 
 @interface BRQuery : NSObject
-@end
-
-@interface NSConstantArray : NSArray
-- (unsigned long)count;
-- (id)objectAtIndex:(NSUInteger)index;
-@end
-
-@interface NSConstantDictionary : NSDictionary
-- (NSUInteger)count;
-- (id)objectForKey:(id)aKey;
-- (NSEnumerator *)keyEnumerator;
-@end
-
-@interface NSConstantIntegerNumber : NSNumber {
-    const char *_encoding;
-    int64_t  _value;
-}
-- (const char *)objCType;
-- (bool)boolValue;
-- (BOOL)charValue;
-- (int)intValue;
-- (double)doubleValue;
-- (float)floatValue;
-- (long long)integerValue;
-- (long long)longLongValue;
-- (long long)longValue;
-- (short)shortValue;
-- (unsigned char)unsignedCharValue;
-- (unsigned int)unsignedIntValue;
-- (unsigned long long)unsignedIntegerValue;
-- (unsigned long long)unsignedLongLongValue;
-- (unsigned long long)unsignedLongValue;
-- (unsigned short)unsignedShortValue;
 @end
 
 typedef NSInteger LAPolicy;

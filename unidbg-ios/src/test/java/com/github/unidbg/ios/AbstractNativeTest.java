@@ -22,6 +22,7 @@ abstract class AbstractNativeTest {
 
     boolean threads = true;
     String loadedBefore; // another library
+    String systemVersion = "7.1.2";
 
     AbstractNativeTest(String libraryName) {
         this.libraryName = libraryName;
@@ -32,6 +33,7 @@ abstract class AbstractNativeTest {
             try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
                 Memory memory = emulator.getMemory();
                 memory.setLibraryResolver(new DarwinResolver());
+                ((MachOLoader) memory).setSystemVersion(systemVersion);
                 emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
                 if (loadedBefore != null) {
                     memory.load(new File("src/test/resources/example_binaries", loadedBefore));

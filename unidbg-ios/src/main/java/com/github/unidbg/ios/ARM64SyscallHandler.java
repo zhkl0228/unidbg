@@ -1761,6 +1761,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                             buffer.setInt(4, KERN_OSVERSION);
                             bufferSize.setLong(0, 8);
                             return 0;
+                        case "kern.osproductversion":
+                            buffer.setInt(0, CTL_KERN);
+                            buffer.setInt(4, KERN_OSPRODUCTVERSION);
+                            bufferSize.setLong(0, 8);
+                            return 0;
                         case "kern.boottime":
                             buffer.setInt(0, CTL_KERN);
                             buffer.setInt(4, KERN_BOOTTIME);
@@ -1928,6 +1933,16 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                         }
                         if (buffer != null) {
                             buffer.setString(0, osVersion);
+                        }
+                        return 0;
+                    case KERN_OSPRODUCTVERSION:
+                        log.debug("{}", msg);
+                        String productVersion = ((MachOLoader) emulator.getMemory()).getSystemVersion();
+                        if (bufferSize != null) {
+                            bufferSize.setLong(0, productVersion.length() + 1);
+                        }
+                        if (buffer != null) {
+                            buffer.setString(0, productVersion);
                         }
                         return 0;
                     case KERN_HOSTNAME:

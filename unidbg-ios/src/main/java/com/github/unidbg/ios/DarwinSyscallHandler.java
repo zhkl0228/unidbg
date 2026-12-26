@@ -1550,7 +1550,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     protected String getBuildVersion() {
-        return "9A127";
+        return "11D257"; // of iOS 7.1.2, as in SystemVersion.plist
     }
 
     protected String getKernelHostName() {

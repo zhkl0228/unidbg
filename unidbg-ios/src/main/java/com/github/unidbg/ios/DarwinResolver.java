@@ -28,6 +28,7 @@ import java.io.InputStream;
 import java.net.JarURLConnection;
 import java.net.URL;
 import java.net.URLConnection;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -125,11 +126,24 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
 
         String iosResource = FilenameUtils.normalize("/ios/" + version + "/" + path, true);
         URL url = getClass().getResource(iosResource);
+        if (path.endsWith("/System/Library/CoreServices/SystemVersion.plist") && url != null) {
+            return FileResult.<DarwinFileIO>fallback(new ByteArrayFileIO(oflags, path, systemVersionPlist(emulator, url)));
+        }
         if (url != null) {
             return FileResult.fallback(createFileIO(url, path, oflags));
         }
 
         return null;
+    }
+
+    private static byte[] systemVersionPlist(Emulator<DarwinFileIO> emulator, URL url) {
+        try (InputStream inputStream = url.openStream()) {
+            NSDictionary root = (NSDictionary) PropertyListParser.parse(inputStream);
+            root.put("ProductVersion", ((MachOLoader) emulator.getMemory()).getSystemVersion());
+            return root.toXMLPropertyList().getBytes(StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new IllegalStateException("read " + url, e);
+        }
     }
 
     private DarwinFileIO createFileIO(URL url, String pathname, int oflags) {

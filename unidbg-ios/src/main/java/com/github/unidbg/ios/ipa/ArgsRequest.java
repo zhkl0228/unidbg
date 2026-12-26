@@ -13,7 +13,6 @@ public class ArgsRequest {
     }
 
     private String systemName;
-    private String systemVersion;
     private String model;
     private String name;
     private String identifierForVendor;
@@ -26,14 +25,6 @@ public class ArgsRequest {
 
     public void setSystemName(String systemName) {
         this.systemName = systemName;
-    }
-
-    public String getSystemVersion() {
-        return systemVersion;
-    }
-
-    public void setSystemVersion(String systemVersion) {
-        this.systemVersion = systemVersion;
     }
 
     public String getModel() {

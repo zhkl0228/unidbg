@@ -1,32 +1,13 @@
 #import "UIKit.h"
+#import "new_foundation.h"
 #import "../AdSupport/AdSupport.h"
 #import "../CoreTelephony/CoreTelephony.h"
 
 static id delegate = nil;
 static NSString *systemName = @"iPhone OS";
-static NSString *systemVersion = @"7.1";
 static NSString *model = @"iPhone";
 static NSString *name = @"iPhone5S";
 static NSString *identifierForVendor = @"00000000-0000-0000-0000-000000000000";
-const NSOperatingSystemVersion g_systemVersion = { 7, 1, 2 };
-
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wobjc-protocol-method-implementation"
-@implementation NSProcessInfo (Foundation)
-- (NSOperatingSystemVersion) operatingSystemVersion {
-  return g_systemVersion;
-}
-- (NSProcessInfoThermalState) thermalState {
-  return NSProcessInfoThermalStateNominal;
-}
-- (BOOL) isLowPowerModeEnabled {
-  return YES;
-}
-- (BOOL) isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion) version {
-  NSLog(@"NSProcessInfo.isOperatingSystemAtLeastVersion: %ld.%ld.%ld", version.majorVersion, version.minorVersion, version.patchVersion);
-  return YES;
-}
-@end
 
 int UIApplicationMain(int argc, char *argv[], NSString *principalClassName, NSString *delegateClassName) {
   if(delegateClassName) {
@@ -47,10 +28,6 @@ int UIApplicationMain(int argc, char *argv[], NSString *principalClassName, NSSt
   NSString *_systemName = dict[@"systemName"];
   if(_systemName) {
     systemName = [_systemName retain];
-  }
-  NSString *_systemVersion = dict[@"systemVersion"];
-  if(_systemVersion) {
-    systemVersion = [_systemVersion retain];
   }
   NSString *_model = dict[@"model"];
   if(_model) {
@@ -361,7 +338,7 @@ static UIApplication *sharedApplication;
 }
 
 - (NSString *)systemVersion {
-    return systemVersion;
+    return productVersion();
 }
 - (NSString *)model {
     return model;
@@ -395,25 +372,8 @@ static UIApplication *sharedApplication;
 
 @end
 
-@implementation NSString (Fix)
-- (unsigned int)unsignedIntValue {
-    int value = [self intValue];
-    return (unsigned int) value;
-}
-- (BOOL)containsString:(NSString *)str {
-    NSRange range = [self rangeOfString:str];
-    return range.location != NSNotFound;
-}
-@end
-
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wobjc-protocol-method-implementation"
-@implementation NSCalendar (Fix)
-+ (NSCalendar *)calendarWithIdentifier:(NSCalendarIdentifier)calendarIdentifierConstant {
-    return [[NSCalendar alloc] initWithCalendarIdentifier: calendarIdentifierConstant];
-}
-@end
-
 @implementation NSURLSessionConfiguration (CFNetwork)
 + (NSURLSessionConfiguration *)defaultSessionConfiguration {
   return [NSURLSessionConfiguration new];
@@ -429,76 +389,11 @@ static UIApplication *sharedApplication;
 @end
 #pragma clang diagnostic pop
 
-@implementation NSTimerInvocation
-+ (NSTimerInvocation *)invocationWithBlock: (void (^)(NSTimer *timer))block {
-  NSTimerInvocation *invocation = [NSTimerInvocation new];
-  invocation.block = block;
-  return invocation;
-}
-- (void) callWithTimer: (NSTimer *) timer {
-  self.block(timer);
-}
-@end
-
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wobjc-protocol-method-implementation"
-@implementation NSTimer (Foundation)
-+ (NSTimer *)timerWithTimeInterval:(NSTimeInterval)interval repeats:(BOOL)repeats block:(void (^)(NSTimer *timer))block {
-  NSTimerInvocation *timerInvocation = [NSTimerInvocation invocationWithBlock: block];
-  NSMethodSignature *signature = [[NSTimer class] instanceMethodSignatureForSelector: @selector(callWithInvocation:)];
-  NSInvocation *invocation = [NSInvocation invocationWithMethodSignature: signature];
-  invocation.target = self;
-  [invocation setArgument: &timerInvocation atIndex: 0];
-  [invocation retainArguments];
-  return [NSTimer timerWithTimeInterval:interval invocation:invocation repeats:repeats];
-}
-- (void) callWithInvocation: (NSTimerInvocation *) invocation {
-  [invocation callWithTimer: self];
-}
-@end
-
-@implementation NSIndexPath (Foundation)
+@implementation NSIndexPath (UIKit)
 + (id)indexPathForRow:(NSInteger)row inSection:(NSInteger)section {
   return nil;
 }
 @end
-
-@implementation NSError (Foundation)
-+ (id (^)(NSError *, NSErrorUserInfoKey))userInfoValueProviderForDomain:(NSErrorDomain)errorDomain {
-  return nil;
-}
-+ (void)setUserInfoValueProviderForDomain:(NSErrorDomain)errorDomain
-                                 provider:(id (^)(NSError *err, NSErrorUserInfoKey userInfoKey))provider {
-}
-@end
-
-@implementation NSOperationQueue (Foundation)
-- (void) setQualityOfService: (NSQualityOfService) qualityOfService {
-}
-- (void) setUnderlyingQueue: (dispatch_queue_t) queue {
-}
-@end
-
-@implementation NSOperation (Foundation)
-- (void) setQualityOfService: (NSQualityOfService) qualityOfService {
-}
-@end
-
-@implementation NSDateFormatter (Foundation)
-- (void)setLocalizedDateFormatFromTemplate:(NSString *)dateFormatTemplate {
-}
-@end
-@implementation NSKeyedArchiver (Foundation)
-- (id)initRequiringSecureCoding:(BOOL)requiresSecureCoding {
-    return nil;
-}
-@end
-@implementation NSDate (Foundation)
-+ (id)now {
-    return [NSDate date];
-}
-@end
-#pragma clang diagnostic pop
 
 @implementation UINavigationItem
 @end
@@ -659,115 +554,6 @@ BOOL UIAccessibilityDarkerSystemColorsEnabled() {
 @implementation BRQuery
 @end
 
-// Compiler-emitted constant array literal layout (__objc_arrayobj):
-//   isa | count | id *objs
-struct __NSConstantArray {
-    Class isa;
-    unsigned long count;
-    const id *objs;
-};
-
-// Compiler-emitted constant dictionary literal layout (__objc_dictobj):
-//   isa | options | count | id *keys | id *objs
-// keys[] is immediately followed by objs[], both sized `count`.
-struct __NSConstantDictionary {
-    Class isa;
-    unsigned long options;
-    unsigned long count;
-    const id *keys;
-    const id *objs;
-};
-
-@implementation NSConstantArray
-- (unsigned long)count {
-    return ((struct __NSConstantArray *)self)->count;
-}
-- (id)objectAtIndex:(NSUInteger)index {
-    struct __NSConstantArray *a = (struct __NSConstantArray *)self;
-    if (index >= a->count) {
-        [NSException raise:NSRangeException format:@"index %lu beyond bounds [0 .. %lu]", (unsigned long)index, a->count ? a->count - 1 : 0];
-    }
-    return (id)a->objs[index];
-}
-@end
-
-@implementation NSConstantDictionary
-- (NSUInteger)count {
-    return (NSUInteger)((struct __NSConstantDictionary *)self)->count;
-}
-- (id)objectForKey:(id)aKey {
-    struct __NSConstantDictionary *d = (struct __NSConstantDictionary *)self;
-    for (unsigned long i = 0; i < d->count; i++) {
-        id key = (id)d->keys[i];
-        if (key == aKey || [key isEqual:aKey]) {
-            return (id)d->objs[i];
-        }
-    }
-    return nil;
-}
-- (NSEnumerator *)keyEnumerator {
-    struct __NSConstantDictionary *d = (struct __NSConstantDictionary *)self;
-    NSMutableArray *keys = [NSMutableArray arrayWithCapacity:(NSUInteger)d->count];
-    for (unsigned long i = 0; i < d->count; i++) {
-        [keys addObject:(id)d->keys[i]];
-    }
-    return [keys objectEnumerator];
-}
-@end
-
-@implementation NSConstantIntegerNumber
-- (const char *)objCType {
-  return self->_encoding;
-}
-- (bool)boolValue {
-  return self->_value == 1 ? YES : NO;
-}
-- (BOOL)charValue {
-  return (BOOL) self->_value;
-}
-- (int)intValue {
-  return (int) self->_value;
-}
-- (long long)integerValue {
-  return (long long) self->_value;
-}
-- (long long)longLongValue {
-  return (long long) self->_value;
-}
-- (long long)longValue {
-  return (long long) self->_value;
-}
-- (short)shortValue {
-  return (short) self->_value;
-}
-- (unsigned char)unsignedCharValue {
-  return (unsigned char) self->_value;
-}
-- (unsigned int)unsignedIntValue {
-  return (unsigned int) self->_value;
-}
-- (unsigned long long)unsignedIntegerValue {
-  return (unsigned long long) self->_value;
-}
-- (unsigned long long)unsignedLongLongValue {
-  return (unsigned long long) self->_value;
-}
-- (unsigned long long)unsignedLongValue {
-  return (unsigned long long) self->_value;
-}
-- (unsigned short)unsignedShortValue {
-  return (unsigned short) self->_value;
-}
-- (double)doubleValue {
-  [self doesNotRecognizeSelector:_cmd];
-  return 0.0;
-}
-- (float)floatValue {
-  [self doesNotRecognizeSelector:_cmd];
-  return 0.0;
-}
-@end
-
 @implementation LAContext
 - (BOOL) canEvaluatePolicy:(LAPolicy) policy
                      error:(NSError * *) error {
@@ -777,7 +563,5 @@ struct __NSConstantDictionary {
 
 __attribute__((constructor))
 void init() {
-  __NSArray0__ = [NSArray array];
-  __NSDictionary0__ = [NSDictionary dictionary];
   [UIDevice currentDevice];
 }

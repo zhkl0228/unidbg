@@ -10,7 +10,6 @@ import com.github.unidbg.arm.HookStatus;
 import com.github.unidbg.arm.context.EditableArm64RegisterContext;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.ios.struct.DyldUnwindSections;
-import com.github.unidbg.ios.struct.SystemVersion;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.memory.SvcMemory;
@@ -34,8 +33,13 @@ public class Dyld64 extends Dyld {
 
     private static final Logger log = LoggerFactory.getLogger(Dyld64.class);
 
+    private static final int PLATFORM_IOS = 2;
+
+    private final MachOLoader loader;
+
     Dyld64(final MachOLoader loader, final SvcMemory svcMemory) {
         super(svcMemory);
+        this.loader = loader;
 
         __dyld_register_thread_helpers = svcMemory.registerSvc(new Arm64Svc("dyld_register_thread_helpers") {
             @Override
@@ -434,9 +438,14 @@ public class Dyld64 extends Dyld {
             public long handle(Emulator<?> emulator) {
                 RegisterContext ctx = emulator.getContext();
                 int count = ctx.getIntArg(0);
-                Pointer versions = ctx.getPointerArg(1);
-                if (log.isDebugEnabled()) {
-                    log.debug("_availability_version_check count={}, versions={}", count, versions);
+                Pointer versions = ctx.getPointerArg(1); // struct dyld_build_version_t { platform, version }
+                for (int i = 0; i < count; i++) {
+                    if (versions.getInt(i * 8L) == PLATFORM_IOS) { // the first one decides
+                        SystemVersion systemVersion = new SystemVersion(loader.getSystemVersion());
+                        int version = versions.getInt(i * 8L + 4);
+                        log.debug("_availability_version_check version=0x{}, systemVersion={}", Integer.toHexString(version), systemVersion);
+                        return systemVersion.packed() >= version ? 1 : 0;
+                    }
                 }
                 return 1;
             }
@@ -938,7 +947,7 @@ public class Dyld64 extends Dyld {
                 _dyld_get_active_platform = svcMemory.registerSvc(new Arm64Svc("dyld_get_active_platform") {
                     @Override
                     public long handle(Emulator<?> emulator) {
-                        return 2; // PLATFORM_IOS
+                        return PLATFORM_IOS;
                     }
                 }).peer;
             }
@@ -1001,12 +1010,10 @@ public class Dyld64 extends Dyld {
                         public long handle(Emulator<?> emulator) {
                             RegisterContext context = emulator.getContext();
                             Pointer pointer = context.getPointerArg(0);
-                            // 7.1.0
-                            SystemVersion systemVersion = new SystemVersion(pointer);
-                            systemVersion.major = 7;
-                            systemVersion.minor = 1;
-                            systemVersion.patch = 0;
-                            systemVersion.pack();
+                            SystemVersion systemVersion = new SystemVersion(loader.getSystemVersion());
+                            pointer.setInt(0, systemVersion.major);
+                            pointer.setInt(4, systemVersion.minor);
+                            pointer.setInt(8, systemVersion.patch);
                             return 0;
                         }
                     }).peer;
@@ -1367,8 +1374,9 @@ public class Dyld64 extends Dyld {
                         public long handle(Emulator<?> emulator) {
                             System.err.println("abort");
                             emulator.attach().debug("abort() called");
+                            // ends the call, with what one gives that ended with an invalid memory access
                             emulator.getBackend().reg_write(Arm64Const.UC_ARM64_REG_LR, emulator.getReturnAddress());
-                            return 0;
+                            return -1;
                         }
                     }).peer;
                 }

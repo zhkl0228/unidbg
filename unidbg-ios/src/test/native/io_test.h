@@ -13,7 +13,7 @@
 // What the tests of files, sockets and events share
 
 #define API __attribute__((visibility("default")))
-#define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
+#define CHECK(...) do { if (!(__VA_ARGS__)) return __LINE__; } while (0)
 #define CALL(call) (errno = 0, result_of(call)) // the result, or the negative errno
 #define EXPECT(expected, call) CHECK(CALL(call) == (expected))
 

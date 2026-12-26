@@ -159,15 +159,12 @@ they lack is not bound: a call of it jumps to the address 0, and nothing tells i
 The rest of the frameworks are stand-ins as well, most of them empty, so that a program that links them loads. A missing
 class is nil, and so is all that it is asked for. Those that give wrong answers, the ones most worth doing again first:
 
-- What newer systems added to Foundation is in the stand-in for `UIKit`, so a program without that has none of it:
-  - A timer of `+[NSTimer timerWithTimeInterval:repeats:block:]` crashes when it fires, and
-    `scheduledTimerWithTimeInterval:repeats:block:` is missing.
-  - `-[NSKeyedArchiver initRequiringSecureCoding:]` gives nil, `archivedDataWithRootObject:requiringSecureCoding:error:` is
-    missing, and `-[NSDateFormatter setLocalizedDateFormatFromTemplate:]` does nothing, which leaves an empty format.
-  - `isOperatingSystemAtLeastVersion:` is true for any version, although `operatingSystemVersion` is 7.1.2, and
-    `isLowPowerModeEnabled` is true.
-  - Of the constant literals `@2` has the `boolValue` NO and throws for `doubleValue`, and `@1.5` crashes, as there is no
-    `NSConstantDoubleNumber`.
+- What newer systems added to Foundation is in the stand-in for `UIKit` (`new_foundation.m`), as far as it is used most:
+  - 279 of the methods that iOS 8 and later added to the classes of iOS 7.1 are missing, a call of which raises an exception
+    with their name. So are 67 classes, such as `NSISO8601DateFormatter`, `NSDateInterval`, `NSMeasurement` and
+    `NSItemProvider`: they are nil, and so is all that they are asked for.
+  - An unarchiver of `initForReadingFromData:error:` raises an exception for wrong data, where a device sets its `error`.
+  - The quality of service and the underlying queue of an `NSOperationQueue` are ignored.
 - `SystemConfiguration`: every host is reachable over the mobile network and is an address of the device at once
   (`IsWWAN` and `IsLocalAddress`). `SCNetworkReachabilitySetCallback` calls back before it returns, not when the target is
   scheduled, and crashes when the callback is taken away with NULL. `SCNetworkReachabilityCreateWithAddress` gives a
@@ -193,6 +190,49 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
 Not worth it as long as nothing asks for them: `AppKit`, `AVFoundation`, `CoreData` and `CoreText`, which hold a few
 classes or names each, and the private frameworks. But for `CoreServicesInternal`, which is that of iOS 7.1, these are
 empty, and of the libraries here only `liblockdown` uses one: two functions of `MobileKeyBag`.
+
+### The dyld shared cache of a device
+
+Loading the cache of a real system in place of the libraries of iOS 7.1 and of the stand-ins is feasible for iOS 12. It was
+tried in December 2026 with that of iOS 12.5.8 for the iPhone 5s (one file of 1.2 GB, arm64, 1433 images) and a probe of 200
+lines, on unicorn2 and in part on dynarmic. It would replace most of the two sections above with the code of Apple.
+
+What the probe has shown:
+
+- The cache maps at its own address, `0x180000000`, which is free. The 12.4 million pointers of its data (slide info version
+  2) take 0.2 seconds to decode and all of it 0.5 seconds to copy, once per emulator. Its images are bound to each other
+  already, so there is nothing to look up, and only those that the target needs have to be initialized: 58 for Foundation, 235
+  for UIKit.
+- Functions that need no initialization run at once (`strlen`, `crc32`, `CC_SHA256`). With what follows made up by the probe,
+  so do `libSystem` for the most part, `libobjc`, which takes the classes of the 58 images, and Foundation: strings, `NSUUID`
+  and `NSProcessInfo` answer rightly.
+
+What it takes:
+
+- A commpage at `0xfffffc000`, the system calls `sysctlbyname` (274) with `kern.osvariant_status` and `getentropy` (500), and
+  the mach traps `thread_get_special_reply_port` (50) and `host_create_mach_voucher` (70). `bsdthread_register` has to tell
+  of the features of the work queues, without which libdispatch stops (seen with `NSISO8601DateFormatter`).
+- Of what `libdyld` asks for with `_dyld_func_lookup`: `__dyld_objc_notify_register`, `__dyld_get_shared_cache_range`,
+  `__dyld_get_image_header_containing_address`, `__dyld_process_is_restricted`, `__dyld_register_for_image_loads` and
+  `__dyld_is_memory_immutable`.
+- `MachOLoader` has to take an image that is mapped and bound already, with its symbols in the common `__LINKEDIT`, and to
+  leave out the patches for the libraries of iOS 7.1 and the `override` ones.
+- XPC is where the probe ends: `NSLocale` asks `launchd` for `notifyd`, and `NSUserDefaults` waits for good, which was not
+  followed further. The daemons have to be played, as `mDNSResponder` is, each with a protocol of its own to sample. This is
+  likely most of the work, and what UIKit, the keychain and CFNetwork need of it is not known yet.
+
+What speaks against more than that:
+
+- The cache belongs to Apple and is too large to ship. A harness has to name the file, taken from the IPSW of the user, so
+  the libraries of iOS 7.1 have to stay for all the others.
+- Every emulator has a copy of 1 GB, as a `Backend` cannot map the memory of a file. `uc_mem_map_ptr` of unicorn2, KVM and the
+  hypervisor could, and then share what is not written.
+- iOS 16 (seen in 16.7.11 for the iPhone X, still arm64) has no `_dyld_func_lookup` any more: `libdyld` calls a C++ object of
+  dyld 4 through its table of methods, and iOS 18 another one again. Its cache is split into many files.
+- From the A12 on the cache is arm64e, with slide info version 5 for new systems (seen in macOS 27.2, 7.3 GB of addresses).
+  Its pointers have to be signed, or the checks left out.
+
+So iOS 12 for a start, with Foundation as the aim, then daemon by daemon.
 
 ## Backends
 

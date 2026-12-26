@@ -64,6 +64,7 @@ public class FooHarness implements EmulatorConfigurator {
 - The app is found as the first `Payload/<name>.app/` in the IPA. The root directory is `rootDir/<CFBundleVersion>`; the bundle lives at `/var/containers/Bundle/Application/<UUID>/<name>.app` and the home directory at `/var/mobile/Containers/Data/Application/<UUID>`, with UUIDs derived from the bundle, so they stay the same from run to run.
 - `callEntry()` runs `main()`. The stub `UIApplicationMain` creates the app delegate, and calls `application:didFinishLaunchingWithOptions:` only after `ipa.setCallFinishLaunchingWithOptions(true)`. Skip `callEntry()` when the target does not depend on what launching sets up.
 - Device values the stub `UIDevice` reports reach the app through `callEntry`: `ipa.setSystemVersion("16.6")`, `setModel`, `setName`, `setIdentifierForVendor`, `setAdvertisingIdentifier`, `setCarrierName`, called before `callEntry()`.
+- The iOS version is 7.1.2 unless you set the device's: `((MachOLoader) emulator.getMemory()).setSystemVersion("16.6")` before the target is loaded, for an IPA in `EmulatorConfigurator.configure`, since initializers ask too (`ipa.setSystemVersion` is the same, but comes after them). `UIDevice`, `NSProcessInfo`, `SystemVersion.plist`, `sysctlbyname("kern.osproductversion")` and `@available` / `#available` all answer with it. The libraries stay those of iOS 7.1, so a target that is told a newer version takes the way that may call what they do not have.
 - A custom syscall handler needs a subclass of `IpaLoader64` overriding `createEmulator` (see "Syscalls and Mach traps").
 
 ## Scaffold: one binary
@@ -137,7 +138,7 @@ substrate.hookMessageEx(objc.getClass("UIDevice"), objc.registerName("systemVers
 
 For a class method (`+[Foo sharedInstance]`) hook `cls.getMeta()`. `HookStatus.RET(emulator, originFunction)` runs the original after you read the arguments (`context.getPointerArg(2)` is the first argument after `self` and `_cmd`).
 
-The stub frameworks answer with fixed values unless replaced: `UIDevice` reports iOS "7.1", model "iPhone", an all-zero `identifierForVendor`; the advertising identifier is `00000000-1111-0000-1111-000000000000`; `NSProcessInfo.operatingSystemVersion` is 7.1.2. Give the ones the target reads the device's values.
+The stub frameworks answer with fixed values unless replaced: `UIDevice` reports model "iPhone", an all-zero `identifierForVendor`; the advertising identifier is `00000000-1111-0000-1111-000000000000`. Give the ones the target reads the device's values.
 
 ### C functions
 
@@ -161,7 +162,7 @@ File stat '/var/mobile/Documents/__ignore.unidbg_keychain.plist' errno is 2 from
 An `IOResolver<DarwinFileIO>`, registered in `configure` (or before loading), answers them; it works as on Android (see [android.md](android.md), "Files"), with the classes of `com.github.unidbg.ios.file`: `ByteArrayFileIO(oflags, path, bytes)`, `SimpleFileIO(oflags, file, path)`, `DirectoryFileIO(oflags, path, dir)`. Files placed under the root directory at the same path are served too.
 
 - **`NSUserDefaults`** of the app: `emulator.getSyscallHandler().addIOResolver(new NSUserDefaultsResolver(bundleIdentifier, map))` serves `Library/Preferences/<bundle id>.plist` from a `Map<String, Object>` (dump the device's with Frida, below).
-- **The iOS version** in `/System/Library/CoreServices/SystemVersion.plist` is 7.1.2: answer that path with the device's file when the target reads it.
+- **The iOS version** follows `setSystemVersion` (see above), but the build number stays 11D257, in `/System/Library/CoreServices/SystemVersion.plist` and in `kern.osversion`: answer that path with the device's file and override `getBuildVersion` of the syscall handler when the target reads it.
 - **The keychain** of the stub `Security` framework is the file `Documents/__ignore.unidbg_keychain.plist` in the home directory.
 
 ### Syscalls and Mach traps

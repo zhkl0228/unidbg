@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.ios.MachOLoader;
 import com.github.unidbg.ios.ipa.ArgsRequest;
 
 public class LoadedDmg {
@@ -35,7 +36,6 @@ public class LoadedDmg {
     }
 
     private String systemName; // iPhone OS
-    private String systemVersion; // 8.3
     private String model; // iPhone
     private String name; // My iPhone
     private String identifierForVendor;
@@ -46,7 +46,6 @@ public class LoadedDmg {
         ArgsRequest args = new ArgsRequest();
         args.setCallFinishLaunchingWithOptions(callFinishLaunchingWithOptions);
         args.setSystemName(systemName);
-        args.setSystemVersion(systemVersion);
         args.setModel(model);
         args.setName(name);
         args.setIdentifierForVendor(identifierForVendor);
@@ -67,8 +66,11 @@ public class LoadedDmg {
         this.systemName = systemName;
     }
 
+    /**
+     * @see MachOLoader#setSystemVersion(String)
+     */
     public void setSystemVersion(String systemVersion) {
-        this.systemVersion = systemVersion;
+        ((MachOLoader) emulator.getMemory()).setSystemVersion(systemVersion);
     }
 
     public void setModel(String model) {
