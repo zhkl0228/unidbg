@@ -22,8 +22,6 @@ const NSNotificationName UIApplicationUserDidTakeScreenshotNotification = @"UIAp
 const NSNotificationName UIAccessibilityVoiceOverStatusChanged = @"UIAccessibilityVoiceOverTouchStatusChanged";
 const NSNotificationName UIKeyboardWillShowNotification = @"UIKeyboardWillShowNotification";
 const NSNotificationName UIKeyboardWillHideNotification = @"UIKeyboardWillHideNotification";
-const NSNotificationName NSProcessInfoThermalStateDidChangeNotification = @"NSProcessInfoThermalStateDidChangeNotification";
-const NSNotificationName NSProcessInfoPowerStateDidChangeNotification = @"NSProcessInfoPowerStateDidChangeNotification";
 const NSNotificationName UIDeviceBatteryStateDidChangeNotification = @"UIDeviceBatteryStateDidChangeNotification";
 const NSNotificationName UIAccessibilityDarkerSystemColorsStatusDidChangeNotification = @"UIAccessibilityDarkerSystemColorsStatusDidChangeNotification";
 const NSNotificationName UIContentSizeCategoryDidChangeNotification = @"UIContentSizeCategoryDidChangeNotification";
@@ -32,9 +30,6 @@ const NSNotificationName UIKeyboardWillChangeFrameNotification = @"UIKeyboardWil
 const NSNotificationName UIKeyboardDidChangeFrameNotification = @"UIKeyboardDidChangeFrameNotification";
 const NSNotificationName UIDeviceOrientationDidChangeNotification = @"UIDeviceOrientationDidChangeNotification";
 const NSNotificationName UIKeyboardDidShowNotification = @"UIKeyboardDidShowNotification";
-
-NSString *const NSExtensionHostDidEnterBackgroundNotification = @"NSExtensionHostDidEnterBackgroundNotification";
-NSString *const NSExtensionHostDidBecomeActiveNotification = @"NSExtensionHostDidBecomeActiveNotification";
 
 typedef NSString *UIApplicationLaunchOptionsKey;
 const UIApplicationLaunchOptionsKey UIApplicationLaunchOptionsLocalNotificationKey = @"UIApplicationLaunchOptionsLocalNotificationKey";
@@ -75,9 +70,6 @@ const UIFontDescriptorAttributeName UIFontDescriptorFeatureSettingsAttribute = @
 typedef NSString *NSAttributedStringKey;
 const NSAttributedStringKey NSForegroundColorAttributeName = @"NSColor";
 
-typedef NSString *NSURLResourceKey;
-const NSURLResourceKey NSURLVolumeAvailableCapacityForImportantUsageKey = @"NSURLVolumeAvailableCapacityForImportantUsageKey";
-
 typedef enum UIApplicationState : NSInteger {
     UIApplicationStateActive,
     UIApplicationStateInactive,
@@ -102,8 +94,7 @@ typedef enum UIViewAutoresizing : NSUInteger {
 @interface UIGestureRecognizer : NSObject
 @end
 
-@interface CALayer : NSObject
-@end
+@class CALayer;
 
 @interface UIView <UIAppearance> : UIResponder
 @property(nonatomic) BOOL accessibilityViewIsModal;
@@ -277,13 +268,6 @@ typedef enum UIDeviceOrientation : NSInteger {
 
 @end
 
-@interface NSURLSessionConfiguration (CFNetwork)
-+ (NSURLSessionConfiguration *)defaultSessionConfiguration;
-+ (NSURLSessionConfiguration *)ephemeralSessionConfiguration;
-+ (NSURLSessionConfiguration *)backgroundSessionConfigurationWithIdentifier:(NSString *)identifier;
-- (void) setShouldUseExtendedBackgroundIdleMode: (BOOL) flag;
-@end
-
 @interface NSIndexPath (UIKit)
 @property(nonatomic, readonly) NSInteger section;
 @property(nonatomic, readonly) NSInteger row;
@@ -325,13 +309,6 @@ typedef enum UIDeviceOrientation : NSInteger {
 @interface UITableViewController : UIViewController
 @end
 
-@interface LSResourceProxy : NSObject
-@end
-
-@interface LSApplicationProxy : LSResourceProxy <NSSecureCoding>
-@property(nonatomic, copy) NSString *identifier;
-@end
-
 BOOL UIAccessibilityDarkerSystemColorsEnabled();
 
 @protocol UIAppearanceContainer
@@ -357,11 +334,4 @@ BOOL UIAccessibilityDarkerSystemColorsEnabled();
 @end
 
 @interface BRQuery : NSObject
-@end
-
-typedef NSInteger LAPolicy;
-
-@interface LAContext : NSObject
-- (BOOL) canEvaluatePolicy:(LAPolicy) policy
-                     error:(NSError * *) error;
 @end

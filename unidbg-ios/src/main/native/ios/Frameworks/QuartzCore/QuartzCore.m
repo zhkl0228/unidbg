@@ -13,3 +13,6 @@ CFTimeInterval CACurrentMediaTime() {
   double scale = initialize_time_scale();
   return time * scale;
 }
+
+@implementation CALayer
+@end

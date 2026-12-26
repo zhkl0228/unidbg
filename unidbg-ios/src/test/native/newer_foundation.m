@@ -1,4 +1,6 @@
 #import <Foundation/Foundation.h>
+#import <LocalAuthentication/LocalAuthentication.h>
+#import <QuartzCore/QuartzCore.h>
 #import <dlfcn.h>
 #import <sys/sysctl.h>
 #import "io_test.h"
@@ -326,6 +328,19 @@ API int foundation_version_of_18_2() {
       more = true;
     }
     CHECK(has && !more);
+  }
+  return 0;
+}
+
+// What a program refers to in the library that has it on a device
+API int foundation_symbols() {
+  @autoreleasepool {
+    CHECK([NSProcessInfoThermalStateDidChangeNotification isEqual:@"NSProcessInfoThermalStateDidChangeNotification"]);
+    CHECK([NSProcessInfoPowerStateDidChangeNotification isEqual:@"NSProcessInfoPowerStateDidChangeNotification"]);
+    CHECK([NSURLVolumeAvailableCapacityForImportantUsageKey isEqual:@"NSURLVolumeAvailableCapacityForImportantUsageKey"]);
+    CHECK([[LAContext new] isKindOfClass:[LAContext class]] && [[NSURLQueryItem alloc] initWithName:@"a" value:@"b"] != nil);
+    CHECK([[CALayer new] isMemberOfClass:[CALayer class]]);
+    CHECK([NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration defaultSessionConfiguration]] != nil);
   }
   return 0;
 }

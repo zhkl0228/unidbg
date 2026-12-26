@@ -18,3 +18,10 @@
                             completionHandler:(void (^)(NSData *data, NSURLResponse *response, NSError *error))completionHandler;
 - (void)finishTasksAndInvalidate;
 @end
+
+@interface NSURLSessionConfiguration (CFNetwork)
++ (NSURLSessionConfiguration *)defaultSessionConfiguration;
++ (NSURLSessionConfiguration *)ephemeralSessionConfiguration;
++ (NSURLSessionConfiguration *)backgroundSessionConfigurationWithIdentifier:(NSString *)identifier;
+- (void) setShouldUseExtendedBackgroundIdleMode: (BOOL) flag;
+@end

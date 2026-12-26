@@ -26,11 +26,11 @@ function build_CoreGraphics() {
   mv "$1"/"$1" ../../../resources/ios/7.1/System/Library/Frameworks/"$1".framework/
 }
 function build_UIKit() {
-  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/CFNetwork.m UIKit/mobile_gestalt.m UIKit/new_foundation.m UIKit/new_symbol.mm -O2 -shared -lstdc++ -lobjc -lz -m32 -arch armv7 -miphoneos-version-min=7.1 -framework "$2" \
-  -framework CoreGraphics -framework AdSupport -framework CoreTelephony && \
+  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/mobile_gestalt.m -O2 -shared -lobjc -lz -m32 -arch armv7 -miphoneos-version-min=7.1 -framework "$2" \
+  -framework CoreGraphics -framework AdSupport -framework CoreTelephony -framework MobileCoreServices -framework QuartzCore && \
   mv "$1"/"$1" "$1"/"$1"32 && \
-  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/CFNetwork.m UIKit/mobile_gestalt.m UIKit/new_foundation.m UIKit/new_symbol.mm -O2 -shared -lstdc++ -lobjc -lz -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" \
-  -framework CoreGraphics -framework AdSupport -framework CoreTelephony && \
+  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/mobile_gestalt.m -O2 -shared -lobjc -lz -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" \
+  -framework CoreGraphics -framework AdSupport -framework CoreTelephony -framework MobileCoreServices -framework QuartzCore && \
   mv "$1"/"$1" "$1"/"$1"64 && \
   lipo -create "$1"/"$1"32 "$1"/"$1"64 -output "$1"/"$1" && \
   rm "$1"/"$1"32 "$1"/"$1"64 && \
@@ -63,12 +63,12 @@ build_framework Contacts "Foundation"
 build_framework AssetsLibrary "Foundation"
 build_framework GSS "Foundation"
 build_framework Security "CoreFoundation"
-build_framework CFNetwork "CoreFoundation"
+build_framework CFNetwork "CoreFoundation" CFNetwork/session.m -Wl,-upward_framework,Foundation
 build_CoreGraphics CoreGraphics "CoreFoundation"
 build_framework Accelerate "Foundation"
 build_framework VideoToolbox "Foundation"
 build_framework CoreText "CoreFoundation"
-build_framework MobileCoreServices "CoreFoundation"
+build_framework MobileCoreServices "CoreFoundation" -Wl,-upward_framework,Foundation
 build_framework CoreImage "CoreFoundation"
 build_framework ImageIO "Foundation"
 build_framework CoreVideo "CoreFoundation"

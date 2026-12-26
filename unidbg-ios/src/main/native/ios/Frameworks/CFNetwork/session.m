@@ -1,4 +1,4 @@
-#import "CFNetwork.h"
+#import "session.h"
 
 @implementation UniDbgURLSessionDataTask
 + (UniDbgURLSessionDataTask *)dataTaskWithURL:(NSURL *)url {
@@ -35,6 +35,19 @@
   return [UniDbgURLSessionDataTask dataTaskWithRequest: request completionHandler: completionHandler];
 }
 - (void)finishTasksAndInvalidate {
+}
+@end
+@implementation NSURLSessionConfiguration (CFNetwork)
++ (NSURLSessionConfiguration *)defaultSessionConfiguration {
+  return [NSURLSessionConfiguration new];
+}
++ (NSURLSessionConfiguration *)ephemeralSessionConfiguration {
+  return [NSURLSessionConfiguration new];
+}
++ (NSURLSessionConfiguration *)backgroundSessionConfigurationWithIdentifier:(NSString *)identifier {
+  return [NSURLSessionConfiguration new];
+}
+- (void) setShouldUseExtendedBackgroundIdleMode: (BOOL) flag {
 }
 @end
 #pragma clang diagnostic pop

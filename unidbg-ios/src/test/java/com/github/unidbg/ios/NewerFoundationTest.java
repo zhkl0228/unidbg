@@ -28,6 +28,11 @@ public class NewerFoundationTest extends AbstractNativeTest {
     }
 
     @Test
+    public void symbols() throws IOException {
+        check("foundation_symbols");
+    }
+
+    @Test
     public void timersAndBlocks() throws IOException {
         check("foundation_timers", "foundation_blocks");
     }

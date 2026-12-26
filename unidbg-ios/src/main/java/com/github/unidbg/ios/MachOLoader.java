@@ -64,7 +64,6 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -366,8 +365,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             image.neededList.add(new NeedLibrary(UI_KIT, false, false));
         }
         mapImage(image, machO);
-        if (emulator.is64Bit() && LIB_SYSTEM.equals(layout.installPath)) {
-            image.exportDylibs.add(LIB_SYSTEM_ADDITIONS);
+        String additions = ADDITIONS.get(layout.installPath);
+        if (additions != null && emulator.is64Bit()) {
+            image.exportDylibs.add(additions);
         }
 
         Logger log = LoggerFactory.getLogger("com.github.unidbg.ios." + dyId);
@@ -478,7 +478,17 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     }
 
     private static final String LIB_SYSTEM = "/usr/lib/libSystem.B.dylib";
-    private static final String LIB_SYSTEM_ADDITIONS = "/usr/lib/system/libsystem_additions.dylib"; // functions since iOS 8
+
+    /**
+     * What newer systems added to a library of iOS 7.1 is in one of its own, which the library exports as if it had it itself.
+     */
+    private static final Map<String, String> ADDITIONS = new HashMap<>();
+
+    static {
+        ADDITIONS.put(LIB_SYSTEM, "/usr/lib/system/libsystem_additions.dylib");
+        ADDITIONS.put("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", "/usr/lib/libcorefoundation_additions.dylib");
+        ADDITIONS.put("/System/Library/Frameworks/Foundation.framework/Foundation", "/usr/lib/libfoundation_additions.dylib");
+    }
 
     private static final String UI_KIT = "/System/Library/Frameworks/UIKit.framework/UIKit";
 
@@ -1892,45 +1902,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             throw new IllegalStateException(String.format("bad mach-o binary, library ordinal (%d) too big (max %d) for symbol %s in %s", libraryOrdinal, module.ordinalList.size(), symbolName, module.getPath()));
         }
 
-        targetImage = fakeTargetImage(targetImage, symbolName);
         if (!doBindAt(type, pointer, addend, module, targetImage, symbolName) && !weakImport) {
             module.addNotBoundSymbol(symbolName);
         }
-    }
-
-    /** What newer systems have in CoreFoundation and Foundation, and the stand-in for UIKit has here. */
-    private static final Set<String> NEWER_SYMBOLS = new HashSet<>(Arrays.asList(
-            "___NSArray0__",
-            "___NSDictionary0__",
-            "___NSArray0__struct",
-            "___NSDictionary0__struct",
-            "_OBJC_CLASS_$_NSConstantArray",
-            "_OBJC_CLASS_$_NSConstantDictionary",
-            "_OBJC_CLASS_$_NSConstantIntegerNumber",
-            "_OBJC_CLASS_$_NSConstantFloatNumber",
-            "_OBJC_CLASS_$_NSConstantDoubleNumber",
-            "_OBJC_CLASS_$_NSURLQueryItem",
-            "_NSProcessInfoPowerStateDidChangeNotification",
-            "_NSExtensionHostDidEnterBackgroundNotification",
-            "_NSExtensionHostDidBecomeActiveNotification"));
-
-    final MachOModule fakeTargetImage(MachOModule targetImage, String symbolName) {
-        if (NEWER_SYMBOLS.contains(symbolName)) {
-            MachOModule fakeImage = this.modules.get("UIKit");
-            if (fakeImage == null) {
-                fakeImage = this.modules.get("AppKit");
-            }
-            if (fakeImage == null) {
-                fakeImage = this.modules.get("IOKit");
-            }
-            if (fakeImage == null) {
-                emulator.attach().debug("Symbol resolution failed: targetImage=" + targetImage + ", symbolName=" + symbolName);
-                throw new IllegalStateException(String.format("targetImage=%s, symbolName=%s", targetImage, symbolName));
-            } else {
-                targetImage = fakeImage;
-            }
-        }
-        return targetImage;
     }
 
     private UnidbgPointer tlvBootstrap;

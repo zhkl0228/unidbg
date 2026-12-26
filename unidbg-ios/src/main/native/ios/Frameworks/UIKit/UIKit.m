@@ -1,5 +1,5 @@
 #import "UIKit.h"
-#import "new_foundation.h"
+#import "../../product_version.h"
 #import <libkern/OSAtomic.h>
 #import "../AdSupport/AdSupport.h"
 #import "../CoreTelephony/CoreTelephony.h"
@@ -191,9 +191,6 @@ WITH(UIAccessibilityContrast, _accessibilityContrast, AccessibilityContrast)
 @end
 
 @implementation UIGestureRecognizer
-@end
-
-@implementation CALayer
 @end
 
 @implementation UIView
@@ -446,23 +443,6 @@ static UIApplication *sharedApplication;
 
 @end
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wobjc-protocol-method-implementation"
-@implementation NSURLSessionConfiguration (CFNetwork)
-+ (NSURLSessionConfiguration *)defaultSessionConfiguration {
-  return [NSURLSessionConfiguration new];
-}
-+ (NSURLSessionConfiguration *)ephemeralSessionConfiguration {
-  return [NSURLSessionConfiguration new];
-}
-+ (NSURLSessionConfiguration *)backgroundSessionConfigurationWithIdentifier:(NSString *)identifier {
-  return [NSURLSessionConfiguration new];
-}
-- (void) setShouldUseExtendedBackgroundIdleMode: (BOOL) flag {
-}
-@end
-#pragma clang diagnostic pop
-
 @implementation NSIndexPath (UIKit)
 + (NSIndexPath *)indexPathForRow:(NSInteger)row inSection:(NSInteger)section {
   return [NSIndexPath indexPathWithIndexes:(NSUInteger[]) {section, row} length:2];
@@ -513,43 +493,6 @@ static UIApplication *sharedApplication;
 @implementation UITableViewController
 @end
 
-@implementation LSResourceProxy
-@end
-
-@implementation LSApplicationProxy
-+ (BOOL)supportsSecureCoding {
-  return YES;
-}
-+ (id)applicationProxyForIdentifier:(NSString *)identifier {
-  LSApplicationProxy *proxy = [LSApplicationProxy new];
-  proxy.identifier = identifier;
-  NSLog(@"LSApplicationProxy.applicationProxyForIdentifier: %@", identifier);
-  return proxy;
-}
-- (NSDictionary *)groupContainers {
-  NSString *shared = [NSString stringWithFormat: @"group.%@.shared", self.identifier];
-  NSString *private = [NSString stringWithFormat: @"group.%@.private", self.identifier];
-  NSString *SMB_shared = [NSString stringWithFormat: @"group.%@SMB.shared", self.identifier];
-
-  id objects[] = {
-    [NSString stringWithFormat: @"/groupContainers/%@", shared],
-    [NSString stringWithFormat: @"/groupContainers/%@", private],
-    [NSString stringWithFormat: @"/groupContainers/%@", SMB_shared]
-  };
-  id keys[] = { shared, private, SMB_shared };
-  NSUInteger count = sizeof(objects) / sizeof(id);
-  NSDictionary *dictionary = [NSDictionary dictionaryWithObjects:objects
-                                                         forKeys:keys
-                                                         count:count];
-  return dictionary;
-}
-- (id)initWithCoder:(NSCoder *)coder; {
-  return self;
-}
-- (void)encodeWithCoder:(NSCoder *)coder {
-}
-@end
-
 BOOL UIAccessibilityDarkerSystemColorsEnabled() {
   return NO;
 }
@@ -585,13 +528,6 @@ BOOL UIAccessibilityDarkerSystemColorsEnabled() {
 @end
 
 @implementation BRQuery
-@end
-
-@implementation LAContext
-- (BOOL) canEvaluatePolicy:(LAPolicy) policy
-                     error:(NSError * *) error {
-  return TRUE;
-}
 @end
 
 __attribute__((constructor))

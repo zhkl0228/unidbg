@@ -145,7 +145,6 @@ final class FixupChains {
                 if (targetImage == null) {
                     targetImage = loader.modules.get(FilenameUtils.getName(path));
                 }
-                targetImage = loader.fakeTargetImage(targetImage, symbolName);
                 if (targetImage == null && weak) {
                     return null;
                 }

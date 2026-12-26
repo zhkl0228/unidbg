@@ -16,8 +16,8 @@ function build_CoreGraphics() {
   mv "$1"/"$1" ../../../resources/ios/7.1/System/Library/Frameworks/"$1".framework/
 }
 function build_UIKit() {
-  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/CFNetwork.m UIKit/mobile_gestalt.m UIKit/new_foundation.m UIKit/new_symbol.mm -O2 -shared -lstdc++ -lobjc -lz -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" \
-  -framework CoreGraphics -framework AdSupport -framework CoreTelephony && \
+  xcrun -sdk iphoneos clang -o "$1"/"$1" "$1"/"$1".m UIKit/graphics.m UIKit/UIPasteboard.m UIKit/mobile_gestalt.m -O2 -shared -lobjc -lz -m64 -arch arm64 -miphoneos-version-min=7.1 -framework "$2" \
+  -framework CoreGraphics -framework AdSupport -framework CoreTelephony -framework MobileCoreServices -framework QuartzCore && \
   mkdir -p ../../../resources/ios/7.1/System/Library/Frameworks/"$1".framework && \
   mv "$1"/"$1" ../../../resources/ios/7.1/System/Library/Frameworks/"$1".framework/
 }

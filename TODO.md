@@ -191,7 +191,8 @@ they lack is not bound: a call of it jumps to the address 0, and nothing tells i
 The rest of the frameworks are stand-ins as well, most of them empty, so that a program that links them loads. A missing
 class is nil, and so is all that it is asked for. Those that give wrong answers, the ones most worth doing again first:
 
-- What newer systems added to Foundation is in the stand-in for `UIKit` (`new_foundation.m`), as far as it is used most:
+- What newer systems added to Foundation is in `libfoundation_additions` and `libcorefoundation_additions`
+  (`src/main/native/ios/foundation`), as far as it is used most:
   - 279 of the methods that iOS 8 and later added to the classes of iOS 7.1 are missing, a call of which raises an exception
     with their name. So are 67 classes, such as `NSISO8601DateFormatter`, `NSDateInterval`, `NSMeasurement` and
     `NSItemProvider`: they are nil, and so is all that they are asked for.
