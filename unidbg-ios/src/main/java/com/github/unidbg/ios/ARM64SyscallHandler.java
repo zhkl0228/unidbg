@@ -124,16 +124,11 @@ import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.UnicornConst;
 
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.net.NetworkInterface;
-import java.net.SocketException;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
-import java.util.Enumeration;
-import java.util.List;
 
 import static com.github.unidbg.ios.MachO.MAP_MY_FIXED;
 import static com.github.unidbg.ios.file.SocketIO.*;
@@ -2141,110 +2136,15 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 if (action == AF_ROUTE && rt == NET_RT_IFLIST) {
                     log.debug("{}", msg);
                     try {
-                        List<DarwinUtils.NetworkIF> networkIFList = DarwinUtils.getNetworkIFs(isVerbose());
-                        int sizeOfSDL = UnidbgStructure.calculateSize(SockAddrDL.class);
-                        int sizeOfHDR = UnidbgStructure.calculateSize(IfMsgHeader.class);
-                        int sizeOfIfaHDR = UnidbgStructure.calculateSize(IfaMsgHeader.class);
-                        int sizeOfIN = UnidbgStructure.calculateSize(SockAddrIN.class);
-                        // 这种情况下是为了获取需要的内存大小，准确给出需要计算太过复杂，我们直接给一个大概的值
-                        if (bufferSize != null && buffer == null) {
-                            // 为什么是8? 因为 #define RTAX_MAX        8       /* size of array to allocate */
-                            bufferSize.setLong(0, (sizeOfSDL + sizeOfHDR + sizeOfHDR + sizeOfIN * 8L) * networkIFList.size());
-                        }
+                        byte[] list = DarwinUtils.getInterfaceList(isVerbose());
                         if (buffer != null) {
-                            long total = 0;
-                            Pointer pointer = buffer;
-                            short index = 0;
-                            int flags = 0;
-                            for (DarwinUtils.NetworkIF networkIF : networkIFList) {
-                                NetworkInterface currentIF = networkIF.networkInterface;
-                                if (currentIF.isUp()) {
-                                    flags |= 1;
-                                }
-                                if (currentIF.isLoopback()) {
-                                    flags |= 0x8;
-                                }
-                                if (currentIF.supportsMulticast()) {
-                                    flags |= 0x8000;
-                                }
-                                // 还有很多无法获取的标志，如果通过c的话需要兼容多个平台，过于复杂，这里我们直接设置.
-                                flags |= 2; // IFF_BROADCAST
-                                flags |= 0x40; //IFF_RUNNING
-                                IfMsgHeader header = new IfMsgHeader(pointer);
-                                header.ifm_msglen = (short) (sizeOfHDR + sizeOfSDL);
-                                header.ifm_version = 5;
-                                header.ifm_type = RTM_IFINFO;
-                                header.ifm_flags = flags;
-                                header.ifm_addrs = 0x10;
-                                header.ifm_index = ++index;
-                                header.ifm_data.ifi_type = 6; // ethernet
-                                header.pack();
-                                // sockaddr_dl
-                                SockAddrDL sockAddr = new SockAddrDL(pointer.share(sizeOfHDR));
-                                byte[] networkInterfaceName = networkIF.networkInterface.getName().getBytes();
-                                sockAddr.sdl_len = (byte) sizeOfSDL;
-                                sockAddr.sdl_family = AF_LINK;
-                                sockAddr.sdl_index = index;
-                                sockAddr.sdl_type = 6; // ethernet
-                                sockAddr.sdl_nlen = (byte) networkInterfaceName.length;
-                                System.arraycopy(networkInterfaceName, 0, sockAddr.sdl_data, 0, networkInterfaceName.length);
-                                byte[] macAddress = networkIF.networkInterface.getHardwareAddress();
-                                sockAddr.sdl_alen = (byte) macAddress.length;
-                                System.arraycopy(macAddress, 0, sockAddr.sdl_data, networkInterfaceName.length, macAddress.length);
-                                sockAddr.pack();
-                                pointer = pointer.share(sizeOfHDR + sizeOfSDL);
-                                total += sizeOfHDR + sizeOfSDL;
-
-                                Enumeration<InetAddress> addrs = networkIF.networkInterface.getInetAddresses();
-                                while (addrs.hasMoreElements()) {
-                                    InetAddress addr = addrs.nextElement();
-                                    if (addr instanceof Inet4Address) {
-                                        short len = (short) (sizeOfIfaHDR + sizeOfIN * 3);
-                                        byte[] ip = addr.getAddress();
-                                        // 继续添加
-                                        IfaMsgHeader hdr = new IfaMsgHeader(pointer);
-                                        hdr.ifam_msglen = len;
-                                        hdr.ifam_version = 5;
-                                        hdr.ifam_type = RTM_NEWADDR;
-                                        hdr.ifam_addrs = 0xa4; // 20, 是ip广播地址
-                                        hdr.ifam_flags = flags; // up
-                                        hdr.ifam_index = index; // 接口编号，乱写会崩溃
-                                        hdr.ifam_metric = 0;
-                                        hdr.pack();
-                                        // sockaddr_in
-                                        SockAddrIN in = new SockAddrIN(pointer.share(sizeOfIfaHDR));
-                                        in.sin_len = (byte) sizeOfIN;
-                                        in.sin_family = AF_INET; //2
-                                        in.sin_port = 0;
-                                        System.arraycopy(ip, 0, in.sin_addr, 0, 4);
-                                        in.pack();
-                                        // sockaddr_in
-                                        in = new SockAddrIN(pointer.share(sizeOfIfaHDR + sizeOfIN));
-                                        in.sin_len = (byte) sizeOfIN;
-                                        in.sin_family = AF_INET; //2
-                                        in.sin_port = 0;
-                                        System.arraycopy(ip, 0, in.sin_addr, 0, 4);
-                                        in.pack();
-                                        // sockaddr_in
-                                        in = new SockAddrIN(pointer.share(sizeOfIfaHDR + sizeOfIN + sizeOfIN));
-                                        in.sin_len = (byte) sizeOfIN;
-                                        in.sin_family = AF_INET; //2
-                                        in.sin_port = 0;
-                                        System.arraycopy(ip, 0, in.sin_addr, 0, 4);
-                                        in.pack();
-                                        pointer = pointer.share(len);
-                                        total += len;
-                                    }
-                                }
-
-                            }
-                            // 无论如何，既然传递进来buffer了，我们就写入实际的buffer size
-                            if (bufferSize != null) {
-                                bufferSize.setLong(0, total);
-                            }
+                            buffer.write(0, list, 0, list.length);
+                        }
+                        if (bufferSize != null) {
+                            bufferSize.setLong(0, list.length);
                         }
                         return 0;
-                    } catch (SocketException e) {
+                    } catch (IOException e) {
                         throw new IllegalStateException(e);
                     }
                 }
