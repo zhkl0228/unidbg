@@ -94,7 +94,7 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
      * @param target what {@link #readLink(String)} has for the path
      */
     public final void statLink(String path, String target, StatStructure stat) {
-        getLinkInode(new File(rootDir, path)).stat(stat, IO.S_IFLNK, 1, target.getBytes(StandardCharsets.UTF_8).length);
+        getLinkInode(new File(rootDir, path)).stat(stat, path, IO.S_IFLNK, 1, target.getBytes(StandardCharsets.UTF_8).length);
     }
 
     @Override

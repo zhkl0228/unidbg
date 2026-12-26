@@ -74,7 +74,6 @@ import com.github.unidbg.ios.struct.kernel.SemaphoreCreateReply;
 import com.github.unidbg.ios.struct.kernel.SemaphoreCreateRequest;
 import com.github.unidbg.ios.struct.kernel.SemaphoreDestroyRequest;
 import com.github.unidbg.ios.struct.kernel.Stat64;
-import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.ios.struct.kernel.TaskBasicInfoReply64V2;
 import com.github.unidbg.ios.struct.kernel.TaskDyldInfoReply;
 import com.github.unidbg.ios.struct.kernel.TaskGetExceptionPortsReply;
@@ -671,10 +670,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getdirentries64(emulator, 0));
                     return;
                 case 345:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, statfs64(emulator));
+                    returnResult(emulator, statfs64(emulator));
                     return;
                 case 346:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fstatfs64(emulator));
+                    returnResult(emulator, fstatfs64(emulator));
                     return;
                 case 347:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getfsstat64(emulator, 0));
@@ -1345,24 +1344,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private int fstatfs64(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        Pointer buf = context.getPointerArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("fstatfs64 fd={}, buf={}, LR={}", fd, buf, context.getLRPointer());
-        }
-        DarwinFileIO io = fdMap.get(fd);
-        if (io != null) {
-            if (verbose) {
-                System.out.printf("File fstatfs '%s' from %s%n", io, emulator.getContext().getLRPointer());
-            }
-            return io.fstatfs(new StatFS(buf));
-        }
-        emulator.getMemory().setErrno(UnixEmulator.EACCES);
-        return -1;
-    }
-
 
     private int stat64(Emulator<DarwinFileIO> emulator, int offset) {
         RegisterContext context = emulator.getContext();
@@ -1660,22 +1641,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private int issetugid() {
         log.debug("issetugid");
         return 0;
-    }
-
-    protected int statfs64(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer pathPointer = context.getPointerArg(0);
-        Pointer buf = context.getPointerArg(1);
-        String path = pathPointer.getString(0);
-        FileResult<DarwinFileIO> result = resolve(emulator, path, IOConstants.O_RDONLY);
-        if (log.isDebugEnabled()) {
-            log.debug("statfs64 pathPointer={}, buf={}, path={}", pathPointer, buf, path);
-        }
-        if (result != null && result.isSuccess()) {
-            return result.io.fstatfs(new StatFS(buf));
-        }
-        log.info("statfs64 pathPointer={}, buf={}, path={}", pathPointer, buf, path);
-        throw new BackendException("statfs64 path=" + path + ", buf=" + buf);
     }
 
     private long bsdthread_create(Emulator<?> emulator) {

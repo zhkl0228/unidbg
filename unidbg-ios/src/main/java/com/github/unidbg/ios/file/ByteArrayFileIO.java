@@ -96,7 +96,7 @@ public class ByteArrayFileIO extends BaseDarwinFileIO implements RegularFileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        getInode(emulator).stat(stat, IO.S_IFREG, 1, bytes.length);
+        getInode(emulator).stat(stat, path, IO.S_IFREG, 1, bytes.length);
         return 0;
     }
 

@@ -259,10 +259,10 @@ public final class DarwinInode extends BaseInode {
     /**
      * @param hostType S_IFREG, S_IFDIR, S_IFLNK or S_IFCHR
      */
-    public void stat(StatStructure stat, int hostType, int links, long size) {
+    public void stat(StatStructure stat, String path, int hostType, int links, long size) {
         load();
         int type = socketFile ? IO.S_IFSOCK : hostType;
-        stat.st_dev = 1;
+        stat.st_dev = DarwinVolume.of(path).getDevice();
         stat.st_ino = getNumber();
         stat.st_mode = (short) getMode(type, 0755);
         stat.st_nlink = (short) (isDeleted() && type != IO.S_IFDIR ? 0 : links);

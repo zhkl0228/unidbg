@@ -43,6 +43,11 @@ public class NewerFoundationTest extends AbstractNativeTest {
     }
 
     @Test
+    public void files() throws IOException {
+        check("foundation_files");
+    }
+
+    @Test
     public void version() throws IOException {
         check("foundation_version", "foundation_available");
     }

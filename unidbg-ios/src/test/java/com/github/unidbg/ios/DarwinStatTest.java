@@ -20,7 +20,7 @@ public class DarwinStatTest extends AbstractNativeTest {
 
     @Test
     public void files() throws IOException {
-        check("stat_sizes", "stat_numbers", "stat_deleted", "stat_errors", "stat_devices");
+        check("stat_sizes", "stat_numbers", "stat_deleted", "stat_errors", "stat_devices", "stat_volumes");
     }
 
 }

@@ -8,7 +8,6 @@ import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.struct.Dirent;
-import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
@@ -119,11 +118,6 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
     }
 
     @Override
-    public int fstatfs(StatFS statFS) {
-        return 0;
-    }
-
-    @Override
     protected vtype getType(Emulator<?> emulator) {
         return vtype.VDIR;
     }
@@ -136,7 +130,7 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
                 links++;
             }
         }
-        getInode(emulator).stat(stat, IO.S_IFDIR, links, (long) entries.size() * DarwinInode.DIRECTORY_ENTRY_SIZE);
+        getInode(emulator).stat(stat, path, IO.S_IFDIR, links, (long) entries.size() * DarwinInode.DIRECTORY_ENTRY_SIZE);
         return 0;
     }
 

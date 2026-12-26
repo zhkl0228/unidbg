@@ -10,6 +10,7 @@ import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.DarwinInode;
+import com.github.unidbg.file.ios.DarwinVolume;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.ios.file.DirectoryFileIO;
@@ -581,62 +582,47 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             log.debug("getfsstat64 buf={}, bufSize={}, flags=0x{}", buf, bufSize, Integer.toHexString(flags));
         }
 
-        final int mountedFsSize = 2;
+        DarwinVolume[] volumes = DarwinVolume.values();
         if (buf == null) {
-            return mountedFsSize;
+            return volumes.length;
         }
 
         buf.setSize(bufSize);
-        Pointer pointer = buf;
-        int statfs_size = UnidbgStructure.calculateSize(StatFS.class);
-
-        if (bufSize >= statfs_size) {
-            StatFS statFS = new StatFS(pointer);
-            statFS.f_bsize = 0x1000;
-            statFS.f_iosize = 0x100000;
-            statFS.f_blocks = 507876;
-            statFS.f_bfree = 76016;
-            statFS.f_bavail = 70938;
-            statFS.f_files = 507874;
-            statFS.f_ffree = 70938;
-            statFS.f_fsid = 0x1101000002L;
-            statFS.f_owner = 0;
-            statFS.f_type = 0x11;
-            statFS.f_flags = 0x480d000;
-            statFS.f_fssubtype = 0x3;
-            statFS.setFsTypeName("hfs");
-            statFS.setMntOnName("/");
-            statFS.setMntFromName("/dev/disk0s1s1");
-            statFS.pack();
-
-            bufSize -= statfs_size;
-            pointer = pointer.share(statfs_size);
-        }
-
-        if (bufSize >= statfs_size) {
-            StatFS statFS = new StatFS(pointer);
-            statFS.f_bsize = 0x1000;
-            statFS.f_iosize = 0x100000;
-            statFS.f_blocks = 3362844;
-            statFS.f_bfree = 3000788;
-            statFS.f_bavail = 3000788;
-            statFS.f_files = 3362842;
-            statFS.f_ffree = 3000788;
-            statFS.f_fsid = 0x1101000003L;
-            statFS.f_owner = 0;
-            statFS.f_type = 0x11;
-            statFS.f_flags = 0x14809080;
-            statFS.f_fssubtype = 0x3;
-            statFS.setFsTypeName("hfs");
-            statFS.setMntOnName("/private/var");
-            statFS.setMntFromName("/dev/disk0s1s2");
-            statFS.pack();
+        int size = UnidbgStructure.calculateSize(StatFS.class);
+        int count = Math.min(bufSize / size, volumes.length);
+        for (int i = 0; i < count; i++) {
+            volumes[i].stat(new StatFS(buf.share((long) i * size)));
         }
         if (verbose) {
             System.out.printf("getfsstat from %s%n", emulator.getContext().getLRPointer());
         }
+        return count;
+    }
 
-        return mountedFsSize;
+    protected final int statfs64(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        Pointer path = context.getPointerArg(0);
+        Pointer buf = context.getPointerArg(1);
+        String pathname = path.getString(0);
+        FileResult<DarwinFileIO> result = lookup(emulator, pathname);
+        if (log.isDebugEnabled()) {
+            log.debug("statfs64 pathname={}, buf={}, result={}", pathname, buf, result);
+        }
+        return result.isSuccess() ? result.io.fstatfs(new StatFS(buf)) : -result.errno;
+    }
+
+    protected final int fstatfs64(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        int fd = context.getIntArg(0);
+        Pointer buf = context.getPointerArg(1);
+        DarwinFileIO io = fdMap.get(fd);
+        if (log.isDebugEnabled()) {
+            log.debug("fstatfs64 fd={}, buf={}, io={}, LR={}", fd, buf, io, context.getLRPointer());
+        }
+        if (verbose) {
+            System.out.printf("File fstatfs '%s' from %s%n", io, context.getLRPointer());
+        }
+        return io == null ? -UnixEmulator.EBADF : io.fstatfs(new StatFS(buf));
     }
 
     protected final int access(Emulator<DarwinFileIO> emulator) {

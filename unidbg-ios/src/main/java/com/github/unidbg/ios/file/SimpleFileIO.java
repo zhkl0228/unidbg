@@ -11,7 +11,6 @@ import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.file.ios.StatStructure;
-import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
@@ -226,7 +225,7 @@ public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        getInode(emulator).stat(stat, IO.S_IFREG, 1, getLength());
+        getInode(emulator).stat(stat, path, IO.S_IFREG, 1, getLength());
         return 0;
     }
 
@@ -242,13 +241,6 @@ public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
-    }
-
-    @Override
-    public int fstatfs(StatFS statFS) {
-        statFS.f_iosize = (int) file.length();
-        statFS.pack();
-        return 0;
     }
 
     @Override

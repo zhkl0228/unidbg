@@ -218,6 +218,27 @@ API int foundation_texts() {
   return 0;
 }
 
+// Nothing new, but it needs to know the volume, on which the file is made that takes the place of the old one
+API int foundation_files() {
+  @autoreleasepool {
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:@"foundation_files"], *path = [folder stringByAppendingPathComponent:@"file"];
+    [files removeItemAtPath:folder error:NULL];
+    CHECK([files createDirectoryAtPath:folder withIntermediateDirectories:NO attributes:nil error:NULL]);
+    NSError *error = nil;
+    CHECK([[@"one" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:path options:NSDataWritingAtomic error:&error] && !error);
+    CHECK([@"two" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error] && !error);
+    CHECK([[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL] isEqual:@"two"]);
+    CHECK([@{@"key": @3} writeToFile:path atomically:YES] && [[NSDictionary dictionaryWithContentsOfFile:path] isEqual:@{@"key": @3}]);
+    CHECK([[files contentsOfDirectoryAtPath:folder error:NULL] isEqual:@[@"file"]]); // and nothing is left over
+    NSDictionary *volume = [files attributesOfFileSystemForPath:folder error:&error];
+    CHECK([volume[NSFileSystemFreeSize] longLongValue] > 0 && [volume[NSFileSystemSize] longLongValue] > [volume[NSFileSystemFreeSize] longLongValue]);
+    CHECK([volume[NSFileSystemNumber] isEqual:[files attributesOfItemAtPath:path error:NULL][NSFileSystemNumber]]);
+    CHECK([files removeItemAtPath:folder error:NULL]);
+  }
+  return 0;
+}
+
 API int foundation_version() {
   @autoreleasepool {
     NSProcessInfo *info = NSProcessInfo.processInfo;

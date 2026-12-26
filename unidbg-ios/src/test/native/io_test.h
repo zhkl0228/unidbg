@@ -27,6 +27,9 @@
 static char data[MAX_SIZE], buffer[MAX_SIZE];
 
 static long result_of(long ret) {
+  if (ret < -1 && errno == 0) {
+    return ret - 10000; // the kernel gave the negative errno itself, which no function returns
+  }
   return ret == -1 ? -errno : ret;
 }
 

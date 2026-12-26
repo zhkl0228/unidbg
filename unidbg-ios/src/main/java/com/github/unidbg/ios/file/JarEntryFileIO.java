@@ -5,7 +5,6 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.file.ios.StatStructure;
-import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
@@ -127,7 +126,7 @@ public class JarEntryFileIO extends BaseDarwinFileIO implements RegularFileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        getInode(emulator).stat(stat, IO.S_IFREG, 1, entry.getSize());
+        getInode(emulator).stat(stat, path, IO.S_IFREG, 1, entry.getSize());
         FileTime ct = entry.getCreationTime();
         FileTime at = entry.getLastAccessTime();
         FileTime mt = entry.getLastModifiedTime();
@@ -144,13 +143,6 @@ public class JarEntryFileIO extends BaseDarwinFileIO implements RegularFileIO {
             stat.setSt_atimespec(instant.getEpochSecond(), instant.getNano());
         }
         stat.pack();
-        return 0;
-    }
-
-    @Override
-    public int fstatfs(StatFS statFS) {
-        statFS.f_iosize = (int) entry.getSize();
-        statFS.pack();
         return 0;
     }
 

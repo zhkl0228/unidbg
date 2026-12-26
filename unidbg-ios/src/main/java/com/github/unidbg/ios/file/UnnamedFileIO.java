@@ -7,6 +7,7 @@ import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.kevent.KEventSource;
+import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.LimitedFileIO;
@@ -126,6 +127,11 @@ abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO, 
     @Override
     public final DarwinInode getInode(Emulator<?> emulator) {
         return null;
+    }
+
+    @Override
+    public final int fstatfs(StatFS statFS) {
+        return -UnixEmulator.EINVAL;
     }
 
     @Override

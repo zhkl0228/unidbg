@@ -71,8 +71,10 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         return super.fcntl(emulator, cmd, arg);
     }
 
+    @Override
     public int fstatfs(StatFS statFS) {
-        throw new UnsupportedOperationException(getClass().getName() + " path=" + getPath());
+        DarwinVolume.of(getPath()).stat(statFS);
+        return 0;
     }
 
     protected vtype getType(Emulator<?> emulator) {
@@ -109,7 +111,7 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         }
         if((attributeSet.commonattr & ATTR_CMN_DEVID) != 0) {
             Dev dev = new Dev(pointer);
-            dev.dev = 1;
+            dev.dev = DarwinVolume.of(getPath()).getDevice();
             pointer = pointer.share(dev.size());
             list.add(dev);
             attributeSet.commonattr &= ~ATTR_CMN_DEVID;
@@ -119,8 +121,7 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         }
         if((attributeSet.commonattr & ATTR_CMN_FSID) != 0) {
             Fsid fsid = new Fsid(pointer);
-            fsid.val[0] = 0;
-            fsid.val[1] = 0;
+            fsid.val = DarwinVolume.of(getPath()).getId();
             pointer = pointer.share(fsid.size());
             list.add(fsid);
             attributeSet.commonattr &= ~ATTR_CMN_FSID;
@@ -283,7 +284,7 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
      * @param device the number, with the major one in the upper eight bits
      */
     protected final int statDevice(Emulator<?> emulator, StatStructure stat, int device) {
-        getInode(emulator).stat(stat, IO.S_IFCHR, 1, 0);
+        getInode(emulator).stat(stat, getPath(), IO.S_IFCHR, 1, 0);
         stat.st_rdev = device;
         stat.st_blksize = 0x10000;
         stat.pack();

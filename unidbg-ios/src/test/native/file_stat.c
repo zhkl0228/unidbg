@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <sys/attr.h>
 #include <sys/event.h>
+#include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <time.h>
@@ -369,6 +371,52 @@ API int stat_xattr() {
   EXPECT(0, setxattr(DIRECTORY, "test.d", "d", 1, 0, 0));
   EXPECT(1, getxattr(DIRECTORY, "test.d", buffer, 1, 0, 0));
   close(fd);
+  clean();
+  return 0;
+}
+
+static int same_volume(fsid_t one, fsid_t other) {
+  return one.val[0] == other.val[0] && one.val[1] == other.val[1];
+}
+
+// Every call gives the same number for a volume
+API int stat_volumes() {
+  CHECK(fresh());
+  int fd = create(FILE_A, 0600), pipes[2], sockets[2];
+  struct statfs volume, by_file, list[64];
+  EXPECT(0, statfs(DIRECTORY, &volume));
+  EXPECT(0, fstatfs(fd, &by_file));
+  CHECK(same_volume(volume.f_fsid, by_file.f_fsid) && strcmp(volume.f_mntonname, by_file.f_mntonname) == 0);
+  CHECK(stat_of(FILE_A)->st_dev == volume.f_fsid.val[0] && stat_of(DIRECTORY)->st_dev == volume.f_fsid.val[0]);
+  CHECK(volume.f_bsize == 4096 && volume.f_blocks > volume.f_bfree && volume.f_bfree >= volume.f_bavail && volume.f_bavail > 0 && volume.f_files > volume.f_ffree);
+  CHECK(strncmp(volume.f_fstypename, "hfs", 3) == 0 && strncmp(volume.f_mntfromname, "/dev/disk", 9) == 0 && volume.f_mntonname[0] == '/');
+
+  struct attrlist attributes = {ATTR_BIT_MAP_COUNT, 0, ATTR_CMN_DEVID | ATTR_CMN_FSID};
+  struct {
+    uint32_t size;
+    dev_t device;
+    fsid_t volume;
+  } values = {0};
+  EXPECT(0, getattrlist(DIRECTORY, &attributes, &values, sizeof(values), FSOPT_NOFOLLOW));
+  CHECK(values.size == 16 && values.device == status.st_dev && same_volume(values.volume, volume.f_fsid));
+
+  int count = getfsstat(NULL, 0, MNT_NOWAIT), found = 0;
+  CHECK(count > 1 && getfsstat(list, sizeof(list[0]), MNT_NOWAIT) == 1 && getfsstat(list, sizeof(list), MNT_NOWAIT) == count);
+  for (int i = 0; i < count; i++) {
+    found += same_volume(list[i].f_fsid, volume.f_fsid) && strcmp(list[i].f_mntonname, volume.f_mntonname) == 0;
+  }
+  CHECK(found == 1 && strcmp(list[0].f_mntonname, "/") == 0 && !same_volume(list[0].f_fsid, volume.f_fsid));
+
+  EXPECT(-ENOENT, statfs(FILE_B, &volume));
+  EXPECT(-EBADF, fstatfs(99, &volume));
+  pipe(pipes);
+  socketpair(AF_UNIX, SOCK_STREAM, 0, sockets);
+  EXPECT(-EINVAL, fstatfs(pipes[0], &volume));
+  EXPECT(-EINVAL, fstatfs(sockets[0], &volume));
+  int all[] = {fd, pipes[0], pipes[1], sockets[0], sockets[1]};
+  for (int i = 0; i < 5; i++) {
+    close(all[i]);
+  }
   clean();
   return 0;
 }
