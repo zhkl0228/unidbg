@@ -183,6 +183,18 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
         return mmapBaseAddress >= end || length <= end - address;
     }
 
+    /**
+     * @return whether anything is mapped in the range, or in part of it
+     */
+    protected final boolean isMapped(long start, long size) {
+        for (MemoryMap map : memoryMap.values()) {
+            if (start < map.base + map.size && start + size > map.base) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private long findMapAddress(long base, long mask, long length) {
         long addr = alignMapAddress(base, mask);
         for (MemoryMap map : memoryMap.values()) {

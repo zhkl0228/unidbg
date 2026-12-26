@@ -107,7 +107,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
 
-import static com.github.unidbg.ios.MachO.MAP_MY_FIXED;
 import static com.github.unidbg.ios.file.SocketIO.AF_LINK;
 import static com.github.unidbg.ios.file.SocketIO.AF_ROUTE;
 
@@ -372,7 +371,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, getrlimit(emulator));
                     return;
                 case 197:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, mmap(emulator));
+                    returnAddress(emulator, mmap(emulator));
                     return;
                 case 199:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, lseek(emulator));
@@ -1572,7 +1571,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
             }
         }
         if (size > 0) {
-            emulator.getMemory().munmap(address, (int) size);
+            emulator.getMemory().munmap(address, size);
         }
         return 0;
     }
@@ -1638,23 +1637,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         int tag = flags >> 24;
         boolean anywhere = (flags & MachO.VM_FLAGS_ANYWHERE) != 0;
         if (!anywhere) {
-            long start = address.getInt(0) & 0xffffffffL;
-            long ret = emulator.getMemory().mmap2(start, (int) size, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE, MAP_MY_FIXED, -1, 0);
-            if (ret == 0) {
-                if (log.isDebugEnabled()) {
-                    log.debug("_kernelrpc_mach_vm_allocate_trap fixed, address={}, size={}, flags=0x{}", address.getPointer(0), size, Integer.toHexString(flags));
-                }
-                if (tag != MachO.VM_MEMORY_REALLOC) {
-                    throw new IllegalStateException("_kernelrpc_mach_vm_allocate_trap fixed, address=" + address.getPointer(0) + ", size=" + size + ", flags=0x" + Integer.toHexString(flags) + ", tag=" + tag);
-                }
-                return -1;
-            }
-            Pointer pointer = address.getPointer(0);
-            pointer.write(0, new byte[(int) size], 0, (int) size);
-            if (log.isDebugEnabled()) {
-                log.debug("_kernelrpc_mach_vm_allocate_trap fixed, address={}, size={}, flags=0x{}, ret={}", pointer, size, Integer.toHexString(flags), ret);
-            }
-            return 0;
+            return allocateAt(emulator, address, address.getInt(0) & 0xffffffffL, size, flags);
         }
 
         Pointer value = address.getPointer(0);

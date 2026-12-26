@@ -38,6 +38,7 @@ import com.github.unidbg.spi.LibraryFile;
 import com.github.unidbg.spi.Loader;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.UnixSyscallHandler;
 import com.github.unidbg.utils.Inspector;
 import com.github.unidbg.virtualmodule.VirtualSymbol;
@@ -2344,15 +2345,42 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
 
         long address = allocateMapAddress(mask, size);
-        int prot = UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE;
-        backend.mem_map(address, size, prot);
-        if (mMapListener != null) {
-            mMapListener.onMap(address, size, prot);
-        }
-        if (memoryMap.put(address, new MemoryMap(address, size, prot)) != null) {
-            log.warn("Replace memory map address=0x{}", Long.toHexString(address));
-        }
+        mapMemory(address, size, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
         return address;
+    }
+
+    /**
+     * Allocates memory at the address, whole pages.
+     *
+     * @param overwrite whether it takes the place of what is mapped there
+     * @return false if something is mapped there, be it only in part of the range
+     */
+    final boolean allocateAt(long address, long size, boolean overwrite) {
+        if (isMapped(address, size)) {
+            if (!overwrite) {
+                return false;
+            }
+            munmap(address, size);
+        }
+        mapMemory(address, size, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
+        if (address + size >= mmapBaseAddress) {
+            setMMapBaseAddress(address + size);
+        }
+        return true;
+    }
+
+    private void mapMemory(long address, long size, int prot) {
+        backend.mem_map(address, size, prot);
+        addMapping(new MemoryMap(address, size, prot));
+    }
+
+    private void addMapping(MemoryMap map) {
+        if (mMapListener != null) {
+            mMapListener.onMap(map.base, map.size, map.prot);
+        }
+        if (memoryMap.put(map.base, map) != null) {
+            log.warn("Replace memory map address=0x{}", Long.toHexString(map.base));
+        }
     }
 
     public Module getExecutableModule() {
@@ -2360,158 +2388,56 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     }
 
     final void remap(VmRemapRequest args) {
-        MemoryMap memoryMap = null;
-        for (MemoryMap map : emulator.getMemory().getMemoryMap()) {
-            if (args.target_address >= map.base && args.target_address + args.size <= map.base + map.size) {
-                memoryMap = map;
-                break;
-            }
-        }
-        if (memoryMap != null) {
-            munmap(args.target_address, (int) args.size);
+        if (isMapped(args.target_address, args.size)) {
+            munmap(args.target_address, args.size);
         }
         int prot = UnicornConst.UC_PROT_ALL;
         try {
-            backend.mem_map(args.target_address, args.size, prot);
-            if (mMapListener != null) {
-                mMapListener.onMap(args.target_address, args.size, prot);
-            }
+            mapMemory(args.target_address, args.size, prot);
         } catch (BackendException e) {
             throw new IllegalStateException("remap target_address=0x" + Long.toHexString(args.target_address) + ", size=" + args.size, e);
-        }
-        if (this.memoryMap.put(args.target_address, new MemoryMap(args.target_address, args.size, prot)) != null) {
-            log.warn("remap replace exists memory map: start={}", Long.toHexString(args.target_address));
         }
     }
 
     @Override
-    public long mmap2(long start, long size, int prot, int flags, int fd, long offset) {
-        int length = Math.toIntExact(size);
-        int aligned = (int) ARM.alignSize(length, emulator.getPageSize());
+    public long mmap2(long start, long length, int prot, int flags, int fd, long offset) {
+        long aligned = ARM.alignSize(length, emulator.getPageSize());
+        boolean isAnonymous = (flags & com.github.unidbg.ios.MachO.MAP_ANONYMOUS) != 0 || (start == 0 && fd <= 0 && offset == 0);
+        FileIO file = isAnonymous ? null : syscallHandler.getFileIO(fd);
+        if (!isAnonymous && file == null) {
+            return -UnixEmulator.EBADF;
+        }
 
-        boolean isAnonymous = ((flags & com.github.unidbg.ios.MachO.MAP_ANONYMOUS) != 0) || (start == 0 && fd <= 0 && offset == 0);
-        if ((flags & MAP_FIXED) != 0 && isAnonymous) {
-            if (log.isDebugEnabled()) {
-                log.debug("mmap2 MAP_FIXED start=0x{}, length={}, prot={}", Long.toHexString(start), length, prot);
+        final long addr;
+        if ((flags & MAP_FIXED) != 0) {
+            if (start % emulator.getPageSize() != 0) {
+                return -UnixEmulator.EINVAL;
             }
-
-            MemoryMap mapped = null;
-            for (MemoryMap map : memoryMap.values()) {
-                if (start >= map.base && start + aligned <= map.base + map.size) {
-                    mapped = map;
-                }
-            }
-
-            if (mapped != null) {
+            if (isMapped(start, aligned)) {
                 munmap(start, aligned);
-                backend.mem_map(start, aligned, prot);
-                if (mMapListener != null) {
-                    mMapListener.onMap(start, aligned, prot);
-                }
-                if (memoryMap.put(start, new MemoryMap(start, aligned, prot)) != null) {
-                    log.warn("mmap2 replace exists memory map: start={}", Long.toHexString(start));
-                }
-                return start;
-            } else {
-                throw new IllegalStateException("mmap2 MAP_FIXED not found mapped memory: start=0x" + Long.toHexString(start));
+            }
+            addr = start;
+        } else {
+            addr = allocateMapAddress(0, aligned);
+            if (!hasAddresses(addr, aligned)) {
+                return -UnixEmulator.ENOMEM;
             }
         }
 
-        if (isAnonymous) {
-            long addr = allocateMapAddress(0, aligned);
-            if (log.isDebugEnabled()) {
-                log.debug("mmap2 addr=0x{}, mmapBaseAddress=0x{}, start={}, fd={}, offset={}, aligned={}", Long.toHexString(addr), Long.toHexString(mmapBaseAddress), start, fd, offset, aligned);
+        if (file == null) {
+            mapMemory(addr, aligned, prot);
+        } else {
+            try {
+                file.mmap2(emulator, addr, Math.toIntExact(aligned), prot, offset, Math.toIntExact(length));
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
             }
-            backend.mem_map(addr, aligned, prot);
-            if (mMapListener != null) {
-                mMapListener.onMap(addr, aligned, prot);
-            }
-            if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot)) != null) {
-                log.warn("mmap2 replace exists memory map: addr={}", Long.toHexString(addr));
-            }
-            return addr;
+            addMapping(new MemoryMap(addr, aligned, prot, false));
         }
-        try {
-            FileIO file;
-            if (start == 0 && fd > 0 && (file = syscallHandler.getFileIO(fd)) != null) {
-                long addr = allocateMapAddress(0, aligned);
-                if (log.isDebugEnabled()) {
-                    log.debug("mmap2 addr=0x{}, mmapBaseAddress=0x{}", Long.toHexString(addr), Long.toHexString(mmapBaseAddress));
-                }
-                long ret = file.mmap2(emulator, addr, aligned, prot, offset, length);
-                if (mMapListener != null) {
-                    mMapListener.onMap(addr, aligned, prot);
-                }
-                if (memoryMap.put(addr, new MemoryMap(addr, aligned, prot, false)) != null) {
-                    log.warn("mmap2 replace exists memory map addr=0x{}", Long.toHexString(addr));
-                }
-                return ret;
-            }
-
-            if ((flags & MAP_FIXED) != 0) {
-                if (log.isDebugEnabled()) {
-                    log.debug("mmap2 MAP_FIXED start=0x{}, length={}, prot={}, fd={}, offset=0x{}", Long.toHexString(start), length, prot, fd, Long.toHexString(offset));
-                }
-
-                MemoryMap mapped = null;
-                for (MemoryMap map : memoryMap.values()) {
-                    if (start >= map.base && start + aligned <= map.base + map.size) {
-                        mapped = map;
-                    }
-                }
-
-                if (mapped != null) {
-                    backend.mem_unmap(start, aligned);
-                    if (mMapListener != null) {
-                        mMapListener.onUnmap(start, aligned);
-                    }
-                } else {
-                    log.warn("mmap2 MAP_FIXED not found mapped memory: start=0x{}", Long.toHexString(start));
-                }
-                FileIO io = syscallHandler.getFileIO(fd);
-                if (io != null) {
-                    long ret = io.mmap2(emulator, start, aligned, prot, offset, length);
-                    if (mMapListener != null) {
-                        mMapListener.onMap(start, aligned, prot);
-                    }
-                    return ret;
-                }
-            }
-            if (flags == MAP_MY_FIXED) {
-                if (log.isDebugEnabled()) {
-                    log.debug("mmap2 NOT VM_FLAGS_ANYWHERE start=0x{}, length={}, prot={}, fd={}, offset=0x{}", Long.toHexString(start), length, prot, fd, Long.toHexString(offset));
-                }
-
-                MemoryMap mapped = null;
-                for (MemoryMap map : memoryMap.values()) {
-                    if (start >= map.base && start + aligned <= map.base + map.size) {
-                        mapped = map;
-                    }
-                }
-
-                if (mapped != null) {
-                    if (log.isDebugEnabled()) {
-                        log.debug("mmap2 NOT VM_FLAGS_ANYWHERE found mapped memory: start=0x{}", Long.toHexString(start));
-                    }
-                    return 0;
-                }
-                backend.mem_map(start, aligned, prot);
-                if (mMapListener != null) {
-                    mMapListener.onMap(start, aligned, prot);
-                }
-                if (memoryMap.put(start, new MemoryMap(start, aligned, prot)) != null) {
-                    log.warn("mmap2 NOT VM_FLAGS_ANYWHERE exists memory map addr=0x{}", Long.toHexString(start));
-                }
-                if (start + aligned >= mmapBaseAddress) {
-                    setMMapBaseAddress(start + aligned);
-                }
-                return start;
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+        if (log.isDebugEnabled()) {
+            log.debug("mmap2 addr=0x{}, mmapBaseAddress=0x{}, start=0x{}, length=0x{}, prot={}, flags=0x{}, fd={}, offset=0x{}", Long.toHexString(addr), Long.toHexString(mmapBaseAddress), Long.toHexString(start), Long.toHexString(length), prot, Integer.toHexString(flags), fd, Long.toHexString(offset));
         }
-
-        throw new AbstractMethodError("mmap2 start=0x" + Long.toHexString(start) + ", length=" + length + ", prot=0x" + Integer.toHexString(prot) + ", flags=0x" + Integer.toHexString(flags) + ", fd=" + fd + ", offset=" + offset);
+        return addr;
     }
 
     @Override

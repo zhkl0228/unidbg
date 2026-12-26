@@ -1062,15 +1062,6 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         ((AndroidSyscallHandler) syscallHandler).sharedMappings.unmap(begin, end);
     }
 
-    private boolean isMapped(long start, long size) {
-        for (MemoryMap map : memoryMap.values()) {
-            if (start < map.base + map.size && start + size > map.base) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private Pointer errno;
 
     private int lastErrno;

@@ -5,7 +5,7 @@ import org.junit.Test;
 import java.io.IOException;
 
 /**
- * Mach ports, and the messages that go through them. The functions are in src/test/native/mach_ports.c.
+ * Mach ports, the messages that go through them, and memory. The functions are in src/test/native/mach_ports.c.
  */
 public class MachPortTest extends AbstractNativeTest {
 
@@ -61,6 +61,11 @@ public class MachPortTest extends AbstractNativeTest {
     @Test
     public void sources() throws IOException {
         check("message_sources");
+    }
+
+    @Test
+    public void memory() throws IOException {
+        check("memory_at_addresses", "memory_of_large_blocks");
     }
 
     @Test

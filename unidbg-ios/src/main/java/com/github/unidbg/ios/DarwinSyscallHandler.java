@@ -2,6 +2,7 @@ package com.github.unidbg.ios;
 
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.Cpsr;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.FileIO;
@@ -637,6 +638,17 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     /**
+     * @param address or a negative errno
+     */
+    protected final void returnAddress(Emulator<?> emulator, long address) {
+        if (address < 0) {
+            returnResult(emulator, (int) address);
+        } else {
+            emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, address);
+        }
+    }
+
+    /**
      * The guest is root, who may read and write any file, but execute only one that somebody may.
      */
     protected final int faccessat(Emulator<DarwinFileIO> emulator, String pathname, int mode) {
@@ -1090,6 +1102,25 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      */
     protected final int createSemaphore(int value) {
         return ports.copyOut(new SemaphorePort(value).makeSend());
+    }
+
+    /**
+     * vm_allocate without VM_FLAGS_ANYWHERE, which realloc tries first, to have more memory behind a large block.
+     *
+     * @param address where the address is, which becomes that of the first page
+     */
+    protected final int allocateAt(Emulator<?> emulator, Pointer address, long start, long size, int flags) {
+        long begin = start - start % emulator.getPageSize();
+        long length = ARM.alignSize(size, emulator.getPageSize()); // even if that ends before the range does
+        boolean allocated = ((MachOLoader) emulator.getMemory()).allocateAt(begin, length, (flags & MachO.VM_FLAGS_OVERWRITE) != 0);
+        if (log.isDebugEnabled()) {
+            log.debug("allocateAt start=0x{}, size=0x{}, flags=0x{}, allocated={}", Long.toHexString(start), Long.toHexString(size), Integer.toHexString(flags), allocated);
+        }
+        if (!allocated) {
+            return Mach.KERN_NO_SPACE;
+        }
+        address.setPointer(0, UnidbgPointer.pointer(emulator, begin));
+        return Mach.KERN_SUCCESS;
     }
 
     /**

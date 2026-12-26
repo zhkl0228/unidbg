@@ -4,12 +4,14 @@
 #include <mach/notify.h>
 #include <mach/semaphore.h>
 #include <mach/task.h>
+#include <mach/vm_map.h>
+#include <sys/mman.h>
 
 #include "event_test.h"
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations" // mach_port_destroy
 
-// The rights to ports, the messages that go through them and what tells of these, for MachPortTest. A function returns 0, or
+// The rights to ports, the messages that go through them, what tells of these, and memory, for MachPortTest. A function returns 0, or
 // the line of what was wrong. The values are those of macOS, where the functions run too.
 
 #define SEND MACH_PORT_RIGHT_SEND
@@ -793,5 +795,82 @@ API int message_sources() {
   dispatch_release(dead);
   mach_port_deallocate(SELF, port);
   mach_port_destroy(SELF, other);
+  return 0;
+}
+
+static bool is_filled(vm_address_t address, vm_size_t size, unsigned char value) {
+  for (vm_size_t i = 0; i < size; i++) {
+    if (((unsigned char *) address)[i] != value) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Memory at an address that is asked for: there must be nothing in any part of it
+API int memory_at_addresses() {
+  vm_size_t page = vm_page_size;
+  vm_address_t base = 0, address;
+  SUCCESS(vm_allocate(SELF, &base, 8 * page, VM_FLAGS_ANYWHERE));
+  memset((void *) base, 0x55, 8 * page);
+  SUCCESS(vm_deallocate(SELF, base + 2 * page, 4 * page));
+  struct {
+    int at, pages;
+    kern_return_t result;
+  } cases[] = {{0, 1, KERN_NO_SPACE}, {1, 2, KERN_NO_SPACE}, {5, 2, KERN_NO_SPACE}, {1, 6, KERN_NO_SPACE}, {2, 4, KERN_SUCCESS}, {3, 1, KERN_SUCCESS}};
+  for (int i = 0; i < 6; i++) {
+    address = base + cases[i].at * page;
+    CHECK(vm_allocate(SELF, &address, cases[i].pages * page, VM_FLAGS_FIXED) == cases[i].result && address == base + cases[i].at * page);
+    if (cases[i].result == KERN_SUCCESS) {
+      CHECK(is_filled(address, cases[i].pages * page, 0));
+      memset((void *) address, 0x66, cases[i].pages * page);
+      SUCCESS(vm_deallocate(SELF, address, cases[i].pages * page));
+    }
+    CHECK(is_filled(base, 2 * page, 0x55) && is_filled(base + 6 * page, 2 * page, 0x55));
+  }
+  address = base + 3 * page + 5;
+  SUCCESS(vm_allocate(SELF, &address, page, VM_FLAGS_FIXED)); // one page, although that ends before the range does
+  CHECK(address == base + 3 * page && is_filled(address, page, 0));
+  address += page;
+  SUCCESS(vm_allocate(SELF, &address, page, VM_FLAGS_FIXED));
+  address = base + page;
+  SUCCESS(vm_allocate(SELF, &address, 3 * page, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE));
+  CHECK(is_filled(base, page, 0x55) && is_filled(base + page, 4 * page, 0) && is_filled(base + 6 * page, 2 * page, 0x55));
+
+  // mmap takes the place of all that is there, also of parts with other protections and of holes
+  SUCCESS(vm_protect(SELF, base + 2 * page, page, FALSE, VM_PROT_READ));
+  void *fixed = mmap((void *) (base + page), 6 * page, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_ANON | MAP_PRIVATE, -1, 0);
+  CHECK(fixed == (void *) (base + page) && is_filled(base, page, 0x55) && is_filled(base + page, 6 * page, 0) && is_filled(base + 7 * page, page, 0x55));
+  memset(fixed, 0x77, 6 * page);
+  CHECK(mmap((void *) (base + 5), page, PROT_READ, MAP_FIXED | MAP_ANON | MAP_PRIVATE, -1, 0) == MAP_FAILED && errno == EINVAL);
+  CHECK(mmap(NULL, page, PROT_READ, MAP_PRIVATE, 999, 0) == MAP_FAILED && errno == EBADF);
+  SUCCESS(vm_deallocate(SELF, base, 8 * page));
+  return 0;
+}
+
+// realloc asks for the memory behind a large block, and moves the block when it cannot have all of it
+API int memory_of_large_blocks() {
+  vm_size_t page = vm_page_size, size = 64 * page;
+  unsigned char *block = malloc(size);
+  vm_address_t behind = (vm_address_t) block + size + page;
+  bool placed = vm_allocate(SELF, &behind, page, VM_FLAGS_FIXED) == KERN_SUCCESS; // or there is something already
+  if (placed) {
+    memset((void *) behind, 0x55, page);
+  }
+  for (int i = 0; i < 64; i++) {
+    block[i * page] = (unsigned char) i;
+  }
+  for (int pages = 65; pages < 400; pages += pages / 8) {
+    block = realloc(block, pages * page);
+    for (int i = 0; i < 64; i++) {
+      CHECK(block[i * page] == i);
+    }
+    memset(block + 64 * page, 0xaa, (pages - 64) * page);
+  }
+  if (placed) {
+    CHECK(is_filled(behind, page, 0x55));
+    SUCCESS(vm_deallocate(SELF, behind, page));
+  }
+  free(block);
   return 0;
 }
