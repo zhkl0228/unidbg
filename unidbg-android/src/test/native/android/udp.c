@@ -130,12 +130,17 @@ int errors() {
     FAILS(sendto(fd, "a", 1, 0, (Address *) &broadcast, sizeof(broadcast)), EACCES);
 
     CHECK(sendto(fd, "a", 1, 0, (Address *) &address, sizeof(address)) == 1); // nobody is there, which is not told
-    close(fd);
-    fd = socket(AF_INET, SOCK_DGRAM, 0); // macOS may tell the former one late, after it is connected
-    CHECK(connect(fd, (Address *) &address, sizeof(address)) == 0);
-    CHECK(write(fd, "a", 1) == 1);
-    struct pollfd ready = {.fd = fd, .events = POLLIN};
-    CHECK(poll(&ready, 1, 5000) == 1 && ready.revents == POLLERR); // but to a connected socket it is
+    struct pollfd ready = {.events = POLLIN};
+    int attempts = 0;
+    do { // again when by chance another process has the port meanwhile, or this socket itself
+        close(fd);
+        close(open_bound(&address));
+        fd = socket(AF_INET, SOCK_DGRAM, 0); // macOS may tell the former one late, after it is connected
+        CHECK(connect(fd, (Address *) &address, sizeof(address)) == 0);
+        CHECK(write(fd, "a", 1) == 1);
+        ready.fd = fd;
+    } while ((poll(&ready, 1, 1000) != 1 || ready.revents != POLLERR) && ++attempts < 3);
+    CHECK(ready.revents == POLLERR); // but to a connected socket it is
     FAILS(read(fd, buf, sizeof(buf)), ECONNREFUSED);
     FAILS(recv(fd, buf, sizeof(buf), MSG_DONTWAIT), EAGAIN);
     close(fd);
@@ -461,6 +466,7 @@ int wait_for_messages_alone() {
 }
 
 int ipv6() {
+    static int attempts;
     char buf[8];
     struct sockaddr_in address, from;
     struct sockaddr_in6 name, mapped;
@@ -482,6 +488,12 @@ int ipv6() {
     CHECK(recvfrom(other, buf, sizeof(buf), 0, (Address *) &from, &from_length) == 3);
     CHECK(from_length == sizeof(from) && from.sin_family == AF_INET && from.sin_addr.s_addr == htonl(INADDR_LOOPBACK));
     CHECK(sendto(other, "four", 4, 0, (Address *) &from, sizeof(from)) == 4);
+    struct pollfd answer = {.fd = fd, .events = POLLIN};
+    if (poll(&answer, 1, 1000) == 0 && ++attempts < 3) {
+        close(other); // macOS may give the first socket a port that an IPv4 one has already, of any process, which gets the answer
+        close(fd);
+        return ipv6();
+    }
     length = sizeof(name);
     CHECK(recvfrom(fd, buf, sizeof(buf), 0, (Address *) &name, &length) == 4);
     CHECK(length == sizeof(name) && name.sin6_family == AF_INET6 && name.sin6_port == address.sin_port);
