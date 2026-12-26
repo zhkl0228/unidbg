@@ -36,6 +36,8 @@ public class UdpSocket extends InetSocketIO {
 
     @Override
     public void close() {
+        super.close();
+
         channel.close();
     }
 
@@ -119,7 +121,7 @@ public class UdpSocket extends InetSocketIO {
 
     @Override
     public boolean canRead() {
-        return inputEnded || channel.canRead();
+        return inputEnded || isClosed() || channel.canRead();
     }
 
     @Override

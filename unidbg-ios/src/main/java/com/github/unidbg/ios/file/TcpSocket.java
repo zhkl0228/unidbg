@@ -37,6 +37,8 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
 
     @Override
     public void close() {
+        super.close();
+
         channel.close();
     }
 

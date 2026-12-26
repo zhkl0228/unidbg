@@ -906,3 +906,129 @@ API int datagram_messages() {
   close_both(fds);
   return 0;
 }
+
+// What a call gives when another thread closes its descriptor while it waits
+#define CLOSED(expected, descriptor, call) do { \
+  int closed = (descriptor); \
+  struct action action; \
+  later(&action, do_close, closed, 0); \
+  EXPECT(expected, call); \
+  finish(&action); \
+} while (0)
+
+static int select_on(int fd) {
+  struct timeval time = {.tv_sec = 5};
+  fd_set fds;
+  FD_ZERO(&fds);
+  FD_SET(fd, &fds);
+  return select(fd + 1, &fds, NULL, NULL, &time);
+}
+
+API int closed_pipes() {
+  int fds[2];
+  struct iovec vector = {.iov_base = buffer, .iov_len = 10};
+  start();
+  pipe(fds);
+  CLOSED(0, fds[0], read(fds[0], buffer, 10));
+  EXPECT(-EPIPE, write(fds[1], data, 1));
+  CHECK(take_handled() == SIGPIPE);
+  close(fds[1]);
+
+  pipe(fds);
+  CLOSED(0, fds[0], readv(fds[0], &vector, 1));
+  close(fds[1]);
+
+  pipe(fds);
+  CLOSED(-EPIPE, fds[1], write(fds[1], data, MAX_SIZE));
+  CHECK(take_handled() == SIGPIPE);
+  EXPECT(65536, read(fds[0], buffer, MAX_SIZE));
+  EXPECT(0, read(fds[0], buffer, MAX_SIZE));
+  close(fds[0]);
+  return 0;
+}
+
+API int closed_sockets() {
+  int fds[2];
+  struct iovec vector = {.iov_base = buffer, .iov_len = 10};
+  struct msghdr message = {.msg_iov = &vector, .msg_iovlen = 1};
+  start();
+  for (int type = SOCK_STREAM; type <= SOCK_DGRAM; type++) {
+    socketpair(AF_UNIX, type, 0, fds);
+    CLOSED(-EBADF, fds[0], read(fds[0], buffer, 10));
+    close(fds[1]);
+    socketpair(AF_UNIX, type, 0, fds);
+    CLOSED(-EBADF, fds[0], recv(fds[0], buffer, 10, 0));
+    close(fds[1]);
+    socketpair(AF_UNIX, type, 0, fds);
+    CLOSED(-EBADF, fds[0], recvmsg(fds[0], &message, 0));
+    close(fds[1]);
+  }
+
+  socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+  set_time(fds[0], SO_RCVTIMEO, 5000);
+  CLOSED(-EBADF, fds[0], read(fds[0], buffer, 10));
+  EXPECT(0, read(fds[1], buffer, 10));
+  close(fds[1]);
+
+  socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+  write(fds[1], "ab", 2);
+  CLOSED(-EBADF, fds[0], recv(fds[0], buffer, 10, MSG_WAITALL));
+  close(fds[1]);
+  socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+  write(fds[1], "ab", 2);
+  CLOSED(2, fds[0], recv(fds[0], buffer, 100000, MSG_WAITALL)); // which has taken a part
+  close(fds[1]);
+
+  socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+  CLOSED(-EBADF, fds[0], write(fds[0], data, MAX_SIZE));
+  EXPECT(8192, read(fds[1], buffer, MAX_SIZE));
+  EXPECT(0, read(fds[1], buffer, MAX_SIZE));
+  close(fds[1]);
+
+  CHECK(new_connection(fds));
+  CLOSED(-EBADF, fds[0], recv(fds[0], buffer, 10, 0));
+  EXPECT(0, read(fds[1], buffer, 10));
+  close(fds[1]);
+  CHECK(new_connection(fds));
+  int flags = fcntl(fds[0], F_GETFL);
+  set_nonblock(fds[0]);
+  while (fill(fds[0], MAX_SIZE) > 0) {
+    usleep(1000);
+  }
+  fcntl(fds[0], F_SETFL, flags);
+  CLOSED(-EBADF, fds[0], write(fds[0], data, MAX_SIZE));
+  close(fds[1]);
+
+  struct sockaddr_in address;
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  CHECK(bind_free(fd, &address));
+  CLOSED(-EBADF, fd, recv(fd, buffer, 10, 0));
+  CHECK(take_handled() == 0);
+  return 0;
+}
+
+API int closed_selections() {
+  int fds[2];
+  pipe(fds);
+  CLOSED(-EBADF, fds[0], select_on(fds[0]));
+  close(fds[1]);
+  socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+  CLOSED(-EBADF, fds[0], select_on(fds[0]));
+  close(fds[1]);
+
+  long before = millis();
+  pipe(fds);
+  struct pollfd ready[] = {{.fd = fds[0], .events = POLLIN}, {.fd = fds[1], .events = POLLIN}};
+  CLOSED(0, fds[0], poll(ready, 1, 60)); // it waits on
+  CHECK(ready[0].revents == 0 && millis() - before >= 59);
+  EXPECT(1, poll(ready, 1, 60));
+  CHECK(ready[0].revents == POLLNVAL);
+  close(fds[1]);
+  pipe(fds);
+  ready[0].fd = fds[0];
+  ready[1].fd = fds[1];
+  CLOSED(1, fds[0], poll(ready, 2, 5000));
+  CHECK(ready[0].revents == 0 && ready[1].revents == (POLLIN | POLLHUP));
+  close(fds[1]);
+  return 0;
+}

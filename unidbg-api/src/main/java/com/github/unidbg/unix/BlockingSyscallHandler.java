@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.BitSet;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntBinaryOperator;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.ToIntFunction;
@@ -473,7 +474,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
 
         private BitSet getReady(BitSet fds, int events) {
             BitSet ready = new BitSet();
-            fds.stream().filter(fd -> (fdMap.get(fd).getPollEvents() & events) != 0).forEach(ready::set);
+            fds.stream().filter(fd -> fdMap.containsKey(fd) && (fdMap.get(fd).getPollEvents() & events) != 0).forEach(ready::set);
             return ready;
         }
 
@@ -526,12 +527,19 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
      * @return how many of the files are
      */
     protected final int pollFiles(Pointer fds, int nfds) {
+        return pollFiles(fds, nfds, this::getPollResult);
+    }
+
+    /**
+     * @param result gives what is ready of a file, by its descriptor and what the poll asks for
+     */
+    protected static int pollFiles(Pointer fds, int nfds, IntBinaryOperator result) {
         int count = 0;
         for (int i = 0; i < nfds; i++) {
             Pointer pollfd = fds.share(i * 8L);
             int fd = pollfd.getInt(0);
             short events = pollfd.getShort(4); // requested events
-            int revents = fd < 0 ? 0 : getPollResult(fd, events);
+            int revents = fd < 0 ? 0 : result.applyAsInt(fd, events);
             log.debug("poll fd={}, events={}, revents={}", fd, events, revents);
             pollfd.setShort(6, (short) revents); // returned events
             if (revents != 0) {

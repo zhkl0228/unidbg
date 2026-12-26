@@ -10,6 +10,9 @@ import com.github.unidbg.ios.DarwinErrno;
 import com.github.unidbg.ios.DarwinSyscall;
 import com.github.unidbg.ios.file.DirectoryFileIO;
 import com.github.unidbg.ios.file.DriverFileIO;
+import com.github.unidbg.ios.mach.MachMessenger;
+import com.github.unidbg.ios.mach.PortSet;
+import com.github.unidbg.ios.mach.PortSpace;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -61,16 +64,19 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
     private static final int KEVENT64_SIZE = 48;
 
     private final Map<Integer, DarwinFileIO> files;
+    private final MachMessenger messenger;
     private final List<Knote> notes = new ArrayList<>(); // the next one to tell of first
     private boolean used;
     private boolean extended; // for kevent64, not for kevent
 
     /**
-     * @param files the open files of the process: one that is closed is no longer watched
+     * @param files     the open files of the process: one that is closed is no longer watched
+     * @param messenger receives the messages for it
      */
-    public KQueue(Map<Integer, DarwinFileIO> files) {
+    public KQueue(Map<Integer, DarwinFileIO> files, MachMessenger messenger) {
         super(IOConstants.O_RDWR);
         this.files = files;
+        this.messenger = messenger;
     }
 
     @Override
@@ -188,7 +194,15 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
             case EVFILT_AIO:
             case EVFILT_UNUSED:
                 return -DarwinSyscall.ENOTSUP;
-            case EVFILT_MACHPORT:
+            case EVFILT_MACHPORT: {
+                PortSpace ports = messenger.getPorts();
+                PortSet set = ports.getSet((int) kev.ident);
+                if (set == null) {
+                    return ports.hasName((int) kev.ident) ? -DarwinSyscall.ENOTSUP : -UnixEmulator.ENOENT;
+                }
+                note = new MachPortKnote(kev, messenger, set);
+                break;
+            }
             case EVFILT_FS:
             case EVFILT_VM:
                 note = new SilentKnote(kev);
@@ -328,9 +342,19 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
         throw new UnsupportedOperationException();
     }
 
+    private boolean closed;
+
     @Override
     public void close() {
         notes.clear();
+        closed = true;
+    }
+
+    /**
+     * @return whether another thread closed it, while one may still wait for its events
+     */
+    public boolean isClosed() {
+        return closed;
     }
 
     @Override

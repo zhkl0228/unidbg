@@ -5,7 +5,7 @@ import com.github.unidbg.Svc;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.context.RegisterContext;
-import com.github.unidbg.ios.DarwinSyscall;
+import com.github.unidbg.ios.DarwinSyscallHandler;
 import com.github.unidbg.ios.struct.kernel.Pthread;
 import com.github.unidbg.ios.struct.kernel.Pthread64;
 import com.github.unidbg.memory.MemoryBlock;
@@ -53,7 +53,7 @@ class BsdThreadCreatePatcher64 extends Arm64Svc {
         }
         Pthread pThread = new Pthread64(thread);
         pThread.setSelf(thread);
-        pThread.setMachThreadSelf(DarwinSyscall.STATIC_PORT);
+        pThread.setMachThreadSelf(((DarwinSyscallHandler) emulator.getSyscallHandler()).thread_self_trap(emulator)); // it runs start_routine
         pThread.pack();
 
         Backend backend = emulator.getBackend();

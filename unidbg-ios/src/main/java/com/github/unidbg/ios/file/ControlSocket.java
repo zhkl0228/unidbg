@@ -52,10 +52,6 @@ public final class ControlSocket extends SocketIO {
     }
 
     @Override
-    public void close() {
-    }
-
-    @Override
     public boolean hasMessages() {
         return true;
     }
@@ -238,7 +234,7 @@ public final class ControlSocket extends SocketIO {
 
     @Override
     public boolean canRead() {
-        return inputEnded || hasInput();
+        return inputEnded || isClosed() || hasInput();
     }
 
     @Override

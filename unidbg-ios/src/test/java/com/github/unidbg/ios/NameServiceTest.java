@@ -34,6 +34,11 @@ public class NameServiceTest extends AbstractNativeTest {
     }
 
     @Test
+    public void async() throws IOException {
+        check("name_async");
+    }
+
+    @Test
     public void control() throws IOException {
         check("control_socket", "control_sources");
     }

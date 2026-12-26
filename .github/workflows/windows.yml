@@ -55,7 +55,8 @@ jobs:
             JniStringTest ReleasedCopiesTest SplitApkTest
             # com.github.unidbg.ios
             DarwinFileSystemTest DarwinSignalsTest DarwinStatTest FileEventTest FixupsTest GCDTest KQueueIoTest
-            LocalSocketTest NameServiceTest NSBlockTest PthreadJoinTest SimpleFileIOTest SocketIoTest SocketMessageTest
+            LocalSocketTest MachPortTest NameServiceTest NSBlockTest PthreadJoinTest RunLoopTest SimpleFileIOTest
+            SocketIoTest SocketMessageTest
           )
           mvn -B -ntp -s "$RUNNER_TEMP/settings.xml" -pl unidbg-android,unidbg-ios -am \
             -Dmaven.test.skip=false -DfailIfNoTests=false "-Dtest=$(IFS=,; echo "${TESTS[*]}")" test

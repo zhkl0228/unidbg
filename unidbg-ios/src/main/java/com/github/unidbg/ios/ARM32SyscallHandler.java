@@ -24,6 +24,7 @@ import com.github.unidbg.ios.file.DriverFileIO;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.file.TcpSocket;
 import com.github.unidbg.ios.file.UdpSocket;
+import com.github.unidbg.ios.mach.MachMessage;
 import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.ios.struct.kernel.AslServerMessageRequest;
 import com.github.unidbg.ios.struct.kernel.ClockGetTimeReply;
@@ -79,6 +80,7 @@ import com.github.unidbg.ios.struct.kernel.VmRegionReply;
 import com.github.unidbg.ios.struct.kernel.VmRegionRequest;
 import com.github.unidbg.ios.struct.kernel.VmRemapReply;
 import com.github.unidbg.ios.struct.kernel.VmRemapRequest;
+import com.github.unidbg.ios.struct.kernel.VprocMigLookupData;
 import com.github.unidbg.ios.struct.sysctl.IfMsgHeader;
 import com.github.unidbg.ios.struct.sysctl.KInfoProc32;
 import com.github.unidbg.ios.struct.sysctl.SockAddrDL;
@@ -105,7 +107,6 @@ import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
 
 import static com.github.unidbg.ios.MachO.MAP_MY_FIXED;
 import static com.github.unidbg.ios.file.SocketIO.AF_LINK;
@@ -468,7 +469,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, bsdthread_terminate(emulator));
                     return;
                 case 362:
-                    returnResult(emulator, kqueue());
+                    returnResult(emulator, kqueue(emulator));
                     return;
                 case 366:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, bsdthread_register(emulator));
@@ -851,7 +852,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("_kernelrpc_mach_port_allocate_trap task={}, right={}, name={}", task, right, name);
         }
-        name.setInt(0, STATIC_PORT);
+        name.setInt(0, ports.allocate(right));
         return 0;
     }
 
@@ -1714,6 +1715,11 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
+    @Override
+    final int handleMessage(Emulator<?> emulator, UnidbgPointer message, MachMessage request) {
+        throw new UnsupportedOperationException("request=" + request); // mach_msg_trap answers itself
+    }
+
     // https://github.com/lunixbochs/usercorn/blob/master/go/kernel/mach/ports.go
     private int mach_msg_trap(Emulator<?> emulator) {
         Backend backend = emulator.getBackend();
@@ -1933,7 +1939,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 header.toReply(true, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
-                reply.semaphore.name = ThreadLocalRandom.current().nextInt() & 0x7fffffff;
+                reply.semaphore.name = createSemaphore(args.value);
                 reply.semaphore.pad1 = 0;
                 reply.semaphore.pad2 = 0;
                 reply.semaphore.disposition = 17; // meaning?
@@ -2120,7 +2126,14 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 return MACH_MSG_SUCCESS;
             }
             case 404: { // vproc_mig_look_up2
-                return vproc_mig_look_up2(request, header);
+                int result = vproc_mig_look_up2(request, header);
+                if (result == MACH_MSG_SUCCESS && (header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0) { // it has the port
+                    VprocMigLookupData data = new VprocMigLookupData(request.share(header.msgh_size - header.size()));
+                    data.size = 0x20;
+                    Arrays.fill(data.au_tok.val, 0);
+                    data.pack();
+                }
+                return result;
             }
             case 78945669: { // notify_server_register_plain
                 NotifyServerRegisterPlainRequest args = new NotifyServerRegisterPlainRequest(request);

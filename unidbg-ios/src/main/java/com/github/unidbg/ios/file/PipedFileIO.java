@@ -124,7 +124,7 @@ public final class PipedFileIO extends UnnamedFileIO {
 
     @Override
     public boolean canRead() {
-        return writer || other.closed || queue.available() > 0;
+        return writer || closed || other.closed || queue.available() > 0;
     }
 
     @Override
@@ -152,7 +152,7 @@ public final class PipedFileIO extends UnnamedFileIO {
         if (log.isDebugEnabled()) {
             log.debug(Inspector.inspectString(data, "write " + this));
         }
-        if (other.closed) {
+        if (closed || other.closed) {
             return -UnixEmulator.EPIPE; // also without any data
         }
         int length = dontWait ? Math.min(data.length, SIZE - queue.available()) : data.length;

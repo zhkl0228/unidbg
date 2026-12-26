@@ -204,6 +204,8 @@ public final class LocalSocket extends SocketIO {
 
     @Override
     public void close() {
+        super.close();
+
         if (file != null) {
             file.onSocketClosed();
         }

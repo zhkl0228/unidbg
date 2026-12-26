@@ -168,13 +168,27 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
      */
     protected abstract int receive(Pointer buf, int len, boolean peek, Pointer src_addr, Pointer addrlen);
 
+    private boolean closed;
+
+    /**
+     * Ends the calls of other threads that still wait for it.
+     */
+    @Override
+    public void close() {
+        closed = true;
+    }
+
+    protected final boolean isClosed() {
+        return closed;
+    }
+
     protected final boolean isNonBlock() {
         return (oflags & IOConstants.O_NONBLOCK) != 0;
     }
 
     @Override
     public int write(byte[] data, boolean dontWait) {
-        return send(data, dontWait, null, 0);
+        return closed ? -UnixEmulator.EBADF : send(data, dontWait, null, 0);
     }
 
     @Override
@@ -191,6 +205,9 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
         }
         if ((flags & ~(MSG_DONTWAIT | MSG_NOSIGNAL)) != 0) {
             throw new AbstractMethodError(Inspector.inspectString(data, "sendto " + this + ", flags=0x" + Integer.toHexString(flags) + ", dest_addr=" + dest_addr + ", addrlen=" + addrlen));
+        }
+        if (closed) {
+            return -UnixEmulator.EBADF;
         }
         boolean dontWait = (flags & MSG_DONTWAIT) != 0;
         return control == null ? send(data, dontWait, dest_addr, addrlen) : sendWithControl(data, control, dontWait, dest_addr, addrlen);
@@ -209,7 +226,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
 
     @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        return Math.min(receive(buffer, count, false, null, null), count);
+        return Math.min(receiveMessage(buffer, count, 0, null, null), count);
     }
 
     /**
@@ -231,7 +248,7 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
      * @return how much was read, or the size of the message, also when that is more
      */
     public final int receiveMessage(Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
-        return receive(buf, len, (flags & MSG_PEEK) != 0, src_addr, addrlen);
+        return closed ? -UnixEmulator.EBADF : receive(buf, len, (flags & MSG_PEEK) != 0, src_addr, addrlen);
     }
 
     /**

@@ -38,6 +38,11 @@ public class UdpTest extends NativeLibraryTest {
     }
 
     @Test
+    public void closing() throws Exception {
+        check(0, "closing");
+    }
+
+    @Test
     public void threads() throws Exception {
         check(0, "threads");
     }

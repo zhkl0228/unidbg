@@ -83,6 +83,11 @@ public class SocketIoTest extends AbstractNativeTest {
         check("udp");
     }
 
+    @Test
+    public void closed() throws IOException {
+        check("closed_pipes", "closed_sockets", "closed_selections");
+    }
+
     /** A call that waits does so in Java. */
     @Test
     public void withoutThreads() throws IOException {

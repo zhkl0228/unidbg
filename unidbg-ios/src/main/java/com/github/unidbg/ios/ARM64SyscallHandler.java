@@ -27,6 +27,12 @@ import com.github.unidbg.ios.file.DriverFileIO;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.file.TcpSocket;
 import com.github.unidbg.ios.file.UdpSocket;
+import com.github.unidbg.ios.mach.Mach;
+import com.github.unidbg.ios.mach.MachMessage;
+import com.github.unidbg.ios.mach.MachPort;
+import com.github.unidbg.ios.mach.MessageCall;
+import com.github.unidbg.ios.mach.SemaphorePort;
+import com.github.unidbg.ios.mach.TimerPort;
 import com.github.unidbg.ios.signal.Signals;
 import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.ios.struct.kernel.AslServerMessageRequest;
@@ -41,17 +47,12 @@ import com.github.unidbg.ios.struct.kernel.IOServiceGetMatchingServiceRequest;
 import com.github.unidbg.ios.struct.kernel.MachMsgHeader;
 import com.github.unidbg.ios.struct.kernel.MachPortOptions;
 import com.github.unidbg.ios.struct.kernel.MachPortReply;
-import com.github.unidbg.ios.struct.kernel.MachPortSetAttributesReply;
-import com.github.unidbg.ios.struct.kernel.MachPortSetAttributesRequest;
-import com.github.unidbg.ios.struct.kernel.MachPortTypeReply;
-import com.github.unidbg.ios.struct.kernel.MachPortTypeRequest;
 import com.github.unidbg.ios.struct.kernel.MachPortsLookupReply64;
 import com.github.unidbg.ios.struct.kernel.MachTimebaseInfo;
 import com.github.unidbg.ios.struct.kernel.MachVmMapReply;
 import com.github.unidbg.ios.struct.kernel.MachVmMapRequest;
 import com.github.unidbg.ios.struct.kernel.MakeMemoryEntryReply;
 import com.github.unidbg.ios.struct.kernel.MakeMemoryEntryRequest;
-import com.github.unidbg.ios.struct.kernel.MigReply;
 import com.github.unidbg.ios.struct.kernel.NotifyServerCancelReply;
 import com.github.unidbg.ios.struct.kernel.NotifyServerCancelRequest;
 import com.github.unidbg.ios.struct.kernel.NotifyServerGetStateReply;
@@ -71,7 +72,6 @@ import com.github.unidbg.ios.struct.kernel.RLimit;
 import com.github.unidbg.ios.struct.kernel.RUsage64;
 import com.github.unidbg.ios.struct.kernel.SemaphoreCreateReply;
 import com.github.unidbg.ios.struct.kernel.SemaphoreCreateRequest;
-import com.github.unidbg.ios.struct.kernel.SemaphoreDestroyReply;
 import com.github.unidbg.ios.struct.kernel.SemaphoreDestroyRequest;
 import com.github.unidbg.ios.struct.kernel.Stat64;
 import com.github.unidbg.ios.struct.kernel.StatFS;
@@ -113,9 +113,11 @@ import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.struct.TimeSpec;
 import com.github.unidbg.unix.struct.TimeVal64;
+import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
+import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -131,10 +133,7 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.Enumeration;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ThreadLocalRandom;
 
 import static com.github.unidbg.ios.MachO.MAP_MY_FIXED;
 import static com.github.unidbg.ios.file.SocketIO.*;
@@ -244,6 +243,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case -16:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _kernelrpc_mach_port_allocate_trap(emulator));
                     return;
+                case -17:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _kernelrpc_mach_port_destroy_trap(emulator));
+                    return;
                 case -18:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _kernelrpc_mach_port_deallocate_trap(emulator));
                     return;
@@ -258,6 +260,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     return;
                 case -22: // _mach_port_insert_member
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _mach_port_insert_member(emulator));
+                    return;
+                case -23:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _kernelrpc_mach_port_extract_member_trap(emulator));
                     return;
                 case -24:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _kernelrpc_mach_port_construct_trap(emulator));
@@ -280,6 +285,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case -31:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, mach_msg_trap(emulator));
                     return;
+                case -32:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, mach_msg_overwrite_trap(emulator));
+                    return;
                 case -33: // _semaphore_signal_trap
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _os_semaphore_signal(emulator));
                     return;
@@ -291,6 +299,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     return;
                 case -41: // _xpc_mach_port_guard
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _kernelrpc_mach_port_guard_trap(emulator));
+                    return;
+                case -42:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _kernelrpc_mach_port_unguard_trap(emulator));
                     return;
                 case -47:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, kern_invalid());
@@ -306,6 +317,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     return;
                 case -91: // mk_timer_create
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _mk_timer_create());
+                    return;
+                case -92: // mk_timer_destroy
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _mk_timer_destroy(emulator));
                     return;
                 case -93: // mk_timer_arm
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _mk_timer_arm(emulator));
@@ -680,7 +694,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, bsdthread_terminate(emulator));
                     return;
                 case 362:
-                    returnResult(emulator, kqueue());
+                    returnResult(emulator, kqueue(emulator));
                     return;
                 case 363:
                     returnResult(emulator, kevent(emulator, false));
@@ -767,7 +781,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     }
 
     private long kern_invalid() {
-        return KERN_INVALID_ARGUMENT;
+        return Mach.KERN_INVALID_ARGUMENT;
     }
 
     private long getrusage(Emulator<DarwinFileIO> emulator) {
@@ -907,18 +921,38 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private long _mach_port_insert_member(Emulator<?> emulator) {
+    private int _mach_port_insert_member(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int task = context.getIntArg(0);
         int name = context.getIntArg(1);
         int pset = context.getIntArg(2);
+        int result = isTask(task) ? ports.insertMember(name, pset) : Mach.MACH_SEND_INVALID_DEST;
         if (log.isDebugEnabled()) {
-            log.debug("_mach_port_insert_member task={}, name={}, pset={}", task, name, pset);
+            log.debug("_mach_port_insert_member task=0x{}, name=0x{}, pset=0x{}, result={}", Integer.toHexString(task), Integer.toHexString(name), Integer.toHexString(pset), result);
         }
         if (verbose) {
-            System.out.printf("mach_port_insert_member %d with pset=0x%x from %s%n", name, pset, emulator.getContext().getLRPointer());
+            System.out.printf("mach_port_insert_member 0x%x with pset=0x%x from %s%n", name, pset, emulator.getContext().getLRPointer());
         }
-        return 0;
+        return result;
+    }
+
+    /**
+     * @return whether a trap for a port is for the process itself. For another one the library sends a message then.
+     */
+    private boolean isTask(int name) {
+        return ports.getPort(name) == taskPort;
+    }
+
+    private int _kernelrpc_mach_port_extract_member_trap(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int task = context.getIntArg(0);
+        int name = context.getIntArg(1);
+        int pset = context.getIntArg(2);
+        int result = isTask(task) ? ports.extractMember(name, pset) : Mach.MACH_SEND_INVALID_DEST;
+        if (log.isDebugEnabled()) {
+            log.debug("_kernelrpc_mach_port_extract_member_trap task=0x{}, name=0x{}, pset=0x{}, result={}", Integer.toHexString(task), Integer.toHexString(name), Integer.toHexString(pset), result);
+        }
+        return result;
     }
 
     private int _kernelrpc_mach_port_move_member_trap(Emulator<?> emulator) {
@@ -926,10 +960,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int task = context.getIntArg(0);
         int member = context.getIntArg(1);
         int after = context.getIntArg(2);
+        int result = isTask(task) ? ports.moveMember(member, after) : Mach.MACH_SEND_INVALID_DEST;
         if (log.isDebugEnabled()) {
-            log.debug("_kernelrpc_mach_port_move_member_trap task={}, member={}, after={}", task, member, after);
+            log.debug("_kernelrpc_mach_port_move_member_trap task=0x{}, member=0x{}, after=0x{}, result={}", Integer.toHexString(task), Integer.toHexString(member), Integer.toHexString(after), result);
         }
-        return 0;
+        return result;
     }
 
     private int _kernelrpc_mach_port_destruct_trap(Emulator<?> emulator) {
@@ -938,38 +973,59 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int name = context.getIntArg(1);
         int srdelta = context.getIntArg(2);
         long guard = context.getLongArg(3);
+        int result = isTask(task) ? ports.destruct(name, srdelta, guard) : Mach.MACH_SEND_INVALID_DEST;
         if (log.isDebugEnabled()) {
-            log.debug("_kernelrpc_mach_port_destruct_trap task={}, name={}, srdelta={}, guard=0x{}", task, name, srdelta, Long.toHexString(guard));
+            log.debug("_kernelrpc_mach_port_destruct_trap task=0x{}, name=0x{}, srdelta={}, guard=0x{}, result={}", Integer.toHexString(task), Integer.toHexString(name), srdelta, Long.toHexString(guard), result);
         }
-        portContexts.remove(name);
-        return 0;
+        return result;
     }
 
-    private long _mk_timer_create() {
-        if (log.isDebugEnabled()) {
-            log.debug("_mk_timer_create");
-        }
-        return STATIC_PORT;
+    private int _mk_timer_create() {
+        int name = ports.createTimer(this::mach_absolute_time);
+        log.debug("_mk_timer_create name=0x{}", Integer.toHexString(name));
+        return name;
     }
 
-    private long _mk_timer_arm(Emulator<?> emulator) {
+    /**
+     * @return a KERN_*, KERN_SUCCESS only for the port of a timer
+     */
+    private int checkTimer(int name) {
+        int result = ports.checkReceive(name);
+        return result == Mach.KERN_SUCCESS && !(ports.getPort(name) instanceof TimerPort) ? Mach.KERN_INVALID_ARGUMENT : result;
+    }
+
+    private int _mk_timer_destroy(Emulator<?> emulator) {
+        int name = emulator.getContext().getIntArg(0);
+        int result = checkTimer(name);
+        log.debug("_mk_timer_destroy name=0x{}, result={}", Integer.toHexString(name), result);
+        return result == Mach.KERN_SUCCESS ? ports.destroy(name) : result;
+    }
+
+    private int _mk_timer_arm(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        int port = context.getIntArg(0);
+        int name = context.getIntArg(0);
         long time = context.getLongArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("_mk_timer_arm port={}, time={}", port, time);
+        int result = checkTimer(name);
+        log.debug("_mk_timer_arm name=0x{}, time={}, result={}", Integer.toHexString(name), time, result);
+        if (result == Mach.KERN_SUCCESS) {
+            ((TimerPort) ports.getPort(name)).arm(time);
         }
-        return 0;
+        return result;
     }
 
-    private long _mk_timer_cancel(Emulator<?> emulator) {
+    private int _mk_timer_cancel(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int name = context.getIntArg(0);
         Pointer result_time = context.getPointerArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("_mk_timer_cancel name={}, result_time={}", name, result_time);
+        int result = checkTimer(name);
+        log.debug("_mk_timer_cancel name=0x{}, result_time={}, result={}", Integer.toHexString(name), result_time, result);
+        if (result == Mach.KERN_SUCCESS) {
+            long time = ((TimerPort) ports.getPort(name)).cancel();
+            if (result_time != null) {
+                result_time.setLong(0, time);
+            }
         }
-        return 0;
+        return result;
     }
 
     protected boolean handleIndirect(Emulator<DarwinFileIO> emulator, int indirectNR) {
@@ -1025,24 +1081,32 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return false;
     }
 
-    private long _kernelrpc_mach_port_guard_trap(Emulator<?> emulator) {
+    private int _kernelrpc_mach_port_guard_trap(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int task = context.getIntArg(0);
         int name = context.getIntArg(1);
         long guard = context.getLongArg(2);
         int strict = context.getIntArg(3);
-        log.info("_kernelrpc_mach_port_guard_trap task={}, name={}, guard=0x{}, strict={}", task, name, Long.toHexString(guard), strict);
-        portContexts.put(name, guard); // the kernel keeps the guard as the context of the port
-        return 0;
+        int result = isTask(task) ? ports.guard(name, guard, strict != 0) : Mach.MACH_SEND_INVALID_DEST;
+        log.debug("_kernelrpc_mach_port_guard_trap task=0x{}, name=0x{}, guard=0x{}, strict={}, result={}", Integer.toHexString(task), Integer.toHexString(name), Long.toHexString(guard), strict, result);
+        return result;
     }
 
-    private long _os_semaphore_signal(Emulator<?> emulator) {
+    private int _kernelrpc_mach_port_unguard_trap(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int task = context.getIntArg(0);
+        int name = context.getIntArg(1);
+        long guard = context.getLongArg(2);
+        int result = isTask(task) ? ports.unguard(name, guard) : Mach.MACH_SEND_INVALID_DEST;
+        log.debug("_kernelrpc_mach_port_unguard_trap task=0x{}, name=0x{}, guard=0x{}, result={}", Integer.toHexString(task), Integer.toHexString(name), Long.toHexString(guard), result);
+        return result;
+    }
+
+    private int _os_semaphore_signal(Emulator<?> emulator) {
         int semaphore = emulator.getContext().getIntArg(0);
+        int result = signalSemaphore(semaphore);
         if (log.isDebugEnabled()) {
-            log.debug("_os_semaphore_signal semaphore={}", semaphore);
-        }
-        if (semaphore != 0) {
-            signalSemaphore(semaphore);
+            log.debug("_os_semaphore_signal semaphore=0x{}, result={}", Integer.toHexString(semaphore), result);
         }
         Logger log = ARM64SyscallHandler.log;
         if (!log.isDebugEnabled()) {
@@ -1051,7 +1115,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             createBreaker(emulator).debug("_os_semaphore_signal");
         }
-        return 0;
+        return result;
     }
 
     private int _kernelrpc_mach_port_allocate_trap(Emulator<?> emulator) {
@@ -1059,14 +1123,37 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int task = context.getIntArg(0);
         int right = context.getIntArg(1);
         Pointer name = context.getPointerArg(2);
+        if (!isTask(task)) {
+            return Mach.MACH_SEND_INVALID_DEST;
+        }
+        int port = ports.allocate(right);
         if (log.isDebugEnabled()) {
-            log.debug("_kernelrpc_mach_port_allocate_trap task={}, right={}, name={}", task, right, name);
+            log.debug("_kernelrpc_mach_port_allocate_trap right={}, name={}, port=0x{}", right, name, Integer.toHexString(port));
         }
-        name.setInt(0, STATIC_PORT);
         if (verbose) {
-            System.out.printf("mach_port_allocate %d with right=0x%x from %s%n", STATIC_PORT, right, emulator.getContext().getLRPointer());
+            System.out.printf("mach_port_allocate 0x%x with right=0x%x from %s%n", port, right, emulator.getContext().getLRPointer());
         }
-        return 0;
+        return returnName(port, name);
+    }
+
+    /**
+     * @param port MACH_PORT_NULL when an argument was not valid
+     */
+    private static int returnName(int port, Pointer name) {
+        if (port == Mach.MACH_PORT_NULL) {
+            return Mach.KERN_INVALID_VALUE;
+        }
+        name.setInt(0, port);
+        return Mach.KERN_SUCCESS;
+    }
+
+    private int _kernelrpc_mach_port_destroy_trap(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int task = context.getIntArg(0);
+        int name = context.getIntArg(1);
+        int result = isTask(task) ? ports.destroy(name) : Mach.MACH_SEND_INVALID_DEST;
+        log.debug("_kernelrpc_mach_port_destroy_trap task=0x{}, name=0x{}, result={}", Integer.toHexString(task), Integer.toHexString(name), result);
+        return result;
     }
 
     private int pthread_set_self(Emulator<?> emulator) {
@@ -1417,19 +1504,20 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return 1;
     }
 
-    private long _kernelrpc_mach_port_mod_refs_trap(Emulator<?> emulator) {
+    private int _kernelrpc_mach_port_mod_refs_trap(Emulator<?> emulator) {
         Arm64RegisterContext context = emulator.getContext();
         int task = context.getXInt(0);
         int name = context.getXInt(1);
         int right = context.getXInt(2);
         int delta = context.getXInt(3);
+        int result = isTask(task) ? ports.modifyReferences(name, right, delta) : Mach.MACH_SEND_INVALID_DEST;
         if (log.isDebugEnabled()) {
-            log.debug("_kernelrpc_mach_port_mod_refs_trap task={}, name={}, right={}, delta={}", task, name, right, delta);
+            log.debug("_kernelrpc_mach_port_mod_refs_trap task=0x{}, name=0x{}, right={}, delta={}, result={}", Integer.toHexString(task), Integer.toHexString(name), right, delta, result);
         }
         if (verbose) {
-            System.out.printf("mach_port_mod_refs %d with right=0x%x from %s%n", name, right, emulator.getContext().getLRPointer());
+            System.out.printf("mach_port_mod_refs 0x%x with right=0x%x from %s%n", name, right, emulator.getContext().getLRPointer());
         }
-        return 0;
+        return result;
     }
 
     private int _kernelrpc_mach_port_insert_right_trap(Emulator<?> emulator) {
@@ -1438,37 +1526,34 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int name = context.getIntArg(1);
         int poly = context.getIntArg(2);
         int polyPoly = context.getIntArg(3);
+        int result = isTask(task) ? ports.insertRight(name, poly, polyPoly) : Mach.MACH_SEND_INVALID_DEST;
         if (log.isDebugEnabled()) {
-            log.debug("_kernelrpc_mach_port_insert_right_trap task={}, name={}, poly={}, polyPoly={}", task, name, poly, polyPoly);
+            log.debug("_kernelrpc_mach_port_insert_right_trap task=0x{}, name=0x{}, poly=0x{}, polyPoly={}, result={}", Integer.toHexString(task), Integer.toHexString(name), Integer.toHexString(poly), polyPoly, result);
         }
         if (verbose) {
-            System.out.printf("mach_port_insert_right %d with poly=0x%x from %s%n", name, poly, emulator.getContext().getLRPointer());
+            System.out.printf("mach_port_insert_right 0x%x with poly=0x%x from %s%n", name, poly, emulator.getContext().getLRPointer());
         }
-        return 0;
+        return result;
     }
-
-    private int nextPort = 0x10003; // like the names of the kernel, and none of a thread
-    private final Map<Integer, Long> portContexts = new HashMap<>();
 
     private int _kernelrpc_mach_port_construct_trap(Emulator<?> emulator) {
         Arm64RegisterContext context = emulator.getContext();
         int task = context.getXInt(0);
-        Pointer options = context.getXPointer(1);
+        MachPortOptions options = new MachPortOptions(context.getXPointer(1));
+        options.unpack();
         long ctx = context.getXLong(2);
         Pointer name = context.getXPointer(3);
+        if (!isTask(task)) {
+            return Mach.MACH_SEND_INVALID_DEST;
+        }
+        int port = ports.construct(options.flags, options.mpl.mpl_qlimit, ctx);
         if (log.isDebugEnabled()) {
-            MachPortOptions portOptions = new MachPortOptions(options);
-            portOptions.unpack();
-            log.debug("_kernelrpc_mach_port_construct_trap task={}, options={}, context=0x{}, name={}, portOptions={}", task, options, Long.toHexString(ctx), name, portOptions);
+            log.debug("_kernelrpc_mach_port_construct_trap options={}, context=0x{}, name={}, port=0x{}", options, Long.toHexString(ctx), name, Integer.toHexString(port));
         }
-        int port = nextPort;
-        nextPort += 0x100;
-        portContexts.put(port, ctx);
-        name.setInt(0, port);
         if (verbose) {
-            System.out.printf("mach_port_construct %d from %s%n", port, emulator.getContext().getLRPointer());
+            System.out.printf("mach_port_construct 0x%x from %s%n", port, emulator.getContext().getLRPointer());
         }
-        return 0;
+        return returnName(port, name);
     }
 
     private long getaudit_addr(Emulator<?> emulator) {
@@ -2372,13 +2457,14 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         Backend backend = emulator.getBackend();
         int task = backend.reg_read(Arm64Const.UC_ARM64_REG_X0).intValue();
         int name = backend.reg_read(Arm64Const.UC_ARM64_REG_X1).intValue();
+        int result = isTask(task) ? ports.deallocate(name) : Mach.MACH_SEND_INVALID_DEST;
         if (log.isDebugEnabled()) {
-            log.debug("_kernelrpc_mach_port_deallocate_trap task={}, name={}", task, name);
+            log.debug("_kernelrpc_mach_port_deallocate_trap task=0x{}, name=0x{}, result={}", Integer.toHexString(task), Integer.toHexString(name), result);
         }
         if (verbose) {
-            System.out.printf("mach_port_deallocate %d from %s%n", name, emulator.getContext().getLRPointer());
+            System.out.printf("mach_port_deallocate 0x%x from %s%n", name, emulator.getContext().getLRPointer());
         }
-        return 0;
+        return result;
     }
 
     private int _workq_open(Emulator<?> emulator) {
@@ -2441,7 +2527,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             if (parked != null) {
                 parked.reuse(request);
             } else {
-                WorkqueueThread worker = new WorkqueueThread(emulator, incrementThreadId(emulator), start_wqthread, pthreadSize, request);
+                int threadId = incrementThreadId(emulator);
+                WorkqueueThread worker = new WorkqueueThread(emulator, threadId, getThreadPort(threadId), start_wqthread, pthreadSize, request);
                 emulator.getThreadDispatcher().addThread(worker);
                 worker.setSigMaskSet(new UnixSigSet(Signals.WORKER_MASK)); // not that of the thread that needs it
             }
@@ -2450,25 +2537,52 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
     // https://github.com/lunixbochs/usercorn/blob/master/go/kernel/mach/ports.go
     private int mach_msg_trap(Emulator<?> emulator) {
-        Backend backend = emulator.getBackend();
+        return mach_msg(emulator, emulator.getContext().getPointerArg(0));
+    }
+
+    private int mach_msg_overwrite_trap(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        UnidbgPointer msg = context.getPointerArg(0);
+        Pointer rcv_msg = context.getPointerArg(7);
+        return mach_msg(emulator, rcv_msg == null ? context.getPointerArg(0) : rcv_msg);
+    }
+
+    /**
+     * @param rcv_msg where the message that is received goes
+     */
+    private int mach_msg(Emulator<?> emulator, Pointer rcv_msg) {
+        RegisterContext context = emulator.getContext();
+        Pointer msg = context.getPointerArg(0);
         int option = context.getIntArg(1);
         int send_size = context.getIntArg(2);
         int rcv_size = context.getIntArg(3);
         int rcv_name = context.getIntArg(4);
         int timeout = context.getIntArg(5);
-        int notify = context.getIntArg(6);
-
-        msg.setSize(Math.max(send_size, rcv_size));
-
-        final MachMsgHeader header = new MachMsgHeader(msg);
-        header.unpack();
         if (log.isDebugEnabled()) {
-            log.debug("mach_msg_trap msg={}, option=0x{}, send_size={}, rcv_size={}, rcv_name={}, timeout={}, notify={}, LR={}, header={}", msg, Integer.toHexString(option), send_size, rcv_size, rcv_name, timeout, notify, context.getLRPointer(), header);
+            log.debug("mach_msg msg={}, option=0x{}, send_size={}, rcv_size={}, rcv_name=0x{}, timeout={}, rcv_msg={}, LR={}", msg, Integer.toHexString(option), send_size, rcv_size, Integer.toHexString(rcv_name), timeout, rcv_msg, context.getLRPointer());
         }
+        MessageCall call = getMessenger(emulator).start(msg, option, send_size, rcv_size, rcv_name, timeout, rcv_msg);
+        if (call.isReady()) {
+            int result = call.finish();
+            if (result == Mach.MACH_SEND_TIMED_OUT || result == Mach.MACH_RCV_TIMED_OUT) {
+                yieldThread(emulator, result); // it may try again and again until another thread has done its part
+            }
+            return result;
+        }
+        if (canWait(emulator)) {
+            return waitFor(emulator, new PollWaiter(call::isReady, call::finish, -1, call::interrupt));
+        }
+        waitInJava("mach_msg", call::isReady, call.getTimeout());
+        return call.finish();
+    }
 
-        final UnidbgPointer request = (UnidbgPointer) msg.share(header.size());
+    @Override
+    final int handleMessage(Emulator<?> emulator, UnidbgPointer message, MachMessage machMessage) {
+        Backend backend = emulator.getBackend();
+        final MachMsgHeader header = new MachMsgHeader(message);
+        header.unpack();
+        log.debug("handleMessage header={}", header);
+
+        final UnidbgPointer request = (UnidbgPointer) message.share(header.size());
 
         switch (header.msgh_id) {
             case 3409: // task_get_special_port
@@ -2486,21 +2600,18 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     header.toReply(true, reply.size());
 
                     reply.body.msgh_descriptor_count = 1;
-                    reply.port.name = BOOTSTRAP_PORT; // I just chose 11 randomly here
-                    reply.port.pad1 = 0;
-                    reply.port.pad2 = 0;
-                    reply.port.disposition = 17; // meaning?
-                    reply.port.type = MACH_MSG_PORT_DESCRIPTOR;
+                    reply.port.setSendRight(getServicePort("bootstrap"));
                     reply.pack();
                     if (log.isDebugEnabled()) {
                         log.debug("task_get_special_port reply={}", reply);
                     }
                     if (verbose) {
-                        System.out.printf("task_get_special_port %d from %s%n", BOOTSTRAP_PORT, emulator.getContext().getLRPointer());
+                        System.out.printf("task_get_special_port 0x%x from %s%n", reply.port.name, emulator.getContext().getLRPointer());
                     }
 
                     return MACH_MSG_SUCCESS;
                 }
+                break;
             }
             case 200: // host_info
             {
@@ -2534,6 +2645,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     }
                     return MACH_MSG_SUCCESS;
                 }
+                break;
             }
             case 206: // host_get_clock_service
             {
@@ -2549,11 +2661,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 header.toReply(true, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
-                reply.clock_server.name = CLOCK_SERVER_PORT; // I just chose 13 randomly here
-                reply.clock_server.pad1 = 0;
-                reply.clock_server.pad2 = 0;
-                reply.clock_server.disposition = 17; // meaning?
-                reply.clock_server.type = MACH_MSG_PORT_DESCRIPTOR;
+                reply.clock_server.setSendRight(getServicePort("clock"));
                 reply.pack();
                 if (log.isDebugEnabled()) {
                     log.debug("host_get_clock_service reply={}", reply);
@@ -2574,12 +2682,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 header.toReply(true, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
-                reply.semaphore.name = ThreadLocalRandom.current().nextInt() & 0x7fffffff;
-                createSemaphore(reply.semaphore.name, args.value);
-                reply.semaphore.pad1 = 0;
-                reply.semaphore.pad2 = 0;
-                reply.semaphore.disposition = 17; // meaning?
-                reply.semaphore.type = MACH_MSG_PORT_DESCRIPTOR;
+                reply.semaphore.setSendRight(createSemaphore(args.value));
                 reply.pack();
                 if (log.isDebugEnabled()) {
                     log.debug("semaphore_create reply={}", reply);
@@ -2593,20 +2696,12 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 if (log.isDebugEnabled()) {
                     log.debug("semaphore_destroy args={}", args);
                 }
-                destroySemaphore(args.semaphore.name);
-
-                // Not unpacked: the request has no NDR, so its bytes are not to be kept
-                SemaphoreDestroyReply reply = new SemaphoreDestroyReply(request);
-
-                header.toReply(false, reply.size());
-
-                reply.NDR.int_rep = 1; // NDR_INT_LITTLE_ENDIAN
-                reply.retCode = 0;
-                reply.pack();
-                if (log.isDebugEnabled()) {
-                    log.debug("semaphore_destroy reply={}", reply);
+                MachPort semaphore = machMessage.getPort(0);
+                if (!(semaphore instanceof SemaphorePort)) {
+                    return replyResult(request, header, Mach.KERN_INVALID_ARGUMENT);
                 }
-                return MACH_MSG_SUCCESS;
+                semaphore.destroy();
+                return replyResult(request, header, Mach.KERN_SUCCESS);
             }
             case 4807: // vm_copy
             {
@@ -2679,11 +2774,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     log.debug("vm_region_recurse_64 args={}", args);
                 }
 
-                VmRegionRecurse64Reply reply = new VmRegionRecurse64Reply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
                 MemoryMap memoryMap = null;
                 for (MemoryMap mm : emulator.getMemory().getMemoryMap()) {
                     if (args.getAddress() >= mm.base && args.getAddress() < mm.base + mm.size) {
@@ -2691,10 +2781,14 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                         break;
                     }
                 }
-
                 if (memoryMap == null) {
-                    break;
+                    return replyResult(request, header, Mach.KERN_INVALID_ADDRESS);
                 }
+
+                VmRegionRecurse64Reply reply = new VmRegionRecurse64Reply(request);
+                reply.unpack();
+
+                header.toReply(false, reply.size());
 
                 reply.NDR = args.NDR;
                 reply.retCode = 0; // success
@@ -2802,7 +2896,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 reply.body.msgh_descriptor_count = 1;
                 reply.ret = 0;
                 reply.code = 0;
-                reply.clientId = STATIC_PORT;
+                reply.clientId = NOTIFY_CLIENT_ID;
                 reply.status = NOTIFY_STATUS_OK;
                 reply.pack();
 
@@ -2877,7 +2971,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 reply.code = 0;
                 reply.shmsize = 0;
                 reply.slot = 0;
-                reply.clientId = STATIC_PORT;
+                reply.clientId = NOTIFY_CLIENT_ID;
                 reply.status = NOTIFY_STATUS_OK;
                 reply.pack();
 
@@ -2910,7 +3004,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 reply.body.msgh_descriptor_count = 1;
                 reply.ret = 0;
                 reply.code = 0;
-                reply.clientId = STATIC_PORT;
+                reply.clientId = NOTIFY_CLIENT_ID;
                 reply.status = NOTIFY_STATUS_OK;
                 reply.pack();
 
@@ -2926,11 +3020,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 header.toReply(true, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
-                reply.port.name = STATIC_PORT;
-                reply.port.pad1 = 0;
-                reply.port.pad2 = 0;
-                reply.port.disposition = 17;
-                reply.port.type = MACH_MSG_PORT_DESCRIPTOR;
+                reply.port.setSendRight(getServicePort("IO master"));
                 reply.pack();
 
                 if (log.isDebugEnabled()) {
@@ -2951,75 +3041,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 header.toReply(true, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
-                reply.port.name = STATIC_PORT;
-                reply.port.pad1 = 0;
-                reply.port.pad2 = 0;
-                reply.port.disposition = 17;
-                reply.port.type = MACH_MSG_PORT_DESCRIPTOR;
+                reply.port.setSendRight(getServicePort("IO service"));
                 reply.pack();
 
                 if (log.isDebugEnabled()) {
                     log.debug("io_service_get_matching_service reply={}", reply);
-                }
-                return MACH_MSG_SUCCESS;
-            }
-            case 3228: { // mach_port_get_context
-                MachPortTypeRequest args = new MachPortTypeRequest(request);
-                args.unpack();
-
-                MigReply reply = new MigReply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size() + 8);
-
-                long portContext = portContexts.get(args.name);
-                reply.retCode = 0;
-                reply.pack();
-                request.setLong(reply.size(), portContext);
-
-                if (log.isDebugEnabled()) {
-                    log.debug("mach_port_get_context args={}, context=0x{}", args, Long.toHexString(portContext));
-                }
-                return MACH_MSG_SUCCESS;
-            }
-            case 3218: { // _kernelrpc_mach_port_set_attributes
-                MachPortSetAttributesRequest args = new MachPortSetAttributesRequest(request);
-                args.unpack();
-                if (log.isDebugEnabled()) {
-                    log.debug("_kernelrpc_mach_port_set_attributes args={}", args);
-                }
-
-                MachPortSetAttributesReply reply = new MachPortSetAttributesReply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
-                reply.retCode = 0;
-                reply.pack();
-
-                if (log.isDebugEnabled()) {
-                    log.debug("_kernelrpc_mach_port_set_attributes reply={}", reply);
-                }
-                return MACH_MSG_SUCCESS;
-            }
-            case 3201: { // _kernelrpc_mach_port_type
-                MachPortTypeRequest args = new MachPortTypeRequest(request);
-                args.unpack();
-                if (log.isDebugEnabled()) {
-                    log.debug("_kernelrpc_mach_port_type args={}", args);
-                }
-
-                MachPortTypeReply reply = new MachPortTypeReply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
-                reply.retCode = 0;
-                reply.ptype = 0x70000;
-                reply.pack();
-
-                if (log.isDebugEnabled()) {
-                    log.debug("_kernelrpc_mach_port_type reply={}", reply);
                 }
                 return MACH_MSG_SUCCESS;
             }
@@ -3036,11 +3062,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 header.toReply(true, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
-                reply.port.name = STATIC_PORT;
-                reply.port.pad1 = 0;
-                reply.port.pad2 = 0;
-                reply.port.disposition = 17;
-                reply.port.type = MACH_MSG_PORT_DESCRIPTOR;
+                reply.port.setSendRight(getServicePort("IO notification"));
                 reply.pack();
 
                 if (log.isDebugEnabled()) {
@@ -3072,16 +3094,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 }
 
                 if (memoryRegion == null) {
-                    header.setMsgBits(false);
-                    header.msgh_size = 0x24;
-                    header.pack();
-                    reply.retCode1 = 1;
-                    reply.pack();
-
-                    if (log.isDebugEnabled()) {
-                        log.debug("vm_region_64 no region at address=0x{}, reply={}", Long.toHexString(args.address), reply);
-                    }
-                    return MACH_MSG_SUCCESS;
+                    log.debug("vm_region_64 no region at address=0x{}", Long.toHexString(args.address));
+                    return replyResult(request, header, Mach.KERN_INVALID_ADDRESS);
                 }
 
                 reply.NDR.mig_vers = 1;
@@ -3176,12 +3190,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     createBreaker(emulator).debug("Unsupported task_info flavor=" + args.flavor);
                 }
                 return -1;
-            }
-            case 78: { // _dispatch_send_wakeup_runloop_thread
-                if (log.isDebugEnabled()) {
-                    log.debug("_dispatch_send_wakeup_runloop_thread");
-                }
-                return MACH_MSG_SUCCESS;
             }
             case 3402: { // task_threads
                 TaskThreadsReply64 reply = new TaskThreadsReply64(request);
@@ -3391,52 +3399,48 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 return MACH_MSG_SUCCESS;
             }
             case 217: { // host_request_notification of a change of the calendar, which there is none of here
-                request.setLong(0, request.getLong(16)); // the NDR, which follows the descriptor of the port to notify
-                MigReply reply = new MigReply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
-                reply.retCode = 0;
-                reply.pack();
-                return MACH_MSG_SUCCESS;
+                return replyResult(request, header, Mach.KERN_SUCCESS);
             }
             case 216: // host_statistics
                 if (host_statistics(request, header)) {
                     return MACH_MSG_SUCCESS;
                 }
+                break;
             default:
-                log.warn("mach_msg_trap header={}, size={}, lr={}", header, header.size(), UnidbgPointer.register(emulator, Arm64Const.UC_ARM64_REG_LR));
-                if (log.isDebugEnabled() || LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
-                    createBreaker(emulator).debug("Unhandled mach_msg_trap id=" + header.msgh_id);
-                }
                 break;
         }
 
+        log.warn("mach_msg_trap message={}, body={}, lr={}", machMessage, Hex.encodeHexString(machMessage.getBody()), UnidbgPointer.register(emulator, Arm64Const.UC_ARM64_REG_LR));
+        if (log.isDebugEnabled() || LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
+            createBreaker(emulator).debug("Unhandled mach_msg_trap id=" + header.msgh_id);
+        }
         return -1;
     }
 
-    private static final int BOOTSTRAP_PORT = 11;
-    private static final int CLOCK_SERVER_PORT = 13;
+    private static final int NOTIFY_CLIENT_ID = 0x88;
 
     private int task_self_trap() {
-        log.debug("task_self_trap");
-        return 1;
+        int name = ports.copyOut(taskPort.makeSend());
+        log.debug("task_self_trap name=0x{}", Integer.toHexString(name));
+        return name;
     }
 
     private int host_self_trap() {
-        log.debug("host_self_trap");
-        return 2;
+        int name = getServicePort("host");
+        log.debug("host_self_trap name=0x{}", Integer.toHexString(name));
+        return name;
     }
 
     private int mach_reply_port() {
-        log.debug("mach_reply_port");
-        return 4;
+        int name = ports.createPort();
+        log.debug("mach_reply_port name=0x{}", Integer.toHexString(name));
+        return name;
     }
 
-    private long audit_session_self() {
-        log.debug("audit_session_self");
-        return 5;
+    private int audit_session_self() {
+        int name = getServicePort("audit session");
+        log.debug("audit_session_self name=0x{}", Integer.toHexString(name));
+        return name;
     }
 
     /**

@@ -107,8 +107,8 @@ take out what gets done, and add what a change leaves open.
   a query for one interface, and browsing for or registering services throw. A record is always valid for 60 seconds, a
   `CNAME` is not told of, and the other threads wait for the host meanwhile. The guest's `/etc/hosts` is only asked, by
   the library, for a name that the host does not have.
-- `getaddrinfo_async_start` fails, as it needs a mach port.
-- A read that waits gives the end when another thread closes its descriptor, where a device fails with `EBADF`.
+- A call that waits goes on when another thread closes its descriptor while a copy that `dup` made is left. A device ends
+  the call as without a copy.
 - The descriptors of `SCM_RIGHTS` are the only control data. `sendmsg` throws with any for UDP, and `recvmsg` never gives
   what an option asks for, such as `SO_TIMESTAMP` or `IP_RECVDSTADDR`.
 - A socket that is sent over itself, or two that are sent over each other, stay open when the guest closes them. The kernel
@@ -127,14 +127,72 @@ take out what gets done, and add what a change leaves open.
   are at a time: the kernel has a limit.
 - `dispatch_sync` does not wait for the blocks that are on the queue before it: `LibDispatchPatcher` makes every queue
   look empty to it.
-- A kqueue never reports a mach port, so that a dispatch source for one stays silent.
 - `EVFILT_VNODE` only tells of what the guest does to a file, not of what the host does. For messages, of UDP or `AF_UNIX`,
   the low water mark of `NOTE_LOWAT` is ignored. A kqueue never tells of the end of the standard input, and a poll always
   tells that there is some.
 - Launchd knows the notification center and the system log only, and of these nothing but the messages in
   `mach_msg_trap`. `NSFileCoordinator` does nothing, by a default in `.GlobalPreferences.plist`, as there is no
   `filecoordinationd`.
-- All mach ports have the same name, 0x88, except those of `mach_port_construct`.
+- `thread_get_state`, `thread_info` and the other requests about a thread tell of the one that runs, whatever port they
+  are sent to, and `task_threads` gives no threads.
+
+### CFNetwork and Security
+
+Both frameworks are stand-ins with a few functions (`src/main/native/ios/Frameworks`), not those of iOS 7.1. A function that
+they lack is not bound: a call of it jumps to the address 0, and nothing tells its name.
+
+- Foundation uses 283 symbols of `CFNetwork`, of which 269 are missing. Among them are `CFURLRequestCreate`, so that
+  `[NSURLRequest requestWithURL:]` fails, and all of the connections, the cookies, the cache and `CFHTTPMessage`:
+  `NSURLConnection` makes no request.
+- The tasks of an `NSURLSession` are `nil`, so no completion handler is called.
+- `CFURLRequestSetTimeoutInterval` does nothing, and `CFNetworkCopySystemProxySettings` always tells of a device without a
+  proxy.
+- The keychain knows an item by `kSecClass` and `kSecAttrAccount` alone: `kSecAttrService` and the access groups are
+  ignored, and a query without an account finds nothing. It gives the data only, and that only for `kSecMatchLimitOne`.
+  `SecItemAdd` replaces an item where a device fails with `errSecDuplicateItem`, and `SecItemUpdate` is missing.
+- `SecKeyRawVerify` succeeds with any signature, and a `SecKey` does not keep what it was made from.
+- `SecRandomCopyBytes` always gives the bytes 0, 1, 2 and so on.
+- `SecTrust`, `SecPolicy`, `SSLContext`, and all of `SecCertificate` but `SecCertificateCreateWithData` are missing.
+
+### Other stand-in frameworks
+
+The rest of the frameworks are stand-ins as well, most of them empty, so that a program that links them loads. A missing
+class is nil, and so is all that it is asked for. Those that give wrong answers, the ones most worth doing again first:
+
+- What newer systems added to Foundation is in the stand-in for `UIKit`, so a program without that has none of it:
+  - A timer of `+[NSTimer timerWithTimeInterval:repeats:block:]` crashes when it fires, and
+    `scheduledTimerWithTimeInterval:repeats:block:` is missing.
+  - `-[NSKeyedArchiver initRequiringSecureCoding:]` gives nil, `archivedDataWithRootObject:requiringSecureCoding:error:` is
+    missing, and `-[NSDateFormatter setLocalizedDateFormatFromTemplate:]` does nothing, which leaves an empty format.
+  - `isOperatingSystemAtLeastVersion:` is true for any version, although `operatingSystemVersion` is 7.1.2, and
+    `isLowPowerModeEnabled` is true.
+  - Of the constant literals `@2` has the `boolValue` NO and throws for `doubleValue`, and `@1.5` crashes, as there is no
+    `NSConstantDoubleNumber`.
+- `SystemConfiguration`: every host is reachable over the mobile network and is an address of the device at once
+  (`IsWWAN` and `IsLocalAddress`). `SCNetworkReachabilitySetCallback` calls back before it returns, not when the target is
+  scheduled, and crashes when the callback is taken away with NULL. `SCNetworkReachabilityCreateWithAddress` gives a
+  string. The dictionary of `CNCopyCurrentNetworkInfo` compares its keys by address, so `@"SSID"` finds nothing. The
+  functions of `SCDynamicStore` that Foundation uses are missing. `Network` has no `nw_path_monitor` that ever reports.
+- `UIKit`: the device says that it is an iPad, as `UIUserInterfaceIdiomPhone` is 1 instead of 0, and the values of
+  `UIAccessibilityContrast` and `UIUserInterfaceLevel` are one too high too. The screen has 768 x 1024 points at a scale of
+  1, where the iPhone 5s that the other answers tell of has 320 x 568 at 2. `beginBackgroundTaskWithExpirationHandler:`
+  and `beginGeneratingDeviceOrientationNotifications` throw, `UIPasteboard` is missing, a `UIColor` forgets its color, and
+  `+[UIImage imageWithContentsOfFile:]` crashes when there is no such file.
+- `CoreGraphics`: `CGRectEqualToRect` is always true and `CGColorEqualToColor` always false. The objects are no CF
+  objects, so `CFRetain` crashes. `CGContextDrawImage` copies the whole image as RGBA, whatever the rectangle, the format
+  and the size of the bitmap are, and so writes past the end of a smaller one. `CGImageRelease`, `CGRectNull` and all of
+  the transforms and paths are missing.
+- `IOKit` is empty. `libMobileGestalt` uses 32 of its functions and `Foundation` 5. `MGCopyAnswer` knows `ProductType`,
+  `ProductVersion` and `DeviceClass`, but crashes for `UniqueDeviceID`, `SerialNumber`, `WifiAddress` and
+  `UserAssignedDeviceName`, for which it asks a helper.
+- `CoreMedia`: `CMTimeMake` and `CMTimeMakeWithSeconds` leave the result as it was, since they take it for an argument, and
+  `CMTimeGetSeconds` drops the fraction. The other functions for a `CMTime` are missing.
+- `CoreTelephony`: the codes of the carrier are the texts "MCC" and "MNC". Only its name can be set from outside.
+- `JavaScriptCore` has no `JSContext`: a script gives nil.
+
+Not worth it as long as nothing asks for them: `AppKit`, `AVFoundation`, `CoreData` and `CoreText`, which hold a few
+classes or names each, and the private frameworks. But for `CoreServicesInternal`, which is that of iOS 7.1, these are
+empty, and of the libraries here only `liblockdown` uses one: two functions of `MobileKeyBag`.
 
 ## Backends
 

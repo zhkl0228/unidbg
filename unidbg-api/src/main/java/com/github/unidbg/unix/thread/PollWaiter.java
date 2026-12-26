@@ -16,7 +16,7 @@ public class PollWaiter extends CallWaiter {
     private final BooleanSupplier ready;
     private final IntSupplier call;
     private final long waitMillis;
-    private final int interruptedResult;
+    private final IntSupplier interruptedCall;
     private final long startNanos;
 
     /**
@@ -24,17 +24,17 @@ public class PollWaiter extends CallWaiter {
      * @param waitMillis negative to wait without a limit
      */
     public PollWaiter(BooleanSupplier ready, IntSupplier call, long waitMillis) {
-        this(ready, call, waitMillis, -UnixEmulator.EINTR);
+        this(ready, call, waitMillis, () -> -UnixEmulator.EINTR);
     }
 
     /**
-     * @param interruptedResult what the call returns when a signal ended the wait
+     * @param interruptedCall gives what the call returns when a signal ended the wait
      */
-    public PollWaiter(BooleanSupplier ready, IntSupplier call, long waitMillis, int interruptedResult) {
+    public PollWaiter(BooleanSupplier ready, IntSupplier call, long waitMillis, IntSupplier interruptedCall) {
         this.ready = ready;
         this.call = call;
         this.waitMillis = waitMillis;
-        this.interruptedResult = interruptedResult;
+        this.interruptedCall = interruptedCall;
         this.startNanos = System.nanoTime();
     }
 
@@ -63,7 +63,7 @@ public class PollWaiter extends CallWaiter {
 
     @Override
     protected int getResult() {
-        return interrupted ? interruptedResult : call.getAsInt();
+        return interrupted ? interruptedCall.getAsInt() : call.getAsInt();
     }
 
 }

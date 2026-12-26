@@ -174,6 +174,31 @@ int waiting() {
     return 0;
 }
 
+static void *close_later(void *arg) {
+    usleep(20000);
+    close((int) (long) arg);
+    return NULL;
+}
+
+// The kernel keeps the socket until the call returns
+int closing() {
+    char buf[8];
+    struct sockaddr_in address;
+    struct timeval timeout = {.tv_sec = 0, .tv_usec = 60000};
+    for (int i = 0; i < 2; i++) {
+        int fd = open_bound(&address);
+        CHECK(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0);
+        pthread_t thread;
+        CHECK(pthread_create(&thread, NULL, close_later, (void *) (long) fd) == 0);
+        long start = millis();
+        FAILS(i == 0 ? recv(fd, buf, sizeof(buf), 0) : read(fd, buf, sizeof(buf)), EAGAIN);
+        CHECK(millis() - start >= 59);
+        CHECK(pthread_join(thread, NULL) == 0);
+        FAILS(recv(fd, buf, sizeof(buf), 0), EBADF);
+    }
+    return 0;
+}
+
 static void *upper_case(void *arg) {
     int fd = (int) (long) arg;
     char buf[64];

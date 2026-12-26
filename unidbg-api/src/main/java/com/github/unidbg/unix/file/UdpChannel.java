@@ -190,6 +190,9 @@ public final class UdpChannel {
         if (received != null || refused) {
             return true;
         }
+        if (!channel.isOpen()) {
+            return false; // nothing comes any more
+        }
         if (receiveBuffer == null) {
             receiveBuffer = ByteBuffer.allocate(MAX_DATAGRAM_SIZE);
         }

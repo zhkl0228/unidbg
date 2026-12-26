@@ -483,8 +483,13 @@ API int event_waits() {
   EXPECT(1, kevent(kq, NULL, 0, &event, 1, NULL));
   finish(&action);
   CHECK(event.flags == (EV_ADD | EV_EOF) && event.data == 0);
-  close(fds[0]);
-  close(kq);
+  watch(kq, fds[0], EVFILT_READ, EV_DELETE);
+  later(&action, do_close, fds[0], 0);
+  EXPECT(0, get_events(kq, &event, 1, 50));
+  finish(&action);
+  later(&action, do_close, kq, 0);
+  EXPECT(-EBADF, kevent(kq, NULL, 0, &event, 1, NULL));
+  finish(&action);
   return 0;
 }
 

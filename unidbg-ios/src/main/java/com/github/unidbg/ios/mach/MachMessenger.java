@@ -1,0 +1,367 @@
+package com.github.unidbg.ios.mach;
+
+import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.ARM;
+import com.github.unidbg.pointer.UnidbgPointer;
+import com.sun.jna.Pointer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Sends the messages of the process, and receives those for it. What is sent to the kernel or to a service is answered at
+ * once.
+ */
+public final class MachMessenger implements Mach {
+
+    private static final Logger log = LoggerFactory.getLogger(MachMessenger.class);
+
+    /**
+     * The kernel and the services.
+     */
+    public interface Server {
+        /**
+         * @param message the header with the request, which the reply takes the place of
+         * @param request has the rights that came with it, which stay with the server
+         * @return MACH_MSG_SUCCESS, or what the call of the guest returns in place of a reply
+         */
+        int handle(UnidbgPointer message, MachMessage request);
+    }
+
+    /**
+     * Where the header has its fields: msgh_bits, msgh_size, msgh_remote_port, msgh_local_port, msgh_reserved and msgh_id
+     */
+    private static final int SIZE_OFFSET = 4;
+    private static final int REMOTE_PORT_OFFSET = 8;
+    private static final int LOCAL_PORT_OFFSET = 12;
+    private static final int RESERVED_OFFSET = 16;
+    private static final int ID_OFFSET = 20;
+
+    private static final int DESCRIPTOR_TYPE_OFFSET = 11; // of each kind of them
+    private static final int MACH_MSGH_BITS_PORTS = 0xffff;
+
+    private static final int REPLY_SIZE = 0x1000; // is enough for each reply of the server
+
+    private final Emulator<?> emulator;
+    private final PortSpace ports;
+    private final MachPort task;
+    private final Server server;
+    private final PortRequests portRequests;
+    private final int[] sender;
+
+    private UnidbgPointer serverBuffer;
+    private int serverBufferSize;
+
+    /**
+     * @param task the port of the process, which its requests on ports are for
+     */
+    public MachMessenger(Emulator<?> emulator, PortSpace ports, MachPort task, Server server) {
+        this.emulator = emulator;
+        this.ports = ports;
+        this.task = task;
+        this.server = server;
+        this.portRequests = new PortRequests(ports);
+        // The uid and gid, then the audit id, both ids twice, the pid, the audit session and the version of the pid
+        this.sender = new int[]{0, 0, -1, 0, 0, 0, 0, emulator.getPid(), 0, 1};
+    }
+
+    public PortSpace getPorts() {
+        return ports;
+    }
+
+    /**
+     * mach_msg_overwrite
+     *
+     * @param receiveBuffer where the message that is received goes
+     */
+    public MessageCall start(Pointer buffer, int option, int sendSize, int receiveSize, int receiveName, int timeout, Pointer receiveBuffer) {
+        MessageCall call = new MessageCall(this, buffer, option, receiveSize, receiveName, timeout, receiveBuffer);
+        if ((option & MACH_SEND_MSG) == 0) {
+            call.startReceive();
+            return call;
+        }
+        List<Runnable> deallocations = new ArrayList<>();
+        try {
+            byte[] data = getData(buffer, sendSize);
+            MachMessage message = copyIn(data, option, deallocations);
+            log.debug("send message={}", message);
+            if (message.destination.port.isOutside()) {
+                int result = request(message, data);
+                if (result == MACH_MSG_SUCCESS) {
+                    call.startReceive();
+                } else {
+                    call.fail(result);
+                }
+            } else {
+                call.setMessage(message);
+            }
+        } catch (MachException e) {
+            log.debug("send buffer={}, size={}, option=0x{}, error=0x{}", buffer, sendSize, Integer.toHexString(option), Integer.toHexString(e.result));
+            call.fail(e.result);
+        } finally {
+            deallocations.forEach(Runnable::run);
+        }
+        return call;
+    }
+
+    private static byte[] getData(Pointer buffer, int size) throws MachException {
+        if (size < MachMessage.HEADER_SIZE || size % 4 != 0) {
+            throw new MachException(MACH_SEND_MSG_TOO_SMALL);
+        }
+        return buffer.getByteArray(0, size);
+    }
+
+    private static boolean isSend(int disposition) {
+        return disposition >= MACH_MSG_TYPE_MOVE_SEND && disposition <= MACH_MSG_TYPE_MAKE_SEND_ONCE;
+    }
+
+    /**
+     * Takes a message from the process with all that it carries.
+     *
+     * @param deallocations gets what takes the memory that goes with the message, of which a server reads the original
+     */
+    private MachMessage copyIn(byte[] data, int option, List<Runnable> deallocations) throws MachException {
+        ByteBuffer header = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        int bits = header.getInt(0);
+        int destination = header.getInt(REMOTE_PORT_OFFSET);
+        int reply = header.getInt(LOCAL_PORT_OFFSET);
+        int destinationDisposition = bits & 0xff;
+        int replyDisposition = bits >> 8 & 0xff;
+        if ((bits & ~(MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS_PORTS)) != 0 || !isSend(destinationDisposition) ||
+                (replyDisposition == 0 ? reply != MACH_PORT_NULL : !isSend(replyDisposition))) {
+            throw new MachException(MACH_SEND_INVALID_HEADER);
+        }
+        PortRight[] rights = ports.copyInHeader(destination, destinationDisposition, reply, replyDisposition);
+        if ((option & MACH_SEND_NOTIFY) != 0 && rights[0].type == MACH_MSG_TYPE_MOVE_SEND && !rights[0].port.isOutside() && rights[0].port.isFull()) {
+            ports.armRequest(destination);
+        }
+        boolean complex = (bits & MACH_MSGH_BITS_COMPLEX) != 0;
+        byte[] body = Arrays.copyOfRange(data, MachMessage.HEADER_SIZE, data.length);
+        List<MessageDescriptor> descriptors = new ArrayList<>();
+        MachMessage message = new MachMessage(header.getInt(ID_OFFSET), header.getInt(RESERVED_OFFSET), complex, rights[0], rights[1], body, descriptors, sender);
+        if (complex) {
+            try {
+                copyInDescriptors(ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN), descriptors, deallocations);
+            } catch (MachException e) {
+                message.destroy();
+                throw e;
+            }
+        }
+        return message;
+    }
+
+    private void copyInDescriptors(ByteBuffer body, List<MessageDescriptor> descriptors, List<Runnable> deallocations) throws MachException {
+        int count = body.getInt(0);
+        int[] offsets = new int[count];
+        int offset = 4;
+        for (int i = 0; i < count; i++) {
+            offsets[i] = offset;
+            if (offset + DESCRIPTOR_TYPE_OFFSET >= body.capacity()) {
+                throw new MachException(MACH_SEND_MSG_TOO_SMALL);
+            }
+            offset += body.get(offset + DESCRIPTOR_TYPE_OFFSET) == MACH_MSG_PORT_DESCRIPTOR ? MessageDescriptor.Right.SIZE : MessageDescriptor.Memory.SIZE;
+        }
+        if (offset > body.capacity()) {
+            throw new MachException(MACH_SEND_MSG_TOO_SMALL);
+        }
+        for (int start : offsets) {
+            descriptors.add(copyInDescriptor(body, start, deallocations));
+        }
+    }
+
+    private MessageDescriptor copyInDescriptor(ByteBuffer body, int offset, List<Runnable> deallocations) throws MachException {
+        int type = body.get(offset + DESCRIPTOR_TYPE_OFFSET);
+        switch (type) {
+            case MACH_MSG_PORT_DESCRIPTOR:
+                return new MessageDescriptor.Right(offset, copyInRight(body.getInt(offset), body.get(offset + 10)));
+            case MACH_MSG_OOL_DESCRIPTOR: {
+                int copy = body.get(offset + 9);
+                if (copy != MACH_MSG_PHYSICAL_COPY && copy != MACH_MSG_VIRTUAL_COPY) {
+                    throw new MachException(MACH_SEND_INVALID_TYPE);
+                }
+                return new MessageDescriptor.Memory(offset, copyInMemory(body, offset, body.getInt(offset + 12), deallocations), copy);
+            }
+            case MACH_MSG_OOL_PORTS_DESCRIPTOR: {
+                int disposition = body.get(offset + 10);
+                ByteBuffer names = ByteBuffer.wrap(copyInMemory(body, offset, body.getInt(offset + 12) * 4, deallocations)).order(ByteOrder.LITTLE_ENDIAN);
+                List<PortRight> rights = new ArrayList<>();
+                while (names.hasRemaining()) {
+                    try {
+                        rights.add(copyInRight(names.getInt(), disposition));
+                    } catch (MachException e) {
+                        rights.forEach(PortRight::release);
+                        throw e;
+                    }
+                }
+                return new MessageDescriptor.Rights(offset, PortRight.toType(disposition), rights);
+            }
+            default:
+                throw new UnsupportedOperationException("type=" + type + ", offset=" + offset + ", body=" + Arrays.toString(body.array()));
+        }
+    }
+
+    private PortRight copyInRight(int name, int disposition) throws MachException {
+        if (!Mach.isValid(name)) {
+            return PortRight.createInvalid(disposition, name);
+        }
+        PortRight right = ports.copyIn(name, disposition);
+        if (right == null) {
+            throw new MachException(MACH_SEND_INVALID_RIGHT);
+        }
+        return right;
+    }
+
+    /**
+     * @param offset where the descriptor has the address, and behind it whether the memory goes with the message
+     */
+    private byte[] copyInMemory(ByteBuffer body, int offset, int size, List<Runnable> deallocations) {
+        if (size == 0) {
+            return new byte[0];
+        }
+        long address = body.getLong(offset);
+        if (body.get(offset + 8) != 0) {
+            long pageSize = emulator.getPageSize();
+            long start = address & -pageSize;
+            deallocations.add(() -> emulator.getMemory().munmap(start, (int) (ARM.alignSize(address + size, pageSize) - start)));
+        }
+        return emulator.getBackend().mem_read(address, size);
+    }
+
+    /**
+     * Has the kernel or a service handle a message, and sends the reply.
+     */
+    private int request(MachMessage request, byte[] data) {
+        request.releaseDestination();
+        MachMessage reply = request.destination.port == task ? portRequests.handle(request) : null;
+        if (reply == null) {
+            UnidbgPointer message = getServerBuffer(data);
+            int result = server.handle(message, request);
+            if (result != MACH_MSG_SUCCESS) {
+                return result;
+            }
+            if (message.getInt(ID_OFFSET) == request.id) {
+                return MACH_MSG_SUCCESS; // there is no reply to it
+            }
+            byte[] body = message.getByteArray(MachMessage.HEADER_SIZE, message.getInt(SIZE_OFFSET) - MachMessage.HEADER_SIZE);
+            reply = request.createReply((message.getInt(0) & MACH_MSGH_BITS_COMPLEX) != 0, body, Collections.emptyList());
+        }
+        if (reply.destination.isValid()) {
+            deliver(reply);
+        } else {
+            reply.releaseContents();
+        }
+        return MACH_MSG_SUCCESS;
+    }
+
+    private UnidbgPointer getServerBuffer(byte[] data) {
+        int size = Math.max(data.length, REPLY_SIZE);
+        if (size > serverBufferSize) {
+            serverBuffer = emulator.getMemory().malloc(size, true).getPointer();
+            serverBufferSize = size;
+        }
+        serverBuffer.write(Arrays.copyOf(data, size));
+        return serverBuffer;
+    }
+
+    /**
+     * Puts a message in the queue of its port, or destroys it when that has died meanwhile.
+     */
+    void deliver(MachMessage message) {
+        MachPort port = message.destination.port;
+        if (port.isActive()) {
+            port.send(message);
+        } else {
+            message.destroy();
+        }
+    }
+
+    /**
+     * Gives a message back that was not sent. Its header tells of the rights as they were received, so that
+     * mach_msg_destroy can give them up.
+     */
+    void giveBack(MachMessage message, Pointer buffer) {
+        int destination = ports.copyOut(message.destination);
+        int reply = ports.copyOut(message.reply);
+        write(message, buffer, message.destination.type | message.reply.type << 8, destination, reply);
+    }
+
+    /**
+     * Writes the header and the body with what the message carries.
+     */
+    private void write(MachMessage message, Pointer buffer, int bits, int remotePort, int localPort) {
+        writeHeader(message, buffer, bits | (message.complex ? MACH_MSGH_BITS_COMPLEX : 0), message.getSize(), remotePort, localPort);
+        ByteBuffer body = ByteBuffer.wrap(message.body).order(ByteOrder.LITTLE_ENDIAN);
+        message.descriptors.forEach(descriptor -> descriptor.copyOut(emulator, ports, body));
+        buffer.write(MachMessage.HEADER_SIZE, message.body, 0, message.body.length);
+    }
+
+    private static void writeHeader(MachMessage message, Pointer buffer, int bits, int size, int remotePort, int localPort) {
+        byte[] header = MachMessage.allocate(MachMessage.HEADER_SIZE).putInt(bits).putInt(size).putInt(remotePort).putInt(localPort).putInt(message.reserved).putInt(message.id).array();
+        buffer.write(0, header, 0, header.length);
+    }
+
+    public int receive(MachPort port, long address, int option, int size) {
+        return receive(port, emulator.getMemory().pointer(address), option, size);
+    }
+
+    /**
+     * Receives the first message of a port that has one.
+     */
+    int receive(MachPort port, Pointer buffer, int option, int size) {
+        MachMessage message = port.peek();
+        byte[] trailer = createTrailer(message, port, option);
+        boolean tooLarge = Integer.compareUnsigned(message.getSize() + trailer.length, size) > 0;
+        if (log.isDebugEnabled()) {
+            log.debug("receive port={}, buffer={}, option=0x{}, size={}, tooLarge={}, message={}", port, buffer, Integer.toHexString(option), size, tooLarge, message);
+        }
+        if (tooLarge && (option & MACH_RCV_LARGE) != 0) { // it stays where it is
+            buffer.setInt(SIZE_OFFSET, message.getSize());
+            if ((option & MACH_RCV_LARGE_IDENTITY) != 0) {
+                buffer.setInt(LOCAL_PORT_OFFSET, port.getName());
+            }
+            return MACH_RCV_TOO_LARGE;
+        }
+        port.take();
+        port.sequence++;
+        message.releaseDestination();
+        int bits = message.reply.type | message.destination.type << 8;
+        if (tooLarge) { // only the header is left of it
+            message.releaseContents();
+            writeHeader(message, buffer, bits | (message.complex ? MACH_MSGH_BITS_COMPLEX : 0), MachMessage.HEADER_SIZE, message.reply.name, port.getName());
+            buffer.write(MachMessage.HEADER_SIZE, trailer, 0, trailer.length);
+            return MACH_RCV_TOO_LARGE;
+        }
+        write(message, buffer, bits, ports.copyOut(message.reply), port.getName());
+        buffer.write(message.getSize(), trailer, 0, trailer.length);
+        return MACH_MSG_SUCCESS;
+    }
+
+    private static final int[] TRAILER_SIZES = {
+            8, // MACH_RCV_TRAILER_NULL
+            12, // MACH_RCV_TRAILER_SEQNO
+            20, // MACH_RCV_TRAILER_SENDER
+            52, // MACH_RCV_TRAILER_AUDIT
+            60 // MACH_RCV_TRAILER_CTX
+    };
+    private static final int MAX_TRAILER_SIZE = 68; // mach_msg_mac_trailer_t
+
+    /**
+     * What follows a message: the type, the size, the sequence number, the sender, the context of the port, and what is for
+     * access control. How much of it the receiver gets depends on what it asks for.
+     */
+    private static byte[] createTrailer(MachMessage message, MachPort port, int option) {
+        int elements = option >> 24 & 0xf;
+        int size = elements < TRAILER_SIZES.length ? TRAILER_SIZES[elements] : MAX_TRAILER_SIZE;
+        ByteBuffer trailer = MachMessage.allocate(MAX_TRAILER_SIZE).putInt(0).putInt(size).putInt(port.sequence);
+        Arrays.stream(message.sender).forEach(trailer::putInt);
+        trailer.putLong(port.context);
+        return Arrays.copyOf(trailer.array(), size);
+    }
+
+}

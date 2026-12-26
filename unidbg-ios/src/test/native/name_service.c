@@ -1,4 +1,5 @@
 #include <dns_sd.h>
+#include <mach/mach.h>
 #include <netdb.h>
 #include <stdlib.h>
 
@@ -356,5 +357,75 @@ API int control_sources() {
     CHECK(reply.destination_label == 0 && reply.destination_precedence == reply.precedence);
   }
   close(fd);
+  return 0;
+}
+
+// Of netdb_async.h, which is not in the SDK
+typedef void (*getaddrinfo_async_callback)(int32_t status, struct addrinfo *results, void *context);
+typedef void (*getnameinfo_async_callback)(int32_t status, char *host, char *service, void *context);
+int32_t getaddrinfo_async_start(mach_port_t *port, const char *name, const char *service, const struct addrinfo *hints, getaddrinfo_async_callback callback, void *context);
+int32_t getaddrinfo_async_handle_reply(void *message);
+void getaddrinfo_async_cancel(mach_port_t port);
+int32_t getnameinfo_async_start(mach_port_t *port, const struct sockaddr *address, size_t size, int flags, getnameinfo_async_callback callback, void *context);
+int32_t getnameinfo_async_handle_reply(void *message);
+
+struct async_answer {
+  int count, status, results;
+  char name[NI_MAXHOST];
+};
+
+static void on_addresses(int32_t status, struct addrinfo *results, void *context) {
+  struct async_answer *answer = context;
+  answer->count++;
+  answer->status = status;
+  for (struct addrinfo *result = results; result; result = result->ai_next) {
+    answer->results += is_loopback(result->ai_addr, 80) ? 1 : 100;
+  }
+  if (results) {
+    freeaddrinfo(results);
+  }
+}
+
+static void on_name(int32_t status, char *host, char *service, void *context) {
+  struct async_answer *answer = context;
+  answer->count++;
+  answer->status = status;
+  strcpy(answer->name, host ? host : "");
+  free(host);
+  free(service);
+}
+
+// Another thread resolves the name, and sends a message to a port once it has done so
+API int name_async() {
+  struct {
+    mach_msg_header_t header;
+    char space[256];
+  } message;
+  struct async_answer first = {0}, second = {0}, name = {0}, cancelled = {0};
+  struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM};
+  mach_port_t ports[4] = {0};
+  CHECK(getaddrinfo_async_start(&ports[0], "localhost", "80", &hints, on_addresses, &first) == 0 && MACH_PORT_VALID(ports[0]));
+  CHECK(getaddrinfo_async_start(&ports[1], NO_NAME, "80", &hints, on_addresses, &second) == 0 && MACH_PORT_VALID(ports[1]) && ports[1] != ports[0]);
+  CHECK(first.count == 0 && second.count == 0);
+  for (int i = 1; i >= 0; i--) { // each has a port of its own
+    CHECK(mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message), ports[i], 5000, MACH_PORT_NULL) == 0 && message.header.msgh_local_port == ports[i]);
+    CHECK(getaddrinfo_async_handle_reply(&message) == 0);
+  }
+  CHECK(first.count == 1 && first.status == 0 && first.results == 1);
+  CHECK(second.count == 1 && second.status == EAI_NONAME && second.results == 0);
+  mach_port_type_t type;
+  CHECK(mach_port_type(mach_task_self(), ports[0], &type) == KERN_INVALID_NAME); // it is given up with the reply
+
+  struct sockaddr_in *in = address4(INADDR_LOOPBACK);
+  CHECK(getnameinfo_async_start(&ports[2], (struct sockaddr *) in, in->sin_len, NI_NAMEREQD, on_name, &name) == 0);
+  CHECK(mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message), ports[2], 5000, MACH_PORT_NULL) == 0);
+  CHECK(getnameinfo_async_handle_reply(&message) == 0 && name.count == 1 && name.status == 0 && strcmp(name.name, "localhost") == 0);
+
+  CHECK(getaddrinfo_async_start(&ports[3], "localhost", "80", &hints, on_addresses, &cancelled) == 0);
+  getaddrinfo_async_cancel(ports[3]);
+  for (int i = 0; i < 1000 && mach_port_type(mach_task_self(), ports[3], &type) == KERN_SUCCESS; i++) {
+    usleep(1000);
+  }
+  CHECK(mach_port_type(mach_task_self(), ports[3], &type) == KERN_INVALID_NAME && cancelled.count == 0); // without a word
   return 0;
 }

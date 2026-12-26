@@ -360,6 +360,13 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
+        return read(emulator, file, buffer, count);
+    }
+
+    /**
+     * For a call that has waited: its descriptor may belong to another file by then.
+     */
+    protected final int read(Emulator<?> emulator, FileIO file, Pointer buffer, int count) {
         int read = file.read(emulator.getBackend(), buffer, count);
         if (verbose && !file.isStdIO()) {
             System.out.printf("Read %d bytes from '%s'%n", read, file);

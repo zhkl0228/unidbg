@@ -1720,7 +1720,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return -UnixEmulator.EINVAL;
         }
         sharedMappings.writeToFile(emulator, file);
-        return waitToRead(emulator, file, () -> super.read(emulator, fd, buffer, count));
+        return waitToRead(emulator, file, () -> read(emulator, file, buffer, count));
     }
 
     @Override

@@ -12,6 +12,7 @@ import unicorn.ArmConst;
 
 public class BsdThread extends ThreadTask {
 
+    private final int threadPort;
     private final UnidbgPointer thread_start;
     private final UnidbgPointer thread;
     private final UnidbgPointer fun;
@@ -20,8 +21,12 @@ public class BsdThread extends ThreadTask {
     private final UnidbgPointer stack;
     private final int stackSize;
 
-    public BsdThread(Emulator<?> emulator, int tid, UnidbgPointer thread_start, UnidbgPointer thread, UnidbgPointer fun, UnidbgPointer arg, int stackSize) {
+    /**
+     * @param threadPort the name of its port, of which it gets the reference
+     */
+    public BsdThread(Emulator<?> emulator, int tid, int threadPort, UnidbgPointer thread_start, UnidbgPointer thread, UnidbgPointer fun, UnidbgPointer arg, int stackSize) {
         super(tid, emulator.getReturnAddress());
+        this.threadPort = threadPort;
         this.thread_start = thread_start;
         this.thread = thread;
         this.fun = fun;
@@ -38,7 +43,7 @@ public class BsdThread extends ThreadTask {
 
         if (emulator.is32Bit()) {
             backend.reg_write(ArmConst.UC_ARM_REG_R0, this.thread.peer);
-            backend.reg_write(ArmConst.UC_ARM_REG_R1, getId());
+            backend.reg_write(ArmConst.UC_ARM_REG_R1, threadPort);
             backend.reg_write(ArmConst.UC_ARM_REG_R2, this.fun.peer);
             backend.reg_write(ArmConst.UC_ARM_REG_R3, this.arg == null ? 0 : this.arg.peer);
             backend.reg_write(ArmConst.UC_ARM_REG_R4, stackSize);
@@ -48,7 +53,7 @@ public class BsdThread extends ThreadTask {
             backend.reg_write(ArmConst.UC_ARM_REG_LR, until);
         } else {
             backend.reg_write(Arm64Const.UC_ARM64_REG_X0, this.thread.peer);
-            backend.reg_write(Arm64Const.UC_ARM64_REG_X1, getId());
+            backend.reg_write(Arm64Const.UC_ARM64_REG_X1, threadPort);
             backend.reg_write(Arm64Const.UC_ARM64_REG_X2, this.fun.peer);
             backend.reg_write(Arm64Const.UC_ARM64_REG_X3, this.arg == null ? 0 : this.arg.peer);
             backend.reg_write(Arm64Const.UC_ARM64_REG_X4, stackSize);

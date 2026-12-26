@@ -23,6 +23,7 @@ public class WorkqueueThread extends ThreadTask {
     private static final int WQ_FLAG_THREAD_REUSE = 0x20000; /* thread is being reused */
     private static final int WQ_FLAG_THREAD_NEWSPI = 0x40000; /* the call is with new SPIs */
 
+    private final int threadPort;
     private final UnidbgPointer start;
     private final UnidbgPointer stack;
     private final UnidbgPointer thread;
@@ -30,13 +31,15 @@ public class WorkqueueThread extends ThreadTask {
     private int request;
 
     /**
+     * @param threadPort the name of its port, of which it gets the reference
      * @param start start_wqthread of libsystem_pthread
      * @param request the priority with WORKQUEUE_OVERCOMMIT, as libdispatch asks for it
      */
-    public WorkqueueThread(Emulator<?> emulator, int tid, UnidbgPointer start, int pthreadSize, int request) {
+    public WorkqueueThread(Emulator<?> emulator, int tid, int threadPort, UnidbgPointer start, int pthreadSize, int request) {
         super(tid, emulator.getReturnAddress());
         int guardSize = emulator.getPageSize();
         MemoryBlock block = emulator.getMemory().malloc(guardSize + STACK_SIZE + pthreadSize, true);
+        this.threadPort = threadPort;
         this.start = start;
         this.stack = block.getPointer().share(guardSize, 0);
         this.thread = this.stack.share(STACK_SIZE, 0);
@@ -46,7 +49,7 @@ public class WorkqueueThread extends ThreadTask {
     private void setRegisters(Emulator<?> emulator, int flags) {
         Backend backend = emulator.getBackend();
         backend.reg_write(Arm64Const.UC_ARM64_REG_X0, thread.peer);
-        backend.reg_write(Arm64Const.UC_ARM64_REG_X1, getId());
+        backend.reg_write(Arm64Const.UC_ARM64_REG_X1, threadPort);
         backend.reg_write(Arm64Const.UC_ARM64_REG_X2, stack.peer);
         backend.reg_write(Arm64Const.UC_ARM64_REG_X3, 0);
         backend.reg_write(Arm64Const.UC_ARM64_REG_X4, request | WQ_FLAG_THREAD_NEWSPI | flags);
