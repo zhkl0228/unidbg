@@ -45,7 +45,7 @@ public class FooHarness implements EmulatorConfigurator {
 
     @Override
     public void onExecutableLoaded(Emulator<DarwinFileIO> emulator, MachOModule executable) {
-        // The app is mapped and bound; its own initializers have not run yet.
+        // The app is mapped and bound; its +load methods and initializers have not run yet: hook here what they call.
     }
 
     String sign(String input) {
@@ -86,6 +86,8 @@ Module module = emulator.loadLibrary(new File("unidbg-ios/src/test/resources/com
 A dylib is loaded behind a small bootstrap executable. If the dylib links `libobjc` or a framework, Foundation, UIKit, CoreFoundation, Security and the other common frameworks are loaded with it. For a plain C or C++ dylib they are not, which is faster: call `((MachOLoader) memory).setObjcRuntime(true)` before loading it if the harness needs classes such as `NSString` all the same. An executable (`MH_EXECUTE`) loads as itself. For a `.framework` directory there is also `BundleLoader`.
 
 Like dyld, the loader keeps one image per install path: a file whose `LC_ID_DYLIB` is that of a loaded library, such as your own copy of CydiaSubstrate or libobjc, gives the loaded one (INFO `... is not loaded from ...`).
+
+Libraries that the target needs besides those of the system are looked for where its run paths (`@rpath`, `@loader_path`, `@executable_path`) say, so keep the folders as they are in the app. One that is not found is an INFO line (`load dependency ... failed`), and WARN `The initializers of ... are not called` names the symbols that are missing for it: supply the library, or a `HookListener` for the symbols; `memory.load(file, true)` runs the initializers all the same.
 
 ## Call
 

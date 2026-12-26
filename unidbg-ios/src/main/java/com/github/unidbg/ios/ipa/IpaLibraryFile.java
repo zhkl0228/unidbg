@@ -53,9 +53,15 @@ public class IpaLibraryFile implements LibraryFile {
     }
 
     @Override
-    public LibraryFile resolveLibrary(Emulator<?> emulator, String soName) throws IOException {
-        if (!soName.contains("@")) {
+    public LibraryFile resolveLibrary(Emulator<?> emulator, String libraryPath) throws IOException {
+        if (!libraryPath.contains("@")) {
             return null;
+        }
+
+        String soName = libraryPath;
+        if (libraryPath.startsWith("@loader_path/")) {
+            String folder = executable.startsWith("@executable_path/") ? FilenameUtils.getFullPath(executable) : "@executable_path/";
+            soName = FilenameUtils.normalize(libraryPath.replace("@loader_path/", folder), true);
         }
 
         String path = soName.replace("@executable_path/", appDir);

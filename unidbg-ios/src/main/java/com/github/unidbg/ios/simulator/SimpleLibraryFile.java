@@ -34,7 +34,7 @@ class SimpleLibraryFile implements LibraryFile {
 
     @Override
     public LibraryFile resolveLibrary(Emulator<?> emulator, String dylibName) {
-        return libraryResolver.resolveLibrary(emulator, dylibName);
+        return libraryResolver.resolveLibrary(emulator, dylibName.replace("@loader_path", FilenameUtils.getFullPathNoEndSeparator(path)));
     }
 
     @Override

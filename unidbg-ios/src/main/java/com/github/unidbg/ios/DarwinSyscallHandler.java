@@ -40,6 +40,7 @@ import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupReply;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupRequest;
 import com.github.unidbg.ios.thread.BsdThread;
+import com.github.unidbg.ios.thread.LockWaiter;
 import com.github.unidbg.ios.thread.SignalWaiter;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -1050,6 +1051,28 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         int port = getThreadPort(task == null || task.isMainThread() ? 0 : task.getId());
         log.debug("thread_self_trap port=0x{}", Integer.toHexString(port));
         return port;
+    }
+
+    private final Map<Integer, Integer> lockOwners = new HashMap<>(); // the port of a thread by its id
+
+    /**
+     * @return the port of the thread that runs, which stands for it in the locks that it has
+     */
+    final int getLockOwner(Emulator<?> emulator) {
+        Task task = emulator.get(Task.TASK_KEY);
+        return lockOwners.computeIfAbsent(task == null || task.isMainThread() ? 0 : task.getId(), this::getThreadPort);
+    }
+
+    /**
+     * Has the thread wait until the one that has the lock gives it away, and takes it then.
+     */
+    final void waitForLock(Emulator<?> emulator, Pointer lock, int owner) {
+        if (canWait(emulator)) {
+            waitFor(emulator, new LockWaiter(lock, owner));
+        }
+        log.warn("os_unfair_lock {} is taken from the thread with port 0x{} by that with port 0x{}: no other thread runs meanwhile, LR={}",
+                lock, Integer.toHexString(lock.getInt(0)), Integer.toHexString(owner), emulator.getContext().getLRPointer());
+        lock.setInt(0, owner);
     }
 
     protected final int pthread_kill(Emulator<?> emulator) {

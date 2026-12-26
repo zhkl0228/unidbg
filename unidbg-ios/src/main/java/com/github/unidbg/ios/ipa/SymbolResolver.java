@@ -474,12 +474,7 @@ public class SymbolResolver implements HookListener {
                 return _objc_unsafeClaimAutoreleasedReturnValue.peer;
             case "_os_unfair_lock_lock":
                 if (_os_unfair_lock_lock == null) {
-                    _os_unfair_lock_lock = svcMemory.registerSvc(emulator.is64Bit() ? new Arm64Svc("os_unfair_lock_lock") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            return 0;
-                        }
-                    } : new ArmSvc() {
+                    _os_unfair_lock_lock = svcMemory.registerSvc(new ArmSvc() { // 64-bit code has UnfairLocks
                         @Override
                         public long handle(Emulator<?> emulator) {
                             return 0;
@@ -489,12 +484,7 @@ public class SymbolResolver implements HookListener {
                 return _os_unfair_lock_lock.peer;
             case "_os_unfair_lock_unlock":
                 if (_os_unfair_lock_unlock == null) {
-                    _os_unfair_lock_unlock = svcMemory.registerSvc(emulator.is64Bit() ? new Arm64Svc("os_unfair_lock_unlock") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            return 0;
-                        }
-                    } : new ArmSvc() {
+                    _os_unfair_lock_unlock = svcMemory.registerSvc(new ArmSvc() { // 64-bit code has UnfairLocks
                         @Override
                         public long handle(Emulator<?> emulator) {
                             return 0;

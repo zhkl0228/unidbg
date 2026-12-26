@@ -127,27 +127,18 @@ take out what gets done, and add what a change leaves open.
   `envp` and `apple` are `NULL`.
 - `+[NSBundle bundleForClass:]` gives nil for a class of a library that is no framework, where a device gives a bundle for
   the folder of the library.
-- The initializers of a library with a symbol that is not bound do not run, and nothing tells of it, be it loaded with
-  `Memory.load`, `Memory.dlopen` or the guest's `dlopen`. A weak symbol that is missing counts too, though it is meant to
-  be `NULL` then. The current Xcode gives a Swift library that imports Foundation such a symbol,
-  `__swift_FORCE_LOAD_$_swiftXPC`, as there is no `libswiftXPC` here, and an initializer if it is for a system as old as
-  iOS 12. `forceCallInit` runs them, and an IPA is not affected.
-- When it is a dependency that has such a symbol its constructors run, but its `+load` comes after the constructors of the
-  library that needs it. In an IPA the `+load` methods of the program and its libraries all run before the first of their
-  constructors. A device calls the `+load` and the constructors of one library after the other, a dependency first.
-- An `@rpath` of `@loader_path` alone is taken for the name of a folder, and one that starts with `@loader_path/` is
-  ignored: a library is then only looked for in the folder of the one that needs it.
-- When a library that is linked upward needs another one upward itself, that one is not loaded. `Memory.dlopen` logs
-  `resolve needed library failed` then, `Memory.load` nothing.
+- A library with a strong symbol that no other library has is loaded, where a device does not load it. Its initializers do
+  not run then, which the log warns of, unless `forceCallInit` is true. Those of one with chained fixups run in any case.
 
 ### Swift
 
-- `async` and `await` end in a call of the address 0: `libswift_Concurrency` calls `voucher_adopt`, which iOS 7.1 does not
-  have and `SymbolResolver` does not add. With a function that does nothing in its place a task group runs.
 - The libraries for the frameworks lack what the stand-ins for these lack: `libswiftFoundation` 79 symbols, `libswiftNetwork`
   80, `libswiftUniformTypeIdentifiers` 167, `libswiftCoreGraphics` 17, `libswiftAVFoundation` 13, `libswiftUIKit` 5. The use
   of one jumps to the address 0 or reads there.
-- No test runs Swift code: `SwiftTest` is a program to start by hand.
+- Swift code that uses `DispatchQueue` as a type needs the symbol `_OBJC_CLASS_$_OS_dispatch_queue`, which the `libdispatch`
+  of iOS 7.1 does not export. The initializers of `swift_test`, the program of the sample `SwiftTest`, do not run for that.
+- `libswiftos` is that of the SDK of iOS 12: `Logger` and `OSSignposter` are not there, and their use jumps to the address 0
+  as well. `os_log` and the signposts of `libswift_Concurrency` are taken for disabled.
 
 ### Libdispatch and system services
 
@@ -163,6 +154,8 @@ take out what gets done, and add what a change leaves open.
   `filecoordinationd`.
 - `thread_get_state`, `thread_info` and the other requests about a thread tell of the one that runs, whatever port they
   are sent to, and `task_threads` gives no threads.
+- `std::shared_mutex` and `std::shared_timed_mutex`, which the `libc++` of iOS 7.1 does not have: `SymbolResolver` has their
+  constructors, `lock_shared` and `unlock_shared`, which keep no thread out, and `lock` jumps to the address 0.
 
 ### CFNetwork and Security
 

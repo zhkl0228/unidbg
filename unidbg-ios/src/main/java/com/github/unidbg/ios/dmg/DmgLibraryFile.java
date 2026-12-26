@@ -57,7 +57,7 @@ public class DmgLibraryFile implements LibraryFile {
             return null;
         }
 
-        String path = soName.replace("@executable_path", appDir);
+        String path = soName.replace("@executable_path", appDir).replace("@loader_path", this.file.getParent());
         if (log.isDebugEnabled()) {
             log.debug("Try resolve library soName={}, path={}", soName, path);
         }

@@ -228,10 +228,21 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             for (MachOModule m : modules.values().toArray(new MachOModule[0])) {
                 boolean needCallInit = m.symbolNotBound.isEmpty() || isPayloadModule(m) || m.getPath().equals(executable);
                 if (needCallInit) {
-                    m.doInitialization(emulator);
+                    initialize(m);
                 }
+                notifySingle(Dyld.dyld_image_state_initialized, m);
             }
         }
+    }
+
+    /**
+     * Calls the +load methods and then the initializers of the module, after those of the libraries that it needs.
+     */
+    private void initialize(MachOModule module) {
+        module.initialize(m -> {
+            m.callObjcNotifyInit(_objcNotifyInit);
+            m.callInitFunctions(emulator);
+        });
     }
 
     @Override
@@ -245,35 +256,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     private MachOModule loadInternal(LibraryFile libraryFile, boolean forceCallInit, boolean checkBootstrap) throws IOException {
         MachOModule module = loadInternalPhase(libraryFile, true, checkBootstrap, Collections.emptyList());
-
-        for (MachOModule export : modules.values().toArray(new MachOModule[0])) {
-            for (NeedLibrary library : export.lazyLoadNeededList.toArray(new NeedLibrary[0])) {
-                String neededLibrary = library.path;
-                if (log.isDebugEnabled()) {
-                    log.debug("{} need dependency {}", export.getPath(), neededLibrary);
-                }
-
-                MachOModule loaded = modules.get(FilenameUtils.getName(neededLibrary));
-                if (loaded != null) {
-                    if (library.upward) {
-                        export.upwardLibraries.put(FilenameUtils.getBaseName(neededLibrary), loaded);
-                    }
-                    continue;
-                }
-                LibraryFile neededLibraryFile = resolveLibrary(libraryFile, neededLibrary, Collections.singletonList(FilenameUtils.getFullPath(libraryFile.getPath())));
-                if (neededLibraryFile != null) {
-                    MachOModule needed = loadInternalPhase(neededLibraryFile, true, false, Collections.emptySet());
-                    needed.addReferenceCount();
-
-                    if (library.upward) {
-                        export.upwardLibraries.put(FilenameUtils.getBaseName(needed.name), needed);
-                    }
-                } else if (!library.weak) {
-                    log.info("{} load NOT weak dependency {} failed", export.getPath(), neededLibrary);
-                }
-            }
-            export.lazyLoadNeededList.clear();
-        }
+        loadLazyLibraries();
 
         for (MachOModule m : modules.values()) {
             processBind(m);
@@ -291,14 +274,19 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                     continue;
                 }
                 if (m.symbolNotBound.isEmpty() || forceCallInit) {
-                    m.callObjcNotifyInit(_objcNotifyInit);
-                    m.doInitialization(emulator);
+                    initialize(m);
                 }
             }
         }
 
         for (MachOModule m : modules.values().toArray(new MachOModule[0])) {
+            if (callInitFunction && isPayloadModule(m)) { // onExecutableLoaded initializes it
+                continue;
+            }
             notifySingle(Dyld.dyld_image_state_initialized, m);
+        }
+        if (callInitFunction && !isPayloadModule(module)) {
+            module.checkInitialized();
         }
 
         return module;
@@ -314,20 +302,20 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return loader != null && loader.isPayloadModule(module.getPath());
     }
 
-    private MachOModule loadInternalPhase(LibraryFile libraryFile, boolean loadNeeded, boolean checkBootstrap, Collection<String> parentRpath) {
+    private MachOModule loadInternalPhase(LibraryFile libraryFile, boolean loadNeeded, boolean checkBootstrap, Collection<RunPath> parentRunPaths) {
         try {
             ByteBuffer buffer = libraryFile.mapBuffer();
-            return loadInternalPhase(libraryFile, buffer, loadNeeded, checkBootstrap, parentRpath);
+            return loadInternalPhase(libraryFile, buffer, loadNeeded, checkBootstrap, parentRunPaths);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
     }
 
     private MachOModule loadInternalPhase(LibraryFile libraryFile, ByteBuffer buffer,
-                                          boolean loadNeeded, boolean checkBootstrap, Collection<String> parentRpath) throws IOException {
+                                          boolean loadNeeded, boolean checkBootstrap, Collection<RunPath> parentRunPaths) throws IOException {
         MachO machO = new MachO(new ByteBufferKaitaiStream(buffer));
         if (machO.magic() == MachO.MagicType.FAT_BE) {
-            return loadInternalPhase(libraryFile, sliceFatArch(machO, buffer), loadNeeded, checkBootstrap, parentRpath);
+            return loadInternalPhase(libraryFile, sliceFatArch(machO, buffer), loadNeeded, checkBootstrap, parentRunPaths);
         }
         checkHeader(libraryFile, machO);
 
@@ -348,7 +336,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
         long start = System.currentTimeMillis();
         ImageLayout layout = scanLoadCommands(libraryFile, machO);
-        layout.rpathSet.addAll(parentRpath);
+        layout.runPaths.addAll(parentRunPaths);
         final String dyId = layout.dyId;
 
         MachOModule loaded = layout.installPath == null ? null : path_modules.get(layout.installPath);
@@ -368,7 +356,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
 
         if (log.isDebugEnabled()) {
-            log.debug(Inspector.inspectString(layout.uuid, "start map dyid=" + dyId + ", base=0x" + Long.toHexString(loadBase) + ", size=0x" + Long.toHexString(layout.size) + ", rpath=" + layout.rpathSet + ", uuid=" + Utils.toUUID(layout.uuid)));
+            log.debug(Inspector.inspectString(layout.uuid, "start map dyid=" + dyId + ", base=0x" + Long.toHexString(loadBase) + ", size=0x" + Long.toHexString(layout.size) + ", rpath=" + layout.runPaths + ", uuid=" + Utils.toUUID(layout.uuid)));
         }
 
         MappedImage image = new MappedImage(libraryFile, buffer, loadBase, dyId);
@@ -385,25 +373,26 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             log.debug("load dyId={}, base=0x{}, dyldInfoCommand={}, loadNeeded={}, regions={}, isPositionIndependent={}", dyId, Long.toHexString(loadBase), layout.dyldInfoCommand, loadNeeded, image.regions, isPositionIndependent);
         }
 
-        Set<String> rpathSet = layout.rpathSet;
-        if (rpathSet.isEmpty()) {
-            rpathSet.add(FilenameUtils.getFullPath(layout.dylibPath));
+        Set<RunPath> runPaths = layout.runPaths;
+        if (runPaths.isEmpty()) {
+            runPaths.add(new RunPath(libraryFile, FilenameUtils.getFullPathNoEndSeparator(layout.dylibPath)));
         }
-        Map<String, Module> exportModules = loadExportModules(log, libraryFile, dyId, image.exportDylibs, rpathSet);
+        Map<String, Module> exportModules = loadExportModules(log, libraryFile, dyId, image.exportDylibs, runPaths);
 
-        Map<String, MachOModule> neededLibraries = new LinkedHashMap<>();
+        Map<String, Module> neededLibraries = new LinkedHashMap<>();
         Map<String, Module> upwardLibraries = new LinkedHashMap<>();
-        final List<NeedLibrary> lazyLoadNeededList = loadNeeded ? loadNeededLibraries(log, libraryFile, dyId, image.neededList, rpathSet, neededLibraries) : image.neededList;
+        final List<NeedLibrary> lazyLoadNeededList = loadNeeded ? loadNeededLibraries(log, libraryFile, dyId, image.neededList, runPaths, neededLibraries) : image.neededList;
 
         if (log.isDebugEnabled()) {
             log.debug("load dyId={}, base=0x{}, neededLibraries={}, upwardLibraries={}", dyId, Long.toHexString(loadBase), neededLibraries, upwardLibraries);
         }
 
         InitFunctionFilter initFunctionFilter = libraryResolver instanceof InitFunctionFilter ? (InitFunctionFilter) libraryResolver : null;
-        MachOModule module = new MachOModule(machO, dyId, loadBase, layout.size, new HashMap<>(neededLibraries), image.regions,
+        MachOModule module = new MachOModule(machO, dyId, loadBase, layout.size, neededLibraries, image.regions,
                 image.symtabCommand, image.dysymtabCommand, buffer, lazyLoadNeededList, upwardLibraries, exportModules, layout.dylibPath, emulator,
                 layout.dyldInfoCommand, layout.chainedFixups, layout.exportsTrie, null, null, vars, image.machHeader, isExecutable, this, hookListeners, image.ordinalList,
                 image.fEHFrameSection, image.fUnwindInfoSection, image.threadLocalSection, image.objcSections, image.segments.toArray(new Segment[0]), libraryFile, initFunctionFilter);
+        module.runPaths = runPaths;
         addModule(module, layout.dylibPath, isExecutable, layout.subModule);
         processRebase(log, module);
         onSystemModuleLoaded(module);
@@ -520,7 +509,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      * What the load commands tell before the image is mapped.
      */
     private static final class ImageLayout {
-        final Set<String> rpathSet = new LinkedHashSet<>(2);
+        final Set<RunPath> runPaths = new LinkedHashSet<>(2);
         String dyId;
         String dylibPath;
         String installPath; // null unless the image has an absolute one
@@ -616,10 +605,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                     }
                     break;
                 case RPATH:
-                    String rpath = ((MachO.RpathCommand) command.body()).path();
-                    if (!rpath.contains("@loader_path/")) {
-                        layout.rpathSet.add(rpath);
-                    }
+                    layout.runPaths.add(new RunPath(libraryFile, ((MachO.RpathCommand) command.body()).path()));
                     break;
                 default:
                     log.info("Not handle loadCommand={}, dylibPath={}", command.type(), layout.dylibPath);
@@ -824,7 +810,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      * Loads the libraries the image re-exports, without their own dependencies.
      */
     private Map<String, Module> loadExportModules(Logger log, LibraryFile libraryFile, String dyId, List<MachO.DylibCommand> exportDylibs,
-                                                  Set<String> rpathSet) throws IOException {
+                                                  Set<RunPath> runPaths) throws IOException {
         Map<String, Module> exportModules = new LinkedHashMap<>();
         for (MachO.DylibCommand dylibCommand : exportDylibs) {
             String neededLibrary = dylibCommand.name();
@@ -838,9 +824,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 exportModules.put(FilenameUtils.getBaseName(loaded.name), loaded);
                 continue;
             }
-            LibraryFile neededLibraryFile = resolveLibrary(libraryFile, neededLibrary, rpathSet);
+            LibraryFile neededLibraryFile = resolveLibrary(libraryFile, neededLibrary, runPaths);
             if (neededLibraryFile != null) {
-                MachOModule needed = loadInternalPhase(neededLibraryFile, false, false, rpathSet);
+                MachOModule needed = loadInternalPhase(neededLibraryFile, false, false, runPaths);
                 needed.addReferenceCount();
                 exportModules.put(FilenameUtils.getBaseName(needed.name), needed);
             } else if (log.isDebugEnabled()) {
@@ -854,7 +840,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      * Loads the libraries the image needs into neededLibraries, and gives the upward ones, which load lazily.
      */
     private List<NeedLibrary> loadNeededLibraries(Logger log, LibraryFile libraryFile, String dyId, List<NeedLibrary> neededList,
-                                                  Set<String> rpathSet, Map<String, MachOModule> neededLibraries) throws IOException {
+                                                  Set<RunPath> runPaths, Map<String, Module> neededLibraries) throws IOException {
         List<NeedLibrary> lazyLoadNeededList = new ArrayList<>();
         for (NeedLibrary library : neededList) {
             String neededLibrary = library.path;
@@ -872,16 +858,16 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 lazyLoadNeededList.add(library);
                 continue;
             }
-            LibraryFile neededLibraryFile = resolveLibrary(libraryFile, neededLibrary, rpathSet);
+            LibraryFile neededLibraryFile = resolveLibrary(libraryFile, neededLibrary, runPaths);
             if (neededLibraryFile != null) {
-                MachOModule needed = loadInternalPhase(neededLibraryFile, true, false, rpathSet);
+                MachOModule needed = loadInternalPhase(neededLibraryFile, true, false, runPaths);
                 needed.addReferenceCount();
                 neededLibraries.put(FilenameUtils.getBaseName(needed.name), needed);
             } else if (!library.weak) {
                 if ("/usr/lib/libnetwork.dylib".equals(neededLibrary)) {
                     continue;
                 }
-                log.info("Module \"{}\" load dependency \"{}\" failed: rpath={}", dyId, neededLibrary, rpathSet);
+                log.info("Module \"{}\" load dependency \"{}\" failed: rpath={}", dyId, neededLibrary, runPaths);
             }
         }
         return lazyLoadNeededList;
@@ -919,15 +905,38 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         for (MachOModule export : modules.values()) {
             for (Iterator<NeedLibrary> iterator = export.lazyLoadNeededList.iterator(); iterator.hasNext(); ) {
                 NeedLibrary library = iterator.next();
-                String name = FilenameUtils.getName(library.path);
-                MachOModule loaded = modules.get(name);
+                MachOModule loaded = modules.get(FilenameUtils.getName(library.path));
                 if (loaded != null) {
-                    if (library.upward) {
-                        export.upwardLibraries.put(name, loaded);
-                    } else {
-                        export.neededLibraries().put(name, loaded);
-                    }
+                    export.addDependency(library, loaded);
                     iterator.remove();
+                }
+            }
+        }
+    }
+
+    /**
+     * Loads the libraries that the modules wait for, and those that these wait for in turn.
+     */
+    private void loadLazyLibraries() throws IOException {
+        resolveLazyLoadNeeded();
+        boolean loading = true;
+        while (loading) {
+            loading = false;
+            for (MachOModule export : modules.values().toArray(new MachOModule[0])) {
+                while (!export.lazyLoadNeededList.isEmpty()) {
+                    NeedLibrary library = export.lazyLoadNeededList.remove(0);
+                    if (log.isDebugEnabled()) {
+                        log.debug("{} need dependency {}", export.getPath(), library.path);
+                    }
+                    LibraryFile libraryFile = resolveLibrary(export.getLibraryFile(), library.path, export.runPaths);
+                    if (libraryFile != null) {
+                        MachOModule needed = loadInternalPhase(libraryFile, true, false, export.runPaths);
+                        needed.addReferenceCount();
+                        export.addDependency(library, needed);
+                        loading = true;
+                    } else if (!library.weak) {
+                        log.info("{} load NOT weak dependency {} failed", export.getPath(), library.path);
+                    }
                 }
             }
         }
@@ -974,30 +983,26 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         _NSSetLogCStringFunction.call(emulator, emulator.getSvcMemory().registerSvc(svc));
     }
 
-    private static final String RPATH = "@rpath";
-
-    private LibraryFile resolveLibrary(LibraryFile libraryFile, String neededLibrary, Collection<String> rpathSet) throws IOException {
-        boolean isRPath = neededLibrary.contains(RPATH);
-        if (rpathSet.isEmpty() || !isRPath) {
+    private LibraryFile resolveLibrary(LibraryFile libraryFile, String neededLibrary, Collection<RunPath> runPaths) throws IOException {
+        if (!RunPath.isRelativeTo(neededLibrary)) {
             LibraryFile neededLibraryFile = libraryFile.resolveLibrary(emulator, neededLibrary);
             if (libraryResolver != null && neededLibraryFile == null) {
                 neededLibraryFile = libraryResolver.resolveLibrary(emulator, neededLibrary);
             }
             return neededLibraryFile;
         } else {
-            List<String> rpathList = new ArrayList<>(rpathSet);
-            Collections.reverse(rpathList);
-            for (String rpath : rpathList) {
-                String dylibName = neededLibrary.replace(RPATH, rpath);
-                LibraryFile neededLibraryFile = libraryFile.resolveLibrary(emulator, dylibName);
+            List<RunPath> runPathList = new ArrayList<>(runPaths);
+            Collections.reverse(runPathList);
+            for (RunPath runPath : runPathList) {
+                LibraryFile neededLibraryFile = runPath.resolveLibrary(emulator, neededLibrary);
                 if (libraryResolver != null && neededLibraryFile == null) {
-                    neededLibraryFile = libraryResolver.resolveLibrary(emulator, dylibName);
+                    neededLibraryFile = libraryResolver.resolveLibrary(emulator, runPath.expand(neededLibrary));
                 }
                 if (neededLibraryFile != null) {
                     return neededLibraryFile;
                 }
             }
-            return libraryFile.resolveLibrary(emulator, neededLibrary.replace(RPATH, FilenameUtils.getFullPathNoEndSeparator(libraryFile.getPath())));
+            return RunPath.besides(libraryFile).resolveLibrary(emulator, neededLibrary);
         }
     }
 
@@ -1493,8 +1498,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                     pointer.setPointer(0, null);
                 } else {
                     log.warn("bindExternalRelocations failed symbol={}, isWeakRef=false", symbol);
+                    module.addNotBoundSymbol(symbol.getName());
                 }
-                module.addNotBoundSymbol(symbol.getName());
             } else {
                 pointer.setPointer(0, UnidbgPointer.pointer(emulator, address));
                 if (log.isDebugEnabled()) {
@@ -1846,6 +1851,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
 //        libraryOrdinal = (byte) libraryOrdinal;
 
+        boolean weakImport = (symbolFlags & BIND_SYMBOL_FLAGS_WEAK_IMPORT) != 0; // may be missing, and is NULL then
         MachOModule targetImage;
         if (libraryOrdinal == BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE) {
             targetImage = executableModule;
@@ -1853,11 +1859,13 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             targetImage = module;
         } else if (libraryOrdinal == BIND_SPECIAL_DYLIB_FLAT_LOOKUP) {
             for(MachOModule mm : modules.values().toArray(new MachOModule[0])) {
-                if (doBindAt(type, pointer, addend, module, mm, symbolName, false)) {
+                if (doBindAt(type, pointer, addend, module, mm, symbolName)) {
                     return;
                 }
             }
-            module.addNotBoundSymbol(symbolName);
+            if (!weakImport) {
+                module.addNotBoundSymbol(symbolName);
+            }
             return;
         } else if (libraryOrdinal <= 0) {
             throw new IllegalStateException(String.format("bad mach-o binary, unknown special library ordinal (%d) too big for symbol %s in %s: symbolFlags=0x%x", libraryOrdinal, symbolName, module.getPath(), symbolFlags));
@@ -1868,7 +1876,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 if (log.isDebugEnabled()) {
                     log.debug("doBindAt LOAD_WEAK_DYLIB: {}", path);
                 }
-                module.addNotBoundSymbol(symbolName);
+                if (!weakImport) {
+                    module.addNotBoundSymbol(symbolName);
+                }
                 return;
             }
         } else {
@@ -1876,7 +1886,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
 
         targetImage = fakeTargetImage(targetImage, symbolName);
-        doBindAt(type, pointer, addend, module, targetImage, symbolName, true);
+        if (!doBindAt(type, pointer, addend, module, targetImage, symbolName) && !weakImport) {
+            module.addNotBoundSymbol(symbolName);
+        }
     }
 
     /** What newer systems have in CoreFoundation and Foundation, and the stand-in for UIKit has here. */
@@ -1969,7 +1981,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return symbol;
     }
 
-    private boolean doBindAt(int type, Pointer pointer, long addend, MachOModule module, MachOModule targetImage, String symbolName, boolean updateNotBoundSymbol) {
+    private boolean doBindAt(int type, Pointer pointer, long addend, MachOModule module, MachOModule targetImage, String symbolName) {
         Symbol symbol = this.findSymbolInternal(targetImage, symbolName);
         if (symbol == null) {
             if (log.isDebugEnabled()) {
@@ -1995,9 +2007,6 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                         throw new IllegalStateException("bad bind type " + type);
                 }
                 return true;
-            }
-            if (updateNotBoundSymbol) {
-                module.addNotBoundSymbol(symbolName);
             }
             return false;
         }
@@ -2138,43 +2147,10 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
         MachOModule module = loadInternalPhase(libraryFile, true, false, Collections.emptyList());
 
-        for (MachOModule export : modules.values().toArray(new MachOModule[0])) {
-            for (NeedLibrary library : export.lazyLoadNeededList.toArray(new NeedLibrary[0])) {
-                String neededLibrary = library.path;
-                if (log.isDebugEnabled()) {
-                    log.debug("dlopen {} need dependency {}", export.getPath(), neededLibrary);
-                }
-
-                MachOModule loaded = modules.get(FilenameUtils.getName(neededLibrary));
-                if (loaded != null) {
-                    if (library.upward) {
-                        export.upwardLibraries.put(FilenameUtils.getBaseName(neededLibrary), loaded);
-                    }
-                    continue;
-                }
-                try {
-                    LibraryFile neededLibraryFile = resolveLibrary(libraryFile, neededLibrary, Collections.singletonList(FilenameUtils.getFullPath(libraryFile.getPath())));
-                    if (neededLibraryFile != null) {
-                        MachOModule needed = loadInternalPhase(neededLibraryFile, true, false, Collections.emptySet());
-                        needed.addReferenceCount();
-
-                        if (library.upward) {
-                            export.upwardLibraries.put(FilenameUtils.getBaseName(needed.name), needed);
-                        }
-                    } else if (!library.weak) {
-                        log.info("{} load dependency {} failed", export.getPath(), neededLibrary);
-                    }
-                } catch (IOException e) {
-                    throw new RuntimeException(e);
-                }
-            }
-            export.lazyLoadNeededList.clear();
-        }
-
-        for (MachOModule export : modules.values()) {
-            if (!export.lazyLoadNeededList.isEmpty()) {
-                log.info("dlopen {} resolve needed library failed: {}, neededList={}", path, export.name, export.lazyLoadNeededList);
-            }
+        try {
+            loadLazyLibraries();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
         }
         for (MachOModule m : modules.values()) {
             processBind(m);
@@ -2194,11 +2170,12 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
         if (callInit) {
             for (MachOModule m : modules.values().toArray(new MachOModule[0])) {
-                m.callObjcNotifyInit(_objcNotifyInit);
                 if (m.symbolNotBound.isEmpty()) {
-                    m.doInitialization(emulator);
+                    initialize(m);
                 }
+                m.callObjcNotifyInit(_objcNotifyInit);
             }
+            module.checkInitialized();
         }
 
         module.addReferenceCount();

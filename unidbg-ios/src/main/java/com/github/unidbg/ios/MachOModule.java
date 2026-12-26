@@ -43,6 +43,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -51,6 +52,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.function.Consumer;
 
 public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
 
@@ -60,6 +62,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     final MachO.DysymtabCommand dysymtabCommand;
     final ByteBuffer buffer;
     final List<NeedLibrary> lazyLoadNeededList;
+    Collection<RunPath> runPaths = Collections.emptyList();
     final Map<String, Module> upwardLibraries;
     final Map<String, Module> exportModules;
     private final String path;
@@ -395,49 +398,48 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
 
     private boolean initialized;
 
-    final void doInitialization(Emulator<?> emulator) {
-        try {
-            if (initialized || isVirtual()) {
-                return;
-            }
+    /**
+     * Initializes this module after the libraries that it needs, each of them once.
+     *
+     * @param initializer gets every module that has to be initialized
+     */
+    final void initialize(Consumer<MachOModule> initializer) {
+        if (initialized || isVirtual()) {
+            return;
+        }
+        initialized = true;
+        for (Module module : neededLibraries.values().toArray(new Module[0])) {
+            ((MachOModule) module).initialize(initializer);
+        }
+        initializer.accept(this);
+    }
 
-            if (loader.executableModule == null) {
-                vars.setPointer(0, UnidbgPointer.pointer(emulator, machHeader)); // _NSGetMachExecuteHeader
-            }
-
-            callRoutines(emulator);
-            for (Module module : neededLibraries.values()) {
-                MachOModule mm = (MachOModule) module;
-                mm.doInitialization(emulator);
-            }
-            callInitFunction(emulator);
-        } finally {
-            initialized = true;
+    /**
+     * Warns of functions that were not called because a symbol is missing. A device does not load such a library.
+     */
+    final void checkInitialized() {
+        if (!initialized && !(routines.isEmpty() && initFunctionList.isEmpty())) {
+            LoggerFactory.getLogger(MachOModule.class).warn("The initializers of {} are not called unless forceCallInit is true: these symbols are not bound: {}", name, symbolNotBound);
         }
     }
 
-    final void callRoutines(Emulator<?> emulator) {
-        Logger log = LoggerFactory.getLogger(MachOModule.class);
-        if (log.isDebugEnabled() && !routines.isEmpty()) {
-            log.debug("callRoutines name={}", name);
+    final void callInitFunctions(Emulator<?> emulator) {
+        if (loader.executableModule == null) {
+            vars.setPointer(0, UnidbgPointer.pointer(emulator, machHeader)); // _NSGetMachExecuteHeader
         }
-        while (!routines.isEmpty()) {
-            InitFunction routine = routines.remove(0);
-            if (initFunctionFilter == null || initFunctionFilter.accept(emulator, routine.getAddress())) {
-                routine.call(emulator);
-            }
-        }
+        callInitFunctions(emulator, routines);
+        callInitFunctions(emulator, initFunctionList);
     }
 
-    private void callInitFunction(Emulator<?> emulator) {
-        if (log.isDebugEnabled() && !initFunctionList.isEmpty()) {
-            log.debug("callInitFunction name={}", name);
+    private void callInitFunctions(Emulator<?> emulator, List<InitFunction> functions) {
+        if (log.isDebugEnabled() && !functions.isEmpty()) {
+            log.debug("callInitFunctions name={}", name);
         }
 
-        while (!initFunctionList.isEmpty()) {
-            InitFunction initFunction = initFunctionList.remove(0);
-            if(initFunctionFilter == null || initFunctionFilter.accept(emulator, initFunction.getAddress())) {
-                initFunction.call(emulator);
+        while (!functions.isEmpty()) {
+            InitFunction function = functions.remove(0);
+            if (initFunctionFilter == null || initFunctionFilter.accept(emulator, function.getAddress())) {
+                function.call(emulator);
             }
         }
     }
@@ -733,8 +735,8 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     private final UnidbgPointer apple;
     private final UnidbgPointer vars;
 
-    final Map<String, Module> neededLibraries() {
-        return neededLibraries;
+    final void addDependency(NeedLibrary library, MachOModule module) {
+        (library.upward ? upwardLibraries : neededLibraries).put(FilenameUtils.getBaseName(module.name), module);
     }
 
     @Override
@@ -743,9 +745,10 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     }
 
     MachOSymbol getSymbolByIndex(int index) {
-        buffer.limit((int) (symtabCommand.strOff() + symtabCommand.strSize()));
-        buffer.position((int) symtabCommand.strOff());
-        ByteBuffer strBuffer = buffer.slice();
+        ByteBuffer strings = buffer.duplicate();
+        strings.limit((int) (symtabCommand.strOff() + symtabCommand.strSize()));
+        strings.position((int) symtabCommand.strOff());
+        ByteBuffer strBuffer = strings.slice();
 
         try (ByteBufferKaitaiStream io = new ByteBufferKaitaiStream(strBuffer)) {
             MachO.SymtabCommand.Nlist nlist = symtabCommand.symbols().get(index);

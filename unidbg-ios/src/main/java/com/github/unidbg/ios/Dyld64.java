@@ -675,6 +675,7 @@ public class Dyld64 extends Dyld {
                 log.debug("dlopen path={}, added={}", path, added);
             }
             calls = getCallsForAdded(emulator, added);
+            ((MachOModule) module).checkInitialized();
             ret = ((MachOModule) module).machHeader;
         } else {
             calls = Collections.emptyList();
@@ -728,15 +729,22 @@ public class Dyld64 extends Dyld {
             calls.add(mapForObjc(emulator.getSvcMemory(), added));
         }
         for (MachOModule mm : added) {
-            if (loader._objcNotifyInit != null) {
-                calls.add(new long[]{loader._objcNotifyInit.peer, UnidbgPointer.nativeValue(mm.createPathMemory(emulator.getSvcMemory())), mm.machHeader});
-                mm.objcNotifyInit = true;
-            }
             if (mm.symbolNotBound.isEmpty()) {
-                calls.addAll(mm.takeInitCalls(emulator));
+                mm.initialize(module -> {
+                    addLoadCall(emulator, module, calls);
+                    calls.addAll(module.takeInitCalls(emulator));
+                });
             }
+            addLoadCall(emulator, mm, calls);
         }
         return calls;
+    }
+
+    private void addLoadCall(Emulator<?> emulator, MachOModule module, List<long[]> calls) {
+        if (loader._objcNotifyInit != null && !module.objcNotifyInit) {
+            calls.add(new long[]{loader._objcNotifyInit.peer, UnidbgPointer.nativeValue(module.createPathMemory(emulator.getSvcMemory())), module.machHeader});
+            module.objcNotifyInit = true;
+        }
     }
 
     // void (*_dyld_objc_notify_mapped)(unsigned count, const char* const paths[], const struct mach_header* const mh[])
@@ -775,11 +783,6 @@ public class Dyld64 extends Dyld {
     private long __dyld_get_prog_image_header;
     private long __dyld_for_each_objc_class;
     private long __dyld_for_each_objc_protocol;
-    private long _os_unfair_recursive_lock_lock_with_options;
-    private long _os_unfair_recursive_lock_tryunlock4objc;
-    private long _os_unfair_recursive_lock_unlock;
-    private long _os_unfair_lock_lock_with_options;
-    private long _os_unfair_lock_unlock;
     private long _clock_gettime_nsec_np;
     private long _os_variant_allows_internal_security_policies;
     private long _abort_with_reason;
@@ -791,20 +794,61 @@ public class Dyld64 extends Dyld {
     private long _dyld_has_inserted_or_interposing_libraries;
     private long __pthread_setspecific_static;
     private static final int STATIC_THREAD_KEYS = 256; // those that pthread_key_create does not give
-    private long _os_log_shim_enabled;
-    private long _os_unfair_lock_assert_owner;
-    private long _os_unfair_lock_assert_not_owner;
-    private long _os_log_create;
-    private long _os_log_type_enabled;
     private long _xpc_copy_entitlement_for_self;
     private long _xpc_connection_activate;
     private long __CFNotificationCenterRegisterDependentNotificationList;
     private long __CFLogvEx3;
-    private long _voucher_copy;
+    /**
+     * Functions that return NULL or false: there are no vouchers, and nothing is logged this way.
+     */
+    private static final List<String> NULL_FUNCTIONS = Arrays.asList("_voucher_copy", "_voucher_adopt",
+            "_os_log_create", "__os_log_create", "_os_log_type_enabled", "_os_log_shim_enabled", "_os_signpost_enabled");
+    private long nullFunction;
+    private long _os_signpost_id_make_with_pointer;
+    private long _os_signpost_id_generate;
+    private long signpostId;
+    private final UnfairLocks unfairLocks = new UnfairLocks();
     private long _dyld_image_header_containing_address;
 
     @Override
     public long hook(final SvcMemory svcMemory, String libraryName, String symbolName, final long old) {
+        long unfairLock = unfairLocks.hook(svcMemory, symbolName);
+        if (unfairLock != 0) {
+            return unfairLock;
+        }
+        if (NULL_FUNCTIONS.contains(symbolName)) {
+            if (nullFunction == 0) {
+                nullFunction = svcMemory.registerSvc(new Arm64Svc("null_function") {
+                    @Override
+                    public long handle(Emulator<?> emulator) {
+                        return 0;
+                    }
+                }).peer;
+            }
+            return nullFunction;
+        }
+        if ("_os_signpost_id_make_with_pointer".equals(symbolName)) {
+            if (_os_signpost_id_make_with_pointer == 0) {
+                _os_signpost_id_make_with_pointer = svcMemory.registerSvc(new Arm64Svc("os_signpost_id_make_with_pointer") {
+                    @Override
+                    public long handle(Emulator<?> emulator) {
+                        return emulator.getContext().getLongArg(1);
+                    }
+                }).peer;
+            }
+            return _os_signpost_id_make_with_pointer;
+        }
+        if ("_os_signpost_id_generate".equals(symbolName)) {
+            if (_os_signpost_id_generate == 0) {
+                _os_signpost_id_generate = svcMemory.registerSvc(new Arm64Svc("os_signpost_id_generate") {
+                    @Override
+                    public long handle(Emulator<?> emulator) {
+                        return ++signpostId;
+                    }
+                }).peer;
+            }
+            return _os_signpost_id_generate;
+        }
         if ("_dyld_image_header_containing_address".equals(symbolName)) {
             if (_dyld_image_header_containing_address == 0) {
                 _dyld_image_header_containing_address = svcMemory.registerSvc(new Arm64Svc("dyld_image_header_containing_address") {
@@ -818,17 +862,6 @@ public class Dyld64 extends Dyld {
                 }).peer;
             }
             return _dyld_image_header_containing_address;
-        }
-        if ("_voucher_copy".equals(symbolName)) {
-            if (_voucher_copy == 0) {
-                _voucher_copy = svcMemory.registerSvc(new Arm64Svc("voucher_copy") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return _voucher_copy;
         }
         if ("__CFLogvEx3".equals(symbolName)) {
             if (__CFLogvEx3 == 0) {
@@ -898,61 +931,6 @@ public class Dyld64 extends Dyld {
             }
             return _xpc_copy_entitlement_for_self;
         }
-        if ("_os_log_type_enabled".equals(symbolName)) {
-            if (_os_log_type_enabled == 0) {
-                _os_log_type_enabled = svcMemory.registerSvc(new Arm64Svc("os_log_type_enabled") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return _os_log_type_enabled;
-        }
-        if ("_os_log_create".equals(symbolName)) {
-            if (_os_log_create == 0) {
-                _os_log_create = svcMemory.registerSvc(new Arm64Svc("os_log_create") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return _os_log_create;
-        }
-        if ("_os_unfair_lock_assert_not_owner".equals(symbolName)) {
-            if (_os_unfair_lock_assert_not_owner == 0) {
-                _os_unfair_lock_assert_not_owner = svcMemory.registerSvc(new Arm64Svc("os_unfair_lock_assert_not_owner") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return _os_unfair_lock_assert_not_owner;
-        }
-        if ("_os_unfair_lock_assert_owner".equals(symbolName)) {
-            if (_os_unfair_lock_assert_owner == 0) {
-                _os_unfair_lock_assert_owner= svcMemory.registerSvc(new Arm64Svc("os_unfair_lock_assert_owner") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return _os_unfair_lock_assert_owner;
-        }
-        if ("_os_log_shim_enabled".equals(symbolName)) {
-            if (_os_log_shim_enabled == 0) {
-                _os_log_shim_enabled = svcMemory.registerSvc(new Arm64Svc("os_log_shim_enabled") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return _os_log_shim_enabled;
-        }
         if ("__pthread_setspecific_static".equals(symbolName)) {
             if (__pthread_setspecific_static == 0) {
                 __pthread_setspecific_static = svcMemory.registerSvc(new Arm64Svc("pthread_setspecific_static") {
@@ -1004,39 +982,6 @@ public class Dyld64 extends Dyld {
                 }).peer;
             }
             return _dyld_get_active_platform;
-        }
-        if ("_os_unfair_lock_unlock".equals(symbolName)) {
-            if (_os_unfair_lock_unlock == 0) {
-                _os_unfair_lock_unlock = svcMemory.registerSvc(new Arm64Svc("os_unfair_lock_unlock") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        RegisterContext context = emulator.getContext();
-                        Pointer lock = context.getPointerArg(0);
-                        if (log.isDebugEnabled()) {
-                            log.debug("_os_unfair_lock_unlock lock={}, LR={}", lock, context.getLRPointer());
-                        }
-                        return 0;
-                    }
-                }).peer;
-            }
-            return _os_unfair_lock_unlock;
-        }
-        if ("_os_unfair_lock_lock_with_options".equals(symbolName)) {
-            if (_os_unfair_lock_lock_with_options == 0) {
-                _os_unfair_lock_lock_with_options = svcMemory.registerSvc(new Arm64Svc("os_unfair_lock_lock_with_options") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        RegisterContext context = emulator.getContext();
-                        Pointer lock = context.getPointerArg(0);
-                        int options = context.getIntArg(1);
-                        if (log.isDebugEnabled()) {
-                            log.debug("_os_unfair_lock_lock_with_options lock={}, options=0x{}", lock, Integer.toHexString(options));
-                        }
-                        return 0;
-                    }
-                }).peer;
-            }
-            return _os_unfair_lock_lock_with_options;
         }
         if ("_dyld_program_sdk_at_least".equals(symbolName)) {
             if (_dyld_program_sdk_at_least == 0) {
@@ -1356,48 +1301,6 @@ public class Dyld64 extends Dyld {
                     }).peer;
                 }
                 return __dyld_objc_notify_register;
-            }
-            if ("_os_unfair_recursive_lock_tryunlock4objc".equals(symbolName)) {
-                if (_os_unfair_recursive_lock_tryunlock4objc == 0) {
-                    _os_unfair_recursive_lock_tryunlock4objc = svcMemory.registerSvc(new Arm64Svc("os_unfair_recursive_lock_tryunlock4objc") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            if (log.isDebugEnabled()) {
-                                log.debug("os_unfair_recursive_lock_tryunlock4objc");
-                            }
-                            return 1;
-                        }
-                    }).peer;
-                }
-                return _os_unfair_recursive_lock_tryunlock4objc;
-            }
-            if ("_os_unfair_recursive_lock_lock_with_options".equals(symbolName)) {
-                if (_os_unfair_recursive_lock_lock_with_options == 0) {
-                    _os_unfair_recursive_lock_lock_with_options = svcMemory.registerSvc(new Arm64Svc("os_unfair_recursive_lock_lock_with_options") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            if (log.isDebugEnabled()) {
-                                log.debug("os_unfair_recursive_lock_lock_with_options");
-                            }
-                            return 0;
-                        }
-                    }).peer;
-                }
-                return _os_unfair_recursive_lock_lock_with_options;
-            }
-            if ("_os_unfair_recursive_lock_unlock".equals(symbolName)) {
-                if (_os_unfair_recursive_lock_unlock == 0) {
-                    _os_unfair_recursive_lock_unlock = svcMemory.registerSvc(new Arm64Svc("os_unfair_recursive_lock_unlock") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            if (log.isDebugEnabled()) {
-                                log.debug("os_unfair_recursive_lock_unlock");
-                            }
-                            return 0;
-                        }
-                    }).peer;
-                }
-                return _os_unfair_recursive_lock_unlock;
             }
             if ("__os_feature_enabled_simple_impl".equals(symbolName)) {
                 if (__os_feature_enabled_simple_impl == 0) {

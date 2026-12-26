@@ -33,7 +33,7 @@ public class MachOLibraryFile implements LibraryFile {
 
     @Override
     public LibraryFile resolveLibrary(Emulator<?> emulator, String soName) {
-        File file = new File(this.file.getParentFile(), soName);
+        File file = new File(this.file.getParentFile(), soName.replace("@loader_path/", ""));
         return file.canRead() ? new MachOLibraryFile(file) : null;
     }
 

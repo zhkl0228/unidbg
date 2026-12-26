@@ -106,6 +106,15 @@ API int dlopen_order(void) {
   return 0;
 }
 
+// A library that needs others in several ways, whose own function (in init_order.m) looks at the order
+API int dlopen_init_order(void) {
+  void *library = dlopen("libinit_order.dylib", RTLD_NOW);
+  CHECK(library);
+  int (*init_order)(void) = dlsym(library, "init_order");
+  CHECK(init_order && init_order() == 0);
+  return 0;
+}
+
 static void *load(void *path) {
   return dlopen(path, RTLD_NOW);
 }
