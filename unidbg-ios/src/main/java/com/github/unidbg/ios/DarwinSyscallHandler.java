@@ -126,6 +126,21 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      */
     protected abstract void fillKernelBootTime(Pointer buffer);
 
+    private long clockMillis, clockNanos; // the last time of currentTimeMillis, and when it was that first
+
+    /**
+     * @return the time of day, which has no microseconds in Java 8 and still goes on within a millisecond
+     */
+    final long currentTimeMicros() {
+        long millis = currentTimeMillis();
+        long nanos = System.nanoTime();
+        if (millis != clockMillis) {
+            clockMillis = millis;
+            clockNanos = nanos;
+        }
+        return TimeUnit.MILLISECONDS.toMicros(millis) + Math.min(999, TimeUnit.NANOSECONDS.toMicros(nanos - clockNanos));
+    }
+
     protected final void exit(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int status = context.getIntArg(0);
@@ -970,7 +985,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return MACH_MSG_SUCCESS;
     }
 
-    private final Map<String, MachPort> servicePorts = new HashMap<>();
+    final Map<String, MachPort> servicePorts = new HashMap<>();
 
     /**
      * @return the name of the port of a service or of an object of the kernel, for which there is one reference more
@@ -1441,18 +1456,6 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
         return waitForFiles(emulator, "kevent", () -> queue.isClosed() || queue.canRead(),
                 () -> queue.isClosed() ? -UnixEmulator.EBADF : queue.getEvents(eventlist, nevents), waitMillis);
-    }
-
-    protected int psynch_cvbroad(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer ocond = context.getPointerArg(0);
-        if (log.isDebugEnabled()) {
-            log.debug("psynch_cvbroad ocond={}", ocond);
-        }
-        if (threadDispatcherEnabled) {
-            throw new ThreadContextSwitchException().setReturnValue(0);
-        }
-        return 0;
     }
 
     private UnidbgPointer thread_start;

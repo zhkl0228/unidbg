@@ -280,7 +280,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
                         // Only an external symbol is an export: a static function may have the same name. With an exports
                         // trie the symbols that are not exported can be found by name too. The local ones come first in
                         // the symbol table, so an export of the same name replaces them
-                        boolean findable = exportsTrie != null || exportSymbols.isEmpty();
+                        boolean findable = exportsTrie != null || exportSymbols.isEmpty() || isDispatchClass(symbolName);
                         ExportSymbol exportSymbol = (nlist.type() & N_EXT) == 0 ? null : exportSymbols.remove(symbolName);
                         if (findable || exportSymbol != null) {
                             if (log.isDebugEnabled()) {
@@ -331,6 +331,13 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
                 throw new RuntimeException(e);
             }
         }
+    }
+
+    /**
+     * Whether it is one of the classes that libdispatch exports since iOS 10, as the overlay of Swift needs them.
+     */
+    private boolean isDispatchClass(String symbolName) {
+        return "libdispatch.dylib".equals(name) && symbolName.startsWith("_OBJC_CLASS_$_OS_dispatch_");
     }
 
     public boolean hasWeakDefines() {

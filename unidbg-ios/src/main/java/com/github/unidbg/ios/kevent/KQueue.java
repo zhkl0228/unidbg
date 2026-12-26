@@ -41,6 +41,7 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
     private static final short EVFILT_USER = -10; /* User events */
     private static final short EVFILT_UNUSED = -11; // which iOS 7 has nothing for
     private static final short EVFILT_VM = -12; /* Virtual memory events */
+    private static final short EVFILT_MEMORYSTATUS = -14; /* Memorystatus events */
     private static final int EVFILT_SYSCOUNT = 14; // iOS 7 has that many
 
     private static final int EV_ADD = 0x0001; /* add event to kq (implies enable) */
@@ -205,6 +206,7 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
             }
             case EVFILT_FS:
             case EVFILT_VM:
+            case EVFILT_MEMORYSTATUS:
                 note = new SilentKnote(kev);
                 break;
             default:

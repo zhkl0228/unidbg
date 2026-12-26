@@ -31,7 +31,7 @@ public class SwiftFunctionsTest extends AbstractNativeTest {
 
     @Test
     public void foundation() throws IOException {
-        check("swift_json", "swift_values", "swift_queues");
+        check("swift_json", "swift_values", "swift_queues", "swift_queue_types");
     }
 
     @Test

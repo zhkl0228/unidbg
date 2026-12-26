@@ -98,6 +98,9 @@ take out what gets done, and add what a change leaves open.
   `getdirentries64` tell of them.
 - `setattrlist` sets the times of a file. The Finder info that it is given is ignored.
 - A signal without a handler does not end or stop the process, `SIGPIPE` neither: the log warns of it.
+- Of the system calls since iOS 8 there are only `ulock_wait`, `ulock_wake` and `thread_selfusage`. `openat` and the others
+  with a path that is relative to a directory are functions of the guest, which make the whole path of it, so a program that
+  makes the system call itself fails.
 
 ### Pipes and sockets, 64-bit
 
@@ -129,14 +132,18 @@ take out what gets done, and add what a change leaves open.
   the folder of the library.
 - A library with a strong symbol that no other library has is loaded, where a device does not load it. Its initializers do
   not run then, which the log warns of, unless `forceCallInit` is true. Those of one with chained fixups run in any case.
+- `libsystem_additions` (`src/main/native/ios/libsystem`) has the functions since iOS 8 that programs use most. Others are
+  missing: `fmemopen`, `open_memstream`, `renamex_np`, `os_sync_wait_on_address`, those of CommonCrypto for GCM, ChaCha20 and
+  HKDF, and the math of `simd.h` such as `_simd_sin_f4`.
 
 ### Swift
 
 - The libraries for the frameworks lack what the stand-ins for these lack: `libswiftFoundation` 79 symbols, `libswiftNetwork`
   80, `libswiftUniformTypeIdentifiers` 167, `libswiftCoreGraphics` 17, `libswiftAVFoundation` 13, `libswiftUIKit` 5. The use
   of one jumps to the address 0 or reads there.
-- Swift code that uses `DispatchQueue` as a type needs the symbol `_OBJC_CLASS_$_OS_dispatch_queue`, which the `libdispatch`
-  of iOS 7.1 does not export. The initializers of `swift_test`, the program of the sample `SwiftTest`, do not run for that.
+- `libswiftDispatch` is that of the SDK of iOS 12. A newer compiler takes `DispatchWorkItem.init(flags:block:)` for
+  `DispatchWorkItem { ... }` without a `qos`, which is not there, and its use jumps to the address 0. `asyncAndWait`,
+  `DispatchTime.advanced(by:)`, the workloops and what Combine needs of a queue are missing too.
 - `libswiftos` is that of the SDK of iOS 12: `Logger` and `OSSignposter` are not there, and their use jumps to the address 0
   as well. `os_log` and the signposts of `libswift_Concurrency` are taken for disabled.
 
@@ -154,8 +161,12 @@ take out what gets done, and add what a change leaves open.
   `filecoordinationd`.
 - `thread_get_state`, `thread_info` and the other requests about a thread tell of the one that runs, whatever port they
   are sent to, and `task_threads` gives no threads.
-- `std::shared_mutex` and `std::shared_timed_mutex`, which the `libc++` of iOS 7.1 does not have: `SymbolResolver` has their
-  constructors, `lock_shared` and `unlock_shared`, which keep no thread out, and `lock` jumps to the address 0.
+- What libdispatch has since iOS 8 is made with the functions of iOS 7.1: the assertions about the current queue do not check
+  anything, a class of the quality of service changes nothing, a queue that should be inactive at first is active at once,
+  and a workloop is a serial queue. A source of the type `DISPATCH_SOURCE_TYPE_DATA_REPLACE` ends the program. The classes
+  that newer systems have for each kind of queue, such as `OS_dispatch_queue_serial`, are not there.
+- A mutex with the policy `PTHREAD_MUTEX_POLICY_FIRSTFIT` can wait for good when many threads want it: the libpthread of
+  iOS 7.1 spins in `___mtx_updatebits` until another thread takes the mutex.
 
 ### CFNetwork and Security
 
@@ -220,6 +231,30 @@ Not worth it as long as nothing asks for them: `AppKit`, `AVFoundation`, `CoreDa
 classes or names each, and the private frameworks. But for `CoreServicesInternal`, which is that of iOS 7.1, these are
 empty or have what `libMobileGestalt` uses. Of the libraries here only `liblockdown` uses more: two functions of
 `MobileKeyBag`.
+
+### The frameworks of iOS 7.1.2 in place of the stand-ins
+
+The shared cache of an iPhone 5s with iOS 7.1.2 (one file of 373 MB, 702 images) has the real `CFNetwork`, `Security`,
+`SystemConfiguration`, `UIKit`, `CoreGraphics` and the rest, of the same versions as the libraries here: Foundation 1047.25,
+libobjc 228, libpthread 57.10.3. The disk of the device has none of them as files. A library of its own can be made out of
+an image of the cache, which `MachOLoader` loads as it is. It was tried in December 2026 with a script of 240 lines:
+
+- The slide info (version 1) tells where every pointer is. One into the image itself is a rebase, one into another image is
+  bound to the symbol that is exported at that address: for `CFNetwork` 11945 and 3234, none is left over. The segments move
+  together again, for which the page of an `ADRP` that asks for the data is changed. The names of selectors, which the cache
+  has once for all images, are those of the image again, and the lists of methods lose the mark that they are sorted.
+- A cache that is read on the device itself has been slid by the kernel in the pages that were in use, by an amount that
+  changes with every start. Each page has to be looked at, and the pointers of 5848 of the 9079 be moved back.
+- With the real `CFNetwork` (2.0 MB), `Security` (0.5 MB) and `SystemConfiguration` (0.6 MB), `SecRandomCopyBytes` gives
+  random bytes, and `CFHTTPMessage`, `NSURLRequest`, `NSHTTPCookie` and `NSHTTPURLResponse` work, with nothing else changed.
+
+What is left to do for these three:
+
+- `CFNetworkCopySystemProxySettings` and all else of the network asks `configd`, and the keychain asks `securityd`. Both have
+  to be played, as `mDNSResponder` is. A connection was not made yet.
+- With the stand-in for `SystemConfiguration` a connection ends at the address 0, for a function that it lacks, so the three
+  belong together.
+- Converting `CoreTelephony` failed at a pointer that is not understood yet. `UIKit` and `CoreGraphics` were not tried.
 
 ### The dyld shared cache of a device
 

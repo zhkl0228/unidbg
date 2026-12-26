@@ -783,7 +783,6 @@ public class Dyld64 extends Dyld {
     private long __dyld_get_prog_image_header;
     private long __dyld_for_each_objc_class;
     private long __dyld_for_each_objc_protocol;
-    private long _clock_gettime_nsec_np;
     private long _os_variant_allows_internal_security_policies;
     private long _abort_with_reason;
     private long __dyld_is_memory_immutable;
@@ -1034,28 +1033,6 @@ public class Dyld64 extends Dyld {
                 }).peer;
             }
             return __dyld_is_memory_immutable;
-        }
-        if ("_clock_gettime_nsec_np".equals(symbolName)) {
-            if (_clock_gettime_nsec_np == 0) {
-                _clock_gettime_nsec_np = svcMemory.registerSvc(new Arm64Svc("clock_gettime_nsec_np") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        RegisterContext context = emulator.getContext();
-                        int clock_id = context.getIntArg(0);
-                        switch (clock_id) {
-                            case DarwinSyscall.CLOCK_REALTIME:
-                            case DarwinSyscall.CLOCK_REALTIME_ALARM:
-                                return System.currentTimeMillis() * 1000000L;
-                            case DarwinSyscall.CLOCK_MONOTONIC_RAW:
-                            case DarwinSyscall.CLOCK_MONOTONIC:
-                                return System.nanoTime() - DarwinSyscall.nanoTime;
-                            default:
-                                throw new UnsupportedOperationException("clock_id=" + clock_id);
-                        }
-                    }
-                }).peer;
-            }
-            return _clock_gettime_nsec_np;
         }
         if ("libobjc.A.dylib".equals(libraryName)) {
             if ("_abort_with_reason".equals(symbolName)) {
@@ -1348,7 +1325,7 @@ public class Dyld64 extends Dyld {
                             Pointer facility = context.getPointerArg(1);
                             int opts = context.getIntArg(2);
                             if (log.isDebugEnabled()) {
-                                log.debug("_asl_open ident={}, facility={}, opts=0x{}", ident == null ? null : ident.getString(0), facility.getString(0), Integer.toHexString(opts));
+                                log.debug("_asl_open ident={}, facility={}, opts=0x{}", ident == null ? null : ident.getString(0), facility == null ? null : facility.getString(0), Integer.toHexString(opts));
                             }
                             context.setXLong(2, opts | ASL_OPT_STDERR);
                             return HookStatus.RET(emulator, old);

@@ -33,6 +33,7 @@ typedef struct thread_context {
 
 static void *start_routine(void *arg) {
   t_thread_context ctx = (t_thread_context) arg;
+  pthread_mutex_lock(&ctx->threadLock);
   ctx->status = 1;
   pthread_cond_broadcast(&ctx->threadCond);
   printf("test_pthread start_routine ctx=%p\n", ctx);
@@ -43,6 +44,7 @@ static void *start_routine(void *arg) {
   printf("test_pthread start_routine arg=%p, ret=%p\n", arg, ret);
   ctx->status = 3;
   pthread_cond_broadcast(&ctx->threadCond);
+  pthread_mutex_unlock(&ctx->threadLock);
   return ret;
 }
 
@@ -59,6 +61,7 @@ static void test_pthread() {
   int ret = pthread_create(&thread, &threadAttr, start_routine, arg);
   pthread_attr_destroy(&threadAttr);
 
+  pthread_mutex_lock(&context.threadLock);
   while (context.status != 1) {
     pthread_cond_wait(&context.threadCond, &context.threadLock);
   }
@@ -69,6 +72,7 @@ static void test_pthread() {
   while (context.status != 3) {
     pthread_cond_wait(&context.threadCond, &context.threadLock);
   }
+  pthread_mutex_unlock(&context.threadLock);
 
   pthread_cond_destroy(&context.threadCond);
   pthread_mutex_destroy(&context.threadLock);

@@ -198,6 +198,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
         final Pointer thread = allocateStack(UnidbgStructure.calculateSize(emulator.is64Bit() ? Pthread64.class : Pthread32.class)); // reserve space for pthread_internal_t
         Pthread pthread = Pthread.create(emulator, thread);
+        pthread.setThreadId(emulator.getPid()); // as thread_selfid gives it, and a recursive mutex tells its thread by it
+        pthread.pack();
 
         /* 0xa4必须固定，否则初始化objc会失败 */
         final UnidbgPointer tsd = pthread.getTSD(); // tsd size
@@ -364,6 +366,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             image.neededList.add(new NeedLibrary(UI_KIT, false, false));
         }
         mapImage(image, machO);
+        if (emulator.is64Bit() && LIB_SYSTEM.equals(layout.installPath)) {
+            image.exportDylibs.add(LIB_SYSTEM_ADDITIONS);
+        }
 
         Logger log = LoggerFactory.getLogger("com.github.unidbg.ios." + dyId);
         if (!log.isDebugEnabled()) {
@@ -471,6 +476,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 throw new UnsupportedOperationException("fileType=" + machO.header().filetype());
         }
     }
+
+    private static final String LIB_SYSTEM = "/usr/lib/libSystem.B.dylib";
+    private static final String LIB_SYSTEM_ADDITIONS = "/usr/lib/system/libsystem_additions.dylib"; // functions since iOS 8
 
     private static final String UI_KIT = "/System/Library/Frameworks/UIKit.framework/UIKit";
 
@@ -676,7 +684,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         final String dyId;
         final List<NeedLibrary> neededList = new ArrayList<>();
         final List<MemRegion> regions = new ArrayList<>(5);
-        final List<MachO.DylibCommand> exportDylibs = new ArrayList<>();
+        final List<String> exportDylibs = new ArrayList<>();
         final List<String> ordinalList = new ArrayList<>();
         final Map<String, MachO.SegmentCommand64.Section64> objcSections = new HashMap<>();
         final List<Segment> segments = new ArrayList<>(10);
@@ -734,7 +742,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 case REEXPORT_DYLIB: {
                     MachO.DylibCommand dylibCommand = (MachO.DylibCommand) command.body();
                     image.ordinalList.add(dylibCommand.name());
-                    image.exportDylibs.add(dylibCommand);
+                    image.exportDylibs.add(dylibCommand.name());
                     break;
                 }
                 case LAZY_LOAD_DYLIB:
@@ -809,11 +817,10 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Loads the libraries the image re-exports, without their own dependencies.
      */
-    private Map<String, Module> loadExportModules(Logger log, LibraryFile libraryFile, String dyId, List<MachO.DylibCommand> exportDylibs,
+    private Map<String, Module> loadExportModules(Logger log, LibraryFile libraryFile, String dyId, List<String> exportDylibs,
                                                   Set<RunPath> runPaths) throws IOException {
         Map<String, Module> exportModules = new LinkedHashMap<>();
-        for (MachO.DylibCommand dylibCommand : exportDylibs) {
-            String neededLibrary = dylibCommand.name();
+        for (String neededLibrary : exportDylibs) {
             if (log.isDebugEnabled()) {
                 log.debug("{} need export dependency {}", dyId, neededLibrary);
             }
@@ -2123,7 +2130,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     @Override
     public Module dlopen(String path, boolean callInit) {
         if ("/usr/lib/libSystem.dylib".equals(path)) {
-            path = "/usr/lib/libSystem.B.dylib";
+            path = LIB_SYSTEM;
         }
         MachOModule loadedModule = modules.get(FilenameUtils.getName(path));
         if (loadedModule != null) {

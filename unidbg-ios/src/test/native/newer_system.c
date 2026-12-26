@@ -1,0 +1,422 @@
+#include <Block.h>
+#include <CommonCrypto/CommonCryptoError.h>
+#include <CommonCrypto/CommonRandom.h>
+#include <dirent.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <mach/clock.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <malloc/malloc.h>
+#include <pthread/qos.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <time.h>
+
+#include "io_test.h"
+
+// Functions that iOS 7.1 does not have, those of iOS 8 to 14. Each returns 0, or the line that does not have the value.
+
+#define DIRECTORY "/tmp/newer_system"
+
+int getentropy(void *buffer, size_t size);
+int __ulock_wait(uint32_t operation, void *address, uint64_t value, uint32_t micros);
+int __ulock_wake(uint32_t operation, void *address, uint64_t value);
+
+static struct stat status;
+
+static int open_directory(void) {
+  unlink(DIRECTORY "/a");
+  unlink(DIRECTORY "/b");
+  unlink(DIRECTORY "/sub/c");
+  rmdir(DIRECTORY "/sub");
+  rmdir(DIRECTORY);
+  return mkdir(DIRECTORY, 0777) == 0 ? open(DIRECTORY, O_RDONLY | O_DIRECTORY) : -1;
+}
+
+API int files_at(void) {
+  int directory = open_directory();
+  CHECK(directory != -1);
+  int fd = openat(directory, "a", O_CREAT | O_EXCL | O_RDWR, 0640);
+  CHECK(fd != -1);
+  EXPECT(3, write(fd, "abc", 3));
+  EXPECT(0, close(fd));
+  EXPECT(-EEXIST, openat(directory, "a", O_CREAT | O_EXCL | O_RDWR, 0640));
+  EXPECT(-ENOENT, openat(directory, "none", O_RDONLY));
+  EXPECT(0, fstatat(directory, "a", &status, 0));
+  CHECK(status.st_size == 3 && status.st_mode == (S_IFREG | 0640));
+  EXPECT(0, stat(DIRECTORY "/a", &status));
+  EXPECT(0, fstatat(-1, DIRECTORY "/a", &status, 0)); // the directory does not matter
+  EXPECT(0, fstatat(AT_FDCWD, DIRECTORY "/a", &status, 0));
+  EXPECT(-EBADF, fstatat(-1, "a", &status, 0));
+
+  EXPECT(0, fchmodat(directory, "a", 0600, 0));
+  EXPECT(0, fstatat(directory, "a", &status, 0));
+  CHECK(status.st_mode == (S_IFREG | 0600));
+  EXPECT(0, faccessat(directory, "a", R_OK, 0));
+  EXPECT(-ENOENT, faccessat(directory, "none", F_OK, 0));
+  EXPECT(0, fchownat(directory, "a", -1, -1, 0));
+  EXPECT(-EINVAL, readlinkat(directory, "a", buffer, sizeof(buffer)));
+
+  EXPECT(0, mkdirat(directory, "sub", 0755));
+  EXPECT(0, fstatat(directory, "sub", &status, 0));
+  CHECK(S_ISDIR(status.st_mode));
+  int sub = openat(directory, "sub", O_RDONLY | O_DIRECTORY);
+  CHECK(sub != -1);
+  EXPECT(0, renameat(directory, "a", sub, "c"));
+  EXPECT(-ENOENT, fstatat(directory, "a", &status, 0));
+  EXPECT(0, fstatat(directory, "sub/c", &status, 0));
+  EXPECT(-ENOTEMPTY, unlinkat(directory, "sub", AT_REMOVEDIR));
+  EXPECT(0, unlinkat(sub, "c", 0));
+  EXPECT(0, unlinkat(directory, "sub", AT_REMOVEDIR));
+  EXPECT(-ENOENT, unlinkat(directory, "sub", AT_REMOVEDIR));
+  EXPECT(0, close(sub));
+  EXPECT(0, close(directory));
+  return 0;
+}
+
+API int file_times(void) {
+  int directory = open_directory();
+  CHECK(directory != -1);
+  int fd = openat(directory, "a", O_CREAT | O_RDWR, 0600);
+  struct timespec times[2] = {{1000000000, 5000}, {1000000001, 123456789}};
+  EXPECT(0, utimensat(directory, "a", times, 0));
+  EXPECT(0, fstat(fd, &status));
+  CHECK(status.st_atimespec.tv_sec == 1000000000 && status.st_mtimespec.tv_sec == 1000000001);
+  CHECK(status.st_atimespec.tv_nsec == 5000 && status.st_mtimespec.tv_nsec == 123456789);
+  times[0].tv_nsec = UTIME_OMIT;
+  times[1].tv_sec++;
+  EXPECT(0, futimens(fd, times));
+  EXPECT(0, fstat(fd, &status));
+  CHECK(status.st_atimespec.tv_sec == 1000000000 && status.st_mtimespec.tv_sec == 1000000002);
+  times[1].tv_nsec = UTIME_NOW;
+  EXPECT(0, futimens(fd, times));
+  EXPECT(0, fstat(fd, &status));
+  CHECK(status.st_atimespec.tv_sec == 1000000000 && labs(status.st_mtimespec.tv_sec - time(NULL)) <= 2);
+  EXPECT(-ENOENT, utimensat(directory, "none", NULL, 0));
+  EXPECT(0, close(fd));
+  EXPECT(0, close(directory));
+  return 0;
+}
+
+API int directories(void) {
+  int directory = open_directory();
+  CHECK(directory != -1);
+  close(openat(directory, "a", O_CREAT | O_RDWR, 0600));
+  close(openat(directory, "b", O_CREAT | O_RDWR, 0600));
+  DIR *entries = fdopendir(directory);
+  CHECK(entries && dirfd(entries) == directory);
+  int count = 0, found = 0;
+  for (struct dirent *entry; (entry = readdir(entries)); count++) {
+    found += strcmp(entry->d_name, "a") == 0 ? 1 : strcmp(entry->d_name, "b") == 0 ? 10 : 0;
+  }
+  CHECK(count == 4 && found == 11);
+  EXPECT(0, closedir(entries));
+  EXPECT(-EBADF, fcntl(directory, F_GETFD));
+
+  char name[] = "/tmp/newer_XXXXXX.txt";
+  int fd = mkostemps(name, 4, O_CLOEXEC | O_APPEND);
+  CHECK(fd != -1 && strcmp(name + strlen(name) - 4, ".txt") == 0 && !strstr(name, "XXXXXX"));
+  CHECK(fcntl(fd, F_GETFD) == FD_CLOEXEC && fcntl(fd, F_GETFL) & O_APPEND);
+  EXPECT(0, close(fd));
+  EXPECT(0, unlink(name));
+  return 0;
+}
+
+// MARK: Clocks
+
+static uint64_t nanos_of(struct timespec time) {
+  return (uint64_t) time.tv_sec * NSEC_PER_SEC + (uint64_t) time.tv_nsec;
+}
+
+static int is_near(uint64_t earlier, uint64_t later) {
+  return later >= earlier && later - earlier < 5 * NSEC_PER_SEC;
+}
+
+API int clocks(void) {
+  static const clockid_t ids[] = {CLOCK_REALTIME, CLOCK_MONOTONIC, CLOCK_MONOTONIC_RAW, CLOCK_MONOTONIC_RAW_APPROX, CLOCK_UPTIME_RAW,
+    CLOCK_UPTIME_RAW_APPROX, CLOCK_PROCESS_CPUTIME_ID, CLOCK_THREAD_CPUTIME_ID};
+  struct timespec time;
+  for (int i = 0; i < 8; i++) {
+    CHECK(clock_gettime(ids[i], &time) == 0);
+    uint64_t before = nanos_of(time);
+    CHECK(before > 0 && time.tv_nsec < NSEC_PER_SEC);
+    uint64_t between = clock_gettime_nsec_np(ids[i]);
+    CHECK(clock_gettime(ids[i], &time) == 0);
+    CHECK(is_near(before, between) && is_near(between, nanos_of(time)));
+    CHECK(clock_getres(ids[i], &time) == 0 && time.tv_sec == 0 && time.tv_nsec > 0 && time.tv_nsec <= 1000);
+  }
+  EXPECT(-EINVAL, clock_gettime(3, &time));
+  EXPECT(-EINVAL, clock_getres(3, &time));
+
+  struct timeval day;
+  gettimeofday(&day, NULL);
+  CHECK(is_near((uint64_t) day.tv_sec * NSEC_PER_SEC + (uint64_t) day.tv_usec * NSEC_PER_USEC, clock_gettime_nsec_np(CLOCK_REALTIME)));
+  CHECK(timespec_get(&time, TIME_UTC) == TIME_UTC && labs(time.tv_sec - day.tv_sec) <= 5);
+
+  mach_timebase_info_data_t timebase;
+  mach_timebase_info(&timebase);
+  uint64_t uptime = mach_absolute_time() * timebase.numer / timebase.denom;
+  CHECK(is_near(uptime, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)));
+  uint64_t continuous = mach_continuous_time() * timebase.numer / timebase.denom;
+  CHECK(continuous >= uptime && is_near(continuous, clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)));
+
+  int name[] = {CTL_KERN, KERN_BOOTTIME};
+  struct timeval boot;
+  size_t size = sizeof(boot);
+  CHECK(sysctl(name, 2, &boot, &size, NULL, 0) == 0);
+  CHECK(llabs((int64_t) (day.tv_sec - boot.tv_sec) - (int64_t) (clock_gettime_nsec_np(CLOCK_MONOTONIC) / NSEC_PER_SEC)) <= 5);
+  return 0;
+}
+
+API int clocks_never_go_back(void) {
+  struct timeval last = {0}, now;
+  uint64_t last_uptime = 0;
+  for (int i = 0; i < 20000; i++) {
+    gettimeofday(&now, NULL);
+    CHECK(now.tv_usec >= 0 && now.tv_usec < 1000000 && !timercmp(&now, &last, <));
+    last = now;
+    uint64_t uptime = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    CHECK(uptime >= last_uptime);
+    last_uptime = uptime;
+  }
+  return 0;
+}
+
+API int clocks_of_running(void) {
+  uint64_t process = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID), thread = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+  usleep(100000);
+  CHECK(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - thread < 90 * NSEC_PER_MSEC); // it did not run meanwhile
+  uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+  while (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start < 100 * NSEC_PER_MSEC) {
+  }
+  CHECK(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - thread > 20 * NSEC_PER_MSEC);
+  CHECK(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID) - process > 20 * NSEC_PER_MSEC);
+  struct rusage usage;
+  EXPECT(0, getrusage(RUSAGE_SELF, &usage));
+  CHECK(usage.ru_utime.tv_usec < 1000000 && usage.ru_stime.tv_usec < 1000000);
+  return 0;
+}
+
+API int mach_clocks(void) {
+  clock_serv_t calendar, uptime;
+  mach_timespec_t time;
+  CHECK(host_get_clock_service(mach_host_self(), CALENDAR_CLOCK, &calendar) == KERN_SUCCESS);
+  CHECK(host_get_clock_service(mach_host_self(), SYSTEM_CLOCK, &uptime) == KERN_SUCCESS);
+  CHECK(clock_get_time(calendar, &time) == KERN_SUCCESS);
+  CHECK(labs((long) time.tv_sec - (long) clock_gettime_nsec_np(CLOCK_REALTIME) / (long) NSEC_PER_SEC) <= 5 && time.tv_nsec < NSEC_PER_SEC);
+  CHECK(clock_get_time(uptime, &time) == KERN_SUCCESS);
+  CHECK(is_near((uint64_t) time.tv_sec * NSEC_PER_SEC + (uint64_t) time.tv_nsec, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)));
+  mach_port_deallocate(mach_task_self(), calendar);
+  mach_port_deallocate(mach_task_self(), uptime);
+  return 0;
+}
+
+// MARK: Memory and threads
+
+API int memory(void) {
+  char random[256] = {0};
+  EXPECT(0, getentropy(random, sizeof(random)));
+  int zeros = 0;
+  for (int i = 0; i < sizeof(random); i++) {
+    zeros += random[i] == 0;
+  }
+  CHECK(zeros < 32);
+  EXPECT(-EINVAL, getentropy(data, 257));
+  void *block = aligned_alloc(4096, 8192);
+  CHECK(block && ((uintptr_t) block & 4095) == 0);
+  free(block);
+  volatile size_t alignment = 3;
+  CHECK(!aligned_alloc(alignment, 9) && errno == EINVAL);
+  char *random_bytes = malloc(256);
+  CHECK(CCRandomGenerateBytes(random_bytes, 256) == kCCSuccess && CCRandomGenerateBytes(NULL, 1) == kCCParamError);
+  CHECK(timingsafe_bcmp(random_bytes, random, 256) != 0 && timingsafe_bcmp(random_bytes, random_bytes, 256) == 0);
+  free(random_bytes);
+
+  void *(*typed_malloc)(size_t, malloc_type_id_t) = dlsym(RTLD_DEFAULT, "malloc_type_malloc"); // which iOS 14 does not have
+  void *(*typed_realloc)(void *, size_t, malloc_type_id_t) = dlsym(RTLD_DEFAULT, "malloc_type_realloc");
+  void (*typed_free)(void *, malloc_type_id_t) = dlsym(RTLD_DEFAULT, "malloc_type_free");
+  CHECK(typed_malloc && typed_realloc && typed_free);
+  char *text = typed_malloc(4, 1);
+  strcpy(text, "abc");
+  text = typed_realloc(text, 5000, 1);
+  CHECK(strcmp(text, "abc") == 0 && malloc_size(text) >= 5000);
+  typed_free(text, 1);
+
+  volatile char frame[5 * 4096]; // the compiler lets __chkstk_darwin look at its pages
+  for (int i = 0; i < sizeof(frame); i += 512) {
+    frame[i] = 1;
+  }
+  return frame[512] == 1 ? 0 : __LINE__;
+}
+
+static void *get_class(void *unused) {
+  return (void *) (uintptr_t) (pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, -1) == 0 ? qos_class_self() : 0);
+}
+
+API int qos_classes(void) {
+  pthread_t thread;
+  void *result;
+  CHECK(pthread_create(&thread, NULL, get_class, NULL) == 0 && pthread_join(thread, &result) == 0);
+  CHECK(result == (void *) QOS_CLASS_UTILITY);
+  CHECK(pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 1) == EINVAL);
+  CHECK(pthread_set_qos_class_self_np(1, 0) == EINVAL);
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  CHECK(pthread_attr_set_qos_class_np(&attr, QOS_CLASS_BACKGROUND, 0) == 0);
+  pthread_attr_destroy(&attr);
+  return 0;
+}
+
+static _Atomic uint32_t word;
+static atomic_int woken;
+
+static void *wait_for_word(void *unused) {
+  while (atomic_load(&word) == 1) {
+    __ulock_wait(1, &word, 1, 0);
+  }
+  atomic_fetch_add(&woken, 1);
+  return NULL;
+}
+
+API int ulocks(void) {
+  atomic_store(&word, 2);
+  CHECK(__ulock_wait(1, &word, 1, 0) >= 0); // has another value
+  uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+  EXPECT(-ETIMEDOUT, __ulock_wait(1, &word, 2, 50000));
+  CHECK(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start >= 49 * NSEC_PER_MSEC);
+  EXPECT(-ENOENT, __ulock_wake(1, &word, 0));
+
+  atomic_store(&word, 1);
+  pthread_t threads[4];
+  for (int i = 0; i < 4; i++) {
+    pthread_create(&threads[i], NULL, wait_for_word, NULL);
+  }
+  usleep(100000);
+  CHECK(atomic_load(&woken) == 0);
+  atomic_store(&word, 0);
+  EXPECT(0, __ulock_wake(1, &word, 0));
+  EXPECT(0, __ulock_wake(0x101, &word, 0)); // all
+  for (int i = 0; i < 4; i++) {
+    pthread_join(threads[i], NULL);
+  }
+  CHECK(atomic_exchange(&woken, 0) == 4);
+  EXPECT(-ENOENT, __ulock_wake(0x101, &word, 0));
+  return 0;
+}
+
+// MARK: Dispatch
+
+API int dispatch_blocks(void) {
+  dispatch_queue_t queue = dispatch_queue_create("blocks", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+  __block int runs = 0;
+  dispatch_block_t block = dispatch_block_create(0, ^{
+    runs++;
+  });
+  CHECK(dispatch_block_wait(block, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC)) != 0); // it has not run
+  __block int notified = 0;
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  dispatch_block_notify(block, queue, ^{
+    notified = runs * 10;
+    dispatch_semaphore_signal(done);
+  });
+  dispatch_async(queue, block);
+  dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+  CHECK(runs == 1 && notified == 10);
+  CHECK(dispatch_block_wait(block, DISPATCH_TIME_FOREVER) == 0 && !dispatch_block_testcancel(block));
+  Block_release(block);
+
+  block = dispatch_block_create_with_qos_class(DISPATCH_BLOCK_ENFORCE_QOS_CLASS, QOS_CLASS_UTILITY, 0, ^{
+    runs++;
+  });
+  dispatch_block_cancel(block);
+  dispatch_async(queue, block);
+  CHECK(dispatch_block_wait(block, DISPATCH_TIME_FOREVER) == 0 && dispatch_block_testcancel(block) && runs == 1);
+  Block_release(block);
+
+  dispatch_block_perform(0, ^{
+    runs++;
+  });
+  CHECK(runs == 2);
+  CHECK(!dispatch_block_create(0x1000, ^{
+  }));
+  dispatch_release(done);
+  dispatch_release(queue);
+  return 0;
+}
+
+API int dispatch_queues(void) {
+  dispatch_queue_t target = dispatch_queue_create("target", NULL);
+  dispatch_queue_t queue = dispatch_queue_create_with_target("queue", DISPATCH_QUEUE_CONCURRENT, target);
+  __block int runs = 0;
+  dispatch_async_and_wait(queue, ^{
+    runs++;
+  });
+  dispatch_barrier_async_and_wait(queue, ^{
+    runs++;
+  });
+  CHECK(runs == 2);
+  dispatch_sync(target, ^{
+    dispatch_assert_queue(target);
+    dispatch_assert_queue_not(queue);
+    runs++;
+  });
+  CHECK(runs == 3);
+  dispatch_release(queue);
+  dispatch_release(target);
+
+  dispatch_queue_t workloop = dispatch_workloop_create("workloop");
+  dispatch_async_and_wait(workloop, ^{
+    runs++;
+  });
+  CHECK(runs == 4);
+  dispatch_release(workloop);
+
+  static atomic_int sum;
+  atomic_store(&sum, 0);
+  dispatch_apply(20, DISPATCH_APPLY_AUTO, ^(size_t i) {
+    atomic_fetch_add(&sum, (int) i);
+  });
+  CHECK(sum == 190);
+  return 0;
+}
+
+API int dispatch_activates(void) {
+  dispatch_queue_t queue = dispatch_queue_create("sources", dispatch_queue_attr_make_with_autorelease_frequency(NULL, DISPATCH_AUTORELEASE_FREQUENCY_WORK_ITEM));
+  dispatch_activate(queue); // is active
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, queue);
+  dispatch_source_set_event_handler(source, ^{
+    dispatch_semaphore_signal(done);
+  });
+  dispatch_source_merge_data(source, 1);
+  CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC)) != 0);
+  dispatch_activate(source);
+  CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+  dispatch_suspend(source);
+  dispatch_activate(source); // only the first one does something
+  dispatch_source_merge_data(source, 1);
+  CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC)) != 0);
+  dispatch_resume(source);
+  CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+  dispatch_source_cancel(source);
+  dispatch_release(source);
+
+  source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MEMORYPRESSURE, 0, DISPATCH_MEMORYPRESSURE_WARN, queue);
+  CHECK(source != NULL);
+  dispatch_source_set_event_handler(source, ^{
+  });
+  dispatch_activate(source);
+  dispatch_source_cancel(source);
+  dispatch_release(source);
+  dispatch_sync(queue, ^{
+  });
+  dispatch_release(queue);
+  dispatch_release(done);
+  return 0;
+}

@@ -123,6 +123,68 @@ public func queues() -> Int32 {
   return check(number == 6)
 }
 
+// Uses the metadata of the classes of libdispatch, where swift_queues only calls its functions
+struct Worker {
+  let queue: DispatchQueue
+  var items: [DispatchWorkItem] = []
+  var source: DispatchSourceTimer?
+}
+
+@_cdecl("swift_queue_types")
+public func queueTypes() -> Int32 {
+  let target = DispatchQueue(label: "target", qos: .utility)
+  var worker = Worker(queue: DispatchQueue(label: "worker", qos: .userInitiated, attributes: .concurrent, target: target))
+  guard Box(worker.queue).value === worker.queue, String(reflecting: type(of: worker.queue)).contains("queue") else {
+    return 1
+  }
+  guard (worker.queue as Any) is DispatchQueue, worker.queue.label == "worker", ["a": worker.queue].count == 1 else {
+    return 2
+  }
+
+  var runs = 0
+  let item = DispatchWorkItem(qos: .utility, flags: .barrier) { runs += 1 }
+  worker.items.append(item)
+  let done = DispatchSemaphore(value: 0)
+  item.notify(queue: target) { done.signal() }
+  worker.queue.async(execute: item)
+  guard item.wait(timeout: .now() + 20) == .success, done.wait(timeout: .now() + 20) == .success, runs == 1 else {
+    return 3
+  }
+  let canceled = DispatchWorkItem(qos: .utility) { runs += 1 }
+  canceled.cancel()
+  worker.queue.sync(execute: canceled)
+  guard canceled.isCancelled, runs == 1 else {
+    return 4
+  }
+
+  let timer = DispatchSource.makeTimerSource(queue: target)
+  timer.schedule(deadline: .now() + .milliseconds(10), repeating: .milliseconds(5))
+  var ticks = 0
+  timer.setEventHandler {
+    ticks += 1
+    if ticks == 3 {
+      done.signal()
+    }
+  }
+  timer.activate()
+  worker.source = timer
+  guard done.wait(timeout: .now() + 20) == .success else {
+    return 5
+  }
+  timer.cancel()
+  target.sync {}
+
+  let key = DispatchSpecificKey<Int>()
+  target.setSpecific(key: key, value: 7)
+  guard worker.queue.sync(execute: { DispatchQueue.getSpecific(key: key) }) == 7 else {
+    return 6
+  }
+  dispatchPrecondition(condition: .notOnQueue(target))
+  var data = DispatchData.empty
+  [UInt8](repeating: 1, count: 10).withUnsafeBytes { data.append($0) }
+  return data.count == 10 && data.reduce(0, { $0 + Int($1) }) == 10 ? 0 : 7
+}
+
 // MARK: Tasks
 
 private final class Outcome: @unchecked Sendable {

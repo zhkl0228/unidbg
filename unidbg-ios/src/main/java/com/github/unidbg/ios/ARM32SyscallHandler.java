@@ -897,6 +897,18 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
+    private int psynch_cvbroad(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        Pointer ocond = context.getPointerArg(0);
+        if (log.isDebugEnabled()) {
+            log.debug("psynch_cvbroad ocond={}", ocond);
+        }
+        if (threadDispatcherEnabled) {
+            throw new ThreadContextSwitchException().setReturnValue(0);
+        }
+        return 0;
+    }
+
     private int psynch_cvwait(Emulator<?> emulator) {
         if (threadDispatcherEnabled) {
             throw new ThreadContextSwitchException();

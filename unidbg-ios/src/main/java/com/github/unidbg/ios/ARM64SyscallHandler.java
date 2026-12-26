@@ -100,6 +100,7 @@ import com.github.unidbg.ios.struct.kernel.VmRegionRecurse64Request;
 import com.github.unidbg.ios.struct.kernel.VmRemapReply;
 import com.github.unidbg.ios.struct.kernel.VmRemapRequest;
 import com.github.unidbg.ios.struct.sysctl.*;
+import com.github.unidbg.ios.thread.SequenceWaiter;
 import com.github.unidbg.ios.thread.WorkqueueThread;
 import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.memory.SvcMemory;
@@ -129,6 +130,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
+import java.util.concurrent.TimeUnit;
 
 import static com.github.unidbg.ios.file.SocketIO.*;
 
@@ -563,6 +565,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 221:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setattrlist(emulator));
                     return;
+                case 229:
+                    returnResult(emulator, fsetattrlist(emulator));
+                    return;
                 case 230:
                 case 417: // poll_nocancel
                     returnResult(emulator, poll(emulator));
@@ -607,22 +612,28 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, shared_region_check_np(emulator));
                     return;
                 case 301:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, psynch_mutexwait(emulator));
+                    returnResult(emulator, psynch_mutexwait(emulator));
                     return;
                 case 302:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, psynch_mutexdrop(emulator));
+                    returnResult(emulator, psynch_mutexdrop(emulator));
                     return;
                 case 303:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, psynch_cvbroad(emulator));
+                    returnResult(emulator, psynch_cvbroad(emulator));
+                    return;
+                case 304:
+                    returnResult(emulator, psynch_cvsignal(emulator));
                     return;
                 case 305:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, psynch_cvwait(emulator));
+                    returnResult(emulator, psynch_cvwait(emulator));
+                    return;
+                case 306:
+                    returnResult(emulator, psynch_rw_lock(emulator, false));
                     return;
                 case 307:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, psynch_rw_wrlock(emulator));
+                    returnResult(emulator, psynch_rw_lock(emulator, true));
                     return;
                 case 308:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, psynch_rw_unlock(emulator));
+                    returnResult(emulator, psynch_rw_unlock(emulator));
                     return;
                 case 327:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, issetugid());
@@ -736,6 +747,15 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 443:
                     returnResult(emulator, guarded_kqueue_np(emulator));
                     return;
+                case 482: // thread_selfusage
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, emulator.getThreadDispatcher().getRunNanos(emulator.get(Task.TASK_KEY)));
+                    return;
+                case 515:
+                    returnResult(emulator, ulock_wait(emulator));
+                    return;
+                case 516:
+                    returnResult(emulator, ulock_wake(emulator));
+                    return;
                 case 0x80000000:
                     NR = backend.reg_read(Arm64Const.UC_ARM64_REG_X3).intValue();
                     if (handleMachineDependentSyscall(emulator, NR)) {
@@ -779,17 +799,20 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return Mach.KERN_INVALID_ARGUMENT;
     }
 
+    private static final int RUSAGE_SELF = 0;
+
     private long getrusage(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int who = context.getIntArg(0);
         Pointer r_usage = context.getPointerArg(1);
         RUsage64 usage64 = new RUsage64(r_usage);
-        usage64.unpack();
+        long micros = who == RUSAGE_SELF ? TimeUnit.NANOSECONDS.toMicros(emulator.getThreadDispatcher().getRunNanos()) : 0;
+        usage64.ru_utime.tv_sec = micros / 1000000;
+        usage64.ru_utime.tv_usec = micros % 1000000;
+        usage64.pack();
         if (log.isDebugEnabled()) {
             log.debug("getrusage who={}, r_usage={}, usage64={}", who, r_usage, usage64);
         }
-        usage64.fillDefault();
-        usage64.pack();
         return 0;
     }
 
@@ -1206,62 +1229,187 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private long psynch_rw_unlock(Emulator<?> emulator) {
-        // TODO: implement
-        log.info("psynch_rw_unlock LR={}", emulator.getContext().getLRPointer());
-        return 0;
+    private final ThreadLocks locks = new ThreadLocks();
+
+    /**
+     * Has the thread wait, unless it has been granted already what it waits for.
+     */
+    private static int waitForGrant(Emulator<?> emulator, SequenceWaiter waiter) {
+        return waiter.isGranted() ? waiter.getResult() : waitFor(emulator, waiter);
     }
 
-    private long psynch_rw_wrlock(Emulator<?> emulator) {
-        // TODO: implement
-        log.info("psynch_rw_wrlock LR={}", emulator.getContext().getLRPointer());
+    /**
+     * Without threads that take turns none can give the lock away, so it is taken.
+     */
+    private static int takeWithoutWaiting(Emulator<?> emulator, String call, Pointer lock) {
+        log.warn("{} takes {} that another thread has: no other thread runs meanwhile, LR={}", call, lock, emulator.getContext().getLRPointer());
         return 0;
     }
 
     /**
-     * psynch_mutexwait: This system call is used for contended psynch mutexes to block.
+     * Waits for a contended mutex: its count of requests with the own one, and how many of them are done.
      */
     private int psynch_mutexwait(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        Pointer mutex = context.getPointerArg(0);
+        UnidbgPointer mutex = context.getPointerArg(0);
         int mgen = context.getIntArg(1);
-        int ugen = context.getIntArg(2);
-        long tid = context.getLongArg(3);
         int flags = context.getIntArg(4);
         if (log.isDebugEnabled()) {
-            log.debug("psynch_mutexwait mutex={}, mgen={}, ugen={}, tid={}, flags=0x{}, LR={}", mutex, mgen, ugen, tid, Integer.toHexString(flags), context.getLRPointer());
+            log.debug("psynch_mutexwait mutex={}, mgen=0x{}, ugen=0x{}, tid={}, flags=0x{}, LR={}", mutex, Integer.toHexString(mgen), Integer.toHexString(context.getIntArg(2)), context.getLongArg(3), Integer.toHexString(flags), context.getLRPointer());
         }
-        return 0;
+        if (!canWait(emulator)) {
+            return takeWithoutWaiting(emulator, "psynch_mutexwait", mutex);
+        }
+        return waitForGrant(emulator, locks.waitForMutex(mutex.peer, mgen, flags, getLockOwner(emulator)));
     }
 
+    /**
+     * Gives a mutex away that others wait for.
+     */
     private int psynch_mutexdrop(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        Pointer mutex = context.getPointerArg(0);
-        int mgen = context.getIntArg(1);
+        UnidbgPointer mutex = context.getPointerArg(0);
         int ugen = context.getIntArg(2);
-        long tid = context.getLongArg(3);
         int flags = context.getIntArg(4);
         if (log.isDebugEnabled()) {
-            log.debug("psynch_mutexdrop mutex={}, mgen={}, ugen={}, tid={}, flags=0x{}, LR={}", mutex, mgen, ugen, tid, Integer.toHexString(flags), context.getLRPointer());
+            log.debug("psynch_mutexdrop mutex={}, mgen=0x{}, ugen=0x{}, tid={}, flags=0x{}, LR={}", mutex, Integer.toHexString(context.getIntArg(1)), Integer.toHexString(ugen), context.getLongArg(3), Integer.toHexString(flags), context.getLRPointer());
+        }
+        if (canWait(emulator)) {
+            locks.dropMutex(mutex.peer, ugen, flags);
         }
         return 0;
     }
 
-    private int psynch_cvwait(Emulator<?> emulator) {
-        Logger log = LoggerFactory.getLogger(AbstractEmulator.class);
-        if (threadDispatcherEnabled) {
-            if (log.isTraceEnabled()) {
-                emulator.attach().debug("psynch_cvwait");
-            }
-            throw new ThreadContextSwitchException();
-        }
-
-        log.info("psynch_cvwait LR={}", emulator.getContext().getLRPointer());
+    private int psynch_cvbroad(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        UnidbgPointer cond = context.getPointerArg(0);
+        long cvlsgen = context.getLongArg(1);
         if (log.isDebugEnabled()) {
-            emulator.attach().debug("psynch_cvwait");
+            log.debug("psynch_cvbroad cond={}, cvlsgen=0x{}, cvudgen=0x{}, LR={}", cond, Long.toHexString(cvlsgen), Long.toHexString(context.getLongArg(2)), context.getLRPointer());
         }
-        emulator.getMemory().setErrno(UnixEmulator.EINTR);
-        return -1;
+        locks.broadcastCondition(cond.peer, (int) cvlsgen, (int) (cvlsgen >>> 32));
+        return 0;
+    }
+
+    private int psynch_cvsignal(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        UnidbgPointer cond = context.getPointerArg(0);
+        long cvlsgen = context.getLongArg(1);
+        int threadPort = context.getIntArg(3);
+        if (log.isDebugEnabled()) {
+            log.debug("psynch_cvsignal cond={}, cvlsgen=0x{}, cvugen=0x{}, threadPort=0x{}, LR={}", cond, Long.toHexString(cvlsgen), Integer.toHexString(context.getIntArg(2)), Integer.toHexString(threadPort), context.getLRPointer());
+        }
+        locks.signalCondition(cond.peer, (int) cvlsgen, (int) (cvlsgen >>> 32), threadPort);
+        return 0;
+    }
+
+    /**
+     * Waits for a condition variable, and gives its mutex away before that when others wait for it.
+     */
+    private int psynch_cvwait(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        UnidbgPointer cond = context.getPointerArg(0);
+        long cvlsgen = context.getLongArg(1);
+        UnidbgPointer mutex = context.getPointerArg(3);
+        long mugen = context.getLongArg(4);
+        int flags = context.getIntArg(5);
+        long sec = context.getLongArg(6);
+        int nsec = context.getIntArg(7);
+        if (log.isDebugEnabled()) {
+            log.debug("psynch_cvwait cond={}, cvlsgen=0x{}, cvugen=0x{}, mutex={}, mugen=0x{}, flags=0x{}, sec={}, nsec={}, LR={}", cond, Long.toHexString(cvlsgen), Integer.toHexString(context.getIntArg(2)),
+                    mutex, Long.toHexString(mugen), Integer.toHexString(flags), sec, nsec, context.getLRPointer());
+        }
+        if (!canWait(emulator)) {
+            log.warn("psynch_cvwait does not wait for {}: no other thread runs meanwhile, LR={}", cond, context.getLRPointer());
+            return -UnixEmulator.EINTR;
+        }
+        if (mutex != null) {
+            locks.dropMutex(mutex.peer, (int) (mugen >>> 32), flags);
+        }
+        return waitForGrant(emulator, locks.waitForCondition(cond.peer, (int) cvlsgen, (int) (cvlsgen >>> 32), getLockOwner(emulator), TimeUnit.SECONDS.toNanos(sec) + nsec));
+    }
+
+    private int psynch_rw_lock(Emulator<?> emulator, boolean write) {
+        RegisterContext context = emulator.getContext();
+        UnidbgPointer rwlock = context.getPointerArg(0);
+        int lgen = context.getIntArg(1);
+        int sgen = context.getIntArg(3);
+        String call = write ? "psynch_rw_wrlock" : "psynch_rw_rdlock";
+        if (log.isDebugEnabled()) {
+            log.debug("{} rwlock={}, lgen=0x{}, ugen=0x{}, sgen=0x{}, LR={}", call, rwlock, Integer.toHexString(lgen), Integer.toHexString(context.getIntArg(2)), Integer.toHexString(sgen), context.getLRPointer());
+        }
+        if (!canWait(emulator)) {
+            return takeWithoutWaiting(emulator, call, rwlock);
+        }
+        return waitForGrant(emulator, locks.waitForReadWriteLock(rwlock.peer, write, lgen, sgen, getLockOwner(emulator)));
+    }
+
+    private int psynch_rw_unlock(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        UnidbgPointer rwlock = context.getPointerArg(0);
+        int lgen = context.getIntArg(1);
+        int ugen = context.getIntArg(2);
+        int sgen = context.getIntArg(3);
+        if (log.isDebugEnabled()) {
+            log.debug("psynch_rw_unlock rwlock={}, lgen=0x{}, ugen=0x{}, sgen=0x{}, LR={}", rwlock, Integer.toHexString(lgen), Integer.toHexString(ugen), Integer.toHexString(sgen), context.getLRPointer());
+        }
+        if (canWait(emulator)) {
+            locks.unlockReadWriteLock(rwlock.peer, lgen, ugen, sgen);
+        }
+        return 0;
+    }
+
+    private static final int UL_COMPARE_AND_WAIT = 1;
+    private static final int UL_COMPARE_AND_WAIT64 = 5;
+    private static final int ULF_WAKE_ALL = 0x100;
+
+    /**
+     * Waits while a word has a value, until it is woken.
+     */
+    private int ulock_wait(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int operation = context.getIntArg(0);
+        UnidbgPointer address = context.getPointerArg(1);
+        long value = context.getLongArg(2);
+        int micros = context.getIntArg(3);
+        if (log.isDebugEnabled()) {
+            log.debug("ulock_wait operation=0x{}, address={}, value=0x{}, micros={}, LR={}", Integer.toHexString(operation), address, Long.toHexString(value), micros, context.getLRPointer());
+        }
+        boolean same;
+        switch (operation) {
+            case UL_COMPARE_AND_WAIT:
+                same = address.getInt(0) == (int) value;
+                break;
+            case UL_COMPARE_AND_WAIT64:
+                same = address.getLong(0) == value;
+                break;
+            default:
+                throw new UnsupportedOperationException("ulock_wait operation=0x" + Integer.toHexString(operation) + ", address=" + address + ", value=0x" + Long.toHexString(value) + ", micros=" + micros);
+        }
+        if (!same) {
+            return 0;
+        }
+        if (!canWait(emulator)) {
+            log.warn("ulock_wait does not wait for {}: no other thread runs meanwhile, LR={}", address, context.getLRPointer());
+            return -UnixEmulator.EINTR;
+        }
+        return waitForGrant(emulator, locks.waitForWord(address.peer, getLockOwner(emulator), TimeUnit.MICROSECONDS.toNanos(Integer.toUnsignedLong(micros))));
+    }
+
+    private int ulock_wake(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int operation = context.getIntArg(0);
+        UnidbgPointer address = context.getPointerArg(1);
+        if (log.isDebugEnabled()) {
+            log.debug("ulock_wake operation=0x{}, address={}, value=0x{}, LR={}", Integer.toHexString(operation), address, Long.toHexString(context.getLongArg(2)), context.getLRPointer());
+        }
+        switch (operation & ~ULF_WAKE_ALL) {
+            case UL_COMPARE_AND_WAIT:
+            case UL_COMPARE_AND_WAIT64:
+                return locks.wakeForWord(address.peer, (operation & ULF_WAKE_ALL) != 0) ? 0 : -UnixEmulator.ENOENT;
+            default:
+                throw new UnsupportedOperationException("ulock_wake operation=0x" + Integer.toHexString(operation) + ", address=" + address);
+        }
     }
 
     private int shm_open(Emulator<?> emulator) {
@@ -2209,6 +2357,23 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return -1;
     }
 
+    private int fsetattrlist(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        int fd = context.getIntArg(0);
+        AttrList attrList = new AttrList(context.getPointerArg(1));
+        UnidbgPointer attrBuf = context.getPointerArg(2);
+        int attrBufSize = context.getIntArg(3);
+        if (log.isDebugEnabled()) {
+            log.debug("fsetattrlist fd={}, attrList={}, attrBuf={}, attrBufSize={}, options=0x{}", fd, attrList, attrBuf, attrBufSize, Integer.toHexString(context.getIntArg(4)));
+        }
+        DarwinFileIO file = fdMap.get(fd);
+        if (file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        attrBuf.setSize(attrBufSize);
+        return file.setattrlist(emulator, attrList, attrBuf, attrBufSize);
+    }
+
     private long setattrlist(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         Pointer path = context.getPointerArg(0);
@@ -2276,6 +2441,14 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return emulator.getMemory().mprotect(address, (int) alignedLength, new_protection);
     }
 
+    private static boolean isTooLarge(long size) {
+        if (Long.compareUnsigned(size, Integer.MAX_VALUE) <= 0) {
+            return false;
+        }
+        log.info("There is no memory of the size 0x{}", Long.toHexString(size));
+        return true;
+    }
+
     private int _kernelrpc_mach_vm_map_trap(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int target = context.getIntArg(0);
@@ -2288,6 +2461,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         boolean anywhere = (flags & MachO.VM_FLAGS_ANYWHERE) != 0;
         if (!anywhere) {
             throw new BackendException("_kernelrpc_mach_vm_map_trap fixed");
+        }
+        if (isTooLarge(size)) {
+            return Mach.KERN_NO_SPACE;
         }
 
         MachOLoader loader = (MachOLoader) emulator.getMemory();
@@ -2320,6 +2496,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int tag = flags >> 24;
         boolean anywhere = (flags & MachO.VM_FLAGS_ANYWHERE) != 0;
         if (anywhere) {
+            if (isTooLarge(size)) {
+                return Mach.KERN_NO_SPACE;
+            }
             Pointer value = address.getPointer(0);
             UnidbgPointer pointer = emulator.getMemory().mmap((int) size, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
             pointer.write(0, new byte[(int) size], 0, (int) size);
@@ -2553,7 +2732,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 header.toReply(true, reply.size());
 
                 reply.body.msgh_descriptor_count = 1;
-                reply.clock_server.setSendRight(getServicePort("clock"));
+                reply.clock_server.setSendRight(getServicePort(getClockName(args.clock_id)));
                 reply.pack();
                 if (log.isDebugEnabled()) {
                     log.debug("host_get_clock_service reply={}", reply);
@@ -3099,23 +3278,21 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 return MACH_MSG_SUCCESS;
             }
             case 1000: { // clock_get_time
+                boolean isCalendar = ports.getPort(header.msgh_remote_port) == servicePorts.get(getClockName(CALENDAR_CLOCK));
+                long nanos = isCalendar ? TimeUnit.MICROSECONDS.toNanos(currentTimeMicros()) : mach_absolute_time();
+
                 ClockGetTimeReply reply = new ClockGetTimeReply(request);
                 reply.unpack();
 
                 header.toReply(false, reply.size());
 
-                long currentTimeMillis = System.currentTimeMillis();
-                long nanoTime = System.nanoTime();
-                long tv_sec = currentTimeMillis / 1000;
-                long tv_usec = (currentTimeMillis % 1000) * 1000 + nanoTime % 1000;
-
                 reply.retCode = 0;
-                reply.tv_sec = (int) tv_sec;
-                reply.tv_nsec = (int) tv_usec;
+                reply.tv_sec = (int) (nanos / 1000000000);
+                reply.tv_nsec = (int) (nanos % 1000000000);
                 reply.pack();
 
                 if (log.isDebugEnabled()) {
-                    log.debug("clock_get_time reply={}", reply);
+                    log.debug("clock_get_time isCalendar={}, reply={}", isCalendar, reply);
                 }
                 return MACH_MSG_SUCCESS;
             }
@@ -3372,10 +3549,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
     protected long gettimeofday(Emulator<?> emulator) {
         EditableArm64RegisterContext context = emulator.getContext();
-        long currentTimeMillis = System.currentTimeMillis();
-        long nanoTime = System.nanoTime();
-        long tv_sec = currentTimeMillis / 1000;
-        long tv_usec = (currentTimeMillis % 1000) * 1000 + nanoTime % 1000;
+        long micros = currentTimeMicros();
+        long tv_sec = micros / 1000000;
+        long tv_usec = micros % 1000000;
         context.setXLong(1, tv_usec);
 
         Pointer tv = context.getPointerArg(0);
@@ -3407,6 +3583,20 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
         FileIO file = fdMap.get(fd);
         return file == null ? -UnixEmulator.EBADF : write(emulator, file, data); // one write of all of it
+    }
+
+    private static final int SYSTEM_CLOCK = 0; // since the device has started
+    private static final int CALENDAR_CLOCK = 1;
+
+    private static String getClockName(int clock_id) {
+        switch (clock_id) {
+            case SYSTEM_CLOCK:
+                return "system clock";
+            case CALENDAR_CLOCK:
+                return "calendar clock";
+            default:
+                throw new UnsupportedOperationException("clock_id=" + clock_id);
+        }
     }
 
     private long mach_absolute_time() {

@@ -262,6 +262,15 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
             }
             attributeSet.commonattr &= ~ATTR_CMN_MODTIME;
         }
+        if ((attributeSet.commonattr & ATTR_CMN_ACCTIME) != 0) {
+            TimeSpec timeSpec = TimeSpec.createTimeSpec(emulator, pointer);
+            getInode(emulator).setTimes(FileTime.from(timeSpec.toNanos(), TimeUnit.NANOSECONDS), null);
+            pointer = pointer.share(timeSpec.size());
+            if (log.isDebugEnabled()) {
+                log.debug("setattrlist ATTR_CMN_ACCTIME timeSpec={}, pointer={}", timeSpec, pointer);
+            }
+            attributeSet.commonattr &= ~ATTR_CMN_ACCTIME;
+        }
         if ((attributeSet.commonattr & ATTR_CMN_FNDRINFO) != 0) {
             FinderInfo finderInfo = new FinderInfo(pointer);
             pointer = pointer.share(finderInfo.size());

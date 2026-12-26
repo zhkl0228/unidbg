@@ -26,27 +26,6 @@ public class RUsage64 extends UnidbgStructure {
     public long ru_nvcsw;           /* voluntary context switches */
     public long ru_nivcsw;          /* involuntary context switches */
 
-    public void fillDefault() {
-        ru_utime.tv_sec = 1;
-        ru_utime.tv_usec = System.nanoTime();
-        ru_stime.tv_sec = 2;
-        ru_stime.tv_usec = System.nanoTime();
-        ru_maxrss = 0;
-        ru_ixrss = 0;
-        ru_idrss = 0;
-        ru_isrss = 0;
-        ru_minflt = 0;
-        ru_majflt = 0;
-        ru_nswap = 0;
-        ru_inblock = 0;
-        ru_oublock = 0;
-        ru_msgsnd = 0;
-        ru_msgrcv = 0;
-        ru_nsignals = 0;
-        ru_nvcsw = 0;
-        ru_nivcsw = 0;
-    }
-
     public RUsage64(Pointer p) {
         super(p);
     }
