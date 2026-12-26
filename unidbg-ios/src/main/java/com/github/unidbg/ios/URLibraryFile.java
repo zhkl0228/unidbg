@@ -39,7 +39,7 @@ public class URLibraryFile implements LibraryFile {
         if (resolver == null) {
             return null;
         }
-        return resolver.resolveLibrary(dylibName, resolver.getClass());
+        return resolver.resolveLibrary(emulator, dylibName);
     }
 
     @Override

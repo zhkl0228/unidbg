@@ -63,7 +63,7 @@ public abstract class Dyld extends Dlfcn {
         Pointer pointer = svcMemory.allocate(elementSize * loader.getLoadedModulesNoVirtual().size(), "DyldImageInfo");
         List<Module> loadedModules = new ArrayList<>(loader.getLoadedModulesNoVirtual());
         for (Module module : loadedModules) {
-            if (!loader.isUseOverrideResolver()) {
+            if (emulator.is32Bit()) {
                 if (module == loader.getExecutableModule()) {
                     continue;
                 }

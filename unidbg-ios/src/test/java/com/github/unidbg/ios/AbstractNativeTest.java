@@ -21,7 +21,7 @@ abstract class AbstractNativeTest {
     private final String libraryName;
 
     boolean threads = true;
-    boolean objcRuntime; // which CoreFoundation needs
+    String loadedBefore; // another library
 
     AbstractNativeTest(String libraryName) {
         this.libraryName = libraryName;
@@ -32,8 +32,10 @@ abstract class AbstractNativeTest {
             try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
                 Memory memory = emulator.getMemory();
                 memory.setLibraryResolver(new DarwinResolver());
-                ((MachOLoader) memory).setObjcRuntime(objcRuntime);
                 emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
+                if (loadedBefore != null) {
+                    memory.load(new File("src/test/resources/example_binaries", loadedBefore));
+                }
                 Module module = memory.load(new File("src/test/resources/example_binaries", libraryName));
                 for (String symbolName : symbolNames) {
                     assertEquals(symbolName + " on " + emulator.getBackend().getClass().getSimpleName(), 0, module.callFunction(emulator, "_" + symbolName).intValue());

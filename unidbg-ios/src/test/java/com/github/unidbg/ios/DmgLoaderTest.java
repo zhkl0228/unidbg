@@ -23,7 +23,6 @@ public class DmgLoaderTest implements EmulatorConfigurator, ModuleListener {
         File dmg = new File(FileUtils.getUserDirectory(), "Downloads/WeChat.app");
         DmgLoader ipaLoader = new DmgLoader64(dmg, new File("target/rootfs/dmg"));
         ipaLoader.addBackendFactory(new HypervisorFactory(false));
-        ipaLoader.useOverrideResolver();
         LoadedDmg loader = ipaLoader.load(this);
         final Emulator<?> emulator = loader.getEmulator();
         init(emulator);

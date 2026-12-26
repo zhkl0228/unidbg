@@ -26,7 +26,7 @@ public class ClassDump64Test extends EmulatorTest<ARMEmulator<DarwinFileIO>> {
 
     @Override
     protected LibraryResolver createLibraryResolver() {
-        return new DarwinResolver().setOverride();
+        return new DarwinResolver();
     }
 
     @Override
@@ -42,8 +42,6 @@ public class ClassDump64Test extends EmulatorTest<ARMEmulator<DarwinFileIO>> {
     public void testClassDump() {
         emulator.getMemory().addHookListener(new SymbolResolver(emulator));
 
-        MachOLoader loader = (MachOLoader) emulator.getMemory();
-        loader.setObjcRuntime(true);
         IClassDumper classDumper = ClassDumper.getInstance(emulator);
         ISubstrate substrate = Substrate.getInstance(emulator);
 

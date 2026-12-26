@@ -62,7 +62,6 @@ public class LineApp implements EmulatorConfigurator, HookListener, DispatchAsyn
     protected IpaLoader createLoader(File ipa, File rootDir) {
         IpaLoader loader = new IpaLoader64(ipa, rootDir);
         loader.addBackendFactory(new HypervisorFactory(true));
-        loader.useOverrideResolver();
         return loader;
     }
 

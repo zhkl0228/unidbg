@@ -9,7 +9,6 @@ import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.BaseLoader;
 import com.github.unidbg.ios.DarwinARM64Emulator;
 import com.github.unidbg.ios.DarwinARMEmulator;
-import com.github.unidbg.ios.DarwinResolver;
 import com.github.unidbg.ios.DarwinSyscallHandler;
 import com.github.unidbg.ios.MachOLoader;
 import com.github.unidbg.ios.MachOModule;
@@ -139,11 +138,7 @@ public abstract class IpaLoader extends BaseLoader {
         }
         config(emulator, ipa, executableBundlePath, rootDir);
         Memory memory = emulator.getMemory();
-        DarwinResolver resolver = createLibraryResolver();
-        if (isUseOverrideResolver()) {
-            resolver.setOverride();
-        }
-        memory.setLibraryResolver(resolver);
+        memory.setLibraryResolver(createLibraryResolver());
         return load(emulator, ipa, bundleAppDir, configurator, loads);
     }
 

@@ -6,9 +6,9 @@ import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.ModulePatcher;
 import com.sun.jna.Pointer;
 
-public class NewObjcPatcher extends ModulePatcher {
+public class LibObjcPatcher extends ModulePatcher {
 
-    public NewObjcPatcher() {
+    public LibObjcPatcher() {
         super("/usr/lib/libobjc.A.dylib");
     }
 

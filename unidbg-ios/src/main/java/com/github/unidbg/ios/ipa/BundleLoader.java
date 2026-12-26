@@ -8,7 +8,6 @@ import com.github.unidbg.Module;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.BaseLoader;
 import com.github.unidbg.ios.DarwinARM64Emulator;
-import com.github.unidbg.ios.DarwinResolver;
 import com.github.unidbg.ios.MachOLoader;
 import com.github.unidbg.ios.MachOModule;
 import com.github.unidbg.spi.SyscallHandler;
@@ -88,11 +87,7 @@ public class BundleLoader extends BaseLoader {
             config(emulator, executableBundlePath, rootDir);
             MachOLoader memory = (MachOLoader) emulator.getMemory();
             memory.setObjcRuntime(true);
-            DarwinResolver resolver = createLibraryResolver();
-            if (isUseOverrideResolver()) {
-                resolver.setOverride();
-            }
-            memory.setLibraryResolver(resolver);
+            memory.setLibraryResolver(createLibraryResolver());
             Module module = load(emulator, configurator, new File(bundleDir, executable), executableBundleDir);
             return new LoadedBundle(emulator, module, bundleIdentifier, bundleVersion);
         } catch (IOException e) {

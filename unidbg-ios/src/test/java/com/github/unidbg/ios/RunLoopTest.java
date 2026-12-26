@@ -11,7 +11,6 @@ public class RunLoopTest extends AbstractNativeTest {
 
     public RunLoopTest() {
         super("librun_loops.dylib");
-        objcRuntime = true;
     }
 
     @Test

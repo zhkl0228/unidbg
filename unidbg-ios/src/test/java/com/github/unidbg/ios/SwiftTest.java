@@ -23,7 +23,7 @@ public class SwiftTest {
 
         Memory memory = emulator.getMemory();
         memory.addHookListener(new SymbolResolver(emulator));
-        memory.setLibraryResolver(new DarwinResolver().setOverride());
+        memory.setLibraryResolver(new DarwinResolver());
         emulator.getSyscallHandler().setVerbose(false);
         emulator.getSyscallHandler().setEnableThreadDispatcher(true);
 

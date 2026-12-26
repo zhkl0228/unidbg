@@ -32,8 +32,7 @@ public class NSBlockTest {
             try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
                 this.emulator = emulator;
                 Memory memory = emulator.getMemory();
-                memory.setLibraryResolver(new DarwinResolver().setOverride());
-                ((MachOLoader) memory).setObjcRuntime(true);
+                memory.setLibraryResolver(new DarwinResolver());
                 ClassDumper.getInstance(emulator); // its library uses Foundation
                 objc = ObjC.getInstance(emulator);
                 check.run();

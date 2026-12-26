@@ -8,7 +8,6 @@ import com.github.unidbg.Module;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.BaseLoader;
 import com.github.unidbg.ios.DarwinARM64Emulator;
-import com.github.unidbg.ios.DarwinResolver;
 import com.github.unidbg.ios.MachOLoader;
 import com.github.unidbg.ios.MachOModule;
 import com.github.unidbg.ios.ipa.EmulatorConfigurator;
@@ -101,11 +100,7 @@ public abstract class DmgLoader extends BaseLoader {
         }
         config(emulator, dmgDir);
         Memory memory = emulator.getMemory();
-        DarwinResolver resolver = createLibraryResolver();
-        if (isUseOverrideResolver()) {
-            resolver.setOverride();
-        }
-        memory.setLibraryResolver(resolver);
+        memory.setLibraryResolver(createLibraryResolver());
         return load(emulator, bundleAppDir, configurator, loads);
     }
 

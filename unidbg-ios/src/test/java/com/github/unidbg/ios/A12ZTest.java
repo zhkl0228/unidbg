@@ -18,7 +18,7 @@ public class A12ZTest {
         builder.addBackendFactory(new HypervisorFactory(true));
         Emulator<DarwinFileIO> emulator = builder.build();
         Memory memory = emulator.getMemory();
-        memory.setLibraryResolver(new DarwinResolver().setOverride());
+        memory.setLibraryResolver(new DarwinResolver());
         emulator.getSyscallHandler().setVerbose(false);
         emulator.getSyscallHandler().setEnableThreadDispatcher(true);
         emulator.getMemory().addHookListener(new SymbolResolver(emulator));

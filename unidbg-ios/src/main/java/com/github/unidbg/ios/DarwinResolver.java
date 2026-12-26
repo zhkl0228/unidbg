@@ -13,8 +13,8 @@ import com.github.unidbg.ios.file.DirectoryFileIO;
 import com.github.unidbg.ios.file.SimpleFileIO;
 import com.github.unidbg.ios.ipa.IpaLoader;
 import com.github.unidbg.ios.patch.LibDispatchPatcher;
-import com.github.unidbg.ios.patch.NewObjcPatcher;
-import com.github.unidbg.ios.patch.OldObjcPatcher;
+import com.github.unidbg.ios.patch.LibObjcFunctions;
+import com.github.unidbg.ios.patch.LibObjcPatcher;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.spi.LibraryFile;
 import com.github.unidbg.utils.ResourceUtils;
@@ -43,6 +43,7 @@ import java.util.regex.Pattern;
 public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO> {
 
     private static final String LIB_VERSION = "7.1";
+    /** Newer libraries that take the place of those of iOS 7.1: the Objective-C runtime of iOS 15.4 and what Swift needs. */
     private static final String OVERRIDE_VERSION = "override";
 
     private final String version;
@@ -59,21 +60,10 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
         Collections.addAll(this.excludeLibs, excludeLibs);
     }
 
-    private boolean override;
-
-    public DarwinResolver setOverride() {
-        this.override = true;
-        return this;
-    }
+    private static final Pattern SYSTEM_LIBRARY_FRAMEWORK_PATTERN = Pattern.compile("/System/Library/Frameworks/(\\w+).framework/Versions/[A-C]/(\\w+)");
 
     @Override
     public LibraryFile resolveLibrary(Emulator<?> emulator, String libraryName) {
-        return resolveLibrary(libraryName, getClass());
-    }
-
-    private static final Pattern SYSTEM_LIBRARY_FRAMEWORK_PATTERN = Pattern.compile("/System/Library/Frameworks/(\\w+).framework/Versions/[A-C]/(\\w+)");
-
-    LibraryFile resolveLibrary(String libraryName, Class<?> resClass) {
         if (libraryName.contains("@")) {
             return null;
         }
@@ -95,20 +85,15 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
             }
         }
 
-        if (override) {
-            String name = "/ios/" + OVERRIDE_VERSION + libraryName.replace('+', 'p');
-            URL url = resClass.getResource(name);
-            if (url != null) {
-                return new URLibraryFile(url, libraryName, this);
-            }
+        String name = libraryName.replace('+', 'p');
+        URL url = null;
+        if (emulator.is64Bit()) { // these have no code for armv7
+            url = getClass().getResource("/ios/" + OVERRIDE_VERSION + name);
         }
-
-        String name = "/ios/" + version + libraryName.replace('+', 'p');
-        URL url = resClass.getResource(name);
-        if (url != null) {
-            return new URLibraryFile(url, libraryName, this);
+        if (url == null) {
+            url = getClass().getResource("/ios/" + version + name);
         }
-        return null;
+        return url == null ? null : new URLibraryFile(url, libraryName, this);
     }
 
     @Override
@@ -208,10 +193,9 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
     public void onSetToLoader(Emulator<?> emulator) {
         Memory memory = emulator.getMemory();
         memory.addModuleListener(new LibDispatchPatcher());
-        if (override) {
-            memory.addModuleListener(new NewObjcPatcher());
-        } else {
-            memory.addHookListener(new OldObjcPatcher());
+        if (emulator.is64Bit()) {
+            memory.addModuleListener(new LibObjcPatcher());
+            memory.addHookListener(new LibObjcFunctions(emulator));
         }
     }
 

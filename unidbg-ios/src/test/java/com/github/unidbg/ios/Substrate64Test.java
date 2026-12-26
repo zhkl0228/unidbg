@@ -42,7 +42,6 @@ public class Substrate64Test extends EmulatorTest<ARMEmulator<DarwinFileIO>> imp
 
     public void testMS() {
         MachOLoader loader = (MachOLoader) emulator.getMemory();
-        loader.setObjcRuntime(true);
         Module module = emulator.loadLibrary(new File("unidbg-ios/src/test/resources/example_binaries/libsubstrate.dylib"));
 
         Symbol symbol = module.findSymbolByName("_MSGetImageByName");

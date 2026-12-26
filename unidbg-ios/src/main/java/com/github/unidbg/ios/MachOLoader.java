@@ -106,6 +106,10 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return new MachOLibraryFile(file);
     }
 
+    /**
+     * Has Foundation, UIKit and other frameworks loaded in front of the first library, even if that does not use Objective-C.
+     * For one that does they are loaded anyway.
+     */
     public void setObjcRuntime(boolean objcRuntime) {
         this.objcRuntime = objcRuntime;
     }
@@ -277,10 +281,6 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     private com.github.unidbg.ios.Loader loader;
 
-    public boolean isUseOverrideResolver() {
-        return loader != null && loader.isUseOverrideResolver();
-    }
-
     public void setLoader(com.github.unidbg.ios.Loader loader) {
         this.loader = loader;
     }
@@ -309,8 +309,16 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         final boolean isExecutable = machO.header().filetype() == MachO.FileType.EXECUTE;
         final boolean isPositionIndependent = (machO.header().flags() & MH_PIE) != 0;
 
-        if (checkBootstrap && !isExecutable && executableModule == null) {
-            loadBootstrap(libraryFile);
+        if (checkBootstrap && !isExecutable) {
+            boolean usesObjc = usesObjc(machO);
+            if (executableModule == null) {
+                loadBootstrap(libraryFile, objcRuntime || usesObjc);
+            } else if (usesObjc && !modules.containsKey(FilenameUtils.getName(UI_KIT))) {
+                LibraryFile uiKit = resolveLibrary(libraryFile, UI_KIT, Collections.emptySet());
+                if (uiKit != null) { // the resolver can exclude it
+                    loadInternalPhase(uiKit, true, false, Collections.emptySet());
+                }
+            }
         }
 
         long start = System.currentTimeMillis();
@@ -340,7 +348,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
         MappedImage image = new MappedImage(libraryFile, buffer, loadBase, dyId);
         if (checkBootstrap && isExecutable) {
-            image.neededList.add(new NeedLibrary("/System/Library/Frameworks/UIKit.framework/UIKit", false, false));
+            image.neededList.add(new NeedLibrary(UI_KIT, false, false));
         }
         mapImage(image, machO);
 
@@ -450,7 +458,31 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
     }
 
-    private void loadBootstrap(LibraryFile libraryFile) throws IOException {
+    private static final String UI_KIT = "/System/Library/Frameworks/UIKit.framework/UIKit";
+
+    /**
+     * Whether the image links the Objective-C runtime or a framework, as all code in Objective-C and Swift does.
+     */
+    private static boolean usesObjc(MachO machO) {
+        for (MachO.LoadCommand command : machO.loadCommands()) {
+            switch (command.type()) {
+                case LOAD_DYLIB:
+                case LOAD_WEAK_DYLIB:
+                case LOAD_UPWARD_DYLIB:
+                case REEXPORT_DYLIB:
+                    String name = ((MachO.DylibCommand) command.body()).name();
+                    if ("/usr/lib/libobjc.A.dylib".equals(name) || name.startsWith("/System/Library/")) {
+                        return true;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        return false;
+    }
+
+    private void loadBootstrap(LibraryFile libraryFile, boolean objcRuntime) throws IOException {
         URL url = getClass().getResource(objcRuntime ? "/ios/bootstrap_objc" : "/ios/bootstrap");
         String path = "unidbg_bootstrap";
         if (libraryFile instanceof DarwinLibraryFile) {
@@ -1830,38 +1862,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 "_OBJC_CLASS_$_NSConstantDictionary".equals(symbolName) ||
                 "_NSProcessInfoPowerStateDidChangeNotification".equals(symbolName) ||
                 "_NSExtensionHostDidEnterBackgroundNotification".equals(symbolName) ||
-                "_NSExtensionHostDidBecomeActiveNotification".equals(symbolName) ||
-                "_objc_claimAutoreleasedReturnValue".equals(symbolName) ||
-                "_objc_retain_x1".equals(symbolName) ||
-                "_objc_release_x1".equals(symbolName) ||
-                "_objc_retain_x2".equals(symbolName) ||
-                "_objc_retain_x3".equals(symbolName) ||
-                "_objc_retain_x4".equals(symbolName) ||
-                "_objc_retain_x5".equals(symbolName) ||
-                "_objc_retain_x7".equals(symbolName) ||
-                "_objc_retain_x8".equals(symbolName) ||
-                "_objc_release_x8".equals(symbolName) ||
-                "_objc_release_x9".equals(symbolName) ||
-                "_objc_retain_x19".equals(symbolName) ||
-                "_objc_release_x19".equals(symbolName) ||
-                "_objc_retain_x20".equals(symbolName) ||
-                "_objc_release_x20".equals(symbolName) ||
-                "_objc_retain_x21".equals(symbolName) ||
-                "_objc_release_x21".equals(symbolName) ||
-                "_objc_retain_x22".equals(symbolName) ||
-                "_objc_release_x22".equals(symbolName) ||
-                "_objc_retain_x23".equals(symbolName) ||
-                "_objc_release_x23".equals(symbolName) ||
-                "_objc_retain_x24".equals(symbolName) ||
-                "_objc_release_x24".equals(symbolName) ||
-                "_objc_retain_x25".equals(symbolName) ||
-                "_objc_release_x25".equals(symbolName) ||
-                "_objc_retain_x26".equals(symbolName) ||
-                "_objc_release_x26".equals(symbolName) ||
-                "_objc_retain_x27".equals(symbolName) ||
-                "_objc_release_x27".equals(symbolName) ||
-                "_objc_retain_x28".equals(symbolName) ||
-                "_objc_release_x28".equals(symbolName)) {
+                "_NSExtensionHostDidBecomeActiveNotification".equals(symbolName)) {
             MachOModule fakeImage = this.modules.get("UIKit");
             if (fakeImage == null) {
                 fakeImage = this.modules.get("AppKit");

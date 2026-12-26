@@ -2,7 +2,7 @@
 
 Read [SKILL.md](SKILL.md) first: the patching loop and its rules apply here.
 
-unidbg emulates arm64 iOS on the system libraries of iOS 7.1.2, with stub `UIKit`, `Security` and other frameworks, and implements the BSD syscalls and Mach traps itself. 32-bit iOS is barely usable: the ObjC bootstrap, the hook library and the class dumper exist only for arm64. Use 64-bit.
+unidbg emulates arm64 iOS on the system libraries of iOS 7.1.2, with stub `UIKit`, `Security` and other frameworks, and implements the BSD syscalls and Mach traps itself. The Objective-C runtime (`libobjc` of iOS 15.4) and the Swift libraries are newer, so binaries linked for iOS 13 and later load too; the rest of the system stays 7.1, and a method or function added since then is there only if a stub provides it. An offset to hook inside `libobjc` has to come from the one that is loaded, not from that of 7.1.2. 32-bit iOS is barely usable: the ObjC bootstrap, the hook library and the class dumper exist only for arm64. Use 64-bit.
 
 ## Choose how to load
 
@@ -62,7 +62,6 @@ public class FooHarness implements EmulatorConfigurator {
 ```
 
 - The app is found as the first `Payload/<name>.app/` in the IPA. The root directory is `rootDir/<CFBundleVersion>`; the bundle lives at `/var/containers/Bundle/Application/<UUID>/<name>.app` and the home directory at `/var/mobile/Containers/Data/Application/<UUID>`, with UUIDs derived from the bundle, so they stay the same from run to run.
-- `loader.useOverrideResolver()` (before `load`) loads a newer `libobjc` and the Swift runtime from the `override` libraries: try it for Swift apps and apps that fail inside `libobjc`.
 - `callEntry()` runs `main()`. The stub `UIApplicationMain` creates the app delegate, and calls `application:didFinishLaunchingWithOptions:` only after `ipa.setCallFinishLaunchingWithOptions(true)`. Skip `callEntry()` when the target does not depend on what launching sets up.
 - Device values the stub `UIDevice` reports reach the app through `callEntry`: `ipa.setSystemVersion("16.6")`, `setModel`, `setName`, `setIdentifierForVendor`, `setAdvertisingIdentifier`, `setCarrierName`, called before `callEntry()`.
 - A custom syscall handler needs a subclass of `IpaLoader64` overriding `createEmulator` (see "Syscalls and Mach traps").
@@ -80,11 +79,10 @@ memory.setLibraryResolver(new DarwinResolver());     // before anything loads
 emulator.getSyscallHandler().setEnableThreadDispatcher(true);
 emulator.getSyscallHandler().setVerbose(true);
 memory.addHookListener(new SymbolResolver(emulator)); // functions newer binaries import that iOS 7.1 lacks
-((MachOLoader) memory).setObjcRuntime(true);          // start the ObjC runtime with Foundation and UIKit
 Module module = emulator.loadLibrary(new File("unidbg-ios/src/test/resources/com/example/libfoo.dylib"));
 ```
 
-A dylib is loaded behind a small bootstrap executable; `setObjcRuntime(true)` picks the one that links Foundation, UIKit, CoreFoundation, Security and the other common frameworks. An executable (`MH_EXECUTE`) loads as itself. For a `.framework` directory there is also `BundleLoader`.
+A dylib is loaded behind a small bootstrap executable. If the dylib links `libobjc` or a framework, Foundation, UIKit, CoreFoundation, Security and the other common frameworks are loaded with it. For a plain C or C++ dylib they are not, which is faster: call `((MachOLoader) memory).setObjcRuntime(true)` before loading it if the harness needs classes such as `NSString` all the same. An executable (`MH_EXECUTE`) loads as itself. For a `.framework` directory there is also `BundleLoader`.
 
 Like dyld, the loader keeps one image per install path: a file whose `LC_ID_DYLIB` is that of a loaded library, such as your own copy of CydiaSubstrate or libobjc, gives the loaded one (INFO `... is not loaded from ...`).
 
