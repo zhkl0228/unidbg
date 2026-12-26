@@ -50,7 +50,9 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
 
     private final String path;
 
-    private final List<DirectoryEntry> entries;
+    private final DirectoryEntry[] given; // null for the files that a directory of the host has
+
+    private List<DirectoryEntry> entries; // what there was when the guest began to read them
 
     private final File dir;
 
@@ -92,7 +94,7 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
     }
 
     public DirectoryFileIO(int oflags, String path, File dir) {
-        this(oflags, path, dir, createEntries(dir));
+        this(oflags, path, dir, (DirectoryEntry[]) null);
     }
 
     public DirectoryFileIO(int oflags, String path, DirectoryEntry... entries) {
@@ -105,16 +107,19 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
         this.path = path;
         this.dir = dir;
 
-        this.entries = new ArrayList<>();
-        this.entries.add(new DirectoryEntry(false, "."));
-        this.entries.add(new DirectoryEntry(false, ".."));
+        this.given = entries;
+    }
+
+    private List<DirectoryEntry> readEntries() {
+        List<DirectoryEntry> list = new ArrayList<>();
+        list.add(new DirectoryEntry(false, "."));
+        list.add(new DirectoryEntry(false, ".."));
         if (dir != null) {
-            this.entries.get(0).file = dir;
-            this.entries.get(1).file = new File(dir, "..");
+            list.get(0).file = dir;
+            list.get(1).file = new File(dir, "..");
         }
-        if (entries != null) {
-            Collections.addAll(this.entries, entries);
-        }
+        Collections.addAll(list, given == null ? createEntries(dir) : given);
+        return list;
     }
 
     @Override
@@ -125,6 +130,7 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
         int links = 0; // "." and ".." and the directories in it
+        List<DirectoryEntry> entries = readEntries();
         for (DirectoryEntry entry : entries) {
             if (entry.type == Dirent.DT_DIR) {
                 links++;
@@ -182,6 +188,9 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
 
     @Override
     public int getdirentries64(Pointer buf, int bufSize) {
+        if (pos == 0 || entries == null) {
+            entries = readEntries();
+        }
         int offset = 0;
         for (; pos < entries.size(); pos++) {
             DirectoryEntry entry = entries.get(pos);

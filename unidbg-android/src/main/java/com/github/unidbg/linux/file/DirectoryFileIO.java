@@ -68,12 +68,14 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
 
     private final String path;
 
-    private final List<DirectoryEntry> entries;
+    private final DirectoryEntry[] given; // null for the files that a directory of the host has
+
+    private List<DirectoryEntry> entries; // what there was when the guest began to read them
 
     /**
      * On the host, null when only the names are known.
      */
-    private File dir;
+    private final File dir;
     private Inode inode;
     private LinuxFileSystem fileSystem;
 
@@ -85,23 +87,31 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
     }
 
     public DirectoryFileIO(int oflags, String path, File dir) {
-        this(oflags, path, createEntries(dir));
-        this.dir = dir;
-        this.entries.get(0).file = dir;
-        this.entries.get(1).file = new File(dir, "..");
+        this(oflags, path, dir, null);
     }
 
-    public DirectoryFileIO(int oflags, String path, DirectoryEntry...entries) {
+    public DirectoryFileIO(int oflags, String path, DirectoryEntry... entries) {
+        this(oflags, path, null, entries);
+    }
+
+    private DirectoryFileIO(int oflags, String path, File dir, DirectoryEntry[] given) {
         super(oflags);
 
         this.path = path;
+        this.dir = dir;
+        this.given = given;
+    }
 
-        this.entries = new ArrayList<>();
-        this.entries.add(new DirectoryEntry(false, "."));
-        this.entries.add(new DirectoryEntry(false, ".."));
-        if (entries != null) {
-            Collections.addAll(this.entries, entries);
+    private List<DirectoryEntry> readEntries() {
+        List<DirectoryEntry> list = new ArrayList<>();
+        list.add(new DirectoryEntry(false, "."));
+        list.add(new DirectoryEntry(false, ".."));
+        if (dir != null) {
+            list.get(0).file = dir;
+            list.get(1).file = new File(dir, "..");
         }
+        Collections.addAll(list, given == null ? createEntries(dir) : given);
+        return list;
     }
 
     @Override
@@ -151,6 +161,9 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
 
     @Override
     public int getdents64(Pointer dirp, int size) {
+        if (pos == 0 || entries == null) {
+            entries = readEntries();
+        }
         int offset = 0;
         for (; pos < entries.size(); pos++) {
             DirectoryEntry entry = entries.get(pos);
@@ -181,7 +194,7 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
         int links = 0; // "." and ".." of each directory in it
-        for (DirectoryEntry entry : entries) {
+        for (DirectoryEntry entry : readEntries()) {
             if (entry.type == DirentType.DT_DIR) {
                 links++;
             }

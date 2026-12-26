@@ -243,12 +243,13 @@ static int count(DIR *dir) {
 int read_directory() {
   mkdir(TMP "read_directory", 0700);
   close(create(TMP "read_directory/a"));
-  close(create(TMP "read_directory/b"));
   DIR *dir = opendir(TMP "read_directory");
+  close(create(TMP "read_directory/b")); // it is not read before the first readdir
   char buf[8];
   int result = count(dir) == 4 && count(dir) == 0;
+  unlink(TMP "read_directory/b");
   rewinddir(dir);
-  result = result * 10 + (count(dir) == 4);
+  result = result * 10 + (count(dir) == 3);
   result = result * 10 + (read(dirfd(dir), buf, sizeof(buf)) == -1 && errno == EISDIR);
   return result * 10 + (closedir(dir) == 0);
 }
