@@ -4,16 +4,17 @@ import com.alibaba.fastjson.util.IOUtils;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Utils;
 import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.OpenFile;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
+import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -25,7 +26,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 
-public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
+public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO {
 
     private static final Logger log = LoggerFactory.getLogger(SimpleFileIO.class);
 
@@ -38,7 +39,7 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
         try {
             if (_openFile == null) {
                 _openFile = OpenFile.open(file, "rws");
-                if ((oflags & IOConstants.O_ACCMODE) != IOConstants.O_RDONLY && (oflags & IOConstants.O_TRUNC) != 0) {
+                if (isWritable() && (oflags & IOConstants.O_TRUNC) != 0) {
                     _openFile.setLength(0);
                 }
             }
@@ -111,6 +112,9 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
     @SuppressWarnings("resource")
     @Override
     public int write(byte[] data) {
+        if (!isWritable()) {
+            return -UnixEmulator.EBADF;
+        }
         try {
             if (debugStream != null) {
                 debugStream.write(data);
@@ -140,6 +144,9 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
 
     @Override
     public int read(Backend backend, Pointer pointer, final int _count) {
+        if (!isReadable()) {
+            return -UnixEmulator.EBADF;
+        }
         OpenFile openFile = checkOpenFile();
         return Utils.readFile(openFile, pointer, _count);
     }
@@ -190,28 +197,21 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
     public long lseek(long offset, int whence) {
         try {
             OpenFile openFile = checkOpenFile();
-            switch (whence) {
-                case SEEK_SET:
-                    openFile.seek(offset);
-                    return openFile.getFilePointer();
-                case SEEK_CUR:
-                    openFile.seek(openFile.getFilePointer() + offset);
-                    return openFile.getFilePointer();
-                case SEEK_END:
-                    openFile.seek(openFile.length() + offset);
-                    return openFile.getFilePointer();
+            long position = getOffset(openFile.getFilePointer(), openFile.length(), offset, whence);
+            if (position >= 0) {
+                openFile.seek(position);
             }
+            return position;
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
-
-        return super.lseek(offset, whence);
     }
 
     /**
      * Not by the name, which the guest may have changed or deleted since it opened the file.
      */
-    private long getFileLength() {
+    @Override
+    public final long getLength() {
         try {
             return _openFile == null ? file.length() : _openFile.length();
         } catch (IOException e) {
@@ -226,19 +226,21 @@ public class SimpleFileIO extends BaseDarwinFileIO implements FileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        getInode(emulator).stat(stat, IO.S_IFREG, 1, getFileLength());
+        getInode(emulator).stat(stat, IO.S_IFREG, 1, getLength());
         return 0;
     }
 
     @SuppressWarnings("resource")
     @Override
     public int ftruncate(long length) {
+        if (!isWritable()) {
+            return -UnixEmulator.EINVAL;
+        }
         try {
             checkOpenFile().setLength(length);
             return 0;
         } catch (IOException e) {
-            log.debug("ftruncate failed", e);
-            return -1;
+            throw new IllegalStateException(e);
         }
     }
 

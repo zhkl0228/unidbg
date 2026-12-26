@@ -11,6 +11,7 @@ import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
+import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.ios.file.DirectoryFileIO;
 import com.github.unidbg.ios.file.LocalSocket;
 import com.github.unidbg.ios.file.PipedFileIO;
@@ -104,6 +105,11 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             emulator.attach().debug("exit status=" + status);
         }
         System.exit(status);
+    }
+
+    protected final int getppid() {
+        log.debug("getppid");
+        return LAUNCHD_PID;
     }
 
     protected int fork(Emulator<?> emulator) {
@@ -295,7 +301,30 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (file instanceof LimitedFileIO) {
             return waitToWrite(emulator, (LimitedFileIO) file, data, written -> onWritten(emulator, file, data, written));
         }
-        return super.write(emulator, file, data);
+        return change(emulator, file, DarwinInode.NOTE_WRITE, () -> super.write(emulator, file, data));
+    }
+
+    @Override
+    protected final int ftruncate(Emulator<?> emulator, FileIO file, long length) {
+        return change(emulator, file, DarwinInode.NOTE_ATTRIB, () -> super.ftruncate(emulator, file, length));
+    }
+
+    /**
+     * Tells the kqueues that watch a regular file of the call that changes it.
+     *
+     * @param note for what the call does besides making the file longer
+     */
+    private static int change(Emulator<?> emulator, FileIO file, int note, IntSupplier call) {
+        if (!(file instanceof RegularFileIO)) {
+            return call.getAsInt();
+        }
+        RegularFileIO regularFile = (RegularFileIO) file;
+        long length = regularFile.getLength();
+        int ret = call.getAsInt();
+        if (ret >= 0) {
+            regularFile.getInode(emulator).post(regularFile.getLength() > length ? note | DarwinInode.NOTE_EXTEND : note);
+        }
+        return ret;
     }
 
     /**
@@ -492,11 +521,18 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      */
     final int open(Emulator<DarwinFileIO> emulator, String pathname, int oflags, int mode) {
         int fd = open(emulator, pathname, oflags);
-        if (fd != -1 && (oflags & IOConstants.O_CREAT) != 0) {
-            DarwinInode inode = fdMap.get(fd).getInode(emulator);
-            if (inode != null) {
-                inode.create(applyMask(mode & 0777));
-            }
+        if (fd == -1 || (oflags & (IOConstants.O_CREAT | IOConstants.O_TRUNC)) == 0) {
+            return fd;
+        }
+        DarwinInode inode = fdMap.get(fd).getInode(emulator);
+        if (inode == null) {
+            return fd;
+        }
+        if ((oflags & IOConstants.O_CREAT) != 0) {
+            inode.create(applyMask(mode & 0777));
+        }
+        if ((oflags & IOConstants.O_TRUNC) != 0) {
+            inode.post(DarwinInode.NOTE_ATTRIB);
         }
         return fd;
     }
@@ -1277,7 +1313,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (queue.isForOther(extended)) {
             return -UnixEmulator.EINVAL;
         }
-        int ret = queue.change(changelist, nchanges, eventlist, nevents);
+        int ret = queue.change(emulator, changelist, nchanges, eventlist, nevents);
         if (ret != 0 || nevents == 0) {
             return ret;
         }

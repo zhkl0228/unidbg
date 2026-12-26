@@ -119,6 +119,11 @@ abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO, 
     }
 
     @Override
+    public final int ftruncate(long length) {
+        return -UnixEmulator.EINVAL;
+    }
+
+    @Override
     public final DarwinInode getInode(Emulator<?> emulator) {
         return null;
     }

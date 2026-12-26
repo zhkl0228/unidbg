@@ -41,7 +41,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
 
     private static final Logger log = LoggerFactory.getLogger(UnixSyscallHandler.class);
 
-    private static final int O_RDONLY = 0; // the same on Linux and Darwin
+    private static final int O_RDONLY = 0, O_WRONLY = 1; // the same on Linux and Darwin
 
     private final List<IOResolver<T>> resolvers = new ArrayList<>(5);
 
@@ -386,6 +386,9 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
+        if (offset < 0) {
+            return -UnixEmulator.EINVAL;
+        }
         int read = file.pread(emulator.getBackend(), buffer, count, offset);
         if (verbose) {
             System.out.printf("PRead %d bytes with offset %d from '%s'%n", read, offset, file);
@@ -691,6 +694,60 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         int written = file.write(data);
         onWritten(emulator, file, data, written);
         return written;
+    }
+
+    /**
+     * Writes without moving the position of the file.
+     */
+    protected final int pwrite(Emulator<?> emulator, int fd, Pointer buffer, int count, long offset) {
+        if (log.isDebugEnabled()) {
+            log.debug("pwrite fd={}, buffer={}, count={}, offset={}, from={}", fd, buffer, count, offset, emulator.getContext().getLRPointer());
+        }
+
+        FileIO file = fdMap.get(fd);
+        if (file == null) {
+            emulator.getMemory().setErrno(UnixEmulator.EBADF);
+            return -1;
+        }
+        if (offset < 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        long position = file.lseek(0, FileIO.SEEK_CUR);
+        if (position < 0) {
+            return (int) position; // a pipe or a socket
+        }
+        file.lseek(offset, FileIO.SEEK_SET);
+        int written = write(emulator, fd, buffer, count);
+        file.lseek(position, FileIO.SEEK_SET);
+        return written;
+    }
+
+    protected final int ftruncate(Emulator<?> emulator, int fd, long length) {
+        if (log.isDebugEnabled()) {
+            log.debug("ftruncate fd={}, length={}, from={}", fd, length, emulator.getContext().getLRPointer());
+        }
+        FileIO file = fdMap.get(fd);
+        if (file == null) {
+            return -UnixEmulator.EBADF;
+        }
+        return length < 0 ? -UnixEmulator.EINVAL : ftruncate(emulator, file, length);
+    }
+
+    protected int ftruncate(Emulator<?> emulator, FileIO file, long length) {
+        return file.ftruncate(length);
+    }
+
+    protected final int truncate(Emulator<T> emulator, String path, long length) {
+        if (log.isDebugEnabled()) {
+            log.debug("truncate path={}, length={}", path, length);
+        }
+        int fd = open(emulator, path, O_WRONLY);
+        if (fd == -1) {
+            return -emulator.getMemory().getLastErrno();
+        }
+        int ret = ftruncate(emulator, fd, length);
+        close(emulator, fd);
+        return ret;
     }
 
     /**

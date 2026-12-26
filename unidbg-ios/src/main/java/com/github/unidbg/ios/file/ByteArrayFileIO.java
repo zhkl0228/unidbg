@@ -4,13 +4,15 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.IOConstants;
+import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 
 import java.util.Arrays;
 
-public class ByteArrayFileIO extends BaseDarwinFileIO {
+public class ByteArrayFileIO extends BaseDarwinFileIO implements RegularFileIO {
 
     protected byte[] bytes;
     protected final String path;
@@ -25,7 +27,7 @@ public class ByteArrayFileIO extends BaseDarwinFileIO {
 
     @Override
     public void onOpen(Emulator<?> emulator) {
-        if ((oflags & IOConstants.O_ACCMODE) != IOConstants.O_RDONLY && (oflags & IOConstants.O_TRUNC) != 0) {
+        if (isWritable() && (oflags & IOConstants.O_TRUNC) != 0) {
             bytes = new byte[0];
         }
     }
@@ -40,8 +42,8 @@ public class ByteArrayFileIO extends BaseDarwinFileIO {
      */
     @Override
     public int write(byte[] data) {
-        if ((oflags & IOConstants.O_ACCMODE) == IOConstants.O_RDONLY) {
-            throw new UnsupportedOperationException(path + " is open for reading only");
+        if (!isWritable()) {
+            return -UnixEmulator.EBADF;
         }
         if ((oflags & IOConstants.O_APPEND) != 0) {
             pos = bytes.length;
@@ -69,18 +71,16 @@ public class ByteArrayFileIO extends BaseDarwinFileIO {
 
     @Override
     public long lseek(long offset, int whence) {
-        switch (whence) {
-            case SEEK_SET:
-                pos = Math.toIntExact(offset);
-                return pos;
-            case SEEK_CUR:
-                pos = Math.toIntExact(pos + offset);
-                return pos;
-            case SEEK_END:
-                pos = Math.toIntExact(bytes.length + offset);
-                return pos;
+        long position = getOffset(pos, getLength(), offset, whence);
+        if (position >= 0) {
+            pos = Math.toIntExact(position);
         }
-        return super.lseek(offset, whence);
+        return position;
+    }
+
+    @Override
+    public long getLength() {
+        return bytes.length;
     }
 
     @Override

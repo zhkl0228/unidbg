@@ -12,6 +12,7 @@ class SignalKnote extends Knote {
         flags |= EV_CLEAR;
     }
 
+    @Override
     void onSignal(int signum) {
         if (signum == ident) {
             count++;

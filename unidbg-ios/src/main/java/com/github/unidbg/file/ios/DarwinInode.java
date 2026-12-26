@@ -32,11 +32,23 @@ public final class DarwinInode extends BaseInode {
      */
     public static final int DIRECTORY_ENTRY_SIZE = 34;
 
+    public static final int NOTE_DELETE = 0x00000001; /* vnode was removed */
+    public static final int NOTE_WRITE = 0x00000002; /* data contents changed */
+    public static final int NOTE_EXTEND = 0x00000004; /* size increased */
+    public static final int NOTE_ATTRIB = 0x00000008; /* attributes changed */
+    public static final int NOTE_LINK = 0x00000010; /* link count changed */
+    public static final int NOTE_RENAME = 0x00000020; /* vnode was renamed */
+    public static final int NOTE_NONE = 0x00000080; /* No specific vnode event: to test for EVFILT_READ activation*/
+    private static final int NOTE_COUNT = 8;
+
     private int flags;
     private Map<String, byte[]> xattr = new HashMap<>();
     private FileTime birthTime; // null as long as nobody asked for it
     private boolean socketFile;
     private LocalSocket socket; // null once it is closed
+
+    private long eventCount;
+    private final long[] lastEvents = new long[NOTE_COUNT]; // by the bit of the note: the number of the last one
 
     DarwinInode(long number, File file) {
         super(number, file);
@@ -94,6 +106,47 @@ public final class DarwinInode extends BaseInode {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /**
+     * Something happens to the file that the kqueues which watch it are to know. They ask for it.
+     *
+     * @param notes one or more of NOTE_DELETE and the others
+     */
+    public void post(int notes) {
+        eventCount++;
+        for (int i = 0; i < NOTE_COUNT; i++) {
+            if ((notes & (1 << i)) != 0) {
+                lastEvents[i] = eventCount;
+            }
+        }
+    }
+
+    /**
+     * @return how often something has happened so far
+     */
+    public long getEventCount() {
+        return eventCount;
+    }
+
+    /**
+     * @param eventCount what {@link #getEventCount()} was
+     * @return the notes of what has happened since then
+     */
+    public int getNotesSince(long eventCount) {
+        int notes = 0;
+        for (int i = 0; i < NOTE_COUNT; i++) {
+            if (lastEvents[i] > eventCount) {
+                notes |= 1 << i;
+            }
+        }
+        return notes;
+    }
+
+    @Override
+    protected void setChanged() {
+        super.setChanged();
+        post(NOTE_ATTRIB);
     }
 
     int getGroup() {

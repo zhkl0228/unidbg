@@ -716,6 +716,11 @@ public final class LocalSocket extends SocketIO {
     }
 
     @Override
+    public boolean hasInput(long lowWaterMark) {
+        return isListening() || incoming.available() >= Math.min(lowWaterMark, getReceiveBufferSize());
+    }
+
+    @Override
     public long getInputSize() {
         return isListening() ? connections.size() : incoming.available(); // of all messages
     }

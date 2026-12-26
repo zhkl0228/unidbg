@@ -1,12 +1,14 @@
 package com.github.unidbg.file.ios;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.BaseFileIO;
 import com.github.unidbg.ios.file.DirectoryFileIO;
 import com.github.unidbg.ios.struct.attr.*;
 import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.pointer.UnidbgStructure;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.struct.TimeSpec;
 import com.sun.jna.Pointer;
 import org.apache.commons.io.FilenameUtils;
@@ -43,7 +45,7 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
 
     @Override
     public int fcntl(Emulator<?> emulator, int cmd, long arg) {
-        if (cmd == F_NOCACHE) {
+        if (cmd == F_NOCACHE || cmd == F_RDADVISE) {
             return 0;
         }
         if (cmd == F_SETLK) {
@@ -286,6 +288,52 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         stat.st_blksize = 0x10000;
         stat.pack();
         return 0;
+    }
+
+    /**
+     * What lseek does with a file that has an offset.
+     *
+     * @return the new offset, or a negative errno
+     */
+    protected static long getOffset(long position, long length, long offset, int whence) {
+        long start;
+        switch (whence) {
+            case SEEK_SET:
+                start = 0;
+                break;
+            case SEEK_CUR:
+                start = position;
+                break;
+            case SEEK_END:
+                start = length;
+                break;
+            default:
+                return -UnixEmulator.EINVAL;
+        }
+        return start + offset < 0 ? -UnixEmulator.EINVAL : start + offset;
+    }
+
+    protected final boolean isReadable() {
+        return (oflags & IOConstants.O_ACCMODE) != IOConstants.O_WRONLY;
+    }
+
+    protected final boolean isWritable() {
+        return (oflags & IOConstants.O_ACCMODE) != IOConstants.O_RDONLY;
+    }
+
+    @Override
+    public int pread(Backend backend, Pointer buffer, int count, long offset) {
+        long position = lseek(0, SEEK_CUR);
+        if (position < 0) {
+            return (int) position; // a pipe or a socket
+        }
+        if (!isReadable()) {
+            return -UnixEmulator.EBADF;
+        }
+        lseek(offset, SEEK_SET);
+        int read = read(backend, buffer, count);
+        lseek(position, SEEK_SET);
+        return read;
     }
 
     @Override

@@ -493,6 +493,23 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
         return available();
     }
 
+    /**
+     * For messages, of which only the next one is known, the low water mark does not count.
+     */
+    @Override
+    public boolean hasInput(long lowWaterMark) {
+        return true;
+    }
+
+    /**
+     * There is as much space as the buffer has for all but connections of AF_UNIX. Their buffer shrinks by what it holds, and
+     * the low water mark with it.
+     */
+    @Override
+    public boolean hasSpace(long lowWaterMark) {
+        return true;
+    }
+
     @Override
     public long getInputSize() {
         return getNextSize();

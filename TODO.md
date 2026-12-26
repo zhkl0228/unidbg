@@ -127,8 +127,10 @@ take out what gets done, and add what a change leaves open.
   are at a time: the kernel has a limit.
 - `dispatch_sync` does not wait for the blocks that are on the queue before it: `LibDispatchPatcher` makes every queue
   look empty to it.
-- A kqueue never reports a mach port, so that a dispatch source for one stays silent. It throws for a regular file and the
-  standard streams, for `NOTE_LOWAT`, and for the filters `EVFILT_VNODE`, `EVFILT_PROC`, `EVFILT_AIO` and `EVFILT_FS`.
+- A kqueue never reports a mach port, so that a dispatch source for one stays silent.
+- `EVFILT_VNODE` only tells of what the guest does to a file, not of what the host does. For messages, of UDP or `AF_UNIX`,
+  the low water mark of `NOTE_LOWAT` is ignored. A kqueue never tells of the end of the standard input, and a poll always
+  tells that there is some.
 - Launchd knows the notification center and the system log only, and of these nothing but the messages in
   `mach_msg_trap`. `NSFileCoordinator` does nothing, by a default in `.GlobalPreferences.plist`, as there is no
   `filecoordinationd`.

@@ -19,6 +19,8 @@ public interface DarwinSyscall {
 
     int NOTIFY_STATUS_OK = 0;
 
+    int LAUNCHD_PID = 1; // the parent of every application
+
     int MAXCOMLEN = 16; /* max command name remembered */
 
     int SIGBUS	= 10;	/* bus error */
@@ -89,6 +91,7 @@ public interface DarwinSyscall {
     int STATIC_PORT = 0x88;
 
     // where they differ from those of Linux in UnixEmulator
+    int ENOTSUP = 45; /* Operation not supported */
     int EADDRINUSE = 48; /* Address already in use */
     int ETIMEDOUT = 60; /* Operation timed out */
     int ECONNREFUSED = 61; /* Connection refused */

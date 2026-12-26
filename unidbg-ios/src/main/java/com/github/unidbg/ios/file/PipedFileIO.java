@@ -38,7 +38,7 @@ public final class PipedFileIO extends UnnamedFileIO {
     private final DataQueue queue;
     private PipedFileIO other;
     private boolean closed;
-    private boolean expanded;
+    private boolean expanded; // for the writer
 
     private PipedFileIO(int oflags, DataQueue queue) {
         super(oflags);
@@ -81,9 +81,26 @@ public final class PipedFileIO extends UnnamedFileIO {
         return queue.available();
     }
 
+    private int getCapacity() {
+        return (writer ? this : other).expanded ? SIZE : FIRST_SIZE;
+    }
+
+    @Override
+    public boolean hasInput(long lowWaterMark) {
+        return queue.available() >= Math.min(lowWaterMark, getCapacity());
+    }
+
+    /**
+     * Unlike poll this does not count what the buffer gets when it grows.
+     */
+    @Override
+    public boolean hasSpace(long lowWaterMark) {
+        return getOutputSpace() >= Math.max(Math.min(lowWaterMark, getCapacity()), PIPE_BUF);
+    }
+
     @Override
     public long getOutputSpace() {
-        return other.closed ? 0 : (expanded ? SIZE : FIRST_SIZE) - queue.available();
+        return other.closed ? 0 : getCapacity() - queue.available();
     }
 
     @Override

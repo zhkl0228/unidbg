@@ -1,11 +1,27 @@
 package com.github.unidbg.ios.kevent;
 
-import com.github.unidbg.file.NewFileIO;
+import com.github.unidbg.file.ios.DarwinFileIO;
 
 /**
  * A file that a kqueue can watch with EVFILT_READ and EVFILT_WRITE.
  */
-public interface KEventSource extends NewFileIO {
+public interface KEventSource extends DarwinFileIO {
+
+    /**
+     * For a file that poll tells has input, but neither its end nor an error.
+     *
+     * @param lowWaterMark how much there should be. What is more than the file can hold counts as that.
+     * @return whether there is as much
+     */
+    boolean hasInput(long lowWaterMark);
+
+    /**
+     * For a file that poll tells has space, but neither its end nor an error.
+     *
+     * @param lowWaterMark how much there should be. What is more than the file can hold counts as that.
+     * @return whether there is as much
+     */
+    boolean hasSpace(long lowWaterMark);
 
     /**
      * @return how much there is to read, the number of connections for a socket that listens

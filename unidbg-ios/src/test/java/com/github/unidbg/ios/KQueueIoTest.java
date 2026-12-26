@@ -29,6 +29,11 @@ public class KQueueIoTest extends AbstractNativeTest {
     }
 
     @Test
+    public void lowWaterMarks() throws IOException {
+        check("pipe_low_water", "socket_low_water");
+    }
+
+    @Test
     public void messages() throws IOException {
         check("message_events");
     }
@@ -74,6 +79,11 @@ public class KQueueIoTest extends AbstractNativeTest {
     }
 
     @Test
+    public void fileSources() throws IOException {
+        check("file_sources");
+    }
+
+    @Test
     public void semaphores() throws IOException {
         check("semaphores", "semaphore_waits");
     }
@@ -83,11 +93,16 @@ public class KQueueIoTest extends AbstractNativeTest {
         check("dispatch_channels");
     }
 
+    @Test
+    public void fileChannels() throws IOException {
+        check("file_channels");
+    }
+
     /** A call that waits does so in Java. */
     @Test
     public void withoutThreads() throws IOException {
         threads = false;
-        check("pipe_events", "pipe_end_events", "event_flags", "extended_events", "tcp_events", "message_events", "user_events", "timer_events", "nested_kqueues", "semaphores");
+        check("pipe_events", "pipe_end_events", "event_flags", "extended_events", "pipe_low_water", "socket_low_water", "tcp_events", "message_events", "user_events", "timer_events", "nested_kqueues", "semaphores");
     }
 
 }

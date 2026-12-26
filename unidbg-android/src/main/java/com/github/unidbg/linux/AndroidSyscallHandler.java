@@ -2285,29 +2285,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return count;
     }
 
-    /**
-     * Writes without moving the position of the file.
-     */
-    protected final int pwrite(Emulator<?> emulator, int fd, Pointer buffer, int count, long offset) {
-        if (log.isDebugEnabled()) {
-            log.debug("pwrite fd={}, buffer={}, count={}, offset={}, from={}", fd, buffer, count, offset, emulator.getContext().getLRPointer());
-        }
-
-        FileIO file = fdMap.get(fd);
-        if (file == null) {
-            emulator.getMemory().setErrno(UnixEmulator.EBADF);
-            return -1;
-        }
-        long position = file.lseek(0, FileIO.SEEK_CUR);
-        if (position < 0) {
-            return (int) position; // a pipe or a socket
-        }
-        file.lseek(offset, FileIO.SEEK_SET);
-        int written = write(emulator, fd, buffer, count);
-        file.lseek(position, FileIO.SEEK_SET);
-        return written;
-    }
-
     protected int fsync(Emulator<?> emulator) {
         log.debug("fsync fd={}", emulator.getContext().getIntArg(0));
         return 0;
@@ -3193,16 +3170,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return ftruncate(emulator, context.getIntArg(0), emulator.is64Bit() ? context.getLongArg(1) : context.getIntArg(1));
     }
 
-    protected final int ftruncate(Emulator<?> emulator, int fd, long length) {
-        if (log.isDebugEnabled()) {
-            log.debug("ftruncate fd={}, length={}", fd, length);
-        }
-        FileIO file = fdMap.get(fd);
-        if (file == null) {
-            return -UnixEmulator.EBADF;
-        }
+    @Override
+    protected int ftruncate(Emulator<?> emulator, FileIO file, long length) {
         sharedMappings.writeToFile(emulator, file);
-        return file.ftruncate(length);
+        return super.ftruncate(emulator, file, length);
     }
 
     /**
@@ -3212,19 +3183,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         RegisterContext context = emulator.getContext();
         String path = getPath(emulator, IO.AT_FDCWD, context.getPointerArg(0));
         return path == null ? -1 : truncate(emulator, path, context.getLongArg(1));
-    }
-
-    protected final int truncate(Emulator<AndroidFileIO> emulator, String path, long length) {
-        if (log.isDebugEnabled()) {
-            log.debug("truncate path={}, length={}", path, length);
-        }
-        int fd = open(emulator, path, IOConstants.O_WRONLY);
-        if (fd == -1) {
-            return -emulator.getMemory().getLastErrno();
-        }
-        int ret = ftruncate(emulator, fd, length);
-        close(emulator, fd);
-        return ret;
     }
 
     protected long lseek(Emulator<?> emulator) {

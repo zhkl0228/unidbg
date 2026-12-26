@@ -17,7 +17,7 @@ abstract class Knote {
     Knote(KEvent kev) {
         this.ident = kev.ident;
         this.filter = kev.filter;
-        this.flags = kev.flags & 0xffff;
+        this.flags = kev.flags & 0xffff & ~KQueue.EV_SYSFLAGS;
         this.ext = kev.getExtensions();
         this.udata = kev.udata;
         this.disabled = (kev.flags & KQueue.EV_DISABLE) != 0;
@@ -52,6 +52,12 @@ abstract class Knote {
      * @return 0 or the negative errno
      */
     abstract int update(KEvent kev);
+
+    /**
+     * The process gets a signal.
+     */
+    void onSignal(int signum) {
+    }
 
     /**
      * @return whether there is something to tell now, also while the event is disabled

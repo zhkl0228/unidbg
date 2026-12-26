@@ -5,7 +5,10 @@ import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
+import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.ios.DarwinErrno;
+import com.github.unidbg.ios.DarwinSyscall;
+import com.github.unidbg.ios.file.DirectoryFileIO;
 import com.github.unidbg.ios.file.DriverFileIO;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
@@ -25,10 +28,15 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
 
     static final short EVFILT_READ = -1;
     private static final short EVFILT_WRITE = -2;
+    private static final short EVFILT_AIO = -3; /* attached to aio requests */
+    private static final short EVFILT_VNODE = -4; /* attached to vnodes */
+    private static final short EVFILT_PROC = -5; /* attached to struct proc */
     private static final short EVFILT_SIGNAL = -6; /* attached to struct proc */
     private static final short EVFILT_TIMER = -7; /* timers */
     private static final short EVFILT_MACHPORT = -8; /* Mach portsets */
+    private static final short EVFILT_FS = -9; /* Filesystem events */
     private static final short EVFILT_USER = -10; /* User events */
+    private static final short EVFILT_UNUSED = -11; // which iOS 7 has nothing for
     private static final short EVFILT_VM = -12; /* Virtual memory events */
     private static final int EVFILT_SYSCOUNT = 14; // iOS 7 has that many
 
@@ -39,9 +47,15 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
     static final int EV_ONESHOT = 0x0010; /* only report one occurrence */
     private static final int EV_RECEIPT = 0x0040; /* force EV_ERROR on success, data == 0 */
     private static final int EV_DISPATCH = 0x0080; /* disable event after reporting */
-    private static final int EV_SYSFLAGS = 0xf000; /* reserved by system */
+    static final int EV_SYSFLAGS = 0xf000; /* reserved by system */
     private static final int EV_ERROR = 0x4000; /* error, data contains errno */
     private static final int KNOWN_FLAGS = EV_ADD | EV_DELETE | EV_ENABLE | EV_DISABLE | EV_ONESHOT | Knote.EV_CLEAR | EV_RECEIPT | EV_DISPATCH | EV_SYSFLAGS;
+
+    private static final int NOTE_EXIT = 0x80000000; /* process exited */
+    private static final int NOTE_EXITSTATUS = 0x04000000; /* exit status to be returned, valid for child process only */
+    private static final int NOTE_TRACK = 0x00000001; /* follow across forks */
+    private static final int NOTE_TRACKERR = 0x00000002; /* could not track child */
+    private static final int NOTE_CHILD = 0x00000004; /* am a child process */
 
     private static final int KEVENT_SIZE = 32;
     private static final int KEVENT64_SIZE = 48;
@@ -86,12 +100,12 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
      * @param eventlist takes the errors, and the receipts that the changes ask for. It may be the changelist itself.
      * @return how many of these there are, or a negative errno when there is no room for one
      */
-    public int change(Pointer changelist, int nchanges, Pointer eventlist, int nevents) {
+    public int change(Emulator<?> emulator, Pointer changelist, int nchanges, Pointer eventlist, int nevents) {
         int count = 0;
         for (int i = 0; i < nchanges; i++) {
             KEvent kev = getEvent(changelist, i);
             kev.unpack();
-            int result = register(kev);
+            int result = register(emulator, kev);
             if (log.isDebugEnabled()) {
                 log.debug("change i={}, kev={}, result={}", i, kev, result);
             }
@@ -111,13 +125,13 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
     }
 
     private void removeClosed() {
-        notes.removeIf(note -> note instanceof FileKnote && files.get((int) note.ident) != ((FileKnote) note).file);
+        notes.removeIf(note -> note instanceof FileKnote && !((FileKnote) note).isFor(files.get((int) note.ident)));
     }
 
     /**
      * @return 0 or the negative errno
      */
-    private int register(KEvent kev) {
+    private int register(Emulator<?> emulator, KEvent kev) {
         if ((kev.flags & ~KNOWN_FLAGS & 0xffff) != 0) {
             throw new UnsupportedOperationException("kev=" + kev);
         }
@@ -125,12 +139,13 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
             return -UnixEmulator.EINVAL;
         }
         removeClosed();
-        if ((kev.filter == EVFILT_READ || kev.filter == EVFILT_WRITE) && !files.containsKey((int) kev.ident)) {
+        boolean forFile = kev.filter == EVFILT_READ || kev.filter == EVFILT_WRITE || kev.filter == EVFILT_VNODE;
+        if (forFile && !files.containsKey((int) kev.ident)) {
             return -UnixEmulator.EBADF;
         }
         Knote note = notes.stream().filter(n -> n.ident == kev.ident && n.filter == kev.filter).findFirst().orElse(null);
         if (note == null) {
-            return (kev.flags & (EV_ADD | EV_DELETE)) == EV_ADD ? add(kev) : -UnixEmulator.ENOENT;
+            return (kev.flags & (EV_ADD | EV_DELETE)) == EV_ADD ? add(emulator, kev) : -UnixEmulator.ENOENT;
         }
         if ((kev.flags & EV_DELETE) != 0) {
             notes.remove(note);
@@ -139,19 +154,23 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
         return note.registerAgain(kev);
     }
 
-    private int add(KEvent kev) {
+    private int add(Emulator<?> emulator, KEvent kev) {
         Knote note;
         switch (kev.filter) {
             case EVFILT_READ:
             case EVFILT_WRITE:
-                DarwinFileIO file = files.get((int) kev.ident);
-                if (file instanceof DriverFileIO) {
+            case EVFILT_VNODE:
+                note = createFileKnote(emulator, kev, files.get((int) kev.ident));
+                if (note == null) {
                     return -UnixEmulator.EINVAL;
                 }
-                if (!(file instanceof KEventSource)) {
-                    throw new UnsupportedOperationException("kev=" + kev + ", file=" + file);
+                break;
+            case EVFILT_PROC:
+                int error = checkProcess(emulator, kev);
+                if (error != 0) {
+                    return error;
                 }
-                note = new FileKnote(kev, (KEventSource) file);
+                note = new ProcessKnote(kev, isOwnProcess(emulator, kev));
                 break;
             case EVFILT_TIMER:
                 note = new TimerKnote(kev);
@@ -166,7 +185,11 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
             case EVFILT_SIGNAL:
                 note = new SignalKnote(kev);
                 break;
+            case EVFILT_AIO:
+            case EVFILT_UNUSED:
+                return -DarwinSyscall.ENOTSUP;
             case EVFILT_MACHPORT:
+            case EVFILT_FS:
             case EVFILT_VM:
                 note = new SilentKnote(kev);
                 break;
@@ -178,14 +201,48 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
     }
 
     /**
+     * @return null when there is no such event for the file
+     */
+    private static FileKnote createFileKnote(Emulator<?> emulator, KEvent kev, DarwinFileIO file) {
+        if (kev.filter == EVFILT_VNODE) {
+            DarwinInode inode = file.getInode(emulator);
+            return inode == null ? null : new VnodeKnote(kev, file, inode);
+        }
+        if (file instanceof KEventSource) {
+            return new StreamKnote(kev, (KEventSource) file);
+        }
+        if (file instanceof RegularFileIO) {
+            return new RegularFileKnote(kev, (RegularFileIO) file, file.getInode(emulator));
+        }
+        if (file instanceof DirectoryFileIO || file instanceof DriverFileIO) {
+            return null;
+        }
+        throw new UnsupportedOperationException("kev=" + kev + ", file=" + file);
+    }
+
+    private static boolean isOwnProcess(Emulator<?> emulator, KEvent kev) {
+        return kev.ident == emulator.getPid();
+    }
+
+    /**
+     * @return 0 or the negative errno
+     */
+    private static int checkProcess(Emulator<?> emulator, KEvent kev) {
+        if ((kev.fflags & (NOTE_TRACK | NOTE_TRACKERR | NOTE_CHILD)) != 0) {
+            return -DarwinSyscall.ENOTSUP;
+        }
+        if (!isOwnProcess(emulator, kev) && kev.ident != DarwinSyscall.LAUNCHD_PID) {
+            return -UnixEmulator.ESRCH;
+        }
+        final int exitStatus = NOTE_EXIT | NOTE_EXITSTATUS; // only the parent gets it
+        return (kev.fflags & exitStatus) == exitStatus ? -UnixEmulator.EACCES : 0;
+    }
+
+    /**
      * The process gets a signal, whatever it does with it.
      */
     public void onSignal(int signum) {
-        for (Knote note : notes) {
-            if (note instanceof SignalKnote) {
-                ((SignalKnote) note).onSignal(signum);
-            }
-        }
+        notes.forEach(note -> note.onSignal(signum));
     }
 
     private static boolean hasEvent(Knote note) {
@@ -234,6 +291,16 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
     @Override
     public int getPollEvents() {
         return canRead() ? POLLIN : 0;
+    }
+
+    @Override
+    public boolean hasInput(long lowWaterMark) {
+        return true; // it is ignored
+    }
+
+    @Override
+    public boolean hasSpace(long lowWaterMark) {
+        throw new UnsupportedOperationException();
     }
 
     @Override

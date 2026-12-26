@@ -1,7 +1,8 @@
 package com.github.unidbg.ios.kevent;
 
 /**
- * EVFILT_MACHPORT and EVFILT_VM, of which nothing is told: no other process sends a message, and memory never runs short.
+ * EVFILT_MACHPORT, EVFILT_FS and EVFILT_VM, of which nothing is told: no other process sends a message, nothing is mounted,
+ * and neither space nor memory runs short.
  */
 class SilentKnote extends Knote {
 

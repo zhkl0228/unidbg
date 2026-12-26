@@ -3,17 +3,20 @@ package com.github.unidbg.ios.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
-import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.StatStructure;
+import com.github.unidbg.ios.kevent.KEventSource;
 import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
 
 import java.io.IOException;
-import java.util.Arrays;
 
-public class Stdin extends BaseDarwinFileIO implements DarwinFileIO {
+public class Stdin extends BaseDarwinFileIO implements KEventSource {
+
+    private static final int OUTPUT_SPACE = 1019; // of a terminal that has nothing to print
+
+    private long totalRead;
 
     public Stdin(int oflags) {
         super(oflags);
@@ -36,14 +39,56 @@ public class Stdin extends BaseDarwinFileIO implements DarwinFileIO {
             byte[] data = new byte[count];
             int read = System.in.read(data, 0, count);
             if (read <= 0) {
-                return read;
+                return 0; // the end
             }
-
-            buffer.write(0, Arrays.copyOf(data, read), 0, read);
+            totalRead += read;
+            buffer.write(0, data, 0, read);
             return read;
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * A terminal ignores the low water mark. At the end of the input there never is any: only a read tells of it.
+     */
+    @Override
+    public boolean hasInput(long lowWaterMark) {
+        return getInputSize() > 0;
+    }
+
+    @Override
+    public boolean hasSpace(long lowWaterMark) {
+        return true;
+    }
+
+    @Override
+    public long getInputSize() {
+        try {
+            return System.in.available();
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public long getOutputSpace() {
+        return OUTPUT_SPACE;
+    }
+
+    @Override
+    public int getPendingError() {
+        return 0;
+    }
+
+    @Override
+    public long getTotalInput() {
+        return totalRead + getInputSize();
+    }
+
+    @Override
+    public long getTotalSpace() {
+        return 0; // there always is some
     }
 
     @Override

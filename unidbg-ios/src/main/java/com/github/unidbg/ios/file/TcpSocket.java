@@ -174,6 +174,11 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     }
 
     @Override
+    public boolean hasInput(long lowWaterMark) {
+        return canRead((int) Math.min(lowWaterMark, getReceiveBufferSize()));
+    }
+
+    @Override
     public long getInputSize() {
         if (channel.isListening()) {
             return channel.hasConnection() ? 1 : 0; // the host does not tell of more

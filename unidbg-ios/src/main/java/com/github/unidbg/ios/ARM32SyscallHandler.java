@@ -307,7 +307,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, kill(emulator));
                     return;
                 case 39:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, getppid(emulator));
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, getppid());
                     return;
                 case 46:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, sigaction(emulator));
@@ -1191,7 +1191,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
             info.pbsi_rgid = 0;
             info.pbsi_svgid = 0;
             info.pbsi_pgid = 0;
-            info.pbsi_ppid = pid - 1;
+            info.pbsi_ppid = LAUNCHD_PID;
             info.pack();
             if (log.isDebugEnabled()) {
                 log.debug("{}, info={}", msg, info);
@@ -2553,12 +2553,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         return -1;
     }
 
-    private int getppid(Emulator<?> emulator) {
-        if (log.isDebugEnabled()) {
-            log.debug("getppid");
-        }
-        return emulator.getPid();
-    }
 
     private int getpid(Emulator<?> emulator) {
         int pid = emulator.getPid();

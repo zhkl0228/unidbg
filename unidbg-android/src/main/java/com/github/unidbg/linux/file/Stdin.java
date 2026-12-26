@@ -10,7 +10,6 @@ import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 
 import java.io.IOException;
-import java.util.Arrays;
 
 public class Stdin extends BaseAndroidFileIO implements AndroidFileIO {
 
@@ -35,10 +34,10 @@ public class Stdin extends BaseAndroidFileIO implements AndroidFileIO {
             byte[] data = new byte[count];
             int read = System.in.read(data, 0, count);
             if (read <= 0) {
-                return read;
+                return 0; // the end
             }
 
-            buffer.write(0, Arrays.copyOf(data, read), 0, read);
+            buffer.write(0, data, 0, read);
             return read;
         } catch (IOException e) {
             throw new IllegalStateException(e);

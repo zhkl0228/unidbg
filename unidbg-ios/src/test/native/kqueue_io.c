@@ -4,61 +4,14 @@
 #include <mach/semaphore.h>
 #include <mach/task.h>
 #include <stdlib.h>
-#include <sys/event.h>
 #include <sys/select.h>
+#include <sys/stat.h>
 #include <time.h>
 
-#include "io_test.h"
+#include "event_test.h"
 
 // kqueues, semaphores and the sources of libdispatch for KQueueIoTest. A function returns 0, or the line of what was wrong. The
-// expected values are those of macOS, where "clang -dynamiclib" builds this too.
-
-static struct kevent event; // the one that next got
-
-static long change(int kq, uintptr_t ident, int filter, int flags, unsigned int fflags, long value) {
-  struct kevent change;
-  EV_SET(&change, ident, filter, flags, fflags, value, (void *) (ident * 10));
-  return CALL(kevent(kq, &change, 1, NULL, 0, NULL));
-}
-
-static long watch(int kq, uintptr_t ident, int filter, int flags) {
-  return change(kq, ident, filter, flags, 0, 0);
-}
-
-static long get_events(int kq, struct kevent *events, int size, int timeout) {
-  struct timespec time = {.tv_sec = timeout / 1000, .tv_nsec = timeout % 1000 * 1000000};
-  return CALL(kevent(kq, NULL, 0, events, size, &time));
-}
-
-// Whether there is this event and no other
-static int only(int kq, uintptr_t ident, int filter, int flags, unsigned int fflags, long value) {
-  struct kevent events[4];
-  if (get_events(kq, events, 4, 0) != 1) {
-    return 0;
-  }
-  event = events[0];
-  return event.ident == ident && event.filter == filter && event.flags == flags && event.fflags == fflags && event.data == value;
-}
-
-static int none(int kq) {
-  return get_events(kq, &event, 1, 0) == 0;
-}
-
-// Waits for the event, of which there may be others too
-static int has(int kq, uintptr_t ident, int filter, int flags, unsigned int fflags) {
-  struct kevent events[8];
-  uint64_t end = millis() + 5000;
-  do {
-    long count = get_events(kq, events, 8, 10);
-    for (int i = 0; i < count; i++) {
-      event = events[i];
-      if (event.ident == ident && event.filter == filter && event.flags == flags && event.fflags == fflags) {
-        return 1;
-      }
-    }
-  } while (millis() < end);
-  return 0;
-}
+// expected values are those of macOS, where "clang -dynamiclib" builds this too. What a kqueue tells of files is in file_events.c.
 
 API int pipe_events() {
   int fds[2], kq = kqueue();
@@ -184,6 +137,94 @@ API int event_flags() {
   EXPECT(2, get_events(kq, events, 3, 0));
   EXPECT(1, kevent(kq, changes, 1, changes, 1, NULL)); // libdispatch has the same list for both
   CHECK((changes[0].flags & EV_ERROR) != 0 && changes[0].data == 0);
+  close_both(fds);
+  close(kq);
+  return 0;
+}
+
+static long watch_mark(int kq, int fd, int filter, long mark) {
+  return change(kq, fd, filter, EV_ADD, NOTE_LOWAT, mark);
+}
+
+API int pipe_low_water() {
+  int fds[2], kq = kqueue();
+  start();
+  pipe(fds);
+  EXPECT(0, watch_mark(kq, fds[0], EVFILT_READ, 5));
+  write(fds[1], "abcd", 4);
+  CHECK(none(kq));
+  write(fds[1], "e", 1);
+  CHECK(only(kq, fds[0], EVFILT_READ, EV_ADD, 0, 5));
+  read(fds[0], buffer, 1);
+  CHECK(none(kq));
+  EXPECT(0, watch_mark(kq, fds[0], EVFILT_READ, 0));
+  CHECK(only(kq, fds[0], EVFILT_READ, EV_ADD, 0, 4));
+  EXPECT(0, watch_mark(kq, fds[0], EVFILT_READ, -1));
+  CHECK(only(kq, fds[0], EVFILT_READ, EV_ADD, 0, 4));
+  EXPECT(0, watch_mark(kq, fds[0], EVFILT_READ, 100000)); // more than a pipe holds
+  set_nonblock(fds[1]);
+  EXPECT(65532, write(fds[1], data, 65532));
+  CHECK(only(kq, fds[0], EVFILT_READ, EV_ADD, 0, 65536));
+  read(fds[0], buffer, 1);
+  CHECK(none(kq));
+  EXPECT(0, watch(kq, fds[0], EVFILT_READ, EV_ADD)); // without a mark again
+  CHECK(only(kq, fds[0], EVFILT_READ, EV_ADD, 0, 65535));
+  EXPECT(0, watch_mark(kq, fds[0], EVFILT_READ, 100000));
+  close(fds[1]);
+  CHECK(only(kq, fds[0], EVFILT_READ, EV_ADD | EV_EOF, 0, 65535));
+  close(fds[0]);
+
+  pipe(fds);
+  set_nonblock(fds[1]);
+  EXPECT(0, watch_mark(kq, fds[1], EVFILT_WRITE, 20000));
+  CHECK(only(kq, fds[1], EVFILT_WRITE, EV_ADD, 0, 16384));
+  write(fds[1], data, 1);
+  CHECK(none(kq));
+  EXPECT(0, watch_mark(kq, fds[1], EVFILT_WRITE, 100)); // less than a pipe asks for itself
+  CHECK(only(kq, fds[1], EVFILT_WRITE, EV_ADD, 0, 16383));
+  write(fds[1], data, 15871);
+  CHECK(only(kq, fds[1], EVFILT_WRITE, EV_ADD, 0, 512));
+  write(fds[1], data, 1);
+  CHECK(none(kq)); // although the buffer grows with the next write
+  EXPECT(0, watch_mark(kq, fds[1], EVFILT_WRITE, 60000));
+  long total = 15873 + fill(fds[1], 1000);
+  CHECK(none(kq));
+  read(fds[0], buffer, 60000);
+  CHECK(only(kq, fds[1], EVFILT_WRITE, EV_ADD, 0, 65536 - total + 60000));
+  close_both(fds);
+  close(kq);
+  return 0;
+}
+
+API int socket_low_water() {
+  int fds[2], kq = kqueue();
+  start();
+  CHECK(new_connection(fds));
+  EXPECT(0, watch_mark(kq, fds[0], EVFILT_READ, 1000));
+  EXPECT(0, watch_mark(kq, fds[1], EVFILT_WRITE, 1000));
+  CHECK(has(kq, fds[1], EVFILT_WRITE, EV_ADD, 0) && event.data >= 1000);
+  EXPECT(0, watch(kq, fds[1], EVFILT_WRITE, EV_DELETE));
+  write(fds[1], data, 999);
+  CHECK(wait_for(fds[0], POLLIN) == POLLIN);
+  usleep(20000);
+  CHECK(none(kq));
+  write(fds[1], data, 1);
+  CHECK(has(kq, fds[0], EVFILT_READ, EV_ADD, 0) && event.data == 1000);
+  read(fds[0], buffer, 1);
+  CHECK(none(kq));
+  close(fds[1]);
+  CHECK(has(kq, fds[0], EVFILT_READ, EV_ADD | EV_EOF, 0) && event.data == 999);
+  close(fds[0]);
+
+  CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+  EXPECT(0, watch_mark(kq, fds[0], EVFILT_READ, 5));
+  write(fds[1], "abcd", 4);
+  CHECK(none(kq));
+  write(fds[1], "e", 1);
+  CHECK(only(kq, fds[0], EVFILT_READ, EV_ADD, 0, 5));
+  EXPECT(0, watch(kq, fds[0], EVFILT_READ, EV_DELETE));
+  EXPECT(0, watch_mark(kq, fds[1], EVFILT_WRITE, 100000));
+  CHECK(only(kq, fds[1], EVFILT_WRITE, EV_ADD, 0, 8187));
   close_both(fds);
   close(kq);
   return 0;
@@ -553,11 +594,11 @@ static void on_cancel(void *context) {
   dispatch_semaphore_signal(test->done);
 }
 
-static void start_source(struct source_test *test, dispatch_source_type_t type, int fd, dispatch_function_t handler) {
+static void start_masked_source(struct source_test *test, dispatch_source_type_t type, int fd, unsigned long mask, dispatch_function_t handler) {
   memset(test, 0, sizeof(*test));
   test->fd = fd;
   test->done = dispatch_semaphore_create(0);
-  test->source = dispatch_source_create(type, fd, 0, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0));
+  test->source = dispatch_source_create(type, fd, mask, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0));
   dispatch_set_context(test->source, test);
   dispatch_source_set_event_handler_f(test->source, handler);
   dispatch_source_set_cancel_handler_f(test->source, on_cancel);
@@ -565,6 +606,10 @@ static void start_source(struct source_test *test, dispatch_source_type_t type, 
     dispatch_source_set_timer(test->source, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), 20 * NSEC_PER_MSEC, 0);
   }
   dispatch_resume(test->source);
+}
+
+static void start_source(struct source_test *test, dispatch_source_type_t type, int fd, dispatch_function_t handler) {
+  start_masked_source(test, type, fd, 0, handler);
 }
 
 static int finish_source(struct source_test *test) {
@@ -634,6 +679,46 @@ API int other_sources() {
     kill(getpid(), SIGUSR1);
   }
   CHECK(finish_source(&test) && test.total >= 3);
+
+  start_masked_source(&test, DISPATCH_SOURCE_TYPE_PROC, getpid(), DISPATCH_PROC_SIGNAL, on_event);
+  for (int i = 0; i < 100 && test.cancelled == 0; i++) {
+    usleep(20000);
+    kill(getpid(), SIGUSR1);
+  }
+  CHECK(finish_source(&test) && test.total == 3L * DISPATCH_PROC_SIGNAL);
+  return 0;
+}
+
+#define FILE_A "/tmp/kqueue_io"
+
+API int file_sources() {
+  struct source_test test;
+  start();
+  unlink(FILE_A);
+  int fd = open(FILE_A, O_RDWR | O_CREAT, 0644), other = open(FILE_A, O_RDWR);
+  EXPECT(3000, write(other, data, 3000));
+  start_source(&test, DISPATCH_SOURCE_TYPE_READ, fd, on_input);
+  for (int i = 0; i < 500 && test.total < 3000; i++) {
+    usleep(10000);
+  }
+  CHECK(test.total == 3000 && memcmp(buffer, data, 3000) == 0);
+  dispatch_source_cancel(test.source); // at the end of a file there are no events
+  CHECK(finish_source(&test));
+
+  start_masked_source(&test, DISPATCH_SOURCE_TYPE_VNODE, fd, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE, on_event);
+  for (int i = 0; i < 2; i++) {
+    usleep(20000);
+    EXPECT(1, write(other, "x", 1));
+    for (int j = 0; j < 500 && test.count == i; j++) {
+      usleep(10000);
+    }
+    CHECK(test.count == i + 1 && test.total == (i + 1) * DISPATCH_VNODE_WRITE);
+  }
+  EXPECT(0, chmod(FILE_A, 0600)); // which it did not ask for
+  EXPECT(0, unlink(FILE_A));
+  CHECK(finish_source(&test) && test.count == 3 && test.total == 2 * DISPATCH_VNODE_WRITE + DISPATCH_VNODE_DELETE);
+  close(fd);
+  close(other);
   return 0;
 }
 
@@ -755,5 +840,69 @@ API int dispatch_channels() {
   EXPECT(1000, write(fds[1], data, 1000)); // at once: it takes what there is, and is done
   CHECK(wait_for_io() && io_size == 1000 && memcmp(buffer, data, 1000) == 0);
   close_both(fds);
+  return 0;
+}
+
+// The next one reads from a file and writes to it, also at an offset
+API int file_channels() {
+  dispatch_queue_t queue = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+  start();
+  io_done = dispatch_semaphore_create(0);
+  unlink(FILE_A);
+  int fd = open(FILE_A, O_RDWR | O_CREAT, 0644);
+  dispatch_data_t bytes = dispatch_data_create(data, 300000, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+  dispatch_write(fd, bytes, queue, ^(dispatch_data_t left, int error) {
+    io_size = left == NULL ? 0 : dispatch_data_get_size(left);
+    io_error = error;
+    dispatch_semaphore_signal(io_done);
+  });
+  CHECK(wait_for_io() && io_size == 0);
+  EXPECT(300000, lseek(fd, 0, SEEK_END));
+  EXPECT(0, lseek(fd, 0, SEEK_SET));
+  dispatch_read(fd, 1000, queue, ^(dispatch_data_t input, int error) {
+    dispatch_data_apply(input, ^bool(dispatch_data_t region, size_t offset, const void *part, size_t size) {
+      memcpy(buffer + offset, part, size);
+      return true;
+    });
+    io_size = dispatch_data_get_size(input);
+    io_error = error;
+    dispatch_semaphore_signal(io_done);
+  });
+  CHECK(wait_for_io() && io_size == 1000 && memcmp(buffer, data, 1000) == 0);
+
+  EXPECT(0, lseek(fd, 0, SEEK_SET)); // which the offsets of the channel are relative to
+  dispatch_io_t channel = dispatch_io_create(DISPATCH_IO_RANDOM, fd, queue, ^(int error) {
+    dispatch_semaphore_signal(io_done);
+  });
+  io_size = 0;
+  dispatch_io_read(channel, 100000, 200000, queue, ^(bool done, dispatch_data_t input, int error) {
+    if (input != NULL) {
+      dispatch_data_apply(input, ^bool(dispatch_data_t region, size_t offset, const void *part, size_t size) {
+        memcpy(buffer + io_size, part, size);
+        io_size += size;
+        return true;
+      });
+    }
+    if (done) {
+      io_error = error;
+      dispatch_semaphore_signal(io_done);
+    }
+  });
+  CHECK(wait_for_io() && io_size == 200000 && memcmp(buffer, data + 100000, 200000) == 0);
+  dispatch_io_write(channel, 300000, bytes, queue, ^(bool done, dispatch_data_t left, int error) {
+    if (done) {
+      io_error = error;
+      dispatch_semaphore_signal(io_done);
+    }
+  });
+  CHECK(wait_for_io());
+  dispatch_io_close(channel, 0);
+  dispatch_release(channel);
+  CHECK(wait_for_io());
+  EXPECT(300000, pread(fd, buffer, MAX_SIZE, 300000));
+  CHECK(memcmp(buffer, data, 300000) == 0);
+  dispatch_release(bytes);
+  close(fd);
+  unlink(FILE_A);
   return 0;
 }

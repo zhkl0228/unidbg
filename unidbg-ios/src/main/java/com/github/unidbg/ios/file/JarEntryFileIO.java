@@ -3,6 +3,7 @@ package com.github.unidbg.ios.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
+import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -18,7 +19,7 @@ import java.time.Instant;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
-public class JarEntryFileIO extends BaseDarwinFileIO {
+public class JarEntryFileIO extends BaseDarwinFileIO implements RegularFileIO {
 
     private final String path;
     private final File jarFile;
@@ -91,18 +92,16 @@ public class JarEntryFileIO extends BaseDarwinFileIO {
 
     @Override
     public long lseek(long offset, int whence) {
-        switch (whence) {
-            case SEEK_SET:
-                pos = Math.toIntExact(offset);
-                return pos;
-            case SEEK_CUR:
-                pos = Math.toIntExact(pos + offset);
-                return pos;
-            case SEEK_END:
-                pos = Math.toIntExact(entry.getSize() + offset);
-                return pos;
+        long position = getOffset(pos, getLength(), offset, whence);
+        if (position >= 0) {
+            pos = Math.toIntExact(position);
         }
-        return super.lseek(offset, whence);
+        return position;
+    }
+
+    @Override
+    public long getLength() {
+        return entry.getSize();
     }
 
     @Override

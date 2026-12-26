@@ -64,6 +64,8 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
 
     protected final Backend backend;
 
+    private static final int INIT_PID = 1; // of init or launchd, which the guest is not
+
     private final int pid;
 
     protected long timeout = DEFAULT_TIMEOUT;
@@ -100,8 +102,8 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         this.registerContext = createRegisterContext(backend);
 
         String name = ManagementFactory.getRuntimeMXBean().getName();
-        String pid = name.split("@")[0];
-        this.pid = Integer.parseInt(pid) & 0x7fff;
+        int pid = Integer.parseInt(name.split("@")[0]) & 0x7fff;
+        this.pid = pid > INIT_PID ? pid : pid + 1000; // Java itself often is the first process of a container
 
         this.svcMemory = new ARMSvcMemory(svcBase, svcSize, this);
         this.threadDispatcher = createThreadDispatcher();

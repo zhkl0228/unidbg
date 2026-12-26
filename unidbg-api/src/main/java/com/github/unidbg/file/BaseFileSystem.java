@@ -86,9 +86,9 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
     }
 
     /**
-     * @return the name itself also when it is a link
+     * @return the name itself also when it is a link, in its directory without links
      */
-    private static File getKey(File file) {
+    protected static File getKey(File file) {
         try {
             return new File(getRealFile(file.getParentFile()), file.getName());
         } catch (IOException e) {
@@ -101,6 +101,14 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
      */
     public final I getLinkInode(File file) {
         return hostInodes.computeIfAbsent(getKey(file), key -> createInode(++lastInode, key));
+    }
+
+    /**
+     * @param key see {@link #getKey(File)}
+     * @return null when the guest has not asked about it
+     */
+    protected final I findInode(File key) {
+        return hostInodes.get(key);
     }
 
     /**
@@ -243,15 +251,29 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
 
     /**
      * The file, the link or the directory is deleted next, by its name or because another one gets it.
+     *
+     * @return null when the guest has not asked about it
      */
-    protected void beforeDelete(File file) {
+    protected I beforeDelete(File file) {
         I inode = hostInodes.remove(getKey(file));
         if (inode != null) {
             inode.setDeleted();
         }
+        return inode;
     }
 
-    protected void onRenamed(File oldFile, File newFile) {
+    /**
+     * The guest deleted it by its name.
+     *
+     * @param inode what {@link #beforeDelete(File)} gave
+     */
+    protected void onDeleted(File file, I inode, boolean directory) {
+    }
+
+    /**
+     * @param replaced whether there was another one with the new name
+     */
+    protected void onRenamed(File oldFile, File newFile, boolean replaced) {
         File oldKey = getKey(oldFile), newKey = getKey(newFile);
         hostInodes.remove(newKey); // of one that the host deleted
         String oldPrefix = oldKey.getPath() + File.separator;
@@ -260,7 +282,7 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
             Map.Entry<File, I> entry = iterator.next();
             File key = entry.getKey();
             if (key.equals(oldKey)) {
-                entry.getValue().setChanged();
+                entry.getValue().updateChangeTime();
                 renamed.put(newKey, entry.getValue());
                 iterator.remove();
             } else if (key.getPath().startsWith(oldPrefix)) {
@@ -281,7 +303,7 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
     /**
      * @return not for a link to a directory
      */
-    private static boolean isDirectory(File file) {
+    protected static boolean isDirectory(File file) {
         return Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS);
     }
 
@@ -342,13 +364,15 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
     }
 
     private int delete(File file) {
-        beforeDelete(file);
+        I inode = beforeDelete(file);
+        boolean directory = isDirectory(file);
         try {
-            if (isDirectory(file)) {
+            if (directory) {
                 FileUtils.deleteDirectory(file); // with the files of unidbg
             } else {
                 Files.delete(file.toPath());
             }
+            onDeleted(file, inode, directory);
             return 0;
         } catch (IOException e) {
             log.warn("The host does not delete {}", file, e);
@@ -415,7 +439,8 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
             if (directory && newFile.getCanonicalPath().startsWith(oldFile.getCanonicalPath() + File.separator)) {
                 return -UnixEmulator.EINVAL;
             }
-            if (exists(newFile)) {
+            boolean replaced = exists(newFile);
+            if (replaced) {
                 if (Files.isSameFile(oldFile.toPath(), newFile.toPath())) {
                     return 0;
                 }
@@ -436,7 +461,7 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
 
             FileUtils.forceMkdir(newFile.getParentFile()); // see mkdir
             Files.move(oldFile.toPath(), newFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            onRenamed(oldFile, newFile);
+            onRenamed(oldFile, newFile, replaced);
 
             if (emulator.getSyscallHandler().isVerbose()) {
                 System.out.printf("rename '%s' to '%s' from %s%n", oldPath, newPath, emulator.getContext().getLRPointer());

@@ -18,7 +18,9 @@ import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileSystem;
+import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
+import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.ios.file.ByteArrayFileIO;
 import com.github.unidbg.ios.file.ControlSocket;
 import com.github.unidbg.ios.file.DriverFileIO;
@@ -376,7 +378,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, kill(emulator));
                     return;
                 case 39:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getppid(emulator));
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getppid());
                     return;
                 case 41:
                     returnResult(emulator, dup(emulator));
@@ -508,6 +510,14 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 139:
                     returnResult(emulator, utimes(emulator, true, 0));
                     return;
+                case 153:
+                case 414: // pread_nocancel
+                    returnResult(emulator, pread(emulator));
+                    return;
+                case 154:
+                case 415: // pwrite_nocancel
+                    returnResult(emulator, pwrite(emulator));
+                    return;
                 case 159:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, unmount(emulator));
                     return;
@@ -526,8 +536,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 199:
                     lseek(emulator);
                     return;
+                case 200:
+                    returnResult(emulator, truncate(emulator));
+                    return;
                 case 201:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, ftruncate(emulator));
+                    returnResult(emulator, ftruncate(emulator));
                     return;
                 case 202:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sysctl(emulator, 0));
@@ -978,7 +991,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getpid(emulator));
                 return true;
             case 39:
-                backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getppid(emulator));
+                backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getppid());
                 return true;
             case 97:
                 returnResult(emulator, socket(emulator, 1));
@@ -1184,8 +1197,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int fd = context.getIntArg(0);
         long offset = context.getLongArg(1);
         int whence = context.getIntArg(2);
-        FileIO file = fdMap.get(fd);
+        DarwinFileIO file = fdMap.get(fd);
         long pos = file == null ? -UnixEmulator.EBADF : file.lseek(offset, whence);
+        if (pos >= 0 && file instanceof RegularFileIO) {
+            file.getInode(emulator).post(DarwinInode.NOTE_NONE); // there may be something to read now
+        }
         if (log.isDebugEnabled()) {
             log.debug("lseek fd={}, offset={}, whence={}, pos={}", fd, offset, whence, pos);
         }
@@ -1196,18 +1212,24 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
     }
 
-    private long ftruncate(Emulator<?> emulator) {
+    private int ftruncate(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        long length = context.getLongArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("ftruncate fd={}, length={}, LR={}", fd, length, context.getLRPointer());
-        }
-        FileIO file = fdMap.get(fd);
-        if (file == null) {
-            throw new UnsupportedOperationException("fd=" + fd + ", map=" + fdMap);
-        }
-        return file.ftruncate(length);
+        return ftruncate(emulator, context.getIntArg(0), context.getLongArg(1));
+    }
+
+    private int truncate(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        return truncate(emulator, context.getPointerArg(0).getString(0), context.getLongArg(1));
+    }
+
+    private int pread(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        return pread(emulator, context.getIntArg(0), context.getPointerArg(1), context.getIntArg(2), context.getLongArg(3));
+    }
+
+    private int pwrite(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        return pwrite(emulator, context.getIntArg(0), context.getPointerArg(1), context.getIntArg(2), context.getLongArg(3));
     }
 
     private int getdirentries64(Emulator<?> emulator, int index) {
@@ -1259,12 +1281,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return -1;
     }
 
-    private int getppid(Emulator<?> emulator) {
-        if (log.isDebugEnabled()) {
-            log.debug("getppid");
-        }
-        return emulator.getPid();
-    }
 
     private int stat64(Emulator<DarwinFileIO> emulator, int offset) {
         RegisterContext context = emulator.getContext();
@@ -1511,7 +1527,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             info.pbsi_rgid = 0;
             info.pbsi_svgid = 0;
             info.pbsi_pgid = 0;
-            info.pbsi_ppid = pid - 1;
+            info.pbsi_ppid = LAUNCHD_PID;
             info.pack();
             if (log.isDebugEnabled()) {
                 log.debug("{}, info={}", msg, info);

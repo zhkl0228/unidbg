@@ -101,6 +101,19 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
     protected void onCreated(File file) {
         FileUtils.deleteQuietly(DarwinInode.getAttrFile(file)); // of one that the host deleted
         super.onCreated(file);
+        postToDirectory(file, isDirectory(file));
+    }
+
+    /**
+     * Tells of a change to the directory that the file is in.
+     *
+     * @param links whether it has another number of directories now, each of which counts as a link
+     */
+    private void postToDirectory(File file, boolean links) {
+        DarwinInode inode = findInode(getKey(file).getParentFile());
+        if (inode != null) {
+            inode.post(links ? DarwinInode.NOTE_WRITE | DarwinInode.NOTE_LINK : DarwinInode.NOTE_WRITE);
+        }
     }
 
     /**
@@ -112,14 +125,37 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
     }
 
     @Override
-    protected void beforeDelete(File file) {
-        super.beforeDelete(file);
+    protected DarwinInode beforeDelete(File file) {
+        DarwinInode inode = super.beforeDelete(file);
         FileUtils.deleteQuietly(DarwinInode.getAttrFile(file));
+        if (inode != null) {
+            inode.post(DarwinInode.NOTE_DELETE);
+        }
+        return inode;
     }
 
     @Override
-    protected void onRenamed(File oldFile, File newFile) {
-        super.onRenamed(oldFile, newFile);
+    protected void onDeleted(File file, DarwinInode inode, boolean directory) {
+        if (inode != null) {
+            inode.post(DarwinInode.NOTE_LINK); // unlike when another file gets the name
+        }
+        postToDirectory(file, directory);
+    }
+
+    @Override
+    protected void onRenamed(File oldFile, File newFile, boolean replaced) {
+        super.onRenamed(oldFile, newFile, replaced);
+        File newKey = getKey(newFile);
+        boolean moved = !newKey.getParentFile().equals(getKey(oldFile).getParentFile());
+        boolean links = isDirectory(newFile) && moved != replaced;
+        postToDirectory(newFile, links);
+        if (moved) {
+            postToDirectory(oldFile, links);
+        }
+        DarwinInode inode = findInode(newKey);
+        if (inode != null) {
+            inode.post(DarwinInode.NOTE_RENAME);
+        }
         if (!newFile.isFile()) {
             return; // that of a directory is in it
         }

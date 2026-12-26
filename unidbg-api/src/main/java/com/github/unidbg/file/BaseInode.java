@@ -109,7 +109,7 @@ public abstract class BaseInode {
         modifyTime = getModifyTime();
         file = null;
         deleted = true;
-        setChanged();
+        updateChangeTime();
     }
 
     final void setCreated(int gid) {
@@ -117,8 +117,15 @@ public abstract class BaseInode {
         this.gid = gid;
     }
 
-    protected final void setChanged() {
+    final void updateChangeTime() {
         changeTime = now();
+    }
+
+    /**
+     * The guest set something other than the content.
+     */
+    protected void setChanged() {
+        updateChangeTime();
     }
 
     /**
