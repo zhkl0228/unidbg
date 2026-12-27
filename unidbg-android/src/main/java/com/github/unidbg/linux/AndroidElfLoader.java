@@ -14,6 +14,7 @@ import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.hook.HookListener;
 import com.github.unidbg.linux.android.ElfLibraryFile;
 import com.github.unidbg.linux.thread.PThreadInternal;
+import com.github.unidbg.linux.thread.PThreadInternal19;
 import com.github.unidbg.memory.MemRegion;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryAllocBlock;
@@ -74,6 +75,11 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
      */
     private UnidbgPointer threadPointer;
 
+    /**
+     * What the C library knows of the main thread, its pthread_internal_t.
+     */
+    private Pointer mainThread;
+
     public AndroidElfLoader(Emulator<AndroidFileIO> emulator, UnixSyscallHandler<AndroidFileIO> syscallHandler) {
         super(emulator, syscallHandler);
         this.threadLocals = new ThreadLocals(emulator);
@@ -101,7 +107,11 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         syscallHandler.open(emulator, IO.STDOUT, IOConstants.O_WRONLY);
         syscallHandler.open(emulator, IO.STDERR, IOConstants.O_WRONLY);
 
-        if (((AndroidSyscallHandler) syscallHandler).getSdk() == BionicLinker.SDK) {
+        int sdk = ((AndroidSyscallHandler) syscallHandler).getSdk();
+        if (sdk == 19) {
+            new PThreadInternal19(mainThread, emulator.getPid(), STACK_BASE, emulator.getPageSize()).pack();
+        }
+        if (sdk == BionicLinker.SDK) {
             linker = new BionicLinker(emulator);
             linker.register(this);
             new NetdClient(emulator).register(this);
@@ -114,8 +124,8 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     }
 
     private UnidbgPointer initializeTLS(String[] envs) {
-        final Pointer thread = allocateStack(0x400); // reserve space for pthread_internal_t
-        PThreadInternal pThread = PThreadInternal.create(emulator, thread);
+        mainThread = allocateStack(0x400); // reserve space for pthread_internal_t
+        PThreadInternal pThread = PThreadInternal.create(emulator, mainThread);
         pThread.tid = emulator.getPid();
         pThread.pack();
 
@@ -157,7 +167,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
         final UnidbgPointer tls = allocateStack(0x80 * 4); // tls size
         assert tls != null;
-        tls.setPointer(emulator.getPointerSize(), thread);
+        tls.setPointer(emulator.getPointerSize(), mainThread);
         tls.setPointer(emulator.getPointerSize() * 3L, argv);
         setThreadPointer(tls, getErrnoSlot(tls));
 
@@ -166,7 +176,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         setStackPoint(sp);
 
         if (log.isDebugEnabled()) {
-            log.debug("initializeTLS tls={}, argv={}, auxv={}, thread={}, environ={}, sp=0x{}", tls, argv, auxvPointer, thread, environ, Long.toHexString(getStackPoint()));
+            log.debug("initializeTLS tls={}, argv={}, auxv={}, thread={}, environ={}, sp=0x{}", tls, argv, auxvPointer, mainThread, environ, Long.toHexString(getStackPoint()));
         }
         return argv.share(2L * emulator.getPointerSize(), 0);
     }

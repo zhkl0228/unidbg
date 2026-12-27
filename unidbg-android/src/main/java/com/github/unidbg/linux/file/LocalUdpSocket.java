@@ -20,6 +20,7 @@ public abstract class LocalUdpSocket extends SocketIO implements FileIO {
     protected final Emulator<?> emulator;
 
     protected LocalUdpSocket(Emulator<?> emulator) {
+        super(AF_LOCAL, SOCK_DGRAM);
         this.emulator = emulator;
     }
 
@@ -56,36 +57,6 @@ public abstract class LocalUdpSocket extends SocketIO implements FileIO {
     }
 
     @Override
-    protected int getTcpNoDelay() {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setTcpNoDelay(int tcpNoDelay) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setReuseAddress(int reuseAddress) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setKeepAlive(int keepAlive) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setSendBufferSize(int size) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setReceiveBufferSize(int size) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
     protected InetSocketAddress getLocalSocketAddress() {
         throw new AbstractMethodError();
     }
@@ -99,5 +70,4 @@ public abstract class LocalUdpSocket extends SocketIO implements FileIO {
     protected int connect_ipv4(Pointer addr, int addrlen) {
         throw new AbstractMethodError();
     }
-
 }

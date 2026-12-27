@@ -176,7 +176,7 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
     /**
      * Not by the name, which the guest may have changed or deleted since it opened the file.
      */
-    private long getFileLength() {
+    protected final long getFileLength() {
         try {
             return _openFile == null ? file.length() : _openFile.length();
         } catch (IOException e) {

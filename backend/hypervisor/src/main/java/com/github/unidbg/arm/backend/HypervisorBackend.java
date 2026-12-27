@@ -133,7 +133,7 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
         try {
             return hypervisor.mem_read(address, (int) size);
         } catch (HypervisorException e) {
-            throw new BackendException(e);
+            throw new MemoryAccessException("mem_read", address, size, e);
         }
     }
 
@@ -145,7 +145,7 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
         try {
             return hypervisor.mem_read_value(address, size);
         } catch (HypervisorException e) {
-            throw new BackendException(e);
+            throw new MemoryAccessException("mem_read", address, size, e);
         }
     }
 
@@ -154,7 +154,7 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
         try {
             hypervisor.mem_write(address, bytes);
         } catch (HypervisorException e) {
-            throw new BackendException(e);
+            throw new MemoryAccessException("mem_write", address, bytes.length, e);
         }
     }
 

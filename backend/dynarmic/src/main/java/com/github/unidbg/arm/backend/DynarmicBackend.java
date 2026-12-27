@@ -214,7 +214,7 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
         try {
             return hideBreakPoints(address, dynarmic.mem_read(address, (int) size));
         } catch (DynarmicException e) {
-            throw new BackendException(e);
+            throw new MemoryAccessException("mem_read", address, size, e);
         }
     }
 
@@ -229,7 +229,7 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
         try {
             return hideBreakPoints(address, size, dynarmic.mem_read_value(address, size));
         } catch (DynarmicException e) {
-            throw new BackendException(e);
+            throw new MemoryAccessException("mem_read", address, size, e);
         }
     }
 
@@ -239,7 +239,7 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
         try {
             dynarmic.mem_write(address, bytes);
         } catch (DynarmicException e) {
-            throw new BackendException(e);
+            throw new MemoryAccessException("mem_write", address, bytes.length, e);
         }
     }
 

@@ -94,6 +94,13 @@ public abstract class BaseInode {
         return deleted ? 0 : Math.max(files.size(), 1);
     }
 
+    /**
+     * For a file that never had a name.
+     */
+    protected final void setDeleted() {
+        deleted = true;
+    }
+
     protected final boolean isDeleted() {
         return deleted;
     }
@@ -172,8 +179,11 @@ public abstract class BaseInode {
 
     /**
      * Sets the permission bits when the guest just made the file.
+     *
+     * @return whether it did
      */
-    public final void create(int mode) {
+    public final boolean create(int mode) {
+        boolean result = created;
         if (created) {
             created = false;
             this.mode = mode;
@@ -182,6 +192,7 @@ public abstract class BaseInode {
                 save();
             }
         }
+        return result;
     }
 
     /**

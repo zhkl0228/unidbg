@@ -9,10 +9,10 @@ import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
+import com.github.unidbg.arm.backend.MemoryAccessException;
 import com.github.unidbg.arm.context.Arm64RegisterContext;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.linux.AndroidFileIO;
-import com.github.unidbg.linux.struct.RLimit64;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -373,24 +373,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 92:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, personality(emulator));
                     return;
-                case 144:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setgid(emulator));
-                    return;
-                case 147:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setresuid(emulator));
-                    return;
-                case 149:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setresgid(emulator));
-                    return;
-                case 154:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setpgid(emulator));
-                    return;
-                case 156:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getsid(emulator));
-                    return;
-                case 158:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getgroups(emulator));
-                    return;
                 case 166:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, umask(emulator));
                     return;
@@ -460,15 +442,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 73:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, ppoll(emulator));
                     return;
-                case 173:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getppid(emulator));
-                    return;
-                case 174: // getuid
-                case 175: // geteuid
-                case 176: // getgid
-                case 177: // getegid
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, 0);
-                    return;
                 case 200:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, bind(emulator));
                     return;
@@ -527,9 +500,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 141:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getpriority(emulator));
                     return;
-                case 163:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getrlimit64(emulator));
-                    return;
                 case 198:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, socket(emulator));
                     return;
@@ -569,9 +539,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 210:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, shutdown(emulator));
                     return;
-                case 228:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, mlock(emulator));
-                    return;
                 case 260:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, wait4(emulator));
                     return;
@@ -585,9 +552,20 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, faccessat(emulator));
                     return;
             }
+
+            if (handleOtherSyscall(emulator, NR)) {
+                return;
+            }
         } catch (StopEmulatorException | LongJumpException e) {
             backend.emu_stop();
             throw e;
+        } catch (MemoryAccessException e) {
+            if (swi == 0) {
+                returnBadAddress(emulator, NR, e);
+                return;
+            }
+            backend.emu_stop();
+            exception = e;
         } catch (Throwable e) {
             backend.emu_stop();
             exception = e;
@@ -597,8 +575,8 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
             }
         }
 
-        if (exception == null && handleUnknownSyscall(emulator, NR)) {
-            returnErrno(emulator);
+        if (exception == null) {
+            returnNotImplemented(emulator, NR);
             return;
         }
 
@@ -608,24 +586,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         }
         if (exception instanceof RuntimeException) {
             throw (RuntimeException) exception;
-        }
-    }
-
-    private static final int RLIMIT_STACK = 3; /* max stack size */
-
-    private long getrlimit64(Emulator<AndroidFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        int resource = context.getIntArg(0);
-        Pointer ptr = context.getPointerArg(1);
-        if (resource == RLIMIT_STACK) {
-            RLimit64 rlimit64 = new RLimit64(ptr);
-            long size = (long) Memory.STACK_SIZE_OF_PAGE * emulator.getPageSize();
-            rlimit64.rlim_cur = size;
-            rlimit64.rlim_max = size;
-            rlimit64.pack();
-            return 0;
-        } else {
-            throw new UnsupportedOperationException("getrlimit64 resource=" + resource + ", rlimit64=" + ptr);
         }
     }
 
@@ -691,13 +651,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
     private int setsockopt(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         return setsockopt(context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getIntArg(4));
-    }
-
-    private int getppid(Emulator<AndroidFileIO> emulator) {
-        if (log.isDebugEnabled()) {
-            log.debug("getppid");
-        }
-        return emulator.getPid();
     }
 
     private int munmap(Backend backend, Emulator<?> emulator) {
@@ -768,7 +721,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
             return -UnixEmulator.EOVERFLOW;
         }
         if (offset % emulator.getPageSize() != 0) {
-            throw new IllegalArgumentException("offset=0x" + Long.toHexString(offset));
+            return -UnixEmulator.EINVAL;
         }
 
         boolean warning = length > 0x10000000 && prot != UnicornConst.UC_PROT_NONE; // which only reserves the addresses

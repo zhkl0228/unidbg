@@ -3,7 +3,7 @@ package com.github.unidbg.linux.file;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
-import com.github.unidbg.linux.signal.KernelTimer;
+import com.github.unidbg.signal.KernelTimer;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 

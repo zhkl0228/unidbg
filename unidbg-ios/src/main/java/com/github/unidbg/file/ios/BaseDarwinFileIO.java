@@ -486,17 +486,7 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
 
     @Override
     public int pread(Backend backend, Pointer buffer, int count, long offset) {
-        long position = lseek(0, SEEK_CUR);
-        if (position < 0) {
-            return (int) position; // a pipe or a socket
-        }
-        if (!isReadable()) {
-            return -UnixEmulator.EBADF;
-        }
-        lseek(offset, SEEK_SET);
-        int read = read(backend, buffer, count);
-        lseek(position, SEEK_SET);
-        return read;
+        return !isReadable() && lseek(0, SEEK_CUR) >= 0 ? -UnixEmulator.EBADF : super.pread(backend, buffer, count, offset);
     }
 
     @Override

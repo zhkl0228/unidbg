@@ -1,5 +1,8 @@
 package com.github.unidbg.linux.signal;
 
+import com.github.unidbg.signal.IntervalTimers;
+import com.github.unidbg.signal.KernelTimer;
+
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.TreeMap;
@@ -11,16 +14,9 @@ import java.util.function.LongSupplier;
  */
 public class SignalTimers {
 
-    /** The timers of setitimer. */
-    private static final int ITIMER_REAL = 0;
-    private static final int ITIMER_VIRTUAL = 1;
-    private static final int ITIMER_PROF = 2;
-
     private final Signals signals;
     private final Map<Integer, SignalTimer> timers = new TreeMap<>();
-    private final KernelTimer realTimer = new KernelTimer(System::nanoTime);
-    private final KernelTimer virtualTimer;
-    private final KernelTimer profileTimer;
+    private final IntervalTimers intervalTimers;
     private int nextId;
 
     /**
@@ -28,25 +24,11 @@ public class SignalTimers {
      */
     SignalTimers(Signals signals, LongSupplier runClock) {
         this.signals = signals;
-        this.virtualTimer = new KernelTimer(runClock);
-        this.profileTimer = new KernelTimer(runClock);
+        this.intervalTimers = new IntervalTimers(runClock);
     }
 
-    /**
-     * @param which the number that setitimer has for it
-     * @return null without such a one
-     */
-    public KernelTimer getIntervalTimer(int which) {
-        switch (which) {
-            case ITIMER_REAL:
-                return realTimer;
-            case ITIMER_VIRTUAL:
-                return virtualTimer;
-            case ITIMER_PROF:
-                return profileTimer;
-            default:
-                return null;
-        }
+    public IntervalTimers getIntervalTimers() {
+        return intervalTimers;
     }
 
     /**
@@ -81,17 +63,14 @@ public class SignalTimers {
      */
     public void clear() {
         timers.clear();
-        realTimer.stop(0);
-        virtualTimer.stop(0);
-        profileTimer.stop(0);
+        intervalTimers.stop();
     }
 
     /**
      * @return whether a signal comes some time
      */
     public boolean isRunning() {
-        return realTimer.isRunning() || virtualTimer.isRunning() || profileTimer.isRunning() ||
-                timers.values().stream().anyMatch(timer -> timer.isRunning() && !timer.getEvent().isSilent());
+        return intervalTimers.isRunning() || timers.values().stream().anyMatch(timer -> timer.isRunning() && !timer.getEvent().isSilent());
     }
 
     /**
@@ -102,8 +81,7 @@ public class SignalTimers {
         if (!isRunning()) {
             return -1;
         }
-        long next = Math.min(getNextNanos(realTimer, Signals.SIGALRM),
-                Math.min(getNextNanos(virtualTimer, Signals.SIGVTALRM), getNextNanos(profileTimer, Signals.SIGPROF)));
+        long next = intervalTimers.getNextNanos(signals::isHandled);
         for (SignalTimer timer : timers.values()) {
             SignalEvent event = timer.getEvent();
             if (!event.isSilent()) {
@@ -121,21 +99,15 @@ public class SignalTimers {
      * A thread gets the signal, which has a timer of setitimer go on, whoever sent it.
      */
     void onTaken(int signum) {
-        if (signum == Signals.SIGALRM) {
-            realTimer.goOn();
-        } else {
-            onIgnored(signum);
-        }
+        intervalTimers.goOn(signum);
     }
 
     /**
      * The process ignores the signal: that of the real timer does not go on then, as on Linux.
      */
     void onIgnored(int signum) {
-        if (signum == Signals.SIGVTALRM) {
-            virtualTimer.goOn();
-        } else if (signum == Signals.SIGPROF) {
-            profileTimer.goOn();
+        if (signum != IntervalTimers.SIGALRM) {
+            intervalTimers.goOn(signum);
         }
     }
 
@@ -145,7 +117,7 @@ public class SignalTimers {
      * @return whether there was one: a handler is to run, or a thread that waits for the signal
      */
     public boolean expire() {
-        boolean sent = expire(realTimer, Signals.SIGALRM) | expire(virtualTimer, Signals.SIGVTALRM) | expire(profileTimer, Signals.SIGPROF);
+        boolean sent = intervalTimers.expire(signals::isHandled, signum -> signals.sendToProcess(signals.createKernelInfo(signum)));
         for (SignalTimer timer : new ArrayList<>(timers.values())) {
             SignalEvent event = timer.getEvent();
             if (!event.isSilent() && isDue(timer, event.signum)) {
@@ -155,15 +127,6 @@ public class SignalTimers {
             }
         }
         return sent;
-    }
-
-    private boolean expire(KernelTimer timer, int signum) {
-        if (isDue(timer, signum)) {
-            timer.expire();
-            signals.sendToProcess(signals.createKernelInfo(signum));
-            return true;
-        }
-        return false;
     }
 
     /**

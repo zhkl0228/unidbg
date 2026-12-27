@@ -341,7 +341,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         try {
             kvm.mem_write(address, bytes);
         } catch (KvmException e) {
-            throw new BackendException(e);
+            throw new MemoryAccessException("mem_write", address, bytes.length, e);
         }
         if (tables.holdsCode(address, bytes.length)) {
             kvm.invalidate_code(address, bytes.length);
@@ -361,7 +361,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         try {
             return hideBreakPoints(address, kvm.mem_read(address, (int) size));
         } catch (KvmException e) {
-            throw new BackendException(e);
+            throw new MemoryAccessException("mem_read", address, size, e);
         }
     }
 
@@ -371,7 +371,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
      */
     private void checkMapped(String what, long address, long size) {
         if (pageSize > Stage1PageTables.GRANULE && !tables.isMapped(address, size)) {
-            throw new BackendException(what + " of memory not mapped: address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size));
+            throw new MemoryAccessException(what, address, size, null);
         }
     }
 

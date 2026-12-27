@@ -8,6 +8,7 @@ import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
+import com.github.unidbg.arm.backend.MemoryAccessException;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.AbstractFileIO;
 import com.github.unidbg.file.FileIO;
@@ -15,6 +16,7 @@ import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.FileSystem;
 import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.linux.AndroidFileIO;
+import com.github.unidbg.file.linux.FileEvents;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.file.linux.StatStructure;
@@ -28,6 +30,7 @@ import com.github.unidbg.linux.file.InetSocketIO;
 import com.github.unidbg.linux.file.LocalAndroidUdpSocket;
 import com.github.unidbg.linux.file.LinkFileIO;
 import com.github.unidbg.linux.file.LocalSocketIO;
+import com.github.unidbg.linux.file.MemoryFileIO;
 import com.github.unidbg.linux.file.NetLinkSocket;
 import com.github.unidbg.linux.file.NetworkIF;
 import com.github.unidbg.linux.file.PipeBuffer;
@@ -40,7 +43,6 @@ import com.github.unidbg.linux.file.SocketIO;
 import com.github.unidbg.linux.file.TcpSocket;
 import com.github.unidbg.linux.file.TimerFD;
 import com.github.unidbg.linux.file.UdpSocket;
-import com.github.unidbg.linux.signal.KernelTimer;
 import com.github.unidbg.linux.signal.SigAction;
 import com.github.unidbg.linux.signal.SignalEvent;
 import com.github.unidbg.linux.signal.SignalFunction;
@@ -48,6 +50,13 @@ import com.github.unidbg.linux.signal.SignalInfo;
 import com.github.unidbg.linux.signal.SignalTimer;
 import com.github.unidbg.linux.signal.SignalTimers;
 import com.github.unidbg.linux.signal.Signals;
+import com.github.unidbg.linux.syscall.Credentials;
+import com.github.unidbg.linux.syscall.MemoryCalls;
+import com.github.unidbg.linux.syscall.ProcessOptions;
+import com.github.unidbg.linux.syscall.ResourceLimits;
+import com.github.unidbg.linux.syscall.ResourceUsage;
+import com.github.unidbg.linux.syscall.Scheduling;
+import com.github.unidbg.linux.syscall.SyscallNames;
 import com.github.unidbg.linux.struct.Stat32;
 import com.github.unidbg.linux.struct.Stat64;
 import com.github.unidbg.linux.struct.StatFS32;
@@ -56,9 +65,6 @@ import com.github.unidbg.linux.struct.StatFS;
 import com.github.unidbg.linux.struct.SysInfo32;
 import com.github.unidbg.linux.struct.SysInfo64;
 import com.github.unidbg.linux.thread.BaklavaThread;
-import com.github.unidbg.linux.thread.FutexIndefinitelyWaiter;
-import com.github.unidbg.linux.thread.FutexNanoSleepWaiter;
-import com.github.unidbg.linux.thread.FutexWaiter;
 import com.github.unidbg.linux.thread.KitKatThread;
 import com.github.unidbg.linux.thread.MarshmallowThread;
 import com.github.unidbg.linux.thread.MessagesWaiter;
@@ -80,18 +86,23 @@ import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.thread.ThreadTask;
 import com.github.unidbg.thread.Waiter;
+import com.github.unidbg.unix.MappedMemory;
 import com.github.unidbg.unix.BlockingSyscallHandler;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.LimitedFileIO;
 import com.github.unidbg.unix.file.StreamSocket;
 import com.github.unidbg.unix.struct.TimeSpec;
+import com.github.unidbg.unix.syscall.Arguments;
+import com.github.unidbg.unix.syscall.ProcessIds;
+import com.github.unidbg.unix.syscall.Syscall;
 import com.github.unidbg.unix.thread.MaskedPollWaiter;
 import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import net.dongliu.apk.parser.utils.Pair;
 import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.io.IOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -99,6 +110,7 @@ import unicorn.ArmConst;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
@@ -120,6 +132,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<AndroidFileIO> implements SyscallHandler<AndroidFileIO> {
@@ -197,60 +210,65 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("mremap old_address={}, old_size={}, new_size={}, flags={}, new_address={}", old_address, old_size, new_size, flags, new_address);
         }
-        if (old_size == 0) {
-            throw new BackendException("old_size is zero");
-        }
+        final int pageSize = emulator.getPageSize();
+        final int oldSize = (int) ARM.alignSize(old_size, pageSize), newSize = (int) ARM.alignSize(new_size, pageSize);
         boolean fixed = (flags & MREMAP_FIXED) != 0;
-        if ((flags & MREMAP_MAYMOVE) == 0) {
-            throw new BackendException("flags=" + flags);
+        boolean mayMove = (flags & MREMAP_MAYMOVE) != 0;
+        if ((flags & ~(MREMAP_FIXED | MREMAP_MAYMOVE)) != 0 || fixed && (!mayMove || new_address.peer % pageSize != 0) || old_address.peer % pageSize != 0 || old_size == 0 || new_size == 0) {
+            return -UnixEmulator.EINVAL;
         }
-
-        if (mremapSpansProtections(emulator, old_address.peer, old_size)) {
+        if (mremapSpansProtections(emulator, old_address.peer, oldSize)) {
             return -UnixEmulator.EFAULT;
         }
         Memory memory = emulator.getMemory();
-        byte[] data = old_address.getByteArray(0, old_size);
-        SharedMappings.Moved shared = sharedMappings.move(old_address.peer, old_address.peer + ARM.alignSize(old_size, emulator.getPageSize()));
-        int prot = memory.munmap(old_address.peer, old_size);
+        if (!fixed && newSize <= oldSize) {
+            if (newSize < oldSize) {
+                memory.munmap(old_address.peer + newSize, oldSize - newSize);
+            }
+            return old_address.peer;
+        }
+        if (!mayMove) {
+            return growMapping(emulator, old_address.peer, oldSize, newSize);
+        }
+        byte[] data = old_address.getByteArray(0, Math.min(oldSize, newSize));
+        SharedMappings.Moved shared = sharedMappings.move(old_address.peer, old_address.peer + oldSize);
+        int prot = memory.munmap(old_address.peer, oldSize);
         final long address;
         if (fixed) {
-            address = memory.mmap2(new_address.peer, new_size, prot, AndroidElfLoader.MAP_ANONYMOUS | AndroidElfLoader.MAP_FIXED, 0, 0);
+            address = memory.mmap2(new_address.peer, newSize, prot, AndroidElfLoader.MAP_ANONYMOUS | AndroidElfLoader.MAP_FIXED, 0, 0);
         } else {
-            address = memory.mmap2(0, new_size, prot, AndroidElfLoader.MAP_ANONYMOUS, 0, 0);
+            address = memory.mmap2(0, newSize, prot, AndroidElfLoader.MAP_ANONYMOUS, 0, 0);
         }
         UnidbgPointer pointer = UnidbgPointer.pointer(emulator, address);
         assert pointer != null;
         pointer.write(0, data, 0, data.length);
         if (shared != null) {
-            shared.to(pointer.peer, (int) ARM.alignSize(new_size, emulator.getPageSize()));
+            shared.to(pointer.peer, newSize);
         }
         return pointer.peer;
+    }
+
+    /**
+     * Makes a mapping longer where it is, when nothing is behind it. Of a file the rest would have to be read, which only a mapping
+     * that moves does.
+     */
+    private long growMapping(Emulator<?> emulator, long address, int oldSize, int newSize) {
+        MemoryMap map = MappedMemory.find(emulator, address);
+        boolean free = true;
+        for (long page = address + oldSize; page < address + newSize; page += emulator.getPageSize()) {
+            free &= !MappedMemory.isMapped(emulator, page, 1);
+        }
+        if (map == null || !free || sharedMappings.contains(address)) {
+            return -UnixEmulator.ENOMEM;
+        }
+        emulator.getMemory().mmap2(address + oldSize, newSize - oldSize, map.prot, AndroidElfLoader.MAP_ANONYMOUS | AndroidElfLoader.MAP_FIXED, 0, 0);
+        return address;
     }
 
     /**
      * What sched_setaffinity gave, a bit for each CPU, 0 before it.
      */
     private long cpuMask;
-
-    final int mlock(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer addr = context.getPointerArg(0);
-        int len = context.getIntArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("mlock addr={}, len={}", addr, len);
-        }
-        return 0;
-    }
-
-    final int munlock(Emulator<AndroidFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer addr = context.getPointerArg(0);
-        int len = context.getIntArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("munlock addr={}, len={}", addr, len);
-        }
-        return 0;
-    }
 
     final long sched_setaffinity(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
@@ -310,11 +328,12 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     /**
-     * @param call which made the file, for the log
+     * @param call  which made the file, for the log
+     * @param flags with O_CLOEXEC, whose value those of the other calls have too
      */
-    private int openFile(Emulator<?> emulator, AndroidFileIO file, String call, int flags) {
-        int fd = getMinFd();
-        fdMap.put(fd, file);
+    final int openFile(Emulator<?> emulator, AndroidFileIO file, String call, int flags) {
+        int fd = addFileIO(file);
+        setCloseOnExec(fd, isCloseOnExecFlag(flags));
         if (verbose) {
             System.out.printf("%s with flags=0x%x fd=%d from %s%n", call, flags, fd, emulator.getContext().getLRPointer());
         }
@@ -429,6 +448,89 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return fd;
     }
 
+    /**
+     * The calls that take the same arguments on arm and on arm64, by their names: those that are not in the switch of each.
+     */
+    private final Map<String, Syscall> syscalls = new HashMap<>();
+    final FileWatches watches = new FileWatches(this, fdMap);
+    private final Credentials credentials = new Credentials();
+    private final ProcessOptions processOptions = new ProcessOptions(credentials);
+    /**
+     * An app is a child of zygote and in its group, and both are in the session of init. Zygote starts early, so its number is
+     * a low one, for which this is an example.
+     */
+    private final ProcessIds processIds = ProcessIds.createMember(677, 677, 0);
+    private final Scheduling scheduling = new Scheduling();
+
+    {
+        credentials.addTo(syscalls);
+        processIds.addTo(syscalls);
+        scheduling.addTo(syscalls);
+        new ResourceLimits(credentials, this::getSdk).addTo(syscalls);
+        new ResourceUsage(this::getUptimeNanos).addTo(syscalls);
+        MemoryCalls.addTo(syscalls);
+        new FileCalls(this, fdMap).addTo(syscalls);
+        new ExtendedAttributes(this).addTo(syscalls, fdMap);
+        watches.addTo(syscalls);
+        syscalls.put("clock_getres", this::clock_getres);
+        syscalls.put("epoll_pwait2", this::epoll_pwait2);
+        syscalls.put("tkill", (emulator, arguments) -> sendToThread(emulator, arguments.getInt(0), arguments.getInt(1), null));
+        syscalls.put("rt_tgsigqueueinfo", this::rt_tgsigqueueinfo);
+    }
+
+    /**
+     * Handles a system call that is not in the switch: a subclass may, else it is one of those by name.
+     */
+    final boolean handleOtherSyscall(Emulator<?> emulator, int NR) {
+        if (handleUnknownSyscall(emulator, NR)) {
+            return true;
+        }
+        String name = SyscallNames.get(emulator.is64Bit(), NR);
+        Syscall syscall = syscalls.get(name);
+        if (syscall == null) {
+            return false;
+        }
+        long result = syscall.call(emulator, new Arguments(emulator));
+        if (log.isDebugEnabled()) {
+            log.debug("{} returns {}, LR={}", name, result, emulator.getContext().getLRPointer());
+        }
+        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, result);
+        return true;
+    }
+
+    /**
+     * The guest gave the call a pointer to nothing, by which some find out whether there is memory at an address.
+     */
+    final void returnBadAddress(Emulator<?> emulator, int NR, MemoryAccessException e) {
+        log.warn("The system call {} fails with EFAULT for a pointer to no memory: NR={}, LR={}", SyscallNames.get(emulator.is64Bit(), NR), NR, emulator.getContext().getLRPointer(), e);
+        returnResult(emulator, -UnixEmulator.EFAULT);
+    }
+
+    /**
+     * The guest goes on as with a kernel that does not have the call.
+     */
+    final void returnNotImplemented(Emulator<?> emulator, int NR) {
+        Arguments arguments = new Arguments(emulator);
+        log.warn("The system call {} is not implemented and fails with ENOSYS: NR={}, arguments=[{}], LR={}", SyscallNames.get(emulator.is64Bit(), NR), NR,
+                IntStream.range(0, 6).mapToObj(i -> "0x" + Long.toHexString(arguments.getLong(i))).collect(Collectors.joining(", ")), emulator.getContext().getLRPointer());
+        returnResult(emulator, -UnixEmulator.ENOSYS);
+    }
+
+    /**
+     * The user that the process is.
+     */
+    public final Credentials getCredentials() {
+        return credentials;
+    }
+
+    public final ProcessIds getProcessIds() {
+        return processIds;
+    }
+
+    public final Scheduling getScheduling() {
+        return scheduling;
+    }
+
     protected int sched_setscheduler(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int pid = context.getIntArg(0);
@@ -437,10 +539,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("sched_setscheduler pid={}, policy={}, param={}", pid, policy, param);
         }
-        return 0;
+        return scheduling.setScheduler(emulator, pid, policy, param);
     }
-
-    private static final int SCHED_OTHER = 0;
 
     protected int sched_getscheduler(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
@@ -448,7 +548,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("sched_getscheduler pid={}", pid);
         }
-        return SCHED_OTHER;
+        return scheduling.getScheduler(emulator, pid);
     }
 
     protected int sched_getparam(Emulator<AndroidFileIO> emulator) {
@@ -458,8 +558,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("sched_getparam pid={}, param={}", pid, param);
         }
-        param.setInt(0, ANDROID_PRIORITY_NORMAL);
-        return 0;
+        return scheduling.getParameter(emulator, pid, param);
     }
 
     protected int sched_yield(Emulator<AndroidFileIO> emulator) {
@@ -473,8 +572,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
     }
 
-    private static final int ANDROID_PRIORITY_NORMAL = 0; /* most threads run at normal priority */
-
     protected int getpriority(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int which = context.getIntArg(0);
@@ -482,7 +579,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("getpriority which={}, who={}", which, who);
         }
-        return ANDROID_PRIORITY_NORMAL;
+        return scheduling.getPriority(emulator, which, who);
     }
 
     protected int setpriority(Emulator<AndroidFileIO> emulator) {
@@ -493,7 +590,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("setpriority which={}, who={}, prio={}", which, who, prio);
         }
-        return 0;
+        return scheduling.setPriority(emulator, which, who, prio);
     }
 
     private static final int SIG_BLOCK = 0;
@@ -575,109 +672,17 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return 0;
     }
 
-    private static final int FUTEX_CMD_MASK = 0x7f;
-    private static final int FUTEX_PRIVATE_FLAG = 0x80;
-    private static final int FUTEX_CLOCK_REALTIME = 0x100;
-    private static final int MUTEX_SHARED_MASK = 0x2000;
-    private static final int MUTEX_TYPE_MASK = 0xc000;
-    private static final int FUTEX_WAIT = 0;
-    private static final int FUTEX_WAKE = 1;
-    private static final int FUTEX_FD = 2;
-    private static final int FUTEX_REQUEUE = 3;
-    private static final int FUTEX_CMP_REQUEUE = 4;
-    private static final int FUTEX_WAIT_BITSET = 9; // which FUTEX_WAKE wakes whatever the bits are
-
-    public static final int ETIMEDOUT = 110;
-
-    /**
-     * Whether the log has it that the guest waits for a thread that never runs, which it does again and again.
-     */
-    private boolean waitWarned;
+    private final Futexes futexes = new Futexes(this);
 
     protected int futex(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer uaddr = context.getPointerArg(0);
-        int futex_op = context.getIntArg(1);
-        int val = context.getIntArg(2);
-        int old = uaddr.getInt(0);
-        boolean isPrivate = (futex_op & FUTEX_PRIVATE_FLAG) != 0;
-        int cmd = futex_op & FUTEX_CMD_MASK;
-        if (log.isDebugEnabled()) {
-            log.debug("futex uaddr={}, isPrivate={}, cmd={}, val=0x{}, old=0x{}, LR={}", uaddr, isPrivate, cmd, Integer.toHexString(val), Integer.toHexString(old), context.getLRPointer());
-        }
+        return futexes.call(emulator);
+    }
 
-        Task task = emulator.get(Task.TASK_KEY);
-        switch (cmd) {
-            case FUTEX_WAIT:
-            case FUTEX_WAIT_BITSET:
-                if (old != val) {
-                    return -UnixEmulator.EAGAIN;
-                }
-                Pointer timeout = context.getPointerArg(3);
-                TimeSpec timeSpec = timeout == null ? null : TimeSpec.createTimeSpec(emulator, timeout);
-                int mtype = val & MUTEX_TYPE_MASK;
-                int shared = val & MUTEX_SHARED_MASK;
-                if (log.isDebugEnabled()) {
-                    log.debug("futex cmd={}, mtype=0x{}, shared={}, timeSpec={}, test={}, task={}", cmd, Integer.toHexString(mtype), shared, timeSpec, mtype | shared, task);
-                }
-                if (!threadDispatcherEnabled && timeSpec == null && !waitWarned) {
-                    waitWarned = true;
-                    log.warn("The guest waits for another thread, which never runs because the thread dispatcher is off, see SyscallHandler.setEnableThreadDispatcher: uaddr={}, val=0x{}, LR={}", uaddr, Integer.toHexString(val), context.getLRPointer());
-                }
-                RunnableTask runningTask = emulator.getThreadDispatcher().getRunningTask();
-                if (threadDispatcherEnabled && runningTask != null) {
-                    if (timeSpec == null) {
-                        runningTask.setWaiter(emulator, new FutexIndefinitelyWaiter(uaddr, val));
-                    } else {
-                        long nanos = timeSpec.toNanos();
-                        if (cmd == FUTEX_WAIT_BITSET) { // it has the time to wait until
-                            nanos = Math.max(nanos - getClockNanos(emulator, (futex_op & FUTEX_CLOCK_REALTIME) != 0 ? CLOCK_REALTIME : CLOCK_MONOTONIC), 0);
-                        }
-                        runningTask.setWaiter(emulator, new FutexNanoSleepWaiter(uaddr, val, nanos));
-                    }
-                    throw new ThreadContextSwitchException();
-                }
-                if (threadDispatcherEnabled && emulator.getThreadDispatcher().getTaskCount() > 1) {
-                    throw new ThreadContextSwitchException().setReturnValue(-ETIMEDOUT);
-                } else {
-                    return 0;
-                }
-            case FUTEX_WAKE:
-                if (log.isDebugEnabled()) {
-                    log.debug("futex FUTEX_WAKE val=0x{}, old={}, task={}", Integer.toHexString(val), old, task);
-                }
-                if (emulator.getThreadDispatcher().getTaskCount() <= 1) {
-                    return 0;
-                }
-                int count = 0;
-                for (Task t : emulator.getThreadDispatcher().getTaskList()) {
-                    Waiter waiter = t.getWaiter();
-                    if (waiter instanceof FutexWaiter) {
-                        if (((FutexWaiter) waiter).wakeUp(uaddr)) {
-                            if (++count >= val) {
-                                break;
-                            }
-                        }
-                    }
-                }
-                if (count > 0) {
-                    throw new ThreadContextSwitchException().setReturnValue(count);
-                }
-                if (threadDispatcherEnabled && task != null) {
-                    throw new ThreadContextSwitchException().setReturnValue(1);
-                }
-                return 0;
-            case FUTEX_CMP_REQUEUE:
-                if (log.isDebugEnabled()) {
-                    log.debug("futex FUTEX_CMP_REQUEUE val=0x{}, old={}, task={}", Integer.toHexString(val), old, task);
-                }
-                return 0;
-            default:
-                if (log.isDebugEnabled()) {
-                    emulator.attach().debug("Unsupported futex_op=0x" + Integer.toHexString(futex_op));
-                }
-                throw new AbstractMethodError("futex_op=0x" + Integer.toHexString(futex_op));
-        }
+    /**
+     * @return what the clock says that a call which waits goes by, in nanoseconds
+     */
+    final long getWaitClock(Emulator<?> emulator, boolean timeOfDay) {
+        return getClockNanos(emulator, timeOfDay ? CLOCK_REALTIME : CLOCK_MONOTONIC);
     }
 
     protected int rt_sigtimedwait(Emulator<AndroidFileIO> emulator) {
@@ -728,9 +733,13 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("rt_sigqueue tgid={}, sig={}", tgid, sig);
         }
+        return sendToProcess(emulator, tgid, sig, readSignalInfo(info, sig));
+    }
+
+    private static SignalInfo readSignalInfo(Pointer info, int sig) {
         byte[] data = info.getByteArray(0, Signals.SIGINFO_SIZE);
         ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putInt(sig); // si_signo
-        return sendToProcess(emulator, tgid, sig, new SignalInfo(data));
+        return new SignalInfo(data);
     }
 
     /**
@@ -741,7 +750,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return -UnixEmulator.EINVAL;
         }
         if (pid != emulator.getPid() && pid != 0) {
-            return -UnixEmulator.ESRCH;
+            return pid == processIds.getParent() ? -UnixEmulator.EPERM : -UnixEmulator.ESRCH;
         }
         if (sig == 0) { // only checks that the process is there
             return 0;
@@ -750,74 +759,11 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     protected int setitimer(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int which = context.getIntArg(0);
-        Pointer new_value = context.getPointerArg(1);
-        Pointer old_value = context.getPointerArg(2);
-        long interval = new_value == null ? 0 : getMicros(emulator, new_value);
-        long value = new_value == null ? 0 : getMicros(emulator, new_value.share(emulator.getPointerSize() * 2L));
-        if (log.isDebugEnabled()) {
-            log.debug("setitimer which={}, interval={}us, value={}us, old_value={}, LR={}", which, interval, value, old_value, context.getLRPointer());
-        }
-        KernelTimer timer = getSignals(emulator).getTimers().getIntervalTimer(which);
-        if (timer == null || interval < 0 || value < 0) {
-            return -UnixEmulator.EINVAL;
-        }
-        if (old_value != null) {
-            setTimerValue(emulator, timer, old_value);
-        }
-        if (value == 0) {
-            timer.stop(0);
-        } else {
-            timer.start(TimeUnit.MICROSECONDS.toNanos(value), TimeUnit.MICROSECONDS.toNanos(interval));
-        }
-        emulator.getThreadDispatcher().limitRun();
-        return 0;
+        return getSignals(emulator).getTimers().getIntervalTimers().set(emulator, new Arguments(emulator));
     }
 
     protected int getitimer(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int which = context.getIntArg(0);
-        Pointer value = context.getPointerArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("getitimer which={}, value={}", which, value);
-        }
-        KernelTimer timer = getSignals(emulator).getTimers().getIntervalTimer(which);
-        if (timer == null) {
-            return -UnixEmulator.EINVAL;
-        }
-        setTimerValue(emulator, timer, value);
-        return 0;
-    }
-
-    private static final int MICROS_PER_SECOND = 1000000;
-
-    /**
-     * @return the microseconds of a struct timeval, negative for one that Linux does not take
-     */
-    private static long getMicros(Emulator<?> emulator, Pointer time) {
-        long seconds = emulator.is64Bit() ? time.getLong(0) : time.getInt(0);
-        long micros = emulator.is64Bit() ? time.getLong(8) : time.getInt(4);
-        return seconds < 0 || micros < 0 || micros >= MICROS_PER_SECOND ? -1 : TimeUnit.SECONDS.toMicros(seconds) + micros;
-    }
-
-    /**
-     * Writes a struct itimerval, the interval and the time that is left.
-     */
-    private static void setTimerValue(Emulator<?> emulator, KernelTimer timer, Pointer pointer) {
-        int size = emulator.getPointerSize();
-        long offset = 0;
-        for (long nanos : new long[]{timer.getIntervalNanos(), timer.getRemainingNanos()}) {
-            long micros = nanos == 0 ? 0 : Math.max(TimeUnit.NANOSECONDS.toMicros(nanos), 1); // 0 is for one that does not run
-            for (long field : new long[]{micros / MICROS_PER_SECOND, micros % MICROS_PER_SECOND}) {
-                if (size == 4) {
-                    pointer.setInt(offset, (int) field);
-                } else {
-                    pointer.setLong(offset, field);
-                }
-                offset += size;
-            }
-        }
+        return getSignals(emulator).getTimers().getIntervalTimers().get(emulator, new Arguments(emulator));
     }
 
     protected int timer_create(Emulator<?> emulator) {
@@ -1076,6 +1022,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             setNonBlock(emulator, pair.getRight(), flags);
             this.fdMap.put(writefd, pair.getLeft());
             this.fdMap.put(readfd, pair.getRight());
+            setCloseOnExec(writefd, isCloseOnExecFlag(flags));
+            setCloseOnExec(readfd, isCloseOnExecFlag(flags));
             pipefd.setInt(0, readfd);
             pipefd.setInt(4, writefd);
             if (log.isDebugEnabled()) {
@@ -1210,6 +1158,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         Inode inode = file.getInode(emulator);
         if (inode != null) {
             inode.setMode(mode & 07777);
+            watches.post(file, FileEvents.IN_ATTRIB);
         }
         return 0;
     }
@@ -1256,6 +1205,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         Inode inode = file.getInode(emulator);
         if (inode != null) {
             inode.setOwner(owner, group);
+            watches.post(file, FileEvents.IN_ATTRIB);
         }
         return 0;
     }
@@ -1400,7 +1350,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     protected int renameat2(Emulator<AndroidFileIO> emulator, int flags) {
         RegisterContext context = emulator.getContext();
         if ((flags & ~RENAME_NOREPLACE) != 0) {
-            throw new UnsupportedOperationException("renameat2 flags=0x" + Integer.toHexString(flags));
+            log.warn("renameat2 fails with EINVAL for flags that the file system does not have: flags=0x{}, LR={}", Integer.toHexString(flags), context.getLRPointer());
+            return -UnixEmulator.EINVAL;
         }
         String newPath = getPath(emulator, context.getIntArg(2), context.getPointerArg(3));
         if (flags != 0 && newPath != null && lookup(emulator, newPath, false).isSuccess()) {
@@ -1571,7 +1522,27 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("tgkill tgid={}, tid={}, sig={}", tgid, tid, sig);
         }
-        if (sig < 0 || sig > 64) {
+        return tgid == emulator.getPid() ? sendToThread(emulator, tid, sig, null) : tgid <= 0 ? -UnixEmulator.EINVAL : -UnixEmulator.ESRCH;
+    }
+
+    /**
+     * abort of Android 16 raises its signal with it.
+     */
+    private int rt_tgsigqueueinfo(Emulator<?> emulator, Arguments arguments) {
+        int tgid = arguments.getInt(0);
+        int sig = arguments.getInt(2);
+        SignalInfo info = readSignalInfo(arguments.getPointer(3), sig);
+        if (tgid != emulator.getPid()) {
+            return tgid <= 0 ? -UnixEmulator.EINVAL : -UnixEmulator.ESRCH;
+        }
+        return sendToThread(emulator, arguments.getInt(1), sig, info);
+    }
+
+    /**
+     * @param info null for the one that tkill gives a signal
+     */
+    private int sendToThread(Emulator<?> emulator, int tid, int sig, SignalInfo info) {
+        if (sig < 0 || sig > 64 || tid <= 0) {
             return -UnixEmulator.EINVAL;
         }
         if (!isThread(emulator, tid)) {
@@ -1581,7 +1552,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return 0;
         }
         Signals signals = getSignals(emulator);
-        return handleSignal(signals.send(signals.getThread(tid), signals.createInfo(sig, Signals.SI_TKILL)));
+        return handleSignal(signals.send(signals.getThread(tid), info == null ? signals.createInfo(sig, Signals.SI_TKILL) : info));
     }
 
     protected int set_tid_address(Emulator<AndroidFileIO> emulator) {
@@ -1632,7 +1603,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return error == 0 ? -UnixEmulator.EINVAL : error;
         }
         if (getRunClock(emulator, clock) != null) {
-            throw new UnsupportedOperationException("clock_nanosleep clock=" + clock);
+            log.warn("clock_nanosleep fails with EOPNOTSUPP for a clock that goes while the guest runs: clock={}, LR={}", clock, context.getLRPointer());
+            return -UnixEmulator.EOPNOTSUPP;
         }
         if ((flags & TIMER_ABSTIME) != 0) {
             return sleep(emulator, Math.max(timeSpec.toNanos() - getClockNanos(emulator, clock), 0), null);
@@ -1673,7 +1645,11 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (offset < 0 || len <= 0) {
             return -UnixEmulator.EINVAL;
         }
-        return file.fallocate(mode, offset, len);
+        int ret = file.fallocate(mode, offset, len);
+        if (ret == 0) {
+            watches.post(file, FileEvents.IN_MODIFY);
+        }
+        return ret;
     }
 
     /**
@@ -1794,17 +1770,28 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (count == 0 && (file instanceof SocketIO || file instanceof PipedReadFileIO)) {
             return 0; // it does not wait for that
         }
-        if (count < file.getLeastReadSize()) {
+        if (count < file.getLeastReadSize() || file instanceof EpollFD) { // whose events are not there to be read
             return -UnixEmulator.EINVAL;
         }
         sharedMappings.writeToFile(emulator, file);
-        return waitToRead(emulator, file, () -> read(emulator, file, buffer, count));
+        return waitToRead(emulator, file, () -> onRead(file, read(emulator, file, buffer, count)));
+    }
+
+    /**
+     * @param read how much, or a negative errno
+     */
+    private int onRead(AndroidFileIO file, int read) {
+        if (read > 0) {
+            watches.post(file, FileEvents.IN_ACCESS);
+        }
+        return read;
     }
 
     @Override
     protected final int pread(Emulator<?> emulator, int fd, Pointer buffer, int count, long offset) {
-        sharedMappings.writeToFile(emulator, fdMap.get(fd));
-        return super.pread(emulator, fd, buffer, count, offset);
+        AndroidFileIO file = fdMap.get(fd);
+        sharedMappings.writeToFile(emulator, file);
+        return onRead(file, super.pread(emulator, fd, buffer, count, offset));
     }
 
     @Override
@@ -1815,7 +1802,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     /**
      * @param onEnd gets what the call returns, which may be after it has waited
      */
-    private int write(Emulator<?> emulator, FileIO file, byte[] data, IntConsumer onEnd) {
+    final int write(Emulator<?> emulator, FileIO file, byte[] data, IntConsumer onEnd) {
         if (file instanceof LimitedFileIO) {
             return waitToWrite(emulator, (LimitedFileIO) file, data, onEnd);
         }
@@ -1838,6 +1825,9 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (mapped) {
             sharedMappings.readFromFile(emulator, file);
         }
+        if (ret > 0) {
+            watches.post((AndroidFileIO) file, FileEvents.IN_MODIFY);
+        }
         return ret;
     }
 
@@ -1857,6 +1847,11 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     public void destroy() {
         sharedMappings.close();
         super.destroy();
+    }
+
+    @Override
+    protected final AndroidFileIO reopen(AndroidFileIO file, int oflags) {
+        return file instanceof MemoryFileIO ? ((MemoryFileIO) file).reopen(oflags) : file;
     }
 
     protected final int ppoll(Emulator<?> emulator) {
@@ -1910,7 +1905,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             log.debug("epoll_create1 flags=0x{}", Integer.toHexString(flags));
         }
         if ((flags & ~IOConstants.O_CLOEXEC) != 0) {
-            throw new UnsupportedOperationException("epoll_create1 flags=0x" + Integer.toHexString(flags));
+            return -UnixEmulator.EINVAL;
         }
         return openFile(emulator, new EpollFD(fdMap), "epoll_create1", flags);
     }
@@ -1940,10 +1935,19 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      */
     final int epoll_wait(Emulator<?> emulator, Pointer sigmask) {
         RegisterContext context = emulator.getContext();
-        int epfd = context.getIntArg(0);
-        Pointer events = context.getPointerArg(1);
-        int maxevents = context.getIntArg(2);
-        int timeout = context.getIntArg(3);
+        return epoll_wait(emulator, context.getIntArg(0), context.getPointerArg(1), context.getIntArg(2), context.getIntArg(3), sigmask);
+    }
+
+    private int epoll_pwait2(Emulator<?> emulator, Arguments arguments) {
+        Pointer timeout = arguments.getOptionalPointer(3); // which has 64-bit numbers in 32-bit code too
+        long waitMillis = timeout == null ? -1 : TimeUnit.SECONDS.toMillis(timeout.getLong(0)) + (timeout.getLong(8) + 999999) / 1000000;
+        return epoll_wait(emulator, arguments.getInt(0), arguments.getPointer(1), arguments.getInt(2), waitMillis, arguments.getOptionalPointer(4));
+    }
+
+    /**
+     * @param timeout in milliseconds, negative to wait without a limit
+     */
+    private int epoll_wait(Emulator<?> emulator, int epfd, Pointer events, int maxevents, long timeout, Pointer sigmask) {
         EpollFD epoll = (EpollFD) fdMap.get(epfd);
         if (log.isDebugEnabled()) {
             log.debug("epoll_wait epfd={}, events={}, maxevents={}, timeout={}, sigmask={}, epoll={}", epfd, events, maxevents, timeout, sigmask, epoll);
@@ -1986,8 +1990,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
                 return -1;
             }
             setNonBlock(emulator, newIO, flags);
-            int fd = getMinFd();
-            fdMap.put(fd, newIO);
+            int fd = addFileIO(newIO);
+            setCloseOnExec(fd, isCloseOnExecFlag(flags));
             return fd;
         });
     }
@@ -2058,8 +2062,9 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         RegisterContext context = emulator.getContext();
         int flags = context.getIntArg(1);
         int fd = socket(emulator, context.getIntArg(0), flags & SocketIO.SOCK_TYPE_MASK, context.getIntArg(2));
-        if (fd != -1) {
+        if (fd >= 0) {
             setNonBlock(emulator, fdMap.get(fd), flags);
+            setCloseOnExec(fd, isCloseOnExecFlag(flags));
         }
         return fd;
     }
@@ -2073,65 +2078,74 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
     }
 
+    private static boolean isCloseOnExecFlag(int flags) {
+        return (flags & IOConstants.O_CLOEXEC) != 0;
+    }
+
     private int socket(Emulator<?> emulator, int domain, int type, int protocol) {
         log.debug("socket domain={}, type={}, protocol={}", domain, type, protocol);
 
-        if (protocol == SocketIO.IPPROTO_ICMP) {
-            throw new UnsupportedOperationException();
-        }
-
-        int fd;
         switch (domain) {
-            case SocketIO.AF_UNSPEC:
-                throw new UnsupportedOperationException();
             case SocketIO.AF_LOCAL:
+                if (isWrongProtocol(protocol, SocketIO.AF_LOCAL)) {
+                    return -UnixEmulator.EPROTONOSUPPORT;
+                }
                 switch (type) {
                     case SocketIO.SOCK_STREAM:
-                        fd = getMinFd();
-                        fdMap.put(fd, createLocalSocketIO(emulator, sdk));
-                        return fd;
+                        return addFileIO(createLocalSocketIO(emulator, sdk));
                     case SocketIO.SOCK_DGRAM:
-                        fd = getMinFd();
-                        fdMap.put(fd, new LocalAndroidUdpSocket(emulator));
-                        return fd;
+                    case SocketIO.SOCK_RAW: // the same for a local socket
+                        return addFileIO(new LocalAndroidUdpSocket(emulator));
+                    case SocketIO.SOCK_SEQPACKET:
+                        log.warn("A local socket of the type SOCK_SEQPACKET is only there as one of a pair, so socket fails with EACCES");
+                        return -UnixEmulator.EACCES;
                     default:
-                        emulator.getMemory().setErrno(UnixEmulator.EACCES);
-                        return -1;
+                        return -UnixEmulator.ESOCKTNOSUPPORT;
                 }
             case SocketIO.AF_INET:
             case SocketIO.AF_INET6:
                 switch (type) {
                     case SocketIO.SOCK_STREAM:
-                        fd = getMinFd();
-                        fdMap.put(fd, new TcpSocket(emulator, (short) domain));
-                        return fd;
+                        return isWrongProtocol(protocol, SocketIO.IPPROTO_TCP) ? -UnixEmulator.EPROTONOSUPPORT : addFileIO(new TcpSocket(emulator, (short) domain));
+                    case SocketIO.SOCK_RAW:
+                        log.warn("Java has no raw sockets, so socket fails with EPERM, as for an app: domain={}, protocol={}", domain, protocol);
+                        return -UnixEmulator.EPERM;
                     case SocketIO.SOCK_DGRAM:
+                        if (protocol == (domain == SocketIO.AF_INET ? SocketIO.IPPROTO_ICMP : SocketIO.IPPROTO_ICMPV6)) {
+                            log.warn("Java has no sockets for ICMP, so socket fails with EACCES, as for a group that is not in ping_group_range: domain={}", domain);
+                            return -UnixEmulator.EACCES;
+                        }
+                        if (isWrongProtocol(protocol, SocketIO.IPPROTO_UDP)) {
+                            return -UnixEmulator.EPROTONOSUPPORT;
+                        }
                         try {
-                            fd = getMinFd();
-                            fdMap.put(fd, new UdpSocket(emulator, (short) domain));
-                            return fd;
+                            return addFileIO(new UdpSocket(emulator, (short) domain));
                         } catch (UnsupportedOperationException e) {
                             log.debug("The host has no IPv6", e);
                             return -UnixEmulator.EAFNOSUPPORT;
                         }
-                    case SocketIO.SOCK_RAW:
-                        throw new UnsupportedOperationException();
+                    default:
+                        return -UnixEmulator.ESOCKTNOSUPPORT;
                 }
-                break;
             case SocketIO.AF_NETLINK:
                 switch (type) {
                     case SocketIO.SOCK_DGRAM:
                     case SocketIO.SOCK_RAW: // the same for netlink
-                        fd = getMinFd();
-                        fdMap.put(fd, new NetLinkSocket(emulator));
-                        return fd;
+                        return addFileIO(new NetLinkSocket(emulator));
                     default:
-                        throw new UnsupportedOperationException();
+                        return -UnixEmulator.ESOCKTNOSUPPORT;
                 }
         }
         log.info("socket domain={}, type={}, protocol={}", domain, type, protocol);
         emulator.getMemory().setErrno(UnixEmulator.EAFNOSUPPORT);
         return -1;
+    }
+
+    /**
+     * @param protocol 0 stands for the only one that a type of socket has
+     */
+    private static boolean isWrongProtocol(int protocol, int only) {
+        return protocol != 0 && protocol != only;
     }
 
     protected final int socketpair(Emulator<AndroidFileIO> emulator) {
@@ -2143,31 +2157,36 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         Pointer sv = context.getPointerArg(3);
         log.debug("socketpair domain={}, type={}, protocol={}, sv={}", domain, type, protocol, sv);
 
-        if (protocol != SocketIO.AF_UNSPEC) {
-            throw new UnsupportedOperationException();
-        }
         if (domain == SocketIO.AF_LOCAL) {
+            if (isWrongProtocol(protocol, SocketIO.AF_LOCAL)) {
+                return -UnixEmulator.EPROTONOSUPPORT;
+            }
             switch (type) {
                 case SocketIO.SOCK_STREAM:
+                case SocketIO.SOCK_DGRAM:
+                case SocketIO.SOCK_RAW:
                 case SocketIO.SOCK_SEQPACKET: {
-                    int fd0 = getMinFd();
-                    PipedSocketIO one = new PipedSocketIO(type == SocketIO.SOCK_SEQPACKET);
-                    fdMap.put(fd0, one);
-                    int fd1 = getMinFd();
-                    PipedSocketIO two = new PipedSocketIO(type == SocketIO.SOCK_SEQPACKET);
-                    fdMap.put(fd1, two);
+                    int kind = type == SocketIO.SOCK_RAW ? SocketIO.SOCK_DGRAM : type;
+                    PipedSocketIO one = new PipedSocketIO(kind);
+                    PipedSocketIO two = new PipedSocketIO(kind);
+                    int fd0 = addFileIO(one);
+                    int fd1 = addFileIO(two);
                     one.connectPeer(two);
+                    one.setPeer(emulator.getPid(), credentials.getUid(), credentials.getGid());
+                    two.setPeer(emulator.getPid(), credentials.getUid(), credentials.getGid());
                     setNonBlock(emulator, one, flags);
                     setNonBlock(emulator, two, flags);
+                    setCloseOnExec(fd0, isCloseOnExecFlag(flags));
+                    setCloseOnExec(fd1, isCloseOnExecFlag(flags));
                     sv.setInt(0, fd0);
                     sv.setInt(4, fd1);
                     return 0;
                 }
                 default:
-                    break;
+                    return -UnixEmulator.ESOCKTNOSUPPORT;
             }
         }
-        throw new UnsupportedOperationException("domain=" + domain + ", type=" + type + ", LR=" + context.getLRPointer());
+        return domain == SocketIO.AF_INET || domain == SocketIO.AF_INET6 ? -UnixEmulator.EOPNOTSUPP : -UnixEmulator.EAFNOSUPPORT;
     }
 
     protected void exit_group(Emulator<?> emulator) {
@@ -2188,30 +2207,37 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         emulator.getBackend().emu_stop();
     }
 
+    private static final int MADV_NORMAL = 0;
     private static final int MADV_DONTNEED = 4;
-    private static final int MADV_MERGEABLE = 12;
+    private static final int MADV_FREE = 8;
+    private static final int MADV_REMOVE = 9;
+    private static final int MADV_POPULATE_WRITE = 23;
 
     protected final int madvise(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         UnidbgPointer address = context.getPointerArg(0);
         int pageSize = emulator.getPageSize();
+        long start = context.getLongArg(0);
         long size = (context.getLongArg(1) + pageSize - 1) & -pageSize;
         int advice = context.getIntArg(2);
         if (log.isDebugEnabled()) {
             log.debug("madvise address={}, size=0x{}, advice={}", address, Long.toHexString(size), advice);
         }
-        switch (advice) {
-            case MADV_DONTNEED:
-                discard(emulator, address, size);
-                break;
-            case MADV_MERGEABLE:
-                break;
-            default:
-                log.warn("madvise with an advice not seen yet does nothing: address={}, size=0x{}, advice={}, LR={}",
-                        address, Long.toHexString(size), advice, context.getLRPointer());
-                break;
+        if (start % pageSize != 0 || !(advice >= MADV_NORMAL && advice <= MADV_DONTNEED || advice >= MADV_FREE && advice <= MADV_POPULATE_WRITE)) {
+            return -UnixEmulator.EINVAL;
         }
-        return 0;
+        if (size == 0) {
+            return 0;
+        }
+        if (address == null) {
+            return -UnixEmulator.ENOMEM;
+        }
+        if (advice == MADV_DONTNEED) {
+            discard(emulator, address, size);
+        } else if (advice == MADV_REMOVE) {
+            log.warn("madvise MADV_REMOVE leaves the file behind the memory as it is: address={}, size=0x{}, LR={}", address, Long.toHexString(size), context.getLRPointer());
+        } // the others are for the speed, or for a child of the process
+        return MappedMemory.isMapped(emulator, start, size) ? 0 : -UnixEmulator.ENOMEM;
     }
 
     /**
@@ -2241,20 +2267,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
     }
 
-    private static final int PR_GET_DUMPABLE = 3;
-    private static final int PR_SET_DUMPABLE = 4;
     private static final int PR_SET_NAME = 15;
     private static final int PR_GET_NAME = 16;
-    private static final int PR_SET_NO_NEW_PRIVS = 38;
-    private static final int PR_GET_NO_NEW_PRIVS = 39;
-    private static final int PR_SET_THP_DISABLE = 41;
     private static final int BIONIC_PR_SET_VMA = 0x53564d41;
     private static final int PR_SET_PTRACER = 0x59616d61;
-
-    // Once a child of zygote has done setresuid to the uid of the app, its dumpable is that of
-    // /proc/sys/fs/suid_dumpable, 0 by default on Android
-    private int dumpable = 0;
-    private int noNewPrivs = 0;
 
     /**
      * By the id of the thread. One that is not in it still has the name of the process.
@@ -2275,7 +2291,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     /**
      * @return the id of the thread that runs
      */
-    private static int getCurrentThreadId(Emulator<?> emulator) {
+    static int getCurrentThreadId(Emulator<?> emulator) {
         Task task = emulator.get(Task.TASK_KEY);
         return task == null ? emulator.getPid() : task.getId();
     }
@@ -2311,20 +2327,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
                     log.debug("prctl set ptracer: {}", pid);
                 }
                 return 0;
-            case PR_SET_NO_NEW_PRIVS:
-                noNewPrivs = (int) arg2;
-                return 0;
-            case PR_GET_NO_NEW_PRIVS:
-                return noNewPrivs;
-            case PR_SET_DUMPABLE:
-                dumpable = (int) arg2;
-                return 0;
-            case PR_GET_DUMPABLE:
-                return dumpable;
-            case PR_SET_THP_DISABLE:
-                return 0;
             default:
-                throw new UnsupportedOperationException("option=" + option);
+                return processOptions.call(option, arg2, UnidbgPointer.pointer(emulator, arg2));
         }
     }
 
@@ -2445,6 +2449,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         Inode inode = file.getInode(emulator);
         if (inode != null) {
             inode.setTimes(access, modify);
+            watches.post(file, access == null ? FileEvents.IN_MODIFY : modify == null ? FileEvents.IN_ACCESS : FileEvents.IN_ATTRIB);
         }
         return 0;
     }
@@ -2461,45 +2466,34 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return old;
     }
 
-    protected int setpgid(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        log.debug("setpgid pid={}, pgid={}", context.getIntArg(0), context.getIntArg(1));
-        return 0;
-    }
-
-    protected int getsid(Emulator<?> emulator) {
-        log.debug("getsid pid={}", emulator.getContext().getIntArg(0));
-        return emulator.getPid();
-    }
-
-    protected int getgroups(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        log.debug("getgroups size={}, list={}", context.getIntArg(0), context.getPointerArg(1));
-        return 0;
-    }
-
-    protected int setgid(Emulator<?> emulator) {
-        log.debug("setgid gid={}", emulator.getContext().getIntArg(0));
-        return 0;
-    }
-
-    protected int setresuid(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        log.debug("setresuid ruid={}, euid={}, suid={}", context.getIntArg(0), context.getIntArg(1), context.getIntArg(2));
-        return 0;
-    }
-
-    protected int setresgid(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        log.debug("setresgid rgid={}, egid={}, sgid={}", context.getIntArg(0), context.getIntArg(1), context.getIntArg(2));
-        return 0;
-    }
+    /**
+     * That of a device with 2 GB, of which the kernel and the modem keep some.
+     */
+    private static final int TOTAL_MEMORY = 0x74000000;
+    private static final int FREE_MEMORY = TOTAL_MEMORY / 4;
+    private static final short THREADS_OF_SYSTEM = 500;
 
     protected int sysinfo(Emulator<?> emulator) {
         Pointer info = emulator.getContext().getPointerArg(0);
         log.debug("sysinfo info={}", info);
-        UnidbgStructure sysInfo = emulator.is32Bit() ? new SysInfo32(info) : new SysInfo64(info);
-        sysInfo.pack();
+        int uptime = (int) TimeUnit.NANOSECONDS.toSeconds(getUptimeNanos()) + 1; // Linux rounds up
+        if (emulator.is32Bit()) {
+            SysInfo32 sysInfo = new SysInfo32(info);
+            sysInfo.uptime = uptime;
+            sysInfo.totalRam = TOTAL_MEMORY;
+            sysInfo.freeRam = FREE_MEMORY;
+            sysInfo.procs = THREADS_OF_SYSTEM;
+            sysInfo.mem_unit = 1;
+            sysInfo.pack();
+        } else {
+            SysInfo64 sysInfo = new SysInfo64(info);
+            sysInfo.uptime = uptime;
+            sysInfo.totalRam = TOTAL_MEMORY;
+            sysInfo.freeRam = FREE_MEMORY;
+            sysInfo.procs = THREADS_OF_SYSTEM;
+            sysInfo.mem_unit = 1;
+            sysInfo.pack();
+        }
         return 0;
     }
 
@@ -2611,9 +2605,15 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (fd == -1) {
             return -emulator.getMemory().getLastErrno();
         }
-        Inode inode = (oflags & IOConstants.O_CREAT) == 0 ? null : fdMap.get(fd).getInode(emulator);
-        if (inode != null) {
-            inode.create(applyMask(mode & 07777));
+        setCloseOnExec(fd, isCloseOnExecFlag(oflags));
+        AndroidFileIO file = fdMap.get(fd);
+        Inode inode = (oflags & IOConstants.O_CREAT) == 0 ? null : file.getInode(emulator);
+        boolean created = inode != null && inode.create(applyMask(mode & 07777));
+        if ((oflags & IOConstants.O_TRUNC) != 0 && !created) {
+            watches.post(file, FileEvents.IN_MODIFY);
+        }
+        if ((oflags & IOConstants.O_PATH) == 0) {
+            watches.post(file, FileEvents.IN_OPEN);
         }
         return fd;
     }
@@ -2633,7 +2633,11 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return -1;
         } else {
             dirp.setSize(size);
-            return io.getdents64(dirp, size);
+            int ret = io.getdents64(dirp, size);
+            if (ret >= 0) {
+                watches.post(io, FileEvents.IN_ACCESS);
+            }
+            return ret;
         }
     }
 
@@ -2685,7 +2689,14 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("dup3 oldfd={}, newfd={}, flags=0x{}", oldfd, newfd, Integer.toHexString(flags));
         }
-        return dup2(oldfd, newfd);
+        if (oldfd == newfd || (flags & ~IOConstants.O_CLOEXEC) != 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        int fd = dup2(oldfd, newfd);
+        if (fd >= 0) {
+            setCloseOnExec(fd, isCloseOnExecFlag(flags));
+        }
+        return fd;
     }
 
     @Override
@@ -2762,6 +2773,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             if (verbose) {
                 System.out.printf("pthread_clone fn=%s%n", fn);
             }
+            scheduling.inherit(emulator, threadId);
             emulator.getThreadDispatcher().addThread(new KitKatThread(threadId, emulator.getReturnAddress(), child_stack, fn, arg));
             return threadId;
         }
@@ -2783,6 +2795,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             if (verbose) {
                 System.out.printf("bionic_clone fn=%s, LR=%s%n", fn, emulator.getContext().getLRPointer());
             }
+            scheduling.inherit(emulator, threadId);
             emulator.getThreadDispatcher().addThread(getSdk() == BionicLinker.SDK ?
                     new BaklavaThread(emulator, fn, arg, ctid, threadId, child_stack.share(2L * emulator.getPointerSize(), 0), tls) : // from which __bionic_clone takes fn and arg
                     new MarshmallowThread(emulator, fn, arg, ctid, threadId));
@@ -2827,6 +2840,11 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      */
     public void setProgramRunner(ProgramRunner programRunner) {
         this.programRunner = programRunner;
+    }
+
+    @Override
+    protected final void onClosed(AndroidFileIO file) {
+        watches.onClosed(file);
     }
 
     @Override
@@ -2889,7 +2907,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         Pointer wstatus = context.getPointerArg(1);
         int options = context.getIntArg(2);
         Pointer rusage = context.getPointerArg(3);
-        int child = childProcesses.findExited(pid);
+        int child = pid < -1 ? findExitedOfGroup(-pid) : childProcesses.findExited(pid);
         if (log.isDebugEnabled()) {
             log.debug("wait4 pid={}, wstatus={}, options=0x{}, rusage={}, child={}", pid, wstatus, Integer.toHexString(options), rusage, child);
         }
@@ -2902,6 +2920,13 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
         clearUsage(emulator, rusage);
         return child;
+    }
+
+    /**
+     * A child is in the process group of its parent.
+     */
+    private int findExitedOfGroup(int group) {
+        return group == processIds.getGroup() ? childProcesses.findExited(0) : 0;
     }
 
     private static void clearUsage(Emulator<?> emulator, Pointer rusage) {
@@ -2930,10 +2955,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
                 idtype != P_ALL && ((idtype != P_PID && idtype != P_PGID) || id <= 0)) {
             return -UnixEmulator.EINVAL;
         }
-        if (idtype == P_PGID) {
-            throw new UnsupportedOperationException("waitid for the process group " + id + ", options=0x" + Integer.toHexString(options));
+        int child = 0;
+        if ((options & WEXITED) != 0) {
+            child = idtype == P_PGID ? findExitedOfGroup(id) : childProcesses.findExited(idtype == P_ALL ? 0 : id);
         }
-        int child = (options & WEXITED) == 0 ? 0 : childProcesses.findExited(idtype == P_ALL ? 0 : id);
         if (child == 0) {
             return -UnixEmulator.ECHILD;
         }
@@ -3150,17 +3175,21 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     private static final int CLOCK_REALTIME_ALARM = 8; // the same as the one without ALARM, but wakes a device that sleeps
     private static final int CLOCK_BOOTTIME_ALARM = 9;
     private static final int CLOCK_SGI_CYCLE = 10; // Linux no longer has it
-    private static final int CLOCK_TAI = 11;
+    private static final int CLOCK_TAI = 11; // the time of day until something tells the kernel of the leap seconds
 
     private final long nanoTime = System.nanoTime();
+
+    private long getUptimeNanos() {
+        return System.nanoTime() - nanoTime;
+    }
 
     private long getClockNanos(Emulator<?> emulator, int clk_id) {
         LongSupplier runClock = getRunClock(emulator, clk_id);
         if (runClock != null) {
             return runClock.getAsLong();
         }
-        boolean isTimeOfDay = clk_id == CLOCK_REALTIME || clk_id == CLOCK_REALTIME_COARSE || clk_id == CLOCK_REALTIME_ALARM;
-        return isTimeOfDay ? currentTimeMillis() * 1000000L : System.nanoTime() - nanoTime;
+        boolean isTimeOfDay = clk_id == CLOCK_REALTIME || clk_id == CLOCK_REALTIME_COARSE || clk_id == CLOCK_REALTIME_ALARM || clk_id == CLOCK_TAI;
+        return isTimeOfDay ? currentTimeMillis() * 1000000L : getUptimeNanos();
     }
 
     private static final int CPUCLOCK_PERTHREAD_MASK = 4;
@@ -3186,7 +3215,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return null;
         }
         if ((clk_id & CPUCLOCK_WHICH_MASK) == CLOCKFD) {
-            throw new UnsupportedOperationException("Clock of a file: clk_id=0x" + Integer.toHexString(clk_id));
+            log.warn("The clock of a file is not there, a call with it fails with EINVAL: clk_id=0x{}", Integer.toHexString(clk_id));
+            return null;
         }
         int id = ~(clk_id >> 3);
         if ((clk_id & CPUCLOCK_PERTHREAD_MASK) == 0) {
@@ -3208,11 +3238,35 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             case CLOCK_REALTIME_COARSE:
             case CLOCK_MONOTONIC_COARSE:
                 return -UnixEmulator.EOPNOTSUPP;
-            case CLOCK_TAI:
-                throw new UnsupportedOperationException("Timer of CLOCK_TAI");
             default:
                 return clk_id > CLOCK_TAI || clk_id == CLOCK_SGI_CYCLE ? -UnixEmulator.EINVAL : 0;
         }
+    }
+
+    /**
+     * @return whether there is a clock of the number: that of the time of day, one that counts from the start, or one that goes
+     * while code of the guest runs
+     */
+    private boolean isClock(Emulator<?> emulator, int clk_id) {
+        return clk_id < 0 ? getRunClock(emulator, clk_id) != null : clk_id <= CLOCK_TAI && clk_id != CLOCK_SGI_CYCLE;
+    }
+
+    /**
+     * That of the clocks that the timer interrupt moves, which goes 250 times in a second.
+     */
+    private static final long COARSE_NANOS = 4000000;
+
+    private int clock_getres(Emulator<?> emulator, Arguments arguments) {
+        int clk_id = arguments.getInt(0);
+        if (!isClock(emulator, clk_id)) {
+            return -UnixEmulator.EINVAL;
+        }
+        TimeSpec resolution = TimeSpec.createTimeSpec(emulator, arguments.getOptionalPointer(1));
+        if (resolution != null) {
+            resolution.setNanos(clk_id == CLOCK_REALTIME_COARSE || clk_id == CLOCK_MONOTONIC_COARSE ? COARSE_NANOS : 1);
+            resolution.pack();
+        }
+        return 0;
     }
 
     protected int clock_gettime(Emulator<?> emulator) {
@@ -3221,7 +3275,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     protected final int clock_gettime(Emulator<?> emulator, int clk_id, Pointer tp) {
-        if (clk_id < 0 && getRunClock(emulator, clk_id) == null) {
+        if (!isClock(emulator, clk_id)) {
             return -UnixEmulator.EINVAL;
         }
         long offset = getClockNanos(emulator, clk_id);
@@ -3229,12 +3283,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         long tv_nsec = offset % 1000000000L;
         if (log.isDebugEnabled()) {
             log.debug("clock_gettime clk_id={}, tp={}, offset={}, tv_sec={}, tv_nsec={}", clk_id, tp, offset, tv_sec, tv_nsec);
-        }
-        if (clk_id > CLOCK_BOOTTIME_ALARM) {
-            if (emulator.is64Bit() && log.isDebugEnabled()) {
-                emulator.attach().debug("Unsupported clock_gettime clk_id=" + clk_id);
-            }
-            throw new UnsupportedOperationException("clk_id=" + clk_id);
         }
         if (emulator.is64Bit()) {
             tp.setLong(0, tv_sec);
@@ -3266,7 +3314,11 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     @Override
     protected int ftruncate(Emulator<?> emulator, FileIO file, long length) {
         sharedMappings.writeToFile(emulator, file);
-        return super.ftruncate(emulator, file, length);
+        int ret = super.ftruncate(emulator, file, length);
+        if (ret == 0) {
+            watches.post((AndroidFileIO) file, FileEvents.IN_MODIFY);
+        }
+        return ret;
     }
 
     /**
@@ -3306,6 +3358,27 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return close(emulator, fd);
     }
 
+    private static final int SYS_NMLN = 65;
+
+    /**
+     * @return what the guest reads from /proc/version. {@link AndroidResolver} has that of the kernel in the release of Android
+     * that the libraries are from.
+     */
+    private String getKernelVersion(AndroidEmulator emulator) {
+        FileResult<AndroidFileIO> result = lookup(emulator, "/proc/version");
+        if (result.isSuccess()) {
+            com.sun.jna.Memory memory = new com.sun.jna.Memory(emulator.getPageSize());
+            int size = result.io.read(emulator.getBackend(), memory, (int) memory.size());
+            result.io.close();
+            return new String(memory.getByteArray(0, size), StandardCharsets.UTF_8);
+        }
+        try {
+            return IOUtils.toString(Objects.requireNonNull(AndroidSyscallHandler.class.getResource("/android/sdk23/proc/version")), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     protected int uname(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         Pointer buf = context.getPointerArg(0);
@@ -3313,25 +3386,15 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             log.debug("uname buf={}", buf);
         }
 
-        final int SYS_NMLN = 65;
-
-        Pointer sysName = buf.share(0);
-        sysName.setString(0, "Linux"); /* Operating system name (e.g., "Linux") */
-
-        Pointer nodeName = sysName.share(SYS_NMLN);
-        nodeName.setString(0, "localhost"); /* Name within "some implementation-defined network" */
-
-        Pointer release = nodeName.share(SYS_NMLN);
-        release.setString(0, "1.0.0-unidbg"); /* Operating system release (e.g., "2.6.28") */
-
-        Pointer version = release.share(SYS_NMLN);
-        version.setString(0, "#1 SMP PREEMPT Thu Apr 19 14:36:58 CST 2018"); /* Operating system version */
-
-        Pointer machine = version.share(SYS_NMLN);
-        machine.setString(0, emulator.is64Bit() ? "armv8l" : "armv7l"); /* Hardware identifier */
-
-        Pointer domainName = machine.share(SYS_NMLN);
-        domainName.setString(0, "localdomain"); /* NIS or YP domain name */
+        // Linux version 3.10.73-gea58e70 (android-build@...) (gcc version ...) #1 SMP PREEMPT Fri Sep 25 17:52:25 UTC 2015
+        String kernel = getKernelVersion((AndroidEmulator) emulator);
+        String release = kernel.split(" ")[2];
+        String version = kernel.substring(kernel.indexOf('#')).trim();
+        String machine = emulator.is64Bit() ? "aarch64" : getSdk() == 19 ? "armv7l" : "armv8l"; // of the device that the libraries are from
+        String[] names = {"Linux", "localhost", release, version, machine, "localdomain"};
+        for (int i = 0; i < names.length; i++) {
+            buf.share((long) i * SYS_NMLN).setString(0, names[i]);
+        }
 
         return 0;
     }

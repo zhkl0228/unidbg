@@ -1,6 +1,5 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.Emulator;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
@@ -31,10 +30,12 @@ final class DescriptorGuards {
         }
     }
 
+    private final DarwinSyscallHandler handler;
     private final Map<Integer, DarwinFileIO> files;
     private final Map<Integer, Guard> guards = new HashMap<>();
 
-    DescriptorGuards(Map<Integer, DarwinFileIO> files) {
+    DescriptorGuards(DarwinSyscallHandler handler, Map<Integer, DarwinFileIO> files) {
+        this.handler = handler;
         this.files = files;
     }
 
@@ -71,9 +72,8 @@ final class DescriptorGuards {
      * @param fileFlags gets the flags as F_GETFD gives them, and has the new ones when the guard is taken away. It may be null
      * @return 0 or the negative errno
      */
-    int change(Emulator<?> emulator, int fd, Pointer guard, int flags, Pointer newGuard, int newFlags, Pointer fileFlags) {
-        DarwinFileIO file = files.get(fd);
-        if (file == null) {
+    int change(int fd, Pointer guard, int flags, Pointer newGuard, int newFlags, Pointer fileFlags) {
+        if (!files.containsKey(fd)) {
             return -UnixEmulator.EBADF;
         }
         if (newGuard != null && (newGuard.getLong(0) == 0 || (newFlags & GUARD_DUP) == 0)) {
@@ -88,14 +88,14 @@ final class DescriptorGuards {
         }
         int given = fileFlags == null ? 0 : fileFlags.getInt(0);
         if (fileFlags != null) {
-            fileFlags.setInt(0, current == null ? file.fcntl(emulator, DarwinFileIO.F_GETFD, 0) : DarwinFileIO.FD_CLOEXEC | FD_CLOFORK);
+            fileFlags.setInt(0, current != null ? DarwinFileIO.FD_CLOEXEC | FD_CLOFORK : handler.isCloseOnExec(fd) ? DarwinFileIO.FD_CLOEXEC : 0);
         }
         if (newGuard == null) {
             guards.remove(fd);
         } else {
             add(fd, newGuard, newFlags);
         }
-        file.fcntl(emulator, DarwinFileIO.F_SETFD, newGuard == null ? given : DarwinFileIO.FD_CLOEXEC);
+        handler.setCloseOnExec(fd, newGuard != null || (given & DarwinFileIO.FD_CLOEXEC) != 0);
         return 0;
     }
 

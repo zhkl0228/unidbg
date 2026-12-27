@@ -31,7 +31,8 @@ public abstract class InetSocketIO extends SocketIO {
 
     private final short family;
 
-    protected InetSocketIO(short family) {
+    protected InetSocketIO(short family, int type, int protocol) {
+        super(family, type, protocol);
         this.family = family;
     }
 

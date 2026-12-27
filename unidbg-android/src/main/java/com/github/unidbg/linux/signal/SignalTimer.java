@@ -1,5 +1,6 @@
 package com.github.unidbg.linux.signal;
 
+import com.github.unidbg.signal.KernelTimer;
 import com.github.unidbg.thread.Task;
 
 import java.nio.ByteBuffer;

@@ -17,6 +17,8 @@ public final class DarwinErrno {
      */
     public static int fromLinux(int errno) {
         switch (errno) {
+            case UnixEmulator.EDEADLK:
+                return 11;
             case UnixEmulator.EAGAIN:
                 return 35;
             case UnixEmulator.EINPROGRESS:
@@ -31,8 +33,12 @@ public final class DarwinErrno {
                 return 40;
             case UnixEmulator.EPROTOTYPE:
                 return 41;
+            case UnixEmulator.ENOPROTOOPT:
+                return 42;
             case UnixEmulator.EPROTONOSUPPORT:
                 return 43;
+            case UnixEmulator.ESOCKTNOSUPPORT:
+                return 44;
             case UnixEmulator.EAFNOSUPPORT:
                 return 47;
             case UnixEmulator.EADDRINUSE:
@@ -67,6 +73,8 @@ public final class DarwinErrno {
                 return DarwinSyscall.ENOSYS;
             case UnixEmulator.EOVERFLOW:
                 return 84;
+            case UnixEmulator.ENODATA:
+                return 96;
             case UnixEmulator.EOPNOTSUPP:
                 return DarwinSyscall.EOPNOTSUPP;
             case DarwinSyscall.ENOTSUP: // for which Linux has the number of EOPNOTSUPP

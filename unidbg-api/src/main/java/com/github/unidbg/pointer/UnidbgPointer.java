@@ -328,7 +328,7 @@ public class UnidbgPointer extends Pointer implements PointerArg {
     @Override
     public String getString(long offset, String encoding) {
         long addr = peer + offset;
-        byte[] data = backend.mem_read(addr, 0x10);
+        byte[] data = readStringPart(addr);
         int length = Utils.indexOfNullTerminator(data);
         try {
             if (length < data.length) {
@@ -338,6 +338,13 @@ public class UnidbgPointer extends Pointer implements PointerArg {
         } catch (UnsupportedEncodingException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * @return at most 16 bytes, and none of the next page, which a string that ends before does not need
+     */
+    private byte[] readStringPart(long addr) {
+        return backend.mem_read(addr, 0x10 - (addr & 0xf));
     }
 
     private String readLongString(long offset, long addr, byte[] data, String encoding)
@@ -356,7 +363,7 @@ public class UnidbgPointer extends Pointer implements PointerArg {
             if (size > 0 && offset + baos.size() > size) {
                 throw new InvalidMemoryAccessException();
             }
-            data = backend.mem_read(addr, 0x10);
+            data = readStringPart(addr);
         }
         return stringResult(baos.toString(encoding), baos.size(), encoding);
     }

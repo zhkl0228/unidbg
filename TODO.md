@@ -18,16 +18,25 @@ take out what gets done, and add what a change leaves open.
 
 ### System calls
 
-- Timers throw with `CLOCK_TAI`, `clock_gettime` with the clock of a file, and `clock_nanosleep` with one that counts the
-  time the guest runs.
+- `clock_gettime` fails with `EINVAL` for the clock of a file, and `clock_nanosleep` with `EOPNOTSUPP` for one that counts the
+  time a thread runs, where Linux has both.
 - Without the thread dispatcher the signal mask of `ppoll`, `pselect6` and `epoll_pwait` has no effect.
 - `epoll_ctl` throws with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file that is not a pipe, a socket or one
   of `eventfd`, `timerfd` and `signalfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` report nothing for `exceptfds`: there is no out-of-band data.
-- `mknod` and `mkfifo` are not implemented: there are no named pipes.
+- `mknod` only makes regular files: there are no named pipes, which `mkfifo` makes.
+- Calls that are not implemented fail with `ENOSYS`: `splice`, `tee` and `vmsplice`, for which programs have another way, those of
+  message queues and `io_uring`, `seccomp` with a filter, and `pidfd_open` and `openat2`, among others.
+- A thread that waits with `futex` goes on when the word has another value, also when nobody wakes it. Priorities mean nothing
+  for the locks of `FUTEX_LOCK_PI`, and the operations of `FUTEX_WAIT_REQUEUE_PI` fail with `ENOSYS`.
+- What `prctl` keeps, such as `PR_SET_PDEATHSIG` and `PR_SET_KEEPCAPS`, has no effect, and `PR_GET_SECCOMP` gives 0, where an
+  app gets 2 for the filter that Android 8 and later give it.
+- `mremap` fails with `EINVAL` for the flag `MREMAP_DONTUNMAP`, and with `ENOMEM` when a mapping of a file is to grow where it is.
+- `inotify` tells of what the guest does with a file, but not of a library that is loaded, nor of what the host does.
 - When the guest deletes its working directory, `open(".")` fails, and a file that it makes there makes the directory again.
-- The permissions, the owner and the number (`st_ino`) that a file has for the guest last as long as the emulator. The file
-  on the host keeps its own permissions, and the guest, which is root, may read and write every file whatever they are.
+- The permissions, the owner, the extended attributes and the number (`st_ino`) that a file has for the guest last as long as
+  the emulator. The file on the host keeps its own permissions, and the guest, which is root, may read and write every file
+  whatever they are.
 - `mkdir`, `rename` and `open` with `O_CREAT` make the parents of the path too, where a device fails with `ENOENT`: the
   root directory does not have all the directories that a device has.
 - `fallocate` only makes a file longer. The other modes, such as `FALLOC_FL_PUNCH_HOLE`, fail with `EOPNOTSUPP`.
@@ -37,7 +46,6 @@ take out what gets done, and add what a change leaves open.
 - On Windows a directory cannot be renamed while the guest has a file in it open, `rename` throws then.
 - Two mappings of one file with `MAP_SHARED` see what is stored to the other only after a call that reads, writes or maps
   the file, or `msync`.
-- Descriptors that `dup` made share `FD_CLOEXEC`, where each has its own.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready and `select` ignores its timeout, unless a
   TCP or UDP socket, a `timerfd` or a `signalfd` is among the files.
 - Without the thread dispatcher a signal that `tgkill` sends, which is what `raise` does, is lost.
@@ -49,17 +57,19 @@ take out what gets done, and add what a change leaves open.
   goes on when the child calls `execve` or `_exit`. `getpid` gives the child the pid of its parent.
 - A program that a `ProgramRunner` runs has ended before the parent goes on, so it gets no input that the parent writes
   later, as with `popen` for writing.
-- `waitid` throws for a process group.
 
 ### Pipes and sockets
 
 - A connected UDP socket throws when it sends to another address than that of its peer, and one that joins a multicast
   group is told that it did, but gets nothing from it.
 - `sendmsg` throws with control data, such as the descriptors of `SCM_RIGHTS`, and `recvmsg` never gives any.
-- Raw sockets, those for `IPPROTO_ICMP` and `shutdown` of a UDP socket throw.
+- `socket` fails for a raw one (`EPERM`), for one of `IPPROTO_ICMP` (`EACCES`) and for a local one of `SOCK_SEQPACKET`
+  (`EACCES`). `shutdown` of a UDP socket throws.
+- Most options of a socket are only kept: of those that change what happens the host gets `SO_KEEPALIVE`, `SO_REUSEADDR`,
+  `SO_SNDBUF`, `SO_RCVBUF`, `SO_BROADCAST`, `SO_LINGER` and `TCP_NODELAY`. `getsockopt` fails with `ENOPROTOOPT` for others,
+  such as `TCP_INFO`, and the log warns of it.
 - `SIOCGIFNETMASK`, `SIOCGIFMTU` and the requests about wireless networks, such as `SIOCGIWAP`, are not implemented.
-- The flags of `send` and `recv` that throw are among others `MSG_WAITALL` and `MSG_MORE`, and `getsockopt` throws for all
-  but `SO_ERROR` and `TCP_NODELAY`.
+- The flags of `send` and `recv` that throw are among others `MSG_WAITALL` and `MSG_MORE`.
 - When the other side has ended a TCP connection and then resets it, only the next write tells: `poll` and `epoll_wait`
   do not report `EPOLLERR` and `EPOLLHUP` before.
 - A TCP socket that listens loses its port with `shutdown`, so another `listen` takes a free one.

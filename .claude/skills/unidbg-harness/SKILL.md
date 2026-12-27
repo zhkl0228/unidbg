@@ -75,7 +75,7 @@ After changing only the harness, rerun the `mvn` line (it recompiles what change
 | `UnsupportedOperationException: com/x/Y->m(...)` | a Java method, field or constructor the native code calls through JNI | the `AbstractJni` subclass (Android) |
 | `handleInterrupt ...` with a non-zero `svcNumber` (not `0x80` on iOS), then an exception | Java code called from the emulation threw: a JNI patch, a hook callback | read that exception |
 | `File opened '<path>' ... errno is 2`, or a file read and then the target takes another path | a file (`/proc/...`, the APK, app data, preferences) | an `IOResolver` |
-| `handleInterrupt ... NR=<n>, svcNumber=0x0` (Android) / `svcNumber=0x80` (iOS), `syscall=null` | an unimplemented syscall (on iOS a negative `NR` is a Mach trap) | a custom syscall handler |
+| `The system call <name> is not implemented and fails with ENOSYS: NR=<n>, ...` (Android), `handleInterrupt ... NR=<n>, svcNumber=0x80, ... syscall=null` (iOS) | an unimplemented syscall (on iOS a negative `NR` is a Mach trap) | a custom syscall handler |
 | a property read that returns empty or the bundled image's value | an Android system property | `SystemPropertyHook` |
 | an ObjC message answered by a stub framework (`UIDevice`, `NSUserDefaults`) | a system value on iOS | a Substrate message hook, or a file |
 | `load dependency libX.so failed` (INFO), then `libfoo.so calls bar, which no loaded library has` | a system library unidbg does not ship, or a function newer than the one it ships | a virtual module, or the app's own copy (Android) |

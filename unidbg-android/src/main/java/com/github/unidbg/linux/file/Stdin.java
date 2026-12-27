@@ -64,11 +64,6 @@ public class Stdin extends BaseAndroidFileIO implements AndroidFileIO {
     }
 
     @Override
-    public long lseek(long offset, int whence) {
-        return -UnixEmulator.ESPIPE;
-    }
-
-    @Override
     public String getPath() {
         return TERMINAL;
     }

@@ -18,14 +18,22 @@ public class PipedSocketIO extends SocketIO implements LimitedFileIO {
     private static final Logger log = LoggerFactory.getLogger(PipedSocketIO.class);
 
     private final boolean messages;
+    /**
+     * For SOCK_DGRAM, where a socket does not learn that the other one was closed or shut down before it writes to it.
+     */
+    private final boolean connectionless;
     private final SocketBuffer incoming;
     private PipedSocketIO peer;
+    private boolean peerClosed;
+    private boolean outputEnded; // only kept when connectionless
 
     /**
-     * @param messages true for SOCK_SEQPACKET, false for SOCK_STREAM
+     * @param type SOCK_STREAM, SOCK_DGRAM or SOCK_SEQPACKET
      */
-    public PipedSocketIO(boolean messages) {
-        this.messages = messages;
+    public PipedSocketIO(int type) {
+        super(AF_LOCAL, type);
+        this.messages = type != SOCK_STREAM;
+        this.connectionless = type == SOCK_DGRAM;
         this.incoming = new SocketBuffer(messages);
     }
 
@@ -50,6 +58,11 @@ public class PipedSocketIO extends SocketIO implements LimitedFileIO {
 
     @Override
     public void close() {
+        if (connectionless) {
+            incoming.clear();
+            peer.peerClosed = true;
+            return;
+        }
         if (incoming.getFirstSize() >= 0) {
             peer.error = UnixEmulator.ECONNRESET;
         }
@@ -67,9 +80,17 @@ public class PipedSocketIO extends SocketIO implements LimitedFileIO {
             incoming.end();
         }
         if (how != SHUT_RD) {
-            peer.incoming.end();
+            endOutput();
         }
         return 0;
+    }
+
+    private void endOutput() {
+        if (connectionless) {
+            outputEnded = true;
+        } else {
+            peer.incoming.end();
+        }
     }
 
     @Override
@@ -85,12 +106,25 @@ public class PipedSocketIO extends SocketIO implements LimitedFileIO {
         if (messages && error != 0) {
             return -takeError();
         }
+        if (outputEnded) {
+            return -UnixEmulator.EPIPE;
+        }
+        if (connectionless && peerClosed) {
+            int errno = disconnected ? UnixEmulator.ENOTCONN : UnixEmulator.ECONNREFUSED;
+            disconnected = true;
+            return -errno;
+        }
         return peer.incoming.write(data, dontWait);
     }
 
+    /**
+     * Whether a write has told that the other socket is closed.
+     */
+    private boolean disconnected;
+
     @Override
     public boolean canWrite() {
-        return peer.incoming.hasSpace() || peer.incoming.isEnded();
+        return peer.incoming.hasSpace() || peer.incoming.isEnded() || peerClosed || outputEnded;
     }
 
     @Override
@@ -102,6 +136,9 @@ public class PipedSocketIO extends SocketIO implements LimitedFileIO {
     public int sendto(byte[] data, int flags, Pointer dest_addr, int addrlen) {
         if ((flags & ~(MSG_NOSIGNAL | MSG_DONTWAIT | MSG_EOR)) != 0) {
             return super.sendto(data, flags, dest_addr, addrlen);
+        }
+        if (dest_addr != null && connectionless) {
+            return super.sendto(data, flags, dest_addr, addrlen); // throws
         }
         if (dest_addr != null && !messages) {
             return -UnixEmulator.EISCONN;
@@ -162,7 +199,7 @@ public class PipedSocketIO extends SocketIO implements LimitedFileIO {
             events |= POLLIN;
         }
         if (incoming.isEnded()) {
-            events |= peer.incoming.isEnded() ? POLLRDHUP | POLLHUP : POLLRDHUP;
+            events |= outputEnded || peer.incoming.isEnded() && !connectionless ? POLLRDHUP | POLLHUP : POLLRDHUP;
         }
         return error == 0 ? events : events | POLLERR;
     }
@@ -195,41 +232,8 @@ public class PipedSocketIO extends SocketIO implements LimitedFileIO {
     }
 
     @Override
-    public int getsockopt(int level, int optname, Pointer optval, Pointer optlen) {
-        return level == IPPROTO_TCP ? -UnixEmulator.EOPNOTSUPP : super.getsockopt(level, optname, optval, optlen);
-    }
-
-    @Override
-    public int setsockopt(int level, int optname, Pointer optval, int optlen) {
-        return level == IPPROTO_TCP ? -UnixEmulator.EOPNOTSUPP : super.setsockopt(level, optname, optval, optlen);
-    }
-
-    @Override
     protected void setSendBufferSize(int size) {
         peer.incoming.setSize(size);
-    }
-
-    @Override
-    protected void setReceiveBufferSize(int size) {
-        // Linux takes it, and it means nothing here: the size of the send buffer is the limit
-    }
-
-    @Override
-    protected void setReuseAddress(int reuseAddress) {
-    }
-
-    @Override
-    protected void setKeepAlive(int keepAlive) {
-    }
-
-    @Override
-    protected int getTcpNoDelay() {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setTcpNoDelay(int tcpNoDelay) {
-        throw new AbstractMethodError();
     }
 
     @Override
@@ -251,5 +255,4 @@ public class PipedSocketIO extends SocketIO implements LimitedFileIO {
     public String toString() {
         return getPath();
     }
-
 }

@@ -19,6 +19,8 @@ public interface AndroidFileIO extends NewFileIO {
     int POLLRDHUP = 0x2000;
 
     int F_DUPFD_CLOEXEC = 1030;
+    int F_ADD_SEALS = 1033;
+    int F_GET_SEALS = 1034;
 
     int fstat(Emulator<?> emulator, StatStructure stat);
 

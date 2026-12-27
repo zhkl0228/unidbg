@@ -26,9 +26,14 @@ build udp.mk sdk19.mk
 build programs.mk sdk19.mk
 build filesystem.mk sdk19.mk
 build links.mk sdk19.mk
+build process_calls.mk sdk19.mk
+build file_calls.mk sdk19.mk
+build file_events.mk sdk19.mk
 build faults.mk sdk19.mk
 build system_properties.mk sdk19.mk
 build event_files.mk sdk19.mk
+build futexes.mk sdk19.mk
+build sockets.mk sdk19.mk
 build stream_io.mk sdk19.mk
 build preemption.mk sdk19.mk
 build cpu_features.mk sdk19.mk

@@ -195,7 +195,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         try {
             return unicorn.mem_read(address, size);
         } catch (UnicornException e) {
-            throw new BackendException("mem_read address=0x" + Long.toHexString(address) + ", size=" + size, e);
+            throw new MemoryAccessException("mem_read", address, size, e);
         }
     }
 
@@ -204,7 +204,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         try {
             return unicorn.mem_read_value(address, size);
         } catch (UnicornException e) {
-            throw new BackendException("mem_read address=0x" + Long.toHexString(address) + ", size=" + size, e);
+            throw new MemoryAccessException("mem_read", address, size, e);
         }
     }
 
@@ -218,7 +218,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         try {
             unicorn.mem_write(address, bytes);
         } catch (UnicornException e) {
-            throw new BackendException("mem_write address=0x" + Long.toHexString(address), e);
+            throw new MemoryAccessException("mem_write", address, bytes.length, e);
         }
         removeTranslatedCode(address, address + bytes.length);
     }
@@ -228,7 +228,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         try {
             unicorn.mem_write_value(address, value, size);
         } catch (UnicornException e) {
-            throw new BackendException("mem_write address=0x" + Long.toHexString(address), e);
+            throw new MemoryAccessException("mem_write", address, size, e);
         }
         removeTranslatedCode(address, address + size);
     }

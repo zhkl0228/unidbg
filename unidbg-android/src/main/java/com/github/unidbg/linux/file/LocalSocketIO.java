@@ -28,6 +28,7 @@ public class LocalSocketIO extends SocketIO implements FileIO {
     private final int sdk;
 
     public LocalSocketIO(Emulator<?> emulator, int sdk) {
+        super(AF_LOCAL, SOCK_STREAM);
         this.emulator = emulator;
         this.sdk = sdk;
     }
@@ -127,35 +128,6 @@ public class LocalSocketIO extends SocketIO implements FileIO {
 
     @Override
     protected int connect_ipv4(Pointer addr, int addrlen) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setReuseAddress(int reuseAddress) {
-    }
-
-    @Override
-    protected void setKeepAlive(int keepAlive) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setSendBufferSize(int size) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setReceiveBufferSize(int size) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected void setTcpNoDelay(int tcpNoDelay) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected int getTcpNoDelay() {
         throw new AbstractMethodError();
     }
 }

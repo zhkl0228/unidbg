@@ -266,6 +266,7 @@ Common files and how to answer them:
 | `/proc/self/maps` | loaded libraries (Frida, Xposed), the APK path | by default unidbg lists the emulated modules. When the target looks for one line (its APK, a library), answer with only the lines it reads; a real `maps` file names addresses that do not exist here, and a target that reads them crashes |
 | `/data/app/<package>-<n>/base.apk` | signature and integrity checks | the real APK, at the exact path from the log |
 | `/proc/sys/kernel/random/boot_id`, `/sys/devices/system/cpu/...` | device fingerprint | the device's file |
+| `/proc/version`, and `uname`, which gives the release and the version from it | the version of the kernel | the device's file. By default it is that of a Nexus 5X with Android 6.0, a Nexus 5 with 4.4 or the emulator with 16, by the libraries |
 | `/proc/net/tcp`, `/proc/net/unix` | proxies, Frida's port | leave unanswered: newer Android denies them to apps |
 
 ## System properties
@@ -328,15 +329,17 @@ Without a `ProgramRunner` `fork` fails with `ENOSYS`. With one it works for a ch
 
 ## Syscalls
 
-A syscall unidbg does not implement is a WARN with `svcNumber=0x0`:
+A syscall unidbg does not implement fails with `ENOSYS`, as with a kernel that does not have it, and the target goes on. A WARN has its name, its number (arm64 and arm differ), what the target gave it, and in `LR` the code that made it:
 
 ```
-WARN [com.github.unidbg.linux.ARM64SyscallHandler] (ARM64SyscallHandler:...) - handleInterrupt intno=2, NR=165, svcNumber=0x0, PC=RX@0x401ba3d4[libc.so]0x6a3d4, LR=RX@0x40000770[libfoo.so]0x770, syscall=null
+WARN [com.github.unidbg.linux.AndroidSyscallHandler] (AndroidSyscallHandler:...) - The system call userfaultfd is not implemented and fails with ENOSYS: NR=282, arguments=[0x800, 0x0, 0x0, 0x0, 0x0, 0x0], LR=RX@0x40000770[libfoo.so]0x770
 ```
 
-`NR` is the syscall number: look it up in the table of the architecture (arm64 and arm differ; 165 is `getrusage` on arm64). `LR` is the code that made it. A WARN with a non-zero `svcNumber` is not a syscall but one of unidbg's own trampolines, such as a JNI call: read the exception that follows it.
+Other WARNs of this kind: a call that is for the whole system, such as `mount` or `sethostname`, "fails with EPERM, as for an app", and one that is given an address without memory "fails with EFAULT", which some libraries do on purpose to find out what is mapped.
 
-Handle it in a syscall handler of your own, plugged in through subclasses of the builder and the emulator:
+A WARN `handleInterrupt ...` with a non-zero `svcNumber` is not a syscall but one of unidbg's own trampolines, such as a JNI call: read the exception that follows it.
+
+Handle a syscall that is missing in a syscall handler of your own, plugged in through subclasses of the builder and the emulator:
 
 ```java
 class FooSyscallHandler extends ARM64SyscallHandler {          // ARM32SyscallHandler for 32-bit
@@ -348,12 +351,9 @@ class FooSyscallHandler extends ARM64SyscallHandler {          // ARM32SyscallHa
     protected boolean handleUnknownSyscall(Emulator<?> emulator, int NR) {
         Backend backend = emulator.getBackend();
         switch (NR) {
-            case 168: { // getcpu(unsigned *cpu, unsigned *node, ...)
-                UnidbgPointer cpu = UnidbgPointer.register(emulator, Arm64Const.UC_ARM64_REG_X0);
-                cpu.setInt(0, 0);
-                backend.reg_write(Arm64Const.UC_ARM64_REG_X0, 0); // the return value
+            case 282: // userfaultfd, which the device refuses to the app
+                backend.reg_write(Arm64Const.UC_ARM64_REG_X0, -UnixEmulator.EPERM); // the return value, or the negative errno
                 return true;
-            }
         }
         return super.handleUnknownSyscall(emulator, NR);
     }

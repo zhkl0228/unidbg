@@ -2,6 +2,7 @@ package com.github.unidbg.linux.signal;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.GuestFaultException;
+import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.signal.AbstractSignalTask;
 import com.github.unidbg.signal.AbstractSignals;
 import com.github.unidbg.signal.AlternateStack;
@@ -37,8 +38,6 @@ public class Signals extends AbstractSignals<SigAction> {
     private static final int SIGCONT = 18;
     public static final int SIGSTOP = 19;
     private static final int SIGURG = 23;
-    static final int SIGVTALRM = 26;
-    static final int SIGPROF = 27;
     private static final int SIGWINCH = 28;
 
     private static final long IGNORED_BY_DEFAULT = bit(SIGCHLD) | bit(SIGCONT) | bit(SIGURG) | bit(SIGWINCH);
@@ -156,7 +155,8 @@ public class Signals extends AbstractSignals<SigAction> {
 
     public SignalInfo createInfo(int signum, int code) {
         ByteBuffer buffer = createBuffer(signum, code);
-        buffer.putInt(emulator.getPid()).putInt(0); // si_pid and si_uid, getuid gives 0 too
+        int uid = ((AndroidSyscallHandler) emulator.getSyscallHandler()).getCredentials().getUid();
+        buffer.putInt(emulator.getPid()).putInt(uid); // si_pid and si_uid
         return new SignalInfo(buffer.array());
     }
 
@@ -336,14 +336,6 @@ public class Signals extends AbstractSignals<SigAction> {
         }
         addPending(processPending, info);
         return false;
-    }
-
-    /**
-     * @return whether a handler of the signal is to run or has not returned yet
-     */
-    final boolean isHandled(int signum) {
-        return emulator.getThreadDispatcher().getTaskList().stream().flatMap(task -> task.getSignalTaskList().stream())
-                .anyMatch(task -> ((SignalTask) task).getSignum() == signum);
     }
 
     private long totalPending;

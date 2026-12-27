@@ -1,0 +1,127 @@
+package com.github.unidbg.linux.syscall;
+
+import com.github.unidbg.pointer.UnidbgPointer;
+import com.github.unidbg.unix.UnixEmulator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * What prctl keeps for the process, of which nothing else depends here.
+ */
+public final class ProcessOptions {
+
+    private static final Logger log = LoggerFactory.getLogger(ProcessOptions.class);
+
+    private static final int PR_SET_PDEATHSIG = 1;
+    private static final int PR_GET_PDEATHSIG = 2;
+    private static final int PR_GET_DUMPABLE = 3;
+    private static final int PR_SET_DUMPABLE = 4;
+    private static final int PR_GET_KEEPCAPS = 7;
+    private static final int PR_SET_KEEPCAPS = 8;
+    private static final int PR_GET_SECCOMP = 21;
+    private static final int PR_CAPBSET_READ = 23;
+    private static final int PR_CAPBSET_DROP = 24;
+    private static final int PR_GET_SECUREBITS = 27;
+    private static final int PR_SET_SECUREBITS = 28;
+    private static final int PR_SET_TIMERSLACK = 29;
+    private static final int PR_GET_TIMERSLACK = 30;
+    private static final int PR_SET_CHILD_SUBREAPER = 36;
+    private static final int PR_GET_CHILD_SUBREAPER = 37;
+    private static final int PR_SET_NO_NEW_PRIVS = 38;
+    private static final int PR_GET_NO_NEW_PRIVS = 39;
+    private static final int PR_SET_THP_DISABLE = 41;
+    private static final int PR_GET_THP_DISABLE = 42;
+
+    private static final int DEFAULT_TIMER_SLACK = 50000; // nanoseconds
+
+    private final Credentials credentials;
+
+    /**
+     * By the option that sets it, 0 for one that is not in it. That of PR_SET_DUMPABLE is so too: once a child of zygote has done
+     * setresuid to the uid of the app, it is that of /proc/sys/fs/suid_dumpable, 0 by default on Android.
+     */
+    private final Map<Integer, Integer> values = new HashMap<>();
+
+    private long droppedCapabilities; // of the bounding set, a bit for each
+
+    public ProcessOptions(Credentials credentials) {
+        this.credentials = credentials;
+    }
+
+    private int get(int option) {
+        return values.getOrDefault(option, 0);
+    }
+
+    private int set(int option, long value, int max) {
+        if (value < 0 || value > max) {
+            return -UnixEmulator.EINVAL;
+        }
+        values.put(option, (int) value);
+        return 0;
+    }
+
+    /**
+     * @param argument the one after the option
+     * @param pointer  the same, for an option that gives something there
+     */
+    public int call(int option, long argument, UnidbgPointer pointer) {
+        switch (option) {
+            case PR_SET_PDEATHSIG:
+                return set(option, argument, 64);
+            case PR_GET_PDEATHSIG:
+                pointer.setInt(0, get(PR_SET_PDEATHSIG));
+                return 0;
+            case PR_SET_DUMPABLE:
+            case PR_SET_KEEPCAPS:
+                return set(option, argument, 1);
+            case PR_GET_DUMPABLE:
+                return get(PR_SET_DUMPABLE);
+            case PR_GET_KEEPCAPS:
+                return get(PR_SET_KEEPCAPS);
+            case PR_GET_SECCOMP:
+                return 0;
+            case PR_CAPBSET_READ:
+                return Credentials.isCapability(argument) ? (int) (~droppedCapabilities >> argument & 1) : -UnixEmulator.EINVAL;
+            case PR_CAPBSET_DROP:
+                return dropCapability(argument);
+            case PR_SET_SECUREBITS:
+                return credentials.isRoot() ? set(option, argument, 0xff) : -UnixEmulator.EPERM;
+            case PR_GET_SECUREBITS:
+                return get(PR_SET_SECUREBITS);
+            case PR_SET_TIMERSLACK:
+                return set(option, argument, Integer.MAX_VALUE);
+            case PR_GET_TIMERSLACK:
+                return get(PR_SET_TIMERSLACK) == 0 ? DEFAULT_TIMER_SLACK : get(PR_SET_TIMERSLACK);
+            case PR_SET_CHILD_SUBREAPER:
+            case PR_SET_THP_DISABLE:
+                return set(option, argument == 0 ? 0 : 1, 1);
+            case PR_GET_CHILD_SUBREAPER:
+                pointer.setInt(0, get(PR_SET_CHILD_SUBREAPER));
+                return 0;
+            case PR_GET_THP_DISABLE:
+                return get(PR_SET_THP_DISABLE);
+            case PR_SET_NO_NEW_PRIVS:
+                return argument == 1 ? set(option, 1, 1) : -UnixEmulator.EINVAL; // for good
+            case PR_GET_NO_NEW_PRIVS:
+                return get(PR_SET_NO_NEW_PRIVS);
+            default:
+                log.warn("prctl fails with EINVAL for an option that is not implemented: option={}, argument=0x{}", option, Long.toHexString(argument));
+                return -UnixEmulator.EINVAL;
+        }
+    }
+
+    private int dropCapability(long capability) {
+        if (!credentials.isRoot()) {
+            return -UnixEmulator.EPERM;
+        }
+        if (!Credentials.isCapability(capability)) {
+            return -UnixEmulator.EINVAL;
+        }
+        droppedCapabilities |= 1L << capability;
+        return 0;
+    }
+
+}

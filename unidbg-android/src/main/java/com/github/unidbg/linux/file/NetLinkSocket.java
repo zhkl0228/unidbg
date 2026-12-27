@@ -22,6 +22,7 @@ public class NetLinkSocket extends SocketIO implements FileIO {
     private final Emulator<?> emulator;
 
     public NetLinkSocket(Emulator<?> emulator) {
+        super(AF_NETLINK, SOCK_RAW);
         this.emulator = emulator;
     }
 
@@ -141,36 +142,6 @@ public class NetLinkSocket extends SocketIO implements FileIO {
     }
 
     @Override
-    protected int getTcpNoDelay() {
-        throw new UnsupportedOperationException(getClass().getName());
-    }
-
-    @Override
-    protected void setTcpNoDelay(int tcpNoDelay) {
-        throw new UnsupportedOperationException(getClass().getName());
-    }
-
-    @Override
-    protected void setReuseAddress(int reuseAddress) {
-        throw new UnsupportedOperationException(getClass().getName());
-    }
-
-    @Override
-    protected void setKeepAlive(int keepAlive) {
-        throw new UnsupportedOperationException(getClass().getName());
-    }
-
-    @Override
-    protected void setSendBufferSize(int size) {
-        throw new UnsupportedOperationException(getClass().getName());
-    }
-
-    @Override
-    protected void setReceiveBufferSize(int size) {
-        throw new UnsupportedOperationException(getClass().getName());
-    }
-
-    @Override
     protected InetSocketAddress getLocalSocketAddress() {
         throw new UnsupportedOperationException(getClass().getName());
     }
@@ -190,5 +161,4 @@ public class NetLinkSocket extends SocketIO implements FileIO {
         netlinkType = 0;
         netlinkFlags = 0;
     }
-
 }

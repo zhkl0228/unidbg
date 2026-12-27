@@ -28,7 +28,7 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     }
 
     private TcpSocket(Emulator<?> emulator, short family, TcpChannel channel) {
-        super(family);
+        super(family, SOCK_STREAM, IPPROTO_TCP);
         this.emulator = emulator;
         this.family = family;
         this.channel = channel;
@@ -166,6 +166,11 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     }
 
     @Override
+    protected boolean isListening() {
+        return channel.isListening();
+    }
+
+    @Override
     public int listen(int backlog) {
         return channel.listen(backlog);
     }
@@ -183,6 +188,7 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
                 return null;
             }
             TcpSocket io = new TcpSocket(emulator, family, connection);
+            io.inheritOptions(this);
             if (addr != null) {
                 io.getpeername(addr, addrlen);
             }
@@ -240,11 +246,6 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     @Override
     protected void setTcpNoDelay(int tcpNoDelay) throws IOException {
         channel.setOption(StandardSocketOptions.TCP_NODELAY, tcpNoDelay != 0);
-    }
-
-    @Override
-    protected int getTcpNoDelay() {
-        return Boolean.TRUE.equals(channel.getOption(StandardSocketOptions.TCP_NODELAY)) ? 1 : 0;
     }
 
     @Override

@@ -3,7 +3,6 @@ package com.github.unidbg.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.unix.UnixEmulator;
-import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,17 +13,12 @@ public abstract class AbstractFileIO implements NewFileIO {
 
     private static final Logger log = LoggerFactory.getLogger(AbstractFileIO.class);
 
-    private static final int F_GETFD = 1; /* get file descriptor flags */
-    private static final int F_SETFD = 2; /* set file descriptor flags */
     public static final int F_GETFL = 3; /* get file status flags */
     public static final int F_SETFL = 4; /* set file status flags */
     private static final int F_SETLK = 6; /* Set record locking info (non-blocking).  */
     private static final int F_SETLKW = 7; /* Set record locking info (blocking).	*/
     private static final int F_ADDFILESIGS = 61; /* add signature from same file (used by dyld for shared libs) */
 
-    private static final int FD_CLOEXEC = 1;
-
-    protected int op;
     protected int oflags;
 
     protected AbstractFileIO(int oflags) {
@@ -36,11 +30,6 @@ public abstract class AbstractFileIO implements NewFileIO {
     @Override
     public int fcntl(Emulator<?> emulator, int cmd, long arg) {
         switch (cmd) {
-            case F_GETFD:
-                return op;
-            case F_SETFD:
-                op = (int) arg & FD_CLOEXEC;
-                return 0;
             case F_GETFL:
                 return oflags;
             case F_SETFL:
@@ -51,7 +40,8 @@ public abstract class AbstractFileIO implements NewFileIO {
             case F_ADDFILESIGS:
                 return 0;
         }
-        throw new UnsupportedOperationException(getClass().getName() + ", cmd=" + cmd + ", arg=0x" + Long.toHexString(arg & 0xffffffffL) + ", this=" + this);
+        log.warn("fcntl fails with EINVAL for a command that is not implemented: cmd={}, arg=0x{}, file={} of {}, LR={}", cmd, Long.toHexString(arg), this, getClass().getName(), emulator.getContext().getLRPointer());
+        return -UnixEmulator.EINVAL;
     }
 
     @Override
@@ -59,7 +49,8 @@ public abstract class AbstractFileIO implements NewFileIO {
         if (log.isTraceEnabled()) {
             emulator.attach().debug("Unsupported ioctl request=0x" + Long.toHexString(request) + " on " + getClass().getName());
         }
-        throw new AbstractMethodError(getClass().getName() + ": request=0x" + Long.toHexString(request) + ", argp=0x" + Long.toHexString(argp));
+        log.warn("ioctl fails with ENOTTY for a request that is not implemented: request=0x{}, argp=0x{}, file={} of {}, LR={}", Long.toHexString(request), Long.toHexString(argp), this, getClass().getName(), emulator.getContext().getLRPointer());
+        return -UnixEmulator.ENOTTY;
     }
 
     @Override
@@ -102,14 +93,17 @@ public abstract class AbstractFileIO implements NewFileIO {
         return -UnixEmulator.ENOTSOCK;
     }
 
+    /**
+     * That of what has no position, like a socket. A file has its own, which leaves a whence here that it does not know.
+     */
     @Override
     public long lseek(long offset, int whence) {
-        throw new AbstractMethodError("class=" + getClass() + ", offset=0x" + Long.toHexString(offset) + ", whence=" + whence + ", path=" + getPath());
+        return whence >= SEEK_SET && whence <= SEEK_END ? -UnixEmulator.ESPIPE : -UnixEmulator.EINVAL;
     }
 
     @Override
     public int ftruncate(long length) {
-        throw new UnsupportedOperationException(getClass().getName());
+        return -UnixEmulator.EINVAL; // it has no length
     }
 
     @Override
@@ -140,19 +134,36 @@ public abstract class AbstractFileIO implements NewFileIO {
         throw new AbstractMethodError(getClass().getName());
     }
 
+    private static final int O_ACCMODE = 3;
+    private static final int O_RDONLY = 0;
+    private static final int O_WRONLY = 1;
+
+    /**
+     * That of what nothing can be written to, like a directory or a file of epoll.
+     */
     @Override
     public int write(byte[] data) {
-        throw new UnsupportedOperationException(Inspector.inspectString(data, getClass().getName()));
+        return (oflags & O_ACCMODE) == O_RDONLY ? -UnixEmulator.EBADF : -UnixEmulator.EINVAL;
     }
 
+    /**
+     * That of what nothing can be read from.
+     */
     @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        throw new UnsupportedOperationException(getClass().getName());
+        return (oflags & O_ACCMODE) == O_WRONLY ? -UnixEmulator.EBADF : -UnixEmulator.EINVAL;
     }
 
     @Override
     public int pread(Backend backend, Pointer buffer, int count, long offset) {
-        throw new UnsupportedOperationException(getClass().getName());
+        long position = lseek(0, SEEK_CUR);
+        if (position < 0) {
+            return (int) position; // a pipe or a socket
+        }
+        lseek(offset, SEEK_SET);
+        int read = read(backend, buffer, count);
+        lseek(position, SEEK_SET);
+        return read;
     }
 
     @Override

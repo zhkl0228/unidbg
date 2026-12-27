@@ -4,14 +4,62 @@ import com.github.unidbg.file.BaseInode;
 
 import java.io.File;
 import java.nio.file.attribute.FileTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
- * The mode and the owner that the guest gives a file last as long as the emulator does.
+ * The mode, the owner and the extended attributes that the guest gives a file last as long as the emulator does.
  */
 public final class Inode extends BaseInode {
 
+    /**
+     * The extended attributes by their names, in the order in which the guest set them.
+     */
+    private final Map<String, byte[]> attributes = new LinkedHashMap<>();
+
     Inode(long number, File file) {
         super(number, file);
+    }
+
+    private File lastFile; // the name on the host that went last
+
+    void setLastFile(File file) {
+        lastFile = file;
+    }
+
+    /**
+     * @return where the file is on the host, or was as long as it had a name, null when it is in memory only
+     */
+    File getPlace() {
+        File file = getFile();
+        return file == null ? lastFile : file;
+    }
+
+    public Map<String, byte[]> getAttributes() {
+        return attributes;
+    }
+
+    /**
+     * @param value null to remove it
+     */
+    public void setAttribute(String name, byte[] value) {
+        if (value == null) {
+            attributes.remove(name);
+        } else {
+            attributes.put(name, value);
+        }
+        setChanged();
+    }
+
+    /**
+     * @param mode the permission bits
+     * @return that of a file in memory, which has no name in the file system
+     */
+    public static Inode createNameless(int mode) {
+        Inode inode = new Inode(nextAnonymous(), null);
+        inode.setDeleted();
+        inode.setMode(mode);
+        return inode;
     }
 
     /**

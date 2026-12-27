@@ -267,7 +267,14 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
 
     @Override
     protected int fcntl(Emulator<?> emulator, int fd, int cmd, long arg) {
-        return cmd == F_DUPFD || cmd == getDupCloexecCommand() ? dup2(fd, getFreeFd((int) arg)) : super.fcntl(emulator, fd, cmd, arg);
+        if (cmd != F_DUPFD && cmd != getDupCloexecCommand()) {
+            return super.fcntl(emulator, fd, cmd, arg);
+        }
+        int copy = dup2(fd, getFreeFd((int) arg));
+        if (copy >= 0) {
+            setCloseOnExec(copy, cmd != F_DUPFD);
+        }
+        return copy;
     }
 
     protected final int dup(Emulator<?> emulator) {
@@ -321,7 +328,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     /**
      * @return how many bytes the buffers of an iovec hold
      */
-    protected static int getCapacity(Emulator<?> emulator, Pointer iov, int iovcnt) {
+    public static int getCapacity(Emulator<?> emulator, Pointer iov, int iovcnt) {
         long pointerSize = emulator.getPointerSize(); // of iov_base, and of iov_len, whose low word is read
         int capacity = 0;
         for (int i = 0; i < iovcnt; i++) {
@@ -333,7 +340,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     /**
      * What the buffers of an iovec hold, one after the other.
      */
-    protected static byte[] gather(Emulator<?> emulator, Pointer iov, int iovcnt) {
+    public static byte[] gather(Emulator<?> emulator, Pointer iov, int iovcnt) {
         long pointerSize = emulator.getPointerSize();
         ByteBuffer buffer = ByteBuffer.allocate(getCapacity(emulator, iov, iovcnt));
         for (int i = 0; i < iovcnt; i++) {
@@ -348,7 +355,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     /**
      * Makes one read, and fills the buffers of an iovec with it, one after the other.
      */
-    protected static int scatter(Emulator<?> emulator, Pointer iov, int iovcnt, ToIntFunction<Pointer> read) {
+    public static int scatter(Emulator<?> emulator, Pointer iov, int iovcnt, ToIntFunction<Pointer> read) {
         Memory buffer = new Memory(Math.max(getCapacity(emulator, iov, iovcnt), 1));
         int count = read.applyAsInt(buffer);
         scatter(emulator, iov, iovcnt, buffer, count);

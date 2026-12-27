@@ -9,8 +9,8 @@ import com.github.unidbg.unix.file.DataQueue;
  */
 class SocketBuffer extends DataQueue {
 
-    private static final int DEFAULT_SIZE = 212992; // /proc/sys/net/core/wmem_default
-    private static final int MIN_SIZE = 4608;
+    static final int DEFAULT_SIZE = 212992; // /proc/sys/net/core/wmem_default
+    static final int MIN_SIZE = 4608;
     private static final int MAX_CHUNK = 36544; // of a stream
     private static final int PAGE_SIZE = 0x1000;
     private static final int SKB_SIZE = 256;
@@ -36,7 +36,14 @@ class SocketBuffer extends DataQueue {
      * @param size SO_SNDBUF, of which Linux takes the double
      */
     void setSize(int size) {
-        this.size = Math.max(size * 2, MIN_SIZE);
+        this.size = toKept(size, MIN_SIZE);
+    }
+
+    /**
+     * @param size of SO_SNDBUF or SO_RCVBUF, for which there is a limit of the system
+     */
+    static int toKept(int size, int min) {
+        return Math.max(Math.min(size, DEFAULT_SIZE) * 2, min);
     }
 
     private static int alignPage(int size) {

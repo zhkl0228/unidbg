@@ -210,8 +210,8 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
     }
 
     @Override
-    protected void onRenamed(File oldFile, File newFile, boolean replaced) {
-        super.onRenamed(oldFile, newFile, replaced);
+    protected void onRenamed(File oldFile, File newFile, boolean replaced, DarwinInode target) {
+        super.onRenamed(oldFile, newFile, replaced, target);
         File newKey = getKey(newFile);
         boolean moved = !newKey.getParentFile().equals(getKey(oldFile).getParentFile());
         boolean links = isDirectory(newFile) && moved != replaced;

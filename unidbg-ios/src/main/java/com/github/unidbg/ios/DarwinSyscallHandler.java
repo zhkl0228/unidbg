@@ -724,9 +724,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (fd == -1) {
             return -emulator.getMemory().getLastErrno();
         }
-        if ((oflags & IOConstants.O_CLOEXEC) != 0) {
-            fdMap.get(fd).fcntl(emulator, DarwinFileIO.F_SETFD, DarwinFileIO.FD_CLOEXEC);
-        }
+        setCloseOnExec(fd, (oflags & IOConstants.O_CLOEXEC) != 0);
         if ((oflags & (IOConstants.O_CREAT | IOConstants.O_TRUNC)) == 0) {
             return fd;
         }
@@ -1920,7 +1918,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return addFileIO(queue);
     }
 
-    private final DescriptorGuards guards = new DescriptorGuards(fdMap);
+    private final DescriptorGuards guards = new DescriptorGuards(this, fdMap);
 
     protected final int guarded_open_np(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
@@ -1953,7 +1951,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     protected final int change_fdguard_np(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int fd = context.getIntArg(0);
-        int result = guards.change(emulator, fd, context.getPointerArg(1), context.getIntArg(2), context.getPointerArg(3), context.getIntArg(4), context.getPointerArg(5));
+        int result = guards.change(fd, context.getPointerArg(1), context.getIntArg(2), context.getPointerArg(3), context.getIntArg(4), context.getPointerArg(5));
         log.debug("change_fdguard_np fd={}, result={}", fd, result);
         return result;
     }

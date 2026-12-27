@@ -11,13 +11,13 @@ import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
+import org.apache.commons.codec.binary.Hex;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.SocketException;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -43,30 +43,31 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     public static final int SOCK_RAW = 3;
     public static final int SOCK_SEQPACKET = 5;
 
-    private static final int IPPROTO_IP = 0;
+    static final int IPPROTO_IP = 0;
     public static final int IPPROTO_ICMP = 1;
     public static final int IPPROTO_TCP = 6;
     public static final int IPPROTO_UDP = 17;
+    public static final int IPPROTO_ICMPV6 = 58;
 
     protected static final int SOL_SOCKET = 1;
 
     private static final int SO_REUSEADDR = 2;
     private static final int SO_ERROR = 4;
     private static final int SO_BROADCAST = 6;
-    private static final int SO_SNDBUF = 7;
-    private static final int SO_RCVBUF = 8;
+    static final int SO_SNDBUF = 7;
+    static final int SO_RCVBUF = 8;
     private static final int SO_KEEPALIVE = 9;
     private static final int SO_LINGER = 13;
+    private static final int SO_PEERCRED = 17;
     private static final int SO_RCVTIMEO = 20;
     private static final int SO_SNDTIMEO = 21;
-    protected static final int SO_PEERSEC = 31;
+    private static final int SO_ACCEPTCONN = 30;
 
     static final int SHUT_RD = 0;
     static final int SHUT_WR = 1;
     static final int SHUT_RDWR = 2;
 
-    private static final int TCP_NODELAY = 1;
-    private static final int TCP_MAXSEG = 2;
+    static final int TCP_NODELAY = 1;
 
     static final int MSG_PEEK = 0x02; /* Peek at incoming messages. */
     public static final int MSG_TRUNC = 0x20; /* The data was longer than the buffer. */
@@ -81,8 +82,25 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     public static short IFF_NOARP = 0x80; /* no ARP protocol		*/
     public static short IFF_MULTICAST = 0x1000;		/* Supports multicast		*/
 
-    protected SocketIO() {
+    private final SocketOptions options;
+
+    protected SocketIO(int domain, int type) {
+        this(domain, type, 0);
+    }
+
+    protected SocketIO(int domain, int type, int protocol) {
         super(IOConstants.O_RDWR);
+        this.options = new SocketOptions(domain, type, protocol);
+    }
+
+    /**
+     * For a socket that a listening one accepts.
+     */
+    protected final void inheritOptions(SocketIO listener) {
+        options.inherit(listener.options);
+        linger = listener.linger;
+        receiveTimeout = listener.receiveTimeout;
+        sendTimeout = listener.sendTimeout;
     }
 
     protected List<NetworkIF> getNetworkIFs(Emulator<?> emulator) throws IOException {
@@ -97,34 +115,67 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     }
 
     @Override
-    public long lseek(long offset, int whence) {
-        return -UnixEmulator.ESPIPE;
+    public int getsockopt(int level, int optname, Pointer optval, Pointer optlen) {
+        byte[] value = level == SOL_SOCKET ? getSocketOption(optname, optlen.getInt(0)) : null;
+        if (value == null) {
+            value = options.get(level, optname);
+        }
+        if (value == null) {
+            int errno = options.getLevelError(level, false);
+            if (errno != 0) {
+                return -errno;
+            }
+            log.warn("getsockopt fails with ENOPROTOOPT for an option that is not implemented: file={}, level={}, optname={}, optlen={}", this, level, optname, optlen.getInt(0));
+            return -UnixEmulator.ENOPROTOOPT;
+        }
+        int size = Math.min(value.length, optlen.getInt(0));
+        optval.write(0, value, 0, size);
+        optlen.setInt(0, size);
+        return 0;
     }
 
-    @Override
-    public int getsockopt(int level, int optname, Pointer optval, Pointer optlen) {
-        try {
-            switch (level) {
-                case SOL_SOCKET:
-                    if (optname == SO_ERROR) {
-                        optlen.setInt(0, 4);
-                        optval.setInt(0, takeError());
-                        return 0;
-                    }
-                    break;
-                case IPPROTO_TCP:
-                    if (optname == TCP_NODELAY) {
-                        optlen.setInt(0, 4);
-                        optval.setInt(0, getTcpNoDelay());
-                        return 0;
-                    }
-                    break;
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+    /**
+     * @param size what the guest has room for, by which a struct timeval of 64-bit code is known
+     * @return null for one that is only a number
+     */
+    private byte[] getSocketOption(int optname, int size) {
+        switch (optname) {
+            case SO_ERROR:
+                return SocketOptions.toBytes(takeError());
+            case SO_ACCEPTCONN:
+                return SocketOptions.toBytes(isListening() ? 1 : 0);
+            case SO_LINGER:
+                return linger.clone();
+            case SO_PEERCRED:
+                return SocketOptions.toBytes(peer);
+            case SO_RCVTIMEO:
+                return toTimeval(receiveTimeout, size);
+            case SO_SNDTIMEO:
+                return toTimeval(sendTimeout, size);
+            default:
+                return null;
         }
-        throw new AbstractMethodError(getClass().getName() + ": getsockopt level=" + level + ", optname=" + optname + ", optval=" + optval + ", optlen=" + optlen);
     }
+
+    private static byte[] toTimeval(long millis, int size) {
+        int seconds = (int) (millis / 1000), micros = (int) (millis % 1000 * 1000);
+        return size < 16 ? SocketOptions.toBytes(seconds, micros) : SocketOptions.toBytes(seconds, 0, micros, 0);
+    }
+
+    protected boolean isListening() {
+        return false;
+    }
+
+    /**
+     * The process, user and group at the other end.
+     */
+    private int[] peer = {0, -1, -1};
+
+    public final void setPeer(int pid, int uid, int gid) {
+        peer = new int[]{pid, uid, gid};
+    }
+
+    private byte[] linger = new byte[8];
 
     /**
      * @return the errno of what went wrong since the last call, which gives it once, else 0
@@ -145,82 +196,70 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         return false;
     }
 
-    protected abstract int getTcpNoDelay() throws SocketException;
-
     @Override
     public int setsockopt(int level, int optname, Pointer optval, int optlen) {
         try {
-            switch (level) {
-                case SOL_SOCKET:
-                    switch (optname) {
-                        case SO_REUSEADDR:
-                            if (optlen != 4) {
-                                throw new IllegalStateException("optlen=" + optlen);
-                            }
-                            setReuseAddress(optval.getInt(0));
-                            return 0;
-                        case SO_BROADCAST:
-                            if (optlen != 4) {
-                                throw new IllegalStateException("optlen=" + optlen);
-                            }
-                            setBroadcast(optval.getInt(0));
-                            return 0;
-                        case SO_SNDBUF:
-                            if (optlen != 4) {
-                                throw new IllegalStateException("optlen=" + optlen);
-                            }
-                            setSendBufferSize(optval.getInt(0));
-                            return 0;
-                        case SO_RCVBUF:
-                            if (optlen != 4) {
-                                throw new IllegalStateException("optlen=" + optlen);
-                            }
-                            setReceiveBufferSize(optval.getInt(0));
-                            return 0;
-                        case SO_KEEPALIVE:
-                            if (optlen != 4) {
-                                throw new IllegalStateException("optlen=" + optlen);
-                            }
-                            setKeepAlive(optval.getInt(0));
-                            return 0;
-                        case SO_LINGER:
-                            if (optlen != 8) {
-                                throw new IllegalStateException("optlen=" + optlen);
-                            }
-                            setLinger(optval.getInt(0) == 0 ? -1 : optval.getInt(4));
-                            return 0;
-                        case SO_RCVTIMEO:
-                            receiveTimeout = getMillis(optval, optlen);
-                            return 0;
-                        case SO_SNDTIMEO:
-                            sendTimeout = getMillis(optval, optlen);
-                            return 0;
-                    }
-                    break;
-                case IPPROTO_TCP:
-                    switch (optname) {
-                        case TCP_NODELAY:
-                            if (optlen != 4) {
-                                throw new IllegalStateException("optlen=" + optlen);
-                            }
-                            setTcpNoDelay(optval.getInt(0));
-                            return 0;
-                        case TCP_MAXSEG:
-                            if (optlen != 4) {
-                                throw new IllegalStateException("optlen=" + optlen);
-                            }
-                            log.debug("setsockopt TCP_MAXSEG={}", optval.getInt(0));
-                            return 0;
-                    }
-                    break;
-                case IPPROTO_IP:
-                    return 0;
+            if (level == SOL_SOCKET && (optname == SO_LINGER || optname == SO_RCVTIMEO || optname == SO_SNDTIMEO)) {
+                return setStruct(optname, optval, optlen);
             }
+            Integer result = options.set(level, optname, optval, optlen);
+            if (result == null) {
+                int errno = options.getLevelError(level, true);
+                if (errno != 0) {
+                    return -errno;
+                }
+                log.warn("setsockopt does nothing for an option that is not implemented: file={}, level={}, optname={}, optval={}", this, level, optname, Hex.encodeHexString(optval.getByteArray(0, optlen)));
+                return 0;
+            }
+            if (result == 0 && level == SOL_SOCKET) {
+                onSocketOption(optname, optval.getInt(0));
+            } else if (result == 0 && level == IPPROTO_TCP && optname == TCP_NODELAY) {
+                setTcpNoDelay(optval.getInt(0));
+            }
+            return result;
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
 
-        log.warn("setsockopt level={}, optname={}, optval={}, optlen={}", level, optname, optval, optlen);
+    private void onSocketOption(int optname, int value) throws IOException {
+        switch (optname) {
+            case SO_REUSEADDR:
+                setReuseAddress(value);
+                break;
+            case SO_BROADCAST:
+                setBroadcast(value);
+                break;
+            case SO_SNDBUF:
+                setSendBufferSize(value);
+                break;
+            case SO_RCVBUF:
+                setReceiveBufferSize(value);
+                break;
+            case SO_KEEPALIVE:
+                setKeepAlive(value);
+                break;
+        }
+    }
+
+    private int setStruct(int optname, Pointer optval, int optlen) throws IOException {
+        if (optlen < 8) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (optname == SO_LINGER) {
+            linger = optval.getByteArray(0, 8);
+            setLinger(optval.getInt(0) == 0 ? -1 : optval.getInt(4));
+            return 0;
+        }
+        long millis = getMillis(optval, optlen);
+        if (millis < 0) {
+            return -UnixEmulator.EDOM;
+        }
+        if (optname == SO_RCVTIMEO) {
+            receiveTimeout = millis;
+        } else {
+            sendTimeout = millis;
+        }
         return 0;
     }
 
@@ -242,11 +281,15 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
 
     /**
      * @param optlen the size of the struct timeval, which has two numbers of the size of a pointer
+     * @return -1 for one that cannot be
      */
     private static long getMillis(Pointer timeval, int optlen) {
-        boolean is64Bit = optlen == 16;
+        boolean is64Bit = optlen >= 16;
         long seconds = is64Bit ? timeval.getLong(0) : timeval.getInt(0);
         long micros = is64Bit ? timeval.getLong(8) : timeval.getInt(4);
+        if (micros < 0 || micros >= 1000000) {
+            return -1;
+        }
         return TimeUnit.SECONDS.toMillis(seconds) + (micros + 999) / 1000; // 0 is no limit
     }
 
@@ -264,15 +307,23 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     protected void setLinger(int seconds) throws IOException {
     }
 
-    protected abstract void setTcpNoDelay(int tcpNoDelay) throws IOException;
+    /**
+     * These only mean something for a socket of the host.
+     */
+    protected void setTcpNoDelay(int tcpNoDelay) throws IOException {
+    }
 
-    protected abstract void setReuseAddress(int reuseAddress) throws IOException;
+    protected void setReuseAddress(int reuseAddress) throws IOException {
+    }
 
-    protected abstract void setKeepAlive(int keepAlive) throws IOException;
+    protected void setKeepAlive(int keepAlive) throws IOException {
+    }
 
-    protected abstract void setSendBufferSize(int size) throws IOException;
+    protected void setSendBufferSize(int size) throws IOException {
+    }
 
-    protected abstract void setReceiveBufferSize(int size) throws IOException;
+    protected void setReceiveBufferSize(int size) throws IOException {
+    }
 
     @Override
     public int getsockname(Pointer addr, Pointer addrlen) {

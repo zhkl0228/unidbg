@@ -229,6 +229,15 @@ final class SharedMappings {
         }
     }
 
+    boolean contains(long address) {
+        for (Mapping mapping : mappings) {
+            if (mapping.overlaps(address, address + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * What mremap moves.
      */

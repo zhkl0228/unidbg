@@ -24,7 +24,7 @@ public class UdpSocket extends InetSocketIO implements FileIO {
      * @throws UnsupportedOperationException for AF_INET6 when the host has no IPv6
      */
     public UdpSocket(Emulator<?> emulator, short family) {
-        super(family);
+        super(family, SOCK_DGRAM, IPPROTO_UDP);
         this.channel = new UdpChannel(family != AF_INET);
         if (emulator.getSyscallHandler().isVerbose()) {
             System.out.printf("Udp opened '%s' from %s%n", this, emulator.getContext().getLRPointer());
@@ -142,11 +142,6 @@ public class UdpSocket extends InetSocketIO implements FileIO {
     }
 
     @Override
-    protected void setKeepAlive(int keepAlive) {
-        // Linux takes it, and it means nothing without a connection
-    }
-
-    @Override
     protected void setSendBufferSize(int size) throws IOException {
         channel.setOption(StandardSocketOptions.SO_SNDBUF, size);
     }
@@ -164,15 +159,5 @@ public class UdpSocket extends InetSocketIO implements FileIO {
     @Override
     protected void setBroadcast(int broadcast) throws IOException {
         channel.setOption(StandardSocketOptions.SO_BROADCAST, broadcast != 0);
-    }
-
-    @Override
-    protected void setTcpNoDelay(int tcpNoDelay) {
-        throw new AbstractMethodError();
-    }
-
-    @Override
-    protected int getTcpNoDelay() {
-        throw new AbstractMethodError();
     }
 }

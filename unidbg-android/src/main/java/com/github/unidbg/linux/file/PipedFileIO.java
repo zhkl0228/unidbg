@@ -42,11 +42,6 @@ abstract class PipedFileIO extends BaseAndroidFileIO implements AndroidFileIO {
     }
 
     @Override
-    public final long lseek(long offset, int whence) {
-        return -UnixEmulator.ESPIPE;
-    }
-
-    @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
         stat.st_dev = 0;
         stat.setSt_ino(buffer.inode);

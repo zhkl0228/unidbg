@@ -97,7 +97,7 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
     /**
      * @param path of the guest, for a file or a directory that is not on the host
      */
-    public final I getInode(String path) {
+    public I getInode(String path) {
         return memoryInodes.computeIfAbsent(path, key -> createInode(++lastInode, null));
     }
 
@@ -528,8 +528,9 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
 
     /**
      * @param replaced whether there was another one with the new name
+     * @param target   what {@link #beforeDelete(File)} gave for that one, null without one
      */
-    protected void onRenamed(File oldFile, File newFile, boolean replaced) {
+    protected void onRenamed(File oldFile, File newFile, boolean replaced, I target) {
         File oldKey = getKey(oldFile), newKey = getKey(newFile);
         hostInodes.remove(newKey); // of one that the host deleted
         String oldPrefix = oldKey.getPath() + File.separator;
@@ -782,6 +783,7 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
                 return -UnixEmulator.EINVAL;
             }
             boolean replaced = exists(newFile);
+            I target = null;
             if (replaced) {
                 if (isSameFile(oldFile, newFile)) {
                     return 0;
@@ -795,7 +797,7 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
                 if (directory && !isEmpty(newFile)) {
                     return -UnixEmulator.ENOTEMPTY;
                 }
-                beforeDelete(newFile);
+                target = beforeDelete(newFile);
                 if (directory) {
                     FileUtils.deleteDirectory(newFile);
                 }
@@ -803,7 +805,7 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
 
             FileUtils.forceMkdir(newFile.getParentFile()); // see mkdir
             Files.move(oldFile.toPath(), newFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            onRenamed(oldFile, newFile, replaced);
+            onRenamed(oldFile, newFile, replaced, target);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

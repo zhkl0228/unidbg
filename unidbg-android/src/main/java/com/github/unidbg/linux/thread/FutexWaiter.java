@@ -7,66 +7,79 @@ import com.sun.jna.Pointer;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
-public abstract class FutexWaiter extends AndroidWaiter {
+/**
+ * A thread that waits for FUTEX_WAKE. It goes on as well when the word has another value, as a thread that ends clears one without
+ * waking anybody.
+ */
+public class FutexWaiter extends AndroidWaiter {
 
-    private final Pointer uaddr;
+    private Pointer uaddr;
     private final int val;
+    private final int bits;
+    private final Long endNanos; // of System.nanoTime, null to wait without a limit
+    private boolean moved;
+    private boolean wokenUp;
+    private boolean interrupted;
 
-    public FutexWaiter(Pointer uaddr, int val) {
+    /**
+     * @param bits  only a wake with one of them wakes the thread
+     * @param nanos how long it waits at most, null for as long as it takes
+     */
+    public FutexWaiter(Pointer uaddr, int val, int bits, Long nanos) {
         this.uaddr = uaddr;
         this.val = val;
+        this.bits = bits;
+        this.endNanos = nanos == null ? null : (Long) (System.nanoTime() + nanos);
     }
-
-    private boolean interrupted;
 
     @Override
     public void onSignal(SignalTask task) {
         super.onSignal(task);
-
-        if (!wokenUp && isInterruptedBy(task)) {
+        // with a time limit not even SA_RESTART lets it go on
+        if (!wokenUp && (endNanos != null || task.interruptsCall(false))) {
             interrupted = true;
         }
     }
 
-    /**
-     * @return whether the signal ends the wait
-     */
-    protected abstract boolean isInterruptedBy(SignalTask task);
+    private boolean isTimedOut() {
+        return endNanos != null && System.nanoTime() - endNanos >= 0;
+    }
 
     @Override
     public boolean canDispatch() {
-        if (wokenUp || interrupted) {
+        if (wokenUp || interrupted || !moved && uaddr.getInt(0) != val || isTimedOut()) {
             return true;
         }
-        int old = uaddr.getInt(0);
-        return old != val;
+        if (endNanos != null) {
+            Thread.yield();
+        }
+        return false;
     }
 
     @Override
     public final void onContinueRun(Emulator<?> emulator) {
         super.onContinueRun(emulator);
-
-        if (interrupted) {
-            emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, -UnixEmulator.EINTR);
-        } else if (wokenUp) {
-            emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, 0);
-        } else {
-            onContinueRunInternal(emulator);
-        }
+        int result = interrupted ? -UnixEmulator.EINTR : wokenUp ? 0 : isTimedOut() ? -UnixEmulator.ETIMEDOUT : -UnixEmulator.EAGAIN;
+        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, result);
     }
 
-    protected void onContinueRunInternal(Emulator<?> emulator) {
+    /**
+     * @return whether the thread waits there for one of the bits
+     */
+    public final boolean isWaiting(Pointer uaddr, int bits) {
+        return !wokenUp && !interrupted && (this.bits & bits) != 0 && this.uaddr.equals(uaddr);
     }
 
-    protected boolean wokenUp;
+    public final void wakeUp() {
+        wokenUp = true;
+    }
 
-    public boolean wakeUp(Pointer uaddr) {
-        if (!interrupted && this.uaddr.equals(uaddr)) {
-            this.wokenUp = true;
-            return true;
-        } else {
-            return false;
-        }
+    /**
+     * @param uaddr where the thread waits from now on
+     */
+    public final void move(Pointer uaddr) {
+        this.uaddr = uaddr;
+        moved = true;
     }
 
 }

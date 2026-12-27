@@ -29,6 +29,9 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
         if (cmd == F_GETFL) {
             return oflags & ~(IOConstants.O_CREAT | IOConstants.O_EXCL | IOConstants.O_TRUNC | IOConstants.O_CLOEXEC); // those are for open only
         }
+        if (cmd == F_ADD_SEALS || cmd == F_GET_SEALS) {
+            return -UnixEmulator.EINVAL; // only for a file in memory
+        }
         return super.fcntl(emulator, cmd, arg);
     }
 

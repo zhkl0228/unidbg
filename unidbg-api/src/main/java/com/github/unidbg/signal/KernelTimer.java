@@ -1,4 +1,4 @@
-package com.github.unidbg.linux.signal;
+package com.github.unidbg.signal;
 
 import java.util.function.LongSupplier;
 
@@ -37,14 +37,14 @@ public class KernelTimer {
         this.expired = false;
     }
 
-    final boolean isRunning() {
+    public final boolean isRunning() {
         return running;
     }
 
     /**
      * @return whether its time has come, for {@link #expire()}
      */
-    final boolean isDue() {
+    public final boolean isDue() {
         return running && clock.getAsLong() - expiryNanos >= 0;
     }
 
@@ -99,7 +99,7 @@ public class KernelTimer {
     /**
      * @return as {@link #getRemainingNanos()}, but for one that has expired what it would be if it had gone on
      */
-    final long getNextNanos() {
+    public final long getNextNanos() {
         if (!expired || intervalNanos == 0) {
             return getRemainingNanos();
         }

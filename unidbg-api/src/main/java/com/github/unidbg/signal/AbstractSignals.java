@@ -192,6 +192,14 @@ public abstract class AbstractSignals<A extends SignalAction> {
     }
 
     /**
+     * @return whether a handler of the signal is to run or has not returned yet
+     */
+    public final boolean isHandled(int signum) {
+        return emulator.getThreadDispatcher().getTaskList().stream().flatMap(task -> task.getSignalTaskList().stream())
+                .anyMatch(task -> ((AbstractSignalTask) task).getSignum() == signum);
+    }
+
+    /**
      * @return the signals that the thread blocks
      */
     public final long getMask(Task task) {

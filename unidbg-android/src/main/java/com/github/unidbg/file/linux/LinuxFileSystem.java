@@ -31,9 +31,64 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
         super(emulator, rootDir);
     }
 
+    private final FileEvents events = new FileEvents(this::findInode);
+
+    public FileEvents getEvents() {
+        return events;
+    }
+
     @Override
     protected Inode createInode(long number, File file) {
         return new Inode(number, file);
+    }
+
+    /**
+     * The directory of the process has two names.
+     */
+    @Override
+    public Inode getInode(String path) {
+        String process = "/proc/" + emulator.getPid();
+        return super.getInode(path.equals(process) || path.startsWith(process + "/") ? "/proc/self" + path.substring(process.length()) : path);
+    }
+
+    @Override
+    protected void onCreated(File file) {
+        super.onCreated(file);
+        if (events.isUsed()) {
+            events.onCreated(getKey(file), isDirectory(file));
+        }
+    }
+
+    @Override
+    protected void onLinked(File file, File link) {
+        super.onLinked(file, link);
+        if (events.isUsed()) {
+            events.onLinked(getInode(file), getKey(link));
+        }
+    }
+
+    @Override
+    protected Inode beforeDelete(File file) {
+        Inode inode = super.beforeDelete(file);
+        if (inode != null) {
+            inode.setLastFile(getKey(file));
+        }
+        return inode;
+    }
+
+    @Override
+    protected void onDeleted(File file, Inode inode, boolean directory) {
+        if (events.isUsed()) {
+            events.onDeleted(getKey(file), inode, directory);
+        }
+    }
+
+    @Override
+    protected void onRenamed(File oldFile, File newFile, boolean replaced, Inode target) {
+        super.onRenamed(oldFile, newFile, replaced, target);
+        if (events.isUsed()) {
+            events.onRenamed(getKey(oldFile), getKey(newFile), target, isDirectory(newFile));
+        }
     }
 
     @Override
@@ -115,14 +170,18 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
      * What is not known of the process is 0.
      */
     private String getProcessStat() {
-        String name = ((AndroidSyscallHandler) emulator.getSyscallHandler()).getThreadName(emulator, emulator.getPid());
+        AndroidSyscallHandler handler = (AndroidSyscallHandler) emulator.getSyscallHandler();
+        String name = handler.getThreadName(emulator, emulator.getPid());
         ThreadDispatcher dispatcher = emulator.getThreadDispatcher();
         long[] fields = new long[53]; // counted from 1, of which the first three are no numbers here
-        fields[4] = emulator.getPid(); // ppid, as getppid has it
-        fields[5] = emulator.getPid(); // pgrp
+        fields[4] = handler.getProcessIds().getParent();
+        fields[5] = handler.getProcessIds().getGroup();
+        fields[6] = handler.getProcessIds().getSession();
         fields[8] = -1; // tpgid
         fields[14] = dispatcher.getRunNanos() / NANOS_PER_TICK; // utime
-        fields[18] = 20; // priority
+        int priority = handler.getScheduling().getPriority(emulator, 0, emulator.getPid());
+        fields[18] = 40 - priority; // priority
+        fields[19] = 20 - priority; // nice
         fields[20] = Math.max(dispatcher.getTaskCount(), 1); // num_threads
         fields[25] = -1; // rsslim
         fields[28] = ((AndroidElfLoader) emulator.getMemory()).getStackStart(); // startstack

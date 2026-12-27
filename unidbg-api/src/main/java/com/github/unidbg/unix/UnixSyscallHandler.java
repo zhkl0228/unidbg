@@ -33,6 +33,7 @@ import org.slf4j.LoggerFactory;
 import java.io.DataOutput;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.HashMap;
@@ -52,6 +53,19 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
 
     protected final Map<Integer, T> fdMap = new TreeMap<>();
 
+    /**
+     * The descriptors with FD_CLOEXEC. Another one for the same file need not have it.
+     */
+    private final BitSet closeOnExec = new BitSet();
+
+    public final boolean isCloseOnExec(int fd) {
+        return closeOnExec.get(fd);
+    }
+
+    public final void setCloseOnExec(int fd, boolean closes) {
+        closeOnExec.set(fd, closes);
+    }
+
     @Override
     public T getFileIO(int fd) {
         return fdMap.get(fd);
@@ -68,19 +82,30 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
      */
     protected final T removeFile(int fd) {
         T file = fdMap.remove(fd);
-        if (file != null) {
-            closeUnused(file);
+        closeOnExec.clear(fd);
+        if (file != null && closeUnused(file)) {
+            onClosed(file);
         }
         return file;
     }
 
     /**
      * Closes a file unless it still is open somewhere.
+     *
+     * @return whether it did
      */
-    protected final void closeUnused(T file) {
-        if (!fdMap.containsValue(file) && !isOpenElsewhere(file)) {
+    protected final boolean closeUnused(T file) {
+        boolean unused = !fdMap.containsValue(file) && !isOpenElsewhere(file);
+        if (unused) {
             file.close();
         }
+        return unused;
+    }
+
+    /**
+     * The guest closed the last descriptor of the file.
+     */
+    protected void onClosed(T file) {
     }
 
     /**
@@ -305,7 +330,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             int fd = Integer.parseInt(pathname.substring(pathname.lastIndexOf("/") + 1));
             T file = fdMap.get(fd);
             if (file != null) {
-                return FileResult.success(file);
+                return FileResult.success(reopen(file, oflags));
             }
         }
         if (("/proc/" + emulator.getPid() + "/fd").equals(pathname) || "/proc/self/fd".equals(pathname)) {
@@ -316,6 +341,13 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         }
         
         return failResult;
+    }
+
+    /**
+     * The guest opens what a descriptor has, by its path in /proc/self/fd.
+     */
+    protected T reopen(T file, int oflags) {
+        return file;
     }
 
     /**
@@ -336,7 +368,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     /**
      * @param follow whether a symbolic link at the end of the path is followed
      */
-    protected final FileResult<T> lookup(Emulator<T> emulator, String path, boolean follow) {
+    public final FileResult<T> lookup(Emulator<T> emulator, String path, boolean follow) {
         T link = follow ? null : emulator.getFileSystem().getLink(path);
         return link == null ? lookup(emulator, path) : FileResult.success(link);
     }
@@ -541,7 +573,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return read;
     }
 
-    protected final int close(Emulator<?> emulator, int fd) {
+    public final int close(Emulator<?> emulator, int fd) {
         FileIO file = removeFile(fd);
         if (file != null) {
             if (verbose) {
@@ -630,6 +662,10 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
 
     protected abstract T createDriverFileIO(Emulator<?> emulator, int oflags, String pathname);
 
+    private static final int F_GETFD = 1; /* get file descriptor flags */
+    private static final int F_SETFD = 2; /* set file descriptor flags */
+    protected static final int FD_CLOEXEC = 1;
+
     protected int fcntl(Emulator<?> emulator, int fd, int cmd, long arg) {
         if (log.isDebugEnabled()) {
             log.debug("fcntl fd={}, cmd={}, arg={}", fd, cmd, arg);
@@ -639,6 +675,13 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         if (file == null) {
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
+        }
+        if (cmd == F_GETFD) {
+            return isCloseOnExec(fd) ? FD_CLOEXEC : 0;
+        }
+        if (cmd == F_SETFD) {
+            setCloseOnExec(fd, (arg & FD_CLOEXEC) != 0);
+            return 0;
         }
         return file.fcntl(emulator, cmd, arg);
     }
@@ -870,7 +913,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             return -emulator.getMemory().getLastErrno();
         }
         int ret = ftruncate(emulator, fd, length);
-        close(emulator, fd);
+        closeUnused(fdMap.remove(fd)); // of which the guest does not know
         return ret;
     }
 
