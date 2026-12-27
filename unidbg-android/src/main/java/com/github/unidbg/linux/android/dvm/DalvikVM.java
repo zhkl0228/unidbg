@@ -659,26 +659,14 @@ public class DalvikVM extends BaseVM implements VM {
         Pointer _MonitorEnter = svcMemory.registerSvc(new ArmSvc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                RegisterContext context = emulator.getContext();
-                Pointer env = context.getPointerArg(0);
-                DvmObject<?> obj = getObject(context.getPointerArg(1).toIntPeer());
-                if (log.isDebugEnabled()) {
-                    log.debug("MonitorEnter env={}, obj={}", env, obj);
-                }
-                return 0;
+                return monitorEnter(emulator.getContext());
             }
         });
 
         Pointer _MonitorExit = svcMemory.registerSvc(new ArmSvc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                RegisterContext context = emulator.getContext();
-                Pointer env = context.getPointerArg(0);
-                DvmObject<?> obj = getObject(context.getPointerArg(1).toIntPeer());
-                if (log.isDebugEnabled()) {
-                    log.debug("MonitorExit env={}, obj={}", env, obj);
-                }
-                return 0;
+                return monitorExit(emulator.getContext());
             }
         });
 
@@ -831,41 +819,21 @@ public class DalvikVM extends BaseVM implements VM {
         UnidbgPointer _AttachCurrentThread = svcMemory.registerSvc(new ArmSvc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                RegisterContext context = emulator.getContext();
-                Pointer vm = context.getPointerArg(0);
-                Pointer env = context.getPointerArg(1);
-                Pointer args = context.getPointerArg(2); // JavaVMAttachArgs*
-                if (log.isDebugEnabled()) {
-                    log.debug("AttachCurrentThread vm={}, env={}, args={}", vm, env.getPointer(0), args);
-                }
-                env.setPointer(0, _JNIEnv);
-                return JNI_OK;
+                return attachCurrentThread(emulator.getContext());
             }
         });
 
         UnidbgPointer _DetachCurrentThread = svcMemory.registerSvc(new ArmSvc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                RegisterContext context = emulator.getContext();
-                Pointer vm = context.getPointerArg(0);
-                log.debug("DetachCurrentThread vm={}", vm);
-                localRefs.detachCurrentThread();
-                return JNI_OK;
+                return detachCurrentThread(emulator.getContext());
             }
         });
 
         UnidbgPointer _GetEnv = svcMemory.registerSvc(new ArmSvc("_GetEnv") {
             @Override
             public long handle(Emulator<?> emulator) {
-                RegisterContext context = emulator.getContext();
-                Pointer vm = context.getPointerArg(0);
-                Pointer env = context.getPointerArg(1);
-                int version = context.getIntArg(2);
-                if (log.isDebugEnabled()) {
-                    log.debug("GetEnv vm={}, env={}, version=0x{}", vm, env.getPointer(0), Integer.toHexString(version));
-                }
-                env.setPointer(0, _JNIEnv);
-                return JNI_OK;
+                return getEnv(emulator.getContext());
             }
         });
 

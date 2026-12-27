@@ -18,7 +18,6 @@ import com.github.unidbg.linux.android.dvm.array.CharArray;
 import com.github.unidbg.linux.android.dvm.jni.JavaClasses;
 import com.github.unidbg.linux.android.dvm.wrapper.DvmBoolean;
 import com.github.unidbg.linux.android.dvm.wrapper.DvmInteger;
-import com.github.unidbg.thread.Task;
 import net.dongliu.apk.parser.bean.CertificateMeta;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -216,10 +215,7 @@ final class AndroidClasses {
                 return new StringObject(vm, name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('$')) + 1));
             }
             case "java/lang/Thread->getName()Ljava/lang/String;":
-                if (object == vm.runningApp.getThread(vm.getEmulator().getPid())) {
-                    return new StringObject(vm, "main");
-                }
-                break;
+                return newString(vm, vm.localRefs.getThreadName((Integer) object.getValue()));
             case "java/util/Enumeration->hasMoreElements()Z":
                 if (object instanceof Enumeration) {
                     return ((Enumeration) object).hasMoreElements();
@@ -417,10 +413,8 @@ final class AndroidClasses {
             case "android/preference/PreferenceManager->getDefaultSharedPreferences(Landroid/content/Context;)Landroid/content/SharedPreferences;":
             case "androidx/preference/PreferenceManager->getDefaultSharedPreferences(Landroid/content/Context;)Landroid/content/SharedPreferences;":
                 return vm.runningApp.getPreferences(requirePackage(vm, signature) + "_preferences");
-            case "java/lang/Thread->currentThread()Ljava/lang/Thread;": {
-                Task task = vm.getEmulator().get(Task.TASK_KEY);
-                return vm.runningApp.getThread(task == null ? vm.getEmulator().getPid() : task.getId());
-            }
+            case "java/lang/Thread->currentThread()Ljava/lang/Thread;":
+                return vm.runningApp.getThread(AndroidSyscallHandler.getCurrentThreadId(vm.getEmulator()));
             case "java/lang/Class->forName(Ljava/lang/String;)Ljava/lang/Class;":
                 return loadClass(vm, getString(args, 0));
             case "java/nio/charset/Charset->defaultCharset()Ljava/nio/charset/Charset;":

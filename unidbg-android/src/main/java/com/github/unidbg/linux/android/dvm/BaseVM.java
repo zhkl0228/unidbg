@@ -6,14 +6,18 @@ import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.linux.LinuxFileSystem;
+import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.linux.android.ElfLibraryFile;
 import com.github.unidbg.linux.android.ElfLibraryRawFile;
 import com.github.unidbg.linux.android.dvm.api.DirectByteBuffer;
 import com.github.unidbg.linux.android.dvm.apk.Apk;
 import com.github.unidbg.linux.android.dvm.apk.ApkFactory;
 import com.github.unidbg.linux.android.dvm.apk.AssetResolver;
+import com.github.unidbg.linux.android.dvm.array.PrimitiveArray;
+import com.github.unidbg.linux.android.dvm.jni.ProxyDvmObject;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.LibraryFile;
+import com.sun.jna.Pointer;
 import net.dongliu.apk.parser.bean.CertificateMeta;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -107,6 +111,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
     BaseVM(AndroidEmulator emulator, File apkFile) {
         this.emulator = emulator;
         this.localRefs = new LocalRefs(emulator, globalObjectMap);
+        this.monitors = new Monitors(emulator);
         this.apk = apkFile == null ? null : ApkFactory.createApk(apkFile);
         this.installedApp = new InstalledApp(this, emulator.is64Bit());
         if (apk != null) {
@@ -294,6 +299,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
     final Map<Integer, ObjRef> globalObjectMap = new HashMap<>();
     final Map<Integer, ObjRef> weakGlobalObjectMap = new HashMap<>();
     final LocalRefs localRefs;
+    private final Monitors monitors;
     final ReleasedCopies releasedCopies = new ReleasedCopies();
 
     private DvmClassFactory dvmClassFactory;
@@ -451,7 +457,91 @@ public abstract class BaseVM implements VM, DvmClassFactory {
     }
 
     final boolean isSameObject(UnidbgPointer ref1, UnidbgPointer ref2) {
-        return getEntry((int) UnidbgPointer.nativeValue(ref1)) == getEntry((int) UnidbgPointer.nativeValue(ref2));
+        return getEntry((int) UnidbgPointer.nativeValue(ref1)) == getEntry((int) UnidbgPointer.nativeValue(ref2)) ||
+                ref1 != null && ref2 != null && getIdentity(getObject(ref1)) == getIdentity(getObject(ref2));
+    }
+
+    /**
+     * @return what two references have in common that are to the same object. For one of the host it is that one: each call of
+     * Java that gives it makes another {@link DvmObject}.
+     */
+    private static Object getIdentity(DvmObject<?> object) {
+        return object instanceof ProxyDvmObject || object instanceof StringObject || object instanceof PrimitiveArray ? object.getValue() : object;
+    }
+
+    final int monitorEnter(RegisterContext context) {
+        DvmObject<?> object = getObject(context.getPointerArg(1));
+        if (log.isDebugEnabled()) {
+            log.debug("MonitorEnter obj={}, LR={}", object, context.getLRPointer());
+        }
+        return monitors.enter(getIdentity(object));
+    }
+
+    final int monitorExit(RegisterContext context) {
+        DvmObject<?> object = getObject(context.getPointerArg(1));
+        if (log.isDebugEnabled()) {
+            log.debug("MonitorExit obj={}, LR={}", object, context.getLRPointer());
+        }
+        if (monitors.exit(getIdentity(object))) {
+            return JNI_OK;
+        }
+        String message = "unlock of unowned monitor on object of type '" + object.getObjectType().getName() + "'";
+        log.warn("{}, LR={}", message, context.getLRPointer());
+        throwException(ProxyDvmObject.createObject(this, new IllegalMonitorStateException(message)));
+        return JNI_ERR;
+    }
+
+    private static boolean isBadVersion(int version) {
+        return version != JNI_VERSION_1_2 && version != JNI_VERSION_1_4 && version != JNI_VERSION_1_6;
+    }
+
+    final int getEnv(RegisterContext context) {
+        Pointer env = context.getPointerArg(1);
+        int version = context.getIntArg(2);
+        if (log.isDebugEnabled()) {
+            log.debug("GetEnv env={}, version=0x{}, LR={}", env, Integer.toHexString(version), context.getLRPointer());
+        }
+        if (isBadVersion(version) && version != JNI_VERSION_1_1) {
+            log.warn("GetEnv with a version that Android does not have: 0x{}, LR={}", Integer.toHexString(version), context.getLRPointer());
+            return JNI_EVERSION;
+        }
+        boolean attached = localRefs.isAttached();
+        env.setPointer(0, attached ? getJNIEnv() : null);
+        return attached ? JNI_OK : JNI_EDETACHED;
+    }
+
+    final int attachCurrentThread(RegisterContext context) {
+        Pointer env = context.getPointerArg(1);
+        Pointer args = context.getPointerArg(2); // JavaVMAttachArgs: the version, the name and the group
+        if (log.isDebugEnabled()) {
+            log.debug("AttachCurrentThread env={}, args={}, LR={}", env, args, context.getLRPointer());
+        }
+        if (!localRefs.isAttached()) {
+            if (args != null && isBadVersion(args.getInt(0))) {
+                log.warn("AttachCurrentThread with a version that Android does not have: 0x{}, LR={}", Integer.toHexString(args.getInt(0)), context.getLRPointer());
+                return JNI_EVERSION;
+            }
+            Pointer name = args == null ? null : args.getPointer(emulator.getPointerSize());
+            String threadName = localRefs.attachCurrentThread(name == null ? null : name.getString(0));
+            boolean cutsBeginning = threadName.indexOf('.') != -1 && threadName.indexOf('@') == -1; // of the name of a class
+            ((AndroidSyscallHandler) emulator.getSyscallHandler()).setThreadName(AndroidSyscallHandler.getCurrentThreadId(emulator),
+                    cutsBeginning ? threadName.substring(Math.max(threadName.length() - AndroidSyscallHandler.MAX_THREAD_NAME, 0)) : threadName);
+        }
+        env.setPointer(0, getJNIEnv());
+        return JNI_OK;
+    }
+
+    final int detachCurrentThread(RegisterContext context) {
+        if (log.isDebugEnabled()) {
+            log.debug("DetachCurrentThread LR={}", context.getLRPointer());
+        }
+        if (!localRefs.isAttached()) {
+            return JNI_ERR;
+        }
+        if (localRefs.detachCurrentThread()) {
+            monitors.exitAll();
+        }
+        return JNI_OK;
     }
 
     /**

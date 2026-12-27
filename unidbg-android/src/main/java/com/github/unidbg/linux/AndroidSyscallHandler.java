@@ -2344,7 +2344,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      */
     private final Map<Integer, String> threadNames = new HashMap<>();
 
-    private static final int MAX_THREAD_NAME = 15;
+    public static final int MAX_THREAD_NAME = 15;
 
     public final String getThreadName(Emulator<?> emulator, int tid) {
         String name = emulator.getProcessName();
@@ -2358,7 +2358,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     /**
      * @return the id of the thread that runs
      */
-    static int getCurrentThreadId(Emulator<?> emulator) {
+    public static int getCurrentThreadId(Emulator<?> emulator) {
         Task task = emulator.get(Task.TASK_KEY);
         return task == null ? emulator.getPid() : task.getId();
     }

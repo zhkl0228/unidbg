@@ -86,8 +86,9 @@ take out what gets done, and add what a change leaves open.
 ### JNI
 
 - `DestroyJavaVM` is not implemented.
-- With `ProxyClassFactory`, and from the classes of Java that `AbstractJni` calls, native code gets another object each time
-  for the same object of the host, so `IsSameObject` tells them apart.
+- An array of objects that `ProxyClassFactory` or the classes of Java behind `AbstractJni` give is a copy: what native code
+  stores to it does not get into that of the host.
+- `MonitorEnter` keeps out the threads of the guest only, not code of a harness that has the object `synchronized`.
 - The memory of `ByteBuffer.allocateDirect` stays allocated until the emulator is closed, also when no reference to the
   buffer is left.
 - With `ProxyClassFactory`, `ByteBuffer.allocateDirect` gives a buffer of the host, whose memory native code cannot reach:

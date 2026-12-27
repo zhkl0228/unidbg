@@ -3,7 +3,6 @@ package com.github.unidbg.linux.android.dvm;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.Arm64Svc;
-import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.linux.android.dvm.array.ArrayObject;
 import com.github.unidbg.memory.SvcMemory;
@@ -35,7 +34,7 @@ public class DalvikVM64 extends BaseVM implements VM {
         Pointer _GetVersion = svcMemory.registerSvc(new Arm64Svc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                return JNI_VERSION_1_8;
+                return JNI_VERSION_1_6;
             }
         });
 
@@ -657,26 +656,14 @@ public class DalvikVM64 extends BaseVM implements VM {
         Pointer _MonitorEnter = svcMemory.registerSvc(new Arm64Svc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                RegisterContext context = emulator.getContext();
-                Pointer env = context.getPointerArg(0);
-                DvmObject<?> obj = getObject(context.getPointerArg(1).toIntPeer());
-                if (log.isDebugEnabled()) {
-                    log.debug("MonitorEnter env={}, obj={}", env, obj);
-                }
-                return 0;
+                return monitorEnter(emulator.getContext());
             }
         });
 
         Pointer _MonitorExit = svcMemory.registerSvc(new Arm64Svc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                RegisterContext context = emulator.getContext();
-                Pointer env = context.getPointerArg(0);
-                DvmObject<?> obj = getObject(context.getPointerArg(1).toIntPeer());
-                if (log.isDebugEnabled()) {
-                    log.debug("MonitorExit env={}, obj={}", env, obj);
-                }
-                return 0;
+                return monitorExit(emulator.getContext());
             }
         });
 
@@ -831,38 +818,20 @@ public class DalvikVM64 extends BaseVM implements VM {
         UnidbgPointer _AttachCurrentThread = svcMemory.registerSvc(new Arm64Svc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                RegisterContext context = emulator.getContext();
-                Pointer vm = context.getPointerArg(0);
-                Pointer env = context.getPointerArg(1);
-                Pointer args = context.getPointerArg(2); // JavaVMAttachArgs*
-                log.debug("AttachCurrentThread vm={}, env={}, args={}", vm, env.getPointer(0), args);
-                env.setPointer(0, _JNIEnv);
-                return JNI_OK;
+                return attachCurrentThread(emulator.getContext());
             }
         });
         UnidbgPointer _DetachCurrentThread = svcMemory.registerSvc(new Arm64Svc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                RegisterContext context = emulator.getContext();
-                Pointer vm = context.getPointerArg(0);
-                log.debug("DetachCurrentThread vm={}", vm);
-                localRefs.detachCurrentThread();
-                return 0L;
+                return detachCurrentThread(emulator.getContext());
             }
         });
 
         UnidbgPointer _GetEnv = svcMemory.registerSvc(new Arm64Svc() {
             @Override
             public long handle(Emulator<?> emulator) {
-                RegisterContext context = emulator.getContext();
-                Pointer vm = context.getPointerArg(0);
-                Pointer env = context.getPointerArg(1);
-                int version = context.getIntArg(2);
-                if (log.isDebugEnabled()) {
-                    log.debug("GetEnv vm={}, env={}, version=0x{}", vm, env.getPointer(0), Integer.toHexString(version));
-                }
-                env.setPointer(0, _JNIEnv);
-                return JNI_OK;
+                return getEnv(emulator.getContext());
             }
         });
 

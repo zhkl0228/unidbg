@@ -38,6 +38,7 @@ final class LocalRefs {
         static final int FIRST_FRAMES = 2;
         final Deque<Frame> frames = new ArrayDeque<>();
         DvmObject<?> throwable;
+        String name; // null for one that is not attached
         JniThread() {
             pushFirstFrames();
         }
@@ -60,6 +61,7 @@ final class LocalRefs {
     LocalRefs(Emulator<?> emulator, Map<Integer, ObjRef> globalObjectMap) {
         this.emulator = emulator;
         this.globalObjectMap = globalObjectMap;
+        mainThread.name = "main";
     }
 
     private JniThread currentThread() {
@@ -222,13 +224,54 @@ final class LocalRefs {
     }
 
     /**
-     * The main thread stays attached: a device refuses to detach a thread that runs Java code.
+     * @return whether it is a thread of the VM. One that native code started has to attach before.
      */
-    void detachCurrentThread() {
+    boolean isAttached() {
+        Task task = emulator.get(Task.TASK_KEY);
+        JniThread thread = task == null || task.isMainThread() ? mainThread : threads.get(task);
+        return thread != null && thread.name != null;
+    }
+
+    private int threadNumber;
+
+    /**
+     * @param name the one that Java knows it by, null for the next number
+     * @return its name
+     */
+    String attachCurrentThread(String name) {
+        JniThread thread = currentThread();
+        thread.name = name == null ? "Thread-" + ++threadNumber : name;
+        return thread.name;
+    }
+
+    /**
+     * The main thread stays attached: a device refuses to detach a thread that runs Java code.
+     *
+     * @return whether it is another one
+     */
+    boolean detachCurrentThread() {
         JniThread thread = threads.remove(emulator.<Task>get(Task.TASK_KEY));
-        if (thread != null) {
-            end(thread, 0);
+        if (thread == null) {
+            return false;
         }
+        end(thread, 0);
+        return true;
+    }
+
+    /**
+     * @param id of the thread, that of the process for the main thread
+     * @return the name that Java knows it by, null for one that is not attached
+     */
+    String getThreadName(int id) {
+        if (id == emulator.getPid()) {
+            return mainThread.name;
+        }
+        for (Map.Entry<Task, JniThread> entry : threads.entrySet()) {
+            if (entry.getKey().getId() == id) {
+                return entry.getValue().name;
+            }
+        }
+        return null;
     }
 
 }
