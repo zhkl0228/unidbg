@@ -85,6 +85,83 @@ LparametersOfUnicode: // the same with x27
   mov x27, x25
   b Llibrary + 0x33d30
 
+// A number for a format with a locale was signed, so that %u of 4294967295 was "-1". macOS takes the sign for the upper half of a number of 64
+// bits. x8 is the argument here, x3 its value, x26 the number of the argument in the specifier and x27 the formatter.
+Lunsigned:
+  ldrb w9, [x26, #4]
+  cmp w9, #4 // CFFormatStyleUnsigned
+  b.ne Llibrary + 0xd9d6c
+  ldrh w9, [x8, #2]
+  ldr x10, [x3]
+  cmp w9, #4 // CFFormatSize8
+  b.eq 1f
+  mov w10, w10
+  cmp w9, #1
+  b.ne 2f
+  and x10, x10, #0xff
+2:
+  cmp w9, #2
+  b.ne 1f
+  and x10, x10, #0xffff
+1:
+  sub sp, sp, #32
+  stp xzr, x10, [sp] // the upper half of 128 bits is the first
+  tbnz x10, #63, 3f
+  mov x1, x27
+  add x3, sp, #8
+  bl Llibrary + 0x68230 // CFNumberFormatterCreateStringWithValue
+  b 4f
+3:
+  mov x1, #17 // kCFNumberSInt128Type
+  mov x2, sp
+  bl Llibrary + 0x5ff4 // CFNumberCreate
+  str x0, [sp]
+  mov x2, x0
+  mov x1, x27
+  mov x0, #0
+  bl Llibrary + 0x67e40 // CFNumberFormatterCreateStringWithNumber
+  str x0, [sp, #8]
+  ldr x0, [sp]
+  bl Llibrary + 0x5900 // CFRelease
+  ldr x0, [sp, #8]
+4:
+  add sp, sp, #32
+  b Llibrary + 0xd9d74
+// A formatter took a number from 2^63 on, which has 128 bits, for a negative one of 64 bits. It takes the text of the number now, as it does for
+// a number of another class.
+Lformatted:
+  mov x0, x21
+  bl Llibrary + 0x11d30 // _CFNumberGetType2
+  cmp x0, #17
+  b.eq Llibrary + 0x67f38
+  mov x22, x0
+  b Llibrary + 0x67f0c
+// CFNumberGetType hides the type of 128 bits. This does so for the number of another class, like NSConstantIntegerNumber.
+Ltype:
+  mov x0, x19
+  bl Llibrary + 0x150a0c // objc_msgSend
+  cmp x0, #17
+  mov w8, #4 // kCFNumberSInt64Type
+  csel x0, x8, x0, eq
+  b Llibrary + 0x68208
+// A negative number became one of 128 bits by way of its distance to -2^64, which has not enough digits: -70000.0 was not equal to -70000 for
+// CFNumberCompare. d1 is the number and x8 where to go on, with the result in x16, the upper half, and x17.
+Lconvert:
+  fabs d2, d1
+  mov x16, #0x3bf0000000000000 // 2^-64
+  fmov d3, x16
+  fmul d2, d2, d3
+  fcvtzu x16, d2
+  ucvtf d3, x16
+  fsub d2, d2, d3
+  fcvtzu x17, d2, #64
+  fcmp d1, #0.0
+  b.pl 1f
+  negs x17, x17
+  ngc x16, x16
+1:
+  br x8
+
 // An integer from -1 to 12 was one object for all types, which said that it is an int, as the runtime here has no tagged pointers. A tagged pointer has the type, so that [@1LL objCType] is "q". Here
 // there is one object for each type: the pointers to them are in what is left of the last page of __DATA, 0x1810 behind the variables of CFNumber.
 .org 0x62dc // in CFNumberCreate, with the value in x8, the flags of the type in x21 and the variables in x22
@@ -108,6 +185,13 @@ Lcached:
   bl Llibrary + 0x3130 // CFRetain
   b Llibrary + 0x6454
 
+.org 0x2d91c // -[__NSCFNumber boolValue] looked at 32 bits only
+  add x2, sp, #8
+  mov x1, #4 // kCFNumberSInt64Type
+.org 0x2d92c
+  ldr x8, [sp, #8]
+  cmp x8, #0
+
 .org 0x339f4 // __parseComponents
   b LparametersOfASCII
 .org 0x33d2c
@@ -116,3 +200,25 @@ Lcached:
   b LinURL
 .org 0x57820 // __CFBundleTryOnePreferredLprojNameInArray
   b LinArray
+.org 0x67f04 // CFNumberFormatterCreateStringWithNumber
+  b Lformatted
+.org 0x68220 // CFNumberGetType
+  b Ltype
+.macro CONVERT address, number, upper, lower // in place of nine instructions
+.org \address
+  fmov d1, \number
+  adr x8, 1f
+  b Lconvert
+1:
+  mov \upper, x16
+  mov \lower, x17
+  b Llibrary + \address + 36
+.endm
+CONVERT 0xbff5c, d0, x8, x9 // __CFNumberGetValue
+CONVERT 0xc00c8, d0, x8, x9
+CONVERT 0xc08c0, d0, x8, x9 // __CFNumberGetValueCompat
+CONVERT 0xc09f8, d1, x8, x9
+CONVERT 0xc0b14, d0, x11, x12
+CONVERT 0xc0bb8, d0, x11, x12
+.org 0xd9d10 // __CFStringAppendFormatCore
+  b Lunsigned

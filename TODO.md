@@ -166,8 +166,6 @@ take out what gets done, and add what a change leaves open.
 ### Loading, 64-bit
 
 - The initializers of a program get its path as the only argument. What `callEntry` is given comes too late for them.
-- `+[NSBundle bundleForClass:]` gives nil for a class of a library that is no framework, where a device gives a bundle for
-  the folder of the library.
 - A library with a strong symbol that no other library has is loaded, where a device does not load it. Its initializers do
   not run then, which the log warns of, unless `forceCallInit` is true. Those of one with chained fixups run in any case.
 - `libsystem_additions` (`src/main/native/ios/libsystem`) has most of what the headers of the SDK declare in `libSystem` since
@@ -280,7 +278,6 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
     `NSFileVersion`, `NSXPCConnection` and its listener, the methods of `NSLinguisticTagger` with a unit, those that remove
     cookies and responses since a date, the cookies of an application group (`sharedCookieStorageForGroupContainerIdentifier:`),
     `-[NSPredicate allowEvaluationWithValidator:]`, the `delegate` of a task, and uploads that go on where they ended.
-  - An unarchiver of `initForReadingFromData:error:` raises an exception for wrong data, where a device sets its `error`.
   - The quality of service of an operation or of a queue changes nothing, nor does the formatting context of a date or number
     formatter. `allowsFractionalUnits` of `NSDateComponentsFormatter` has no effect on a device either.
   - The formatters know what ICU 51 and a table here have of a language. Units of `NSMeasurementFormatter` have names in English
@@ -306,7 +303,8 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
   - `NSData` knows no Brotli.
   - An `NSNumber` is as in iOS 7.1. In iOS 26 `decimalValue` of a `double` has the digits of `-[NSDecimalNumber initWithDouble:]`
     (`0.3000000000000000512` for `0.1 + 0.2`, here `0.3`), and `descriptionWithLocale:` with a locale has 16 digits instead of 15.
-    Since when is not known. An unsigned number above the range of `long long` or `int` is written as `-1` with a locale.
+    Since when is not known. The product of an integer and the `multiplier` of a formatter ends at `ULLONG_MAX`, on a Mac it
+    does not, and numbers from 2^53 on are spelled out with the digits of a `double`, as on a Mac.
 - `Network` tells of a WiFi network that never changes, and a harness cannot choose another one. There is only the path
   monitor: no `nw_connection`, `nw_endpoint` or `nw_parameters`.
 - `UIKit` and `CoreGraphics` read and draw images, but no paths, gradients or text, and there is no `UIFont` and no

@@ -111,6 +111,108 @@ API int foundation_archives() {
   return 0;
 }
 
+/** It tells the coder of an error of its own. */
+@interface Failing : NSObject <NSSecureCoding>
+@end
+@implementation Failing
++ (BOOL)supportsSecureCoding {
+  return YES;
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+  [coder failWithError:[NSError errorWithDomain:@"failing" code:7 userInfo:nil]];
+  return nil;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+}
+@end
+
+static int number_after_error;
+
+@interface ReadsWrong : NSObject <NSSecureCoding>
+@end
+@implementation ReadsWrong
++ (BOOL)supportsSecureCoding {
+  return YES;
+}
+- (instancetype)initWithCoder:(NSCoder *)coder {
+  [coder decodeIntForKey:@"text"];
+  number_after_error = [coder decodeIntForKey:@"number"];
+  return self;
+}
+- (void)encodeWithCoder:(NSCoder *)coder {
+  [coder encodeObject:@"text" forKey:@"text"];
+  [coder encodeInt:3 forKey:@"number"];
+}
+@end
+
+static int is_corrupt(NSError *error) {
+  return [error.domain isEqual:NSCocoaErrorDomain] && error.code == NSCoderReadCorruptError;
+}
+
+API int foundation_coder_errors() {
+  @autoreleasepool {
+    NSKeyedArchiver *archiver = [[NSKeyedArchiver alloc] initRequiringSecureCoding:YES];
+    [archiver encodeObject:@"text" forKey:@"text"];
+    [archiver encodeInt:3 forKey:@"number"];
+    [archiver encodeInt64:1LL << 40 forKey:@"large"];
+    [archiver encodeBytes:(const uint8_t *) "four" length:4 forKey:@"bytes"];
+    [archiver encodeObject:[Failing new] forKey:@"failing"];
+    NSData *data = archiver.encodedData;
+
+    // What is of another type sets the error, and from then on nothing is decoded
+    NSError *error = nil;
+    NSKeyedUnarchiver *unarchiver = [[NSKeyedUnarchiver alloc] initForReadingFromData:data error:&error];
+    CHECK(unarchiver && !error && unarchiver.decodingFailurePolicy == NSDecodingFailurePolicySetErrorAndReturn);
+    CHECK(![unarchiver decodeObjectOfClass:NSString.class forKey:@"missing"] && [unarchiver decodeIntForKey:@"missing"] == 0 && !unarchiver.error);
+    CHECK([unarchiver decodeIntForKey:@"number"] == 3 && [[unarchiver decodeObjectOfClass:NSString.class forKey:@"text"] isEqual:@"text"]);
+    CHECK([unarchiver decodeIntForKey:@"text"] == 0 && is_corrupt(unarchiver.error));
+    error = unarchiver.error;
+    CHECK([unarchiver decodeIntForKey:@"number"] == 0 && ![unarchiver decodeObjectOfClass:NSString.class forKey:@"text"] && unarchiver.error == error);
+
+    NSArray *wrong = @[
+      ^(NSKeyedUnarchiver *u) { [u decodeObjectOfClass:NSNumber.class forKey:@"failing"]; }, ^(NSKeyedUnarchiver *u) { [u decodeInt32ForKey:@"large"]; },
+      ^(NSKeyedUnarchiver *u) { [u decodeDoubleForKey:@"text"]; }, ^(NSKeyedUnarchiver *u) { [u decodeFloatForKey:@"text"]; },
+      ^(NSKeyedUnarchiver *u) { [u decodeBoolForKey:@"text"]; }, ^(NSKeyedUnarchiver *u) { [u decodeInt64ForKey:@"text"]; },
+      ^(NSKeyedUnarchiver *u) { NSUInteger length; [u decodeBytesForKey:@"text" returnedLength:&length]; },
+      ^(NSKeyedUnarchiver *u) { [u decodeBytesForKey:@"bytes" minimumLength:5]; },
+      ^(NSKeyedUnarchiver *u) { [u decodeArrayOfObjectsOfClass:NSString.class forKey:@"text"]; },
+      ^(NSKeyedUnarchiver *u) { [u decodeArrayOfObjectsOfClass:NSArray.class forKey:@"text"]; },
+    ];
+    for (void (^decode)(NSKeyedUnarchiver *) in wrong) {
+      unarchiver = [[NSKeyedUnarchiver alloc] initForReadingFromData:data error:NULL];
+      decode(unarchiver);
+      CHECK(is_corrupt(unarchiver.error));
+      unarchiver = [[NSKeyedUnarchiver alloc] initForReadingFromData:data error:NULL];
+      unarchiver.decodingFailurePolicy = NSDecodingFailurePolicyRaiseException;
+      NSString *raised = nil;
+      @try {
+        decode(unarchiver);
+      } @catch (NSException *e) {
+        raised = e.name;
+      }
+      CHECK([raised isEqual:NSInvalidUnarchiveOperationException] || [raised isEqual:NSRangeException]);
+    }
+
+    // The error of a class arrives as it is
+    unarchiver = [[NSKeyedUnarchiver alloc] initForReadingFromData:data error:NULL];
+    CHECK(![unarchiver decodeObjectOfClass:Failing.class forKey:@"failing"] && [unarchiver.error.domain isEqual:@"failing"] && unarchiver.error.code == 7);
+    data = [NSKeyedArchiver archivedDataWithRootObject:[Failing new] requiringSecureCoding:YES error:NULL];
+    CHECK(![NSKeyedUnarchiver unarchivedObjectOfClass:Failing.class fromData:data error:&error] && [error.domain isEqual:@"failing"] && error.code == 7);
+    CHECK(![NSKeyedUnarchiver unarchivedObjectOfClass:Failing.class fromData:data error:NULL]);
+
+    // A class goes on after a wrong key, without what comes after it, and there is no object in the end
+    number_after_error = -1;
+    data = [NSKeyedArchiver archivedDataWithRootObject:[ReadsWrong new] requiringSecureCoding:YES error:NULL];
+    CHECK(![NSKeyedUnarchiver unarchivedObjectOfClass:ReadsWrong.class fromData:data error:&error] && is_corrupt(error) && number_after_error == 0);
+
+    error = nil;
+    CHECK(![[NSKeyedUnarchiver alloc] initForReadingFromData:[NSData data] error:&error] && is_corrupt(error));
+    error = nil;
+    CHECK(![[NSKeyedUnarchiver alloc] initForReadingFromData:[@"no archive" dataUsingEncoding:NSUTF8StringEncoding] error:&error] && is_corrupt(error));
+  }
+  return 0;
+}
+
 API int foundation_dates() {
   @autoreleasepool {
     NSDateFormatter *formatter = [NSDateFormatter new];

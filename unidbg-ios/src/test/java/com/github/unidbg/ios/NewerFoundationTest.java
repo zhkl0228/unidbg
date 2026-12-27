@@ -8,7 +8,7 @@ import java.io.IOException;
 
 /**
  * What newer systems added to Foundation and Security, and the literals that the compiler makes for an older or a newer iOS. The functions are
- * in src/test/native/newer_foundation.m, newer_foundation_methods.m and newer_foundation_classes.m.
+ * in src/test/native/newer_foundation*.m.
  */
 @RunWith(Parameterized.class)
 public class NewerFoundationTest extends AbstractNativeTest {
@@ -39,7 +39,17 @@ public class NewerFoundationTest extends AbstractNativeTest {
 
     @Test
     public void archives() throws IOException {
-        check("foundation_archives");
+        check("foundation_archives", "foundation_coder_errors");
+    }
+
+    @Test
+    public void numbers() throws IOException {
+        check("foundation_unsigned_numbers", "foundation_zeros", "foundation_conversions");
+    }
+
+    @Test
+    public void bundles() throws IOException {
+        check("foundation_bundles");
     }
 
     @Test

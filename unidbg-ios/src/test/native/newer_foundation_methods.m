@@ -1,4 +1,6 @@
 #import <Foundation/Foundation.h>
+#import <mach-o/loader.h>
+#import <objc/runtime.h>
 #import "io_test.h"
 
 // More methods that Foundation got after iOS 7, in the order of the files that have them here. They run the same on a Mac.
@@ -507,6 +509,34 @@ API int foundation_descriptions() {
     NSString *identifier = @"E621E1F8-C36C-495A-93FC-0C247A3E6E5F";
     NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:identifier];
     CHECK([uuid.description isEqual:identifier] && [uuid.debugDescription hasPrefix:@"<__NSConcreteUUID 0x"] && [uuid.debugDescription hasSuffix:identifier]);
+  }
+  return 0;
+}
+
+@interface OfThisLibrary : NSObject
+@end
+@implementation OfThisLibrary
+@end
+
+/** The bundle of a library that is in none is its folder. */
+API int foundation_bundles() {
+  @autoreleasepool {
+    NSString *path = @(class_getImageName(OfThisLibrary.class)), *folder = path.stringByDeletingLastPathComponent;
+    NSBundle *bundle = [NSBundle bundleForClass:OfThisLibrary.class];
+    CHECK([bundle.bundlePath isEqual:folder] && bundle.loaded && bundle != NSBundle.mainBundle);
+    CHECK(!bundle.bundleIdentifier && !bundle.executablePath && bundle.infoDictionary.count == 0);
+    CHECK([NSBundle bundleForClass:OfThisLibrary.class] == bundle && [NSBundle bundleWithPath:folder] == bundle);
+    CHECK([[bundle pathForResource:path.lastPathComponent ofType:nil] isEqual:path] && ![bundle pathForResource:@"none" ofType:@"txt"]);
+    CHECK([[bundle localizedStringForKey:@"key" value:@"value" table:nil] isEqual:@"value"]);
+    CHECK([[NSBundle bundleForClass:NSString.class].bundleIdentifier isEqual:@"com.apple.Foundation"]);
+    Class made = objc_allocateClassPair(NSObject.class, "MadeAtRunTime", 0);
+    objc_registerClassPair(made);
+    CHECK([NSBundle bundleForClass:made] == NSBundle.mainBundle);
+
+    // A program can read the library that it runs, as on a device
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    CHECK(data.length > sizeof(struct mach_header_64) && ((const struct mach_header_64 *) data.bytes)->magic == MH_MAGIC_64);
+    CHECK([[NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:NULL] containsObject:path.lastPathComponent]);
   }
   return 0;
 }

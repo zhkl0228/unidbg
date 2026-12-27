@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 
-for library in usr/lib/system/{libcorecrypto,libcommonCrypto,libdispatch,libsystem_pthread}.dylib \
+for library in usr/lib/libicucore.A.dylib usr/lib/system/{libcompiler_rt,libcorecrypto,libcommonCrypto,libdispatch,libsystem_pthread}.dylib \
     System/Library/Frameworks/{CoreFoundation.framework/CoreFoundation,CFNetwork.framework/CFNetwork,Security.framework/Security}; do
   object=$(mktemp)
   xcrun -sdk iphoneos clang -target arm64-apple-ios12.0 -c -o "$object" "$(basename "$library" .dylib)".s

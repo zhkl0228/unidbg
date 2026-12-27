@@ -4,6 +4,7 @@ import com.dd.plist.NSDictionary;
 import com.dd.plist.PropertyListParser;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.LibraryResolver;
+import com.github.unidbg.Module;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.ios.DarwinFileIO;
@@ -26,6 +27,7 @@ import java.io.InputStream;
 import java.net.JarURLConnection;
 import java.net.URL;
 import java.net.URLConnection;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -35,6 +37,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.regex.Matcher;
@@ -133,7 +136,45 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
             return FileResult.fallback(createFileIO(url, path, oflags));
         }
 
-        return null;
+        DarwinFileIO loaded = createLoadedFileIO(emulator, path, oflags);
+        return loaded == null ? null : FileResult.fallback(loaded);
+    }
+
+    /**
+     * A library that the harness loaded is there for the guest too, with the folders that it is in: the bundle of a class is the
+     * folder of its library.
+     */
+    private static DarwinFileIO createLoadedFileIO(Emulator<DarwinFileIO> emulator, String path, int oflags) {
+        String folder = path.endsWith("/") ? path : path + "/";
+        Map<String, DirectoryFileIO.DirectoryEntry> entries = new TreeMap<>();
+        for (Module module : emulator.getMemory().getLoadedModules()) {
+            LibraryFile libraryFile = module.getLibraryFile();
+            if (libraryFile == null) {
+                continue; // made in Java
+            }
+            String modulePath = module.getPath();
+            if (modulePath.equals(path)) {
+                return new ByteArrayFileIO(oflags, path, readLibraryFile(libraryFile));
+            }
+            if (modulePath.startsWith(folder)) {
+                String name = modulePath.substring(folder.length());
+                int slash = name.indexOf('/');
+                String entry = slash == -1 ? name : name.substring(0, slash);
+                entries.put(entry, new DirectoryFileIO.DirectoryEntry(slash == -1, entry));
+            }
+        }
+        return entries.isEmpty() ? null : new DirectoryFileIO(oflags, path, entries.values().toArray(new DirectoryFileIO.DirectoryEntry[0]));
+    }
+
+    private static byte[] readLibraryFile(LibraryFile libraryFile) {
+        try {
+            ByteBuffer buffer = libraryFile.mapBuffer();
+            byte[] data = new byte[buffer.remaining()];
+            buffer.get(data);
+            return data;
+        } catch (IOException e) {
+            throw new IllegalStateException("read " + libraryFile.getPath(), e);
+        }
     }
 
     /**

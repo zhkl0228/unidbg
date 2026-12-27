@@ -114,8 +114,10 @@ NSString *const NSExtensionHostDidBecomeActiveNotification = @"NSExtensionHostDi
 }
 @end
 
+#define CODER_ERROR @"__NSCoderError" // in an exception of failWithError:, as in newer systems
+
 static NSError *coderError(NSInteger code, NSException *exception) {
-  return [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:@{@"NSDebugDescription": exception.reason}];
+  return exception.userInfo[CODER_ERROR] ?: [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:@{@"NSDebugDescription": exception.reason}];
 }
 
 @implementation NSKeyedArchiver (Newer)
@@ -203,12 +205,29 @@ static id decode_securely(NSAttributedString *empty, NSCoder *coder) {
 @end
 
 @implementation NSKeyedUnarchiver (Newer)
+/** A method with a key and maybe another argument. What comes last is done first in any case. */
+#define DECODE(type, method, ...) do { \
+  SEL selector = @selector(method); \
+  Method decoder = class_getInstanceMethod(self, selector); \
+  type (*old)(id, SEL, void *, void *) = (void *) method_getImplementation(decoder); \
+  method_setImplementation(decoder, imp_implementationWithBlock(^type(NSKeyedUnarchiver *unarchiver, void *first, void *second) { \
+    __block type value = 0; \
+    __VA_ARGS__; \
+    [unarchiver decode:^{ value = old(unarchiver, selector, first, second); }]; \
+    return value; \
+  })); \
+} while (0)
 + (void)load {
-  SEL selectors[] = { @selector(decodeObjectForKey:), @selector(decodeObjectOfClass:forKey:), @selector(decodeObjectOfClasses:forKey:) };
-  for (int i = 0; i < 3; i++) {
-    SEL new = NSSelectorFromString([@"unidbg_" stringByAppendingString:NSStringFromSelector(selectors[i])]);
-    method_exchangeImplementations(class_getInstanceMethod(self, selectors[i]), class_getInstanceMethod(self, new));
-  }
+  DECODE(id, decodeObjectForKey:);
+  DECODE(id, decodeObjectOfClass:forKey:);
+  DECODE(id, decodeObjectOfClasses:forKey:);
+  DECODE(BOOL, decodeBoolForKey:);
+  DECODE(int, decodeIntForKey:);
+  DECODE(int32_t, decodeInt32ForKey:);
+  DECODE(int64_t, decodeInt64ForKey:);
+  DECODE(float, decodeFloatForKey:);
+  DECODE(double, decodeDoubleForKey:);
+  DECODE(const uint8_t *, decodeBytesForKey:returnedLength:, if (second) *(NSUInteger *) second = 0);
 }
 - (NSDecodingFailurePolicy)decodingFailurePolicy {
   return [objc_getAssociatedObject(self, @selector(decodingFailurePolicy)) integerValue];
@@ -216,29 +235,30 @@ static id decode_securely(NSAttributedString *empty, NSCoder *coder) {
 - (void)setDecodingFailurePolicy:(NSDecodingFailurePolicy)policy {
   objc_setAssociatedObject(self, @selector(decodingFailurePolicy), @(policy), OBJC_ASSOCIATION_RETAIN);
 }
+/** Whether an exception is one of a decoder. What a class raises for another reason goes on to who began to decode. */
+static BOOL is_failure(NSException *exception) {
+  return [@[NSInvalidUnarchiveOperationException, NSRangeException, NSInvalidArgumentException] containsObject:exception.name];
+}
 /** With the other policy an exception becomes the error, after which nothing is decoded any more. */
-- (id)decode:(id (^)(void))decode {
+- (void)decode:(void (^)(void))decode {
   if (self.decodingFailurePolicy == NSDecodingFailurePolicyRaiseException) {
-    return decode();
+    decode();
+  } else if (!self.error) {
+    @try {
+      decode();
+    } @catch (NSException *e) {
+      if (!is_failure(e)) {
+        @throw;
+      }
+      [self failWithError:coderError(NSCoderReadCorruptError, e)];
+    }
   }
-  @try {
-    return self.error ? nil : decode();
-  } @catch (NSException *e) {
-    [self failWithError:coderError(NSCoderReadCorruptError, e)];
-    return nil;
-  }
-}
-- (id)unidbg_decodeObjectForKey:(NSString *)key {
-  return [self decode:^{ return [self unidbg_decodeObjectForKey:key]; }];
-}
-- (id)unidbg_decodeObjectOfClass:(Class)class forKey:(NSString *)key {
-  return [self decode:^{ return [self unidbg_decodeObjectOfClass:class forKey:key]; }];
-}
-- (id)unidbg_decodeObjectOfClasses:(NSSet *)classes forKey:(NSString *)key {
-  return [self decode:^{ return [self unidbg_decodeObjectOfClasses:classes forKey:key]; }];
 }
 - (instancetype)initForReadingFromData:(NSData *)data error:(NSError **)error {
   @try {
+    if (!data.length) {
+      [NSException raise:NSInvalidArgumentException format:@"data is empty; did you forget to send -finishEncoding to the NSKeyedArchiver?"];
+    }
     if (self = [self initForReadingWithData:data]) {
       self.requiresSecureCoding = YES;
       self.decodingFailurePolicy = NSDecodingFailurePolicySetErrorAndReturn;
@@ -251,20 +271,18 @@ static id decode_securely(NSAttributedString *empty, NSCoder *coder) {
     return nil;
   }
 }
-/** What a block decodes of the archive, or nil and the error when it raises an exception. */
+/** What a block decodes of the archive, or nil and the error. */
 + (id)unarchive:(id (^)(NSKeyedUnarchiver *unarchiver))decode fromData:(NSData *)data error:(NSError **)error {
   NSKeyedUnarchiver *unarchiver = [[[self alloc] initForReadingFromData:data error:error] autorelease];
-  unarchiver.decodingFailurePolicy = NSDecodingFailurePolicyRaiseException;
-  @try {
-    id object = decode(unarchiver);
-    [unarchiver finishDecoding];
+  id object = decode(unarchiver);
+  [unarchiver finishDecoding];
+  if (!unarchiver.error) {
     return object;
-  } @catch (NSException *e) {
-    if (error) {
-      *error = coderError(NSCoderReadCorruptError, e);
-    }
-    return nil;
   }
+  if (error) {
+    *error = unarchiver.error;
+  }
+  return nil;
 }
 + (id)unarchivedObjectOfClasses:(NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error {
   return [self unarchive:^(NSKeyedUnarchiver *unarchiver) {
@@ -297,6 +315,9 @@ static id decode_securely(NSAttributedString *empty, NSCoder *coder) {
   @try {
     return [self unarchiveObjectWithData:data];
   } @catch (NSException *e) {
+    if (!is_failure(e)) {
+      @throw;
+    }
     if (error && ![e.name isEqual:NSInvalidArgumentException]) { // which is that of no archive at all
       *error = coderError(NSCoderReadCorruptError, e);
     }
@@ -306,24 +327,49 @@ static id decode_securely(NSAttributedString *empty, NSCoder *coder) {
 @end
 
 @implementation NSCoder (Newer)
+/** Whatever the policy is, the error is that of this call only. */
 - (id)decodeTopLevel:(id (^)(void))decode error:(NSError **)error {
+  id object = nil;
+  NSError *failure;
   @try {
-    return decode();
+    object = decode();
+    failure = self.error;
   } @catch (NSException *e) {
-    if (error) {
-      *error = coderError(NSCoderReadCorruptError, e);
+    if (!is_failure(e)) {
+      @throw;
     }
-    return nil;
+    failure = coderError(NSCoderReadCorruptError, e);
   }
+  objc_setAssociatedObject(self, @selector(error), nil, OBJC_ASSOCIATION_RETAIN);
+  if (!failure) {
+    return object;
+  }
+  if (error) {
+    *error = failure;
+  }
+  return nil;
 }
 - (id)decodeTopLevelObjectAndReturnError:(NSError **)error {
   return [self decodeTopLevel:^{ return [self decodeObject]; } error:error];
 }
+/** @param key without which there is nothing to decode */
+- (void)checkKey:(NSString *)key {
+  if (![self containsValueForKey:key]) {
+    NSString *description = [NSString stringWithFormat:@"requested key: '%@'", key];
+    [self failWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderValueNotFoundError userInfo:@{@"NSDebugDescription": description}]];
+  }
+}
 - (id)decodeTopLevelObjectForKey:(NSString *)key error:(NSError **)error {
-  return [self decodeTopLevel:^{ return [self decodeObjectForKey:key]; } error:error];
+  return [self decodeTopLevel:^{
+    [self checkKey:key];
+    return [self decodeObjectForKey:key];
+  } error:error];
 }
 - (id)decodeTopLevelObjectOfClasses:(NSSet<Class> *)classes forKey:(NSString *)key error:(NSError **)error {
-  return [self decodeTopLevel:^{ return [self decodeObjectOfClasses:classes forKey:key]; } error:error];
+  return [self decodeTopLevel:^{
+    [self checkKey:key];
+    return [self decodeObjectOfClasses:classes forKey:key];
+  } error:error];
 }
 - (id)decodeTopLevelObjectOfClass:(Class)cls forKey:(NSString *)key error:(NSError **)error {
   return [self decodeTopLevelObjectOfClasses:[NSSet setWithObject:cls] forKey:key error:error];
@@ -332,14 +378,15 @@ static id decode_securely(NSAttributedString *empty, NSCoder *coder) {
   for (Class cls in classes) {
     for (Class other in @[[NSArray class], [NSDictionary class], [NSSet class], [NSOrderedSet class], [NSHashTable class], [NSMapTable class]]) {
       if ([cls isSubclassOfClass:other]) {
-        [NSException raise:NSInvalidArgumentException format:@"a collection within another one: %@", cls];
+        [self failWithDescription:[NSString stringWithFormat:@"only non-nested collections can be decoded for key '%@', not %@", key, cls]];
+        return nil;
       }
     }
   }
   id object = [self decodeObjectOfClasses:[classes setByAddingObject:collection] forKey:key];
   if (object && ![object isKindOfClass:collection]) {
-    [NSException raise:NSInvalidUnarchiveOperationException format:@"value for key '%@' was of unexpected class '%@', and not '%@'",
-                                                                   key, [object class], collection];
+    [self failWithDescription:[NSString stringWithFormat:@"value for key '%@' was not an %@ (got %@)", key, collection, [object classForCoder]]];
+    return nil;
   }
   return object;
 }
@@ -364,7 +411,8 @@ static id decode_securely(NSAttributedString *empty, NSCoder *coder) {
 /** The first error is the one that counts. */
 - (void)failWithError:(NSError *)error {
   if (self.decodingFailurePolicy == NSDecodingFailurePolicyRaiseException) {
-    [NSException raise:NSInvalidUnarchiveOperationException format:@"%@", error.userInfo[@"NSDebugDescription"] ?: error.localizedDescription];
+    NSString *reason = error.userInfo[@"NSDebugDescription"] ?: error.localizedDescription;
+    [[NSException exceptionWithName:NSInvalidUnarchiveOperationException reason:reason userInfo:@{CODER_ERROR: error}] raise];
   }
   if (!self.error) {
     objc_setAssociatedObject(self, @selector(error), error, OBJC_ASSOCIATION_RETAIN);
@@ -376,7 +424,7 @@ static id decode_securely(NSAttributedString *empty, NSCoder *coder) {
 - (void *)decodeBytesForKey:(NSString *)key minimumLength:(NSUInteger)minimum {
   NSUInteger length = 0;
   const uint8_t *bytes = [self decodeBytesForKey:key returnedLength:&length];
-  if (length < minimum) {
+  if (bytes && length < minimum) {
     [self failWithDescription:[NSString stringWithFormat:@"decoded bytes for key %@ were not of required length", key]];
     return NULL;
   }
@@ -798,13 +846,31 @@ static NSString *withoutPercentEncoding(NSString *text) {
 - (int)intValue { return (int) (long long) _value; } \
 - (unsigned int)unsignedIntValue { return (unsigned int) (long long) _value; } \
 - (long)longValue { return (long) (long long) _value; } \
-- (unsigned long)unsignedLongValue { return (unsigned long) (long long) _value; } \
+- (unsigned long)unsignedLongValue { return self.unsignedLongLongValue; } \
 - (NSInteger)integerValue { return (NSInteger) (long long) _value; } \
-- (NSUInteger)unsignedIntegerValue { return (NSUInteger) (long long) _value; } \
-- (long long)longLongValue { return (long long) _value; } \
-- (unsigned long long)unsignedLongLongValue { return (unsigned long long) (long long) _value; } \
+- (NSUInteger)unsignedIntegerValue { return self.unsignedLongLongValue; } \
+- (long long)longLongValue { return (long long) _value; }
+
+/** It goes by way of 128 bits, like that of CoreFoundation. */
+static unsigned long long unsignedValue(double value) {
+  if (fabs(value) >= 0x1p127) {
+    return value < 0 ? 0 : ULLONG_MAX;
+  }
+  return (unsigned long long) (__int128) value;
+}
+
+#define REAL_VALUES \
+- (unsigned long long)unsignedLongLongValue { return unsignedValue(_value); } \
 - (float)floatValue { return (float) _value; } \
 - (double)doubleValue { return (double) _value; }
+
+/** This type of CoreFoundation is not public. */
+#define kCFNumberSInt128Type ((CFNumberType) 17)
+
+@interface NSNumber (Core)
+- (CFNumberType)_cfNumberType;
+- (Boolean)_getValue:(void *)value forType:(CFNumberType)type;
+@end
 
 @interface NSConstantIntegerNumber : NSNumber {
   const char *_encoding;
@@ -822,6 +888,32 @@ static NSString *withoutPercentEncoding(NSString *text) {
   memcpy(value, &_value, size);
 }
 NUMBER_VALUES
+- (unsigned long long)unsignedLongLongValue {
+  return _value;
+}
+/** Only an unsigned number of 64 bits can be from 2^63 on. */
+- (BOOL)isLarge {
+  return _value < 0 && *_encoding == *@encode(unsigned long long);
+}
+- (float)floatValue {
+  return self.isLarge ? (float) (unsigned long long) _value : (float) _value;
+}
+- (double)doubleValue {
+  return self.isLarge ? (double) (unsigned long long) _value : (double) _value;
+}
+// What CoreFoundation asks of a number of another class. That of NSNumber says that each number of 64 bits is a signed one.
+- (CFNumberType)_cfNumberType {
+  return self.isLarge ? kCFNumberSInt128Type : [super _cfNumberType];
+}
+- (Boolean)_getValue:(void *)value forType:(CFNumberType)type {
+  if (type != kCFNumberSInt128Type) {
+    return [super _getValue:value forType:type];
+  }
+  struct { long long high; unsigned long long low; } *number = value;
+  number->high = self.isLarge ? 0 : _value >> 63;
+  number->low = _value;
+  return YES;
+}
 @end
 
 @interface NSConstantFloatNumber : NSNumber {
@@ -837,6 +929,7 @@ NUMBER_VALUES
   *(float *) value = _value;
 }
 NUMBER_VALUES
+REAL_VALUES
 @end
 
 @interface NSConstantDoubleNumber : NSNumber {
@@ -852,4 +945,5 @@ NUMBER_VALUES
   *(double *) value = _value;
 }
 NUMBER_VALUES
+REAL_VALUES
 @end
