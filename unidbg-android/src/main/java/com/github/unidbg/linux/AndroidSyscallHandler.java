@@ -57,6 +57,7 @@ import com.github.unidbg.linux.syscall.ProcessOptions;
 import com.github.unidbg.linux.syscall.ResourceLimits;
 import com.github.unidbg.linux.syscall.ResourceUsage;
 import com.github.unidbg.linux.syscall.Scheduling;
+import com.github.unidbg.linux.syscall.SyscallFilters;
 import com.github.unidbg.linux.struct.MessageHeader;
 import com.github.unidbg.linux.struct.Stat32;
 import com.github.unidbg.linux.struct.Stat64;
@@ -450,7 +451,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     final FileWatches watches = new FileWatches(this, fdMap);
     private final Credentials credentials = new Credentials();
-    private final ProcessOptions processOptions = new ProcessOptions(credentials);
+    private final ProcessOptions processOptions = new ProcessOptions(credentials, emulator -> getSignals(emulator).getThreads());
     /**
      * An app is a child of zygote and in its group, and both are in the session of init. Zygote starts early, so its number is
      * a low one, for which this is an example.
@@ -462,6 +463,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         credentials.addTo(syscalls);
         processIds.addTo(syscalls);
         scheduling.addTo(syscalls);
+        processOptions.addTo(syscalls);
         new ResourceLimits(credentials, this::getSdk).addTo(syscalls);
         new ResourceUsage(this::getUptimeNanos).addTo(syscalls);
         MemoryCalls.addTo(syscalls);
@@ -472,6 +474,13 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         syscalls.put("epoll_pwait2", this::epoll_pwait2);
         syscalls.put("tkill", (emulator, arguments) -> sendToThread(emulator, arguments.getInt(0), arguments.getInt(1), null));
         syscalls.put("rt_tgsigqueueinfo", this::rt_tgsigqueueinfo);
+    }
+
+    /**
+     * Those that the guest set up with seccomp.
+     */
+    final SyscallFilters getFilters() {
+        return processOptions.getFilters();
     }
 
     private static final SyscallNames ARM_NAMES = new SyscallNames("/android/syscalls.txt", 1);
@@ -2319,7 +2328,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
                 }
                 return 0;
             default:
-                return processOptions.call(option, arg2, UnidbgPointer.pointer(emulator, arg2));
+                return processOptions.call(emulator, option, arg2, UnidbgPointer.pointer(emulator, arg2), arg3);
         }
     }
 
@@ -2771,6 +2780,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
                 System.out.printf("pthread_clone fn=%s%n", fn);
             }
             scheduling.inherit(emulator, threadId);
+            processOptions.inherit(emulator, threadId);
             emulator.getThreadDispatcher().addThread(new KitKatThread(threadId, emulator.getReturnAddress(), child_stack, fn, arg));
             return threadId;
         }
@@ -2793,9 +2803,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
                 System.out.printf("bionic_clone fn=%s, LR=%s%n", fn, emulator.getContext().getLRPointer());
             }
             scheduling.inherit(emulator, threadId);
-            emulator.getThreadDispatcher().addThread(getSdk() == BionicLinker.SDK ?
-                    new BaklavaThread(emulator, fn, arg, ctid, threadId, child_stack.share(2L * emulator.getPointerSize(), 0), tls) : // from which __bionic_clone takes fn and arg
-                    new MarshmallowThread(emulator, fn, arg, ctid, threadId));
+            processOptions.inherit(emulator, threadId);
+            UnidbgPointer stack = child_stack.share(2L * emulator.getPointerSize(), 0); // from which __bionic_clone takes fn and arg
+            emulator.getThreadDispatcher().addThread(getSdk() == BionicLinker.SDK ? new BaklavaThread(emulator, fn, arg, ctid, threadId, stack, tls) :
+                    new MarshmallowThread(emulator, fn, arg, ctid, threadId, stack));
         }
         ctid.setInt(0, threadId);
         return threadId;

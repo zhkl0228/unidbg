@@ -1,15 +1,21 @@
 package com.github.unidbg.linux.syscall;
 
+import com.github.unidbg.Emulator;
 import com.github.unidbg.pointer.UnidbgPointer;
+import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.syscall.Syscall;
+import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
- * What prctl keeps for the process, of which nothing else depends here.
+ * What prctl keeps for the process, of which only seccomp depends on something here.
  */
 public final class ProcessOptions {
 
@@ -22,6 +28,7 @@ public final class ProcessOptions {
     private static final int PR_GET_KEEPCAPS = 7;
     private static final int PR_SET_KEEPCAPS = 8;
     private static final int PR_GET_SECCOMP = 21;
+    private static final int PR_SET_SECCOMP = 22;
     private static final int PR_CAPBSET_READ = 23;
     private static final int PR_CAPBSET_DROP = 24;
     private static final int PR_GET_SECUREBITS = 27;
@@ -38,6 +45,7 @@ public final class ProcessOptions {
     private static final int DEFAULT_TIMER_SLACK = 50000; // nanoseconds
 
     private final Credentials credentials;
+    private final SyscallFilters filters;
 
     /**
      * By the option that sets it, 0 for one that is not in it. That of PR_SET_DUMPABLE is so too: once a child of zygote has done
@@ -47,8 +55,31 @@ public final class ProcessOptions {
 
     private long droppedCapabilities; // of the bounding set, a bit for each
 
-    public ProcessOptions(Credentials credentials) {
+    /**
+     * @param threads gives those of the guest
+     */
+    public ProcessOptions(Credentials credentials, Function<Emulator<?>, Collection<Task>> threads) {
         this.credentials = credentials;
+        this.filters = new SyscallFilters(this, credentials, threads);
+    }
+
+    public void addTo(Map<String, Syscall> calls) {
+        filters.addTo(calls);
+    }
+
+    public SyscallFilters getFilters() {
+        return filters;
+    }
+
+    /**
+     * @param id of a new thread, which has what the one has that makes it
+     */
+    public void inherit(Emulator<?> emulator, int id) {
+        filters.inherit(emulator, id);
+    }
+
+    boolean hasNoNewPrivileges() {
+        return get(PR_SET_NO_NEW_PRIVS) == 1;
     }
 
     private int get(int option) {
@@ -66,8 +97,9 @@ public final class ProcessOptions {
     /**
      * @param argument the one after the option
      * @param pointer  the same, for an option that gives something there
+     * @param next     the one behind that
      */
-    public int call(int option, long argument, UnidbgPointer pointer) {
+    public int call(Emulator<?> emulator, int option, long argument, UnidbgPointer pointer, Pointer next) {
         switch (option) {
             case PR_SET_PDEATHSIG:
                 return set(option, argument, 64);
@@ -82,7 +114,9 @@ public final class ProcessOptions {
             case PR_GET_KEEPCAPS:
                 return get(PR_SET_KEEPCAPS);
             case PR_GET_SECCOMP:
-                return 0;
+                return filters.getMode(emulator);
+            case PR_SET_SECCOMP:
+                return filters.setMode(emulator, argument, next);
             case PR_CAPBSET_READ:
                 return Credentials.isCapability(argument) ? (int) (~droppedCapabilities >> argument & 1) : -UnixEmulator.EINVAL;
             case PR_CAPBSET_DROP:

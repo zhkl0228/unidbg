@@ -247,19 +247,25 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         } finally {
             threads.remove(main);
         }
-        for (Iterator<Task> iterator = taskList.iterator(); iterator.hasNext(); ) {
-            Task task = iterator.next();
+        for (Task task : new ArrayList<>(taskList)) {
             if (task.isFinish()) {
-                log.debug("Finish task={}", task);
-                task.destroy(emulator);
-                iterator.remove();
-                for (SignalTask signalTask : task.getSignalTaskList()) {
-                    signalTask.destroy(emulator);
-                    task.removeSignalTask(signalTask);
-                }
+                remove(task);
             }
         }
         return ret;
+    }
+
+    /**
+     * For a thread that has ended, whose memory another one may get.
+     */
+    private void remove(Task task) {
+        log.debug("Finish task={}", task);
+        task.destroy(emulator);
+        taskList.remove(task);
+        for (SignalTask signalTask : task.getSignalTaskList()) {
+            signalTask.destroy(emulator);
+            task.removeSignalTask(signalTask);
+        }
     }
 
     @Override
@@ -421,7 +427,11 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 }
                 emulator.getSyscallHandler().onDispatch(emulator);
                 for (Task task : new ArrayList<>(taskList)) { // a run that Java code of a task starts changes the list
-                    if (task.isFinish() || waitingTasks.contains(task) || !taskList.contains(task)) {
+                    if (waitingTasks.contains(task) || !taskList.contains(task)) {
+                        continue;
+                    }
+                    if (task.isFinish()) {
+                        remove(task);
                         continue;
                     }
                     if (!runSignalHandlers(task)) {

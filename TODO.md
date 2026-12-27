@@ -26,11 +26,13 @@ take out what gets done, and add what a change leaves open.
 - `select` and `pselect6` report nothing for `exceptfds`: there is no out-of-band data.
 - `mknod` only makes regular files: there are no named pipes, which `mkfifo` makes.
 - Calls that are not implemented fail with `ENOSYS`: `splice`, `tee` and `vmsplice`, for which programs have another way, those of
-  message queues and `io_uring`, `seccomp` with a filter, and `pidfd_open` and `openat2`, among others.
+  message queues and `io_uring`, and `pidfd_open` and `openat2`, among others.
+- `seccomp` fails with `EINVAL` for `SECCOMP_FILTER_FLAG_NEW_LISTENER`. A filter that ends the thread or the process with a call
+  ends the call of the function with an exception. What a call does here in Java, like `dlopen`, passes no filter.
 - A thread that waits with `futex` goes on when the word has another value, also when nobody wakes it. Priorities mean nothing
   for the locks of `FUTEX_LOCK_PI`, and the operations of `FUTEX_WAIT_REQUEUE_PI` fail with `ENOSYS`.
-- What `prctl` keeps, such as `PR_SET_PDEATHSIG` and `PR_SET_KEEPCAPS`, has no effect, and `PR_GET_SECCOMP` gives 0, where an
-  app gets 2 for the filter that Android 8 and later give it.
+- What `prctl` keeps, such as `PR_SET_PDEATHSIG` and `PR_SET_KEEPCAPS`, has no effect, and `PR_GET_SECCOMP` gives 0 to a
+  thread without a filter of its own, where an app gets 2 for the one that Android 8 and later give it.
 - `mremap` fails with `EINVAL` for the flag `MREMAP_DONTUNMAP`, and with `ENOMEM` when a mapping of a file is to grow where it is.
 - `inotify` tells of what the guest does with a file, but not of a library that is loaded, nor of what the host does.
 - When the guest deletes its working directory, `open(".")` fails, and a file that it makes there makes the directory again.

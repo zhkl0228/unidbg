@@ -51,8 +51,7 @@ public class KitKatThread extends ThreadTask {
     @Override
     protected Number runThread(AbstractEmulator<?> emulator) {
         Backend backend = emulator.getBackend();
-        UnidbgPointer stack = allocateStack(emulator);
-        backend.reg_write(ArmConst.UC_ARM_REG_SP, stack.peer);
+        backend.reg_write(ArmConst.UC_ARM_REG_SP, child_stack.peer); // which is below its thread locals
         this.errno = child_stack.share(8); // the thread pointer that __thread_entry sets
         this.threadLocals = ((AndroidElfLoader) emulator.getMemory()).getThreadLocals();
 

@@ -15,6 +15,7 @@ import com.github.unidbg.arm.context.Arm32RegisterContext;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.linux.AndroidFileIO;
+import com.github.unidbg.linux.syscall.TrappedSyscallException;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.PopContextException;
@@ -134,7 +135,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 ARM.showThumbRegs(emulator);
             }
 
-            if (handleSyscall(emulator, NR)) {
+            if (getFilters().refuses(emulator, NR, pc) || handleSyscall(emulator, NR)) {
                 return;
             }
 
@@ -626,7 +627,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
             if (handleOtherSyscall(emulator, NR)) {
                 return;
             }
-        } catch (StopEmulatorException | LongJumpException e) {
+        } catch (StopEmulatorException | LongJumpException | TrappedSyscallException e) {
             backend.emu_stop();
             throw e;
         } catch (MemoryAccessException e) {

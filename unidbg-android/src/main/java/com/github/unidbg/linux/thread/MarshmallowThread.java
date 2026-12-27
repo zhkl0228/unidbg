@@ -15,14 +15,19 @@ public class MarshmallowThread extends ThreadTask {
 
     protected final UnidbgPointer fn;
     protected final UnidbgPointer thread;
+    private final UnidbgPointer stack;
     private final int pointerSize;
 
-    public MarshmallowThread(Emulator<?> emulator, UnidbgPointer fn, UnidbgPointer thread, Pointer tidptr, int tid) {
+    /**
+     * @param stack the highest address of the one that the guest gives the thread
+     */
+    public MarshmallowThread(Emulator<?> emulator, UnidbgPointer fn, UnidbgPointer thread, Pointer tidptr, int tid, UnidbgPointer stack) {
         super(tid, emulator.getReturnAddress());
         this.threadLocals = ((AndroidElfLoader) emulator.getMemory()).getThreadLocals();
         this.fn = fn;
         this.thread = thread;
         this.tidptr = tidptr;
+        this.stack = stack;
         this.pointerSize = emulator.getPointerSize();
     }
 
@@ -56,10 +61,6 @@ public class MarshmallowThread extends ThreadTask {
         return String.format("MarshmallowThread tid=%d, fn=%s, arg=%s", id, fn, thread);
     }
 
-    protected UnidbgPointer getStack(AbstractEmulator<?> emulator) {
-        return allocateStack(emulator);
-    }
-
     /**
      * @return the thread pointer
      */
@@ -79,7 +80,6 @@ public class MarshmallowThread extends ThreadTask {
     @Override
     protected Number runThread(AbstractEmulator<?> emulator) {
         Backend backend = emulator.getBackend();
-        UnidbgPointer stack = getStack(emulator);
         UnidbgPointer tls = startThreadLocals();
         this.errno = getErrno();
         if (emulator.is32Bit()) {

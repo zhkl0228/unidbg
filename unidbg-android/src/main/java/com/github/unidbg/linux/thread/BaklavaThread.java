@@ -1,6 +1,5 @@
 package com.github.unidbg.linux.thread;
 
-import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.linux.BionicLinker;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -11,18 +10,11 @@ import com.sun.jna.Pointer;
  */
 public class BaklavaThread extends MarshmallowThread {
 
-    private final UnidbgPointer stack;
     private final UnidbgPointer tls;
 
     public BaklavaThread(Emulator<?> emulator, UnidbgPointer fn, UnidbgPointer thread, Pointer tidptr, int tid, UnidbgPointer stack, UnidbgPointer tls) {
-        super(emulator, fn, thread, tidptr, tid);
-        this.stack = stack;
+        super(emulator, fn, thread, tidptr, tid, stack);
         this.tls = tls;
-    }
-
-    @Override
-    protected UnidbgPointer getStack(AbstractEmulator<?> emulator) {
-        return stack;
     }
 
     @Override

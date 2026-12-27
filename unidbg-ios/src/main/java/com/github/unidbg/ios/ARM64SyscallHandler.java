@@ -43,6 +43,7 @@ import com.github.unidbg.ios.struct.kernel.HostBasicInfo;
 import com.github.unidbg.ios.struct.kernel.HostBasicInfoReply;
 import com.github.unidbg.ios.struct.kernel.HostGetClockServiceReply;
 import com.github.unidbg.ios.struct.kernel.HostGetClockServiceRequest;
+import com.github.unidbg.ios.struct.kernel.HostInfo;
 import com.github.unidbg.ios.struct.kernel.HostInfoReply;
 import com.github.unidbg.ios.struct.kernel.HostInfoRequest;
 import com.github.unidbg.ios.struct.kernel.IOServiceAddNotificationRequest;
@@ -2357,14 +2358,15 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     reply.NDR = args.NDR;
                     reply.retCode = 0; // success
                     reply.host_info_outCnt = 8;
-                    reply.host_info_out.kernel_priority = 0;
-                    reply.host_info_out.system_priority = 0;
-                    reply.host_info_out.server_priority = 0;
-                    reply.host_info_out.user_priority = 0;
-                    reply.host_info_out.depress_priority = 0;
-                    reply.host_info_out.idle_priority = 0;
-                    reply.host_info_out.minimum_priority = 10;
-                    reply.host_info_out.maximum_priority = -10;
+                    HostInfo info = reply.host_info_out;
+                    info.kernel_priority = 80;
+                    info.system_priority = 80;
+                    info.server_priority = 64;
+                    info.user_priority = 31;
+                    info.depress_priority = 0;
+                    info.idle_priority = 0;
+                    info.minimum_priority = 0;
+                    info.maximum_priority = 79;
                     reply.pack();
 
                     if (log.isDebugEnabled()) {

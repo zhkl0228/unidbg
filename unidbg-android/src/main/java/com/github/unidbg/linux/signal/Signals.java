@@ -3,6 +3,7 @@ package com.github.unidbg.linux.signal;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.GuestFaultException;
 import com.github.unidbg.linux.AndroidSyscallHandler;
+import com.github.unidbg.linux.syscall.TrappedSyscallException;
 import com.github.unidbg.signal.AbstractSignalTask;
 import com.github.unidbg.signal.AbstractSignals;
 import com.github.unidbg.signal.AlternateStack;
@@ -39,6 +40,7 @@ public class Signals extends AbstractSignals<SigAction> {
     public static final int SIGSTOP = 19;
     private static final int SIGURG = 23;
     private static final int SIGWINCH = 28;
+    private static final int SIGSYS = 31;
 
     private static final long IGNORED_BY_DEFAULT = bit(SIGCHLD) | bit(SIGCONT) | bit(SIGURG) | bit(SIGWINCH);
 
@@ -60,6 +62,7 @@ public class Signals extends AbstractSignals<SigAction> {
     private static final int BUS_ADRALN = 1;
     private static final int TRAP_BRKPT = 1;
     private static final int ILL_ILLOPC = 1;
+    private static final int SYS_SECCOMP = 1;
 
     public static final int SIGINFO_SIZE = 128;
 
@@ -205,6 +208,8 @@ public class Signals extends AbstractSignals<SigAction> {
                 return SIGTRAP;
             case UNDEFINED:
                 return SIGILL;
+            case SYSCALL:
+                return SIGSYS;
             default:
                 throw new IllegalArgumentException(fault.getKind().name(), fault);
         }
@@ -222,6 +227,8 @@ public class Signals extends AbstractSignals<SigAction> {
                 return TRAP_BRKPT;
             case UNDEFINED:
                 return ILL_ILLOPC;
+            case SYSCALL:
+                return SYS_SECCOMP;
             default:
                 throw new IllegalArgumentException(fault.getKind().name(), fault);
         }
@@ -234,6 +241,11 @@ public class Signals extends AbstractSignals<SigAction> {
             buffer.putLong(fault.getAddress()); // si_addr
         } else {
             buffer.putInt((int) fault.getAddress());
+        }
+        if (fault instanceof TrappedSyscallException) {
+            TrappedSyscallException call = (TrappedSyscallException) fault;
+            buffer.putInt(call.getNumber()).putInt(call.getArch()); // si_syscall and si_arch
+            buffer.putInt(4, call.getData()); // si_errno
         }
         return new SignalTask(signum, action, buffer.array(), fault, this);
     }

@@ -19,27 +19,30 @@ public class BsdThread extends ThreadTask {
     private final UnidbgPointer arg;
 
     private final UnidbgPointer stack;
-    private final int stackSize;
+    private final long stackSize;
+    private final int flags;
 
     /**
      * @param threadPort the name of its port, of which it gets the reference
+     * @param stack      the highest address of its stack
+     * @param stackSize  that of a stack that the system made, else its highest address again
+     * @param flags      those of bsdthread_create
      */
-    public BsdThread(Emulator<?> emulator, int tid, int threadPort, UnidbgPointer thread_start, UnidbgPointer thread, UnidbgPointer fun, UnidbgPointer arg, int stackSize) {
+    public BsdThread(Emulator<?> emulator, int tid, int threadPort, UnidbgPointer thread_start, UnidbgPointer thread, UnidbgPointer fun, UnidbgPointer arg, UnidbgPointer stack, long stackSize, int flags) {
         super(tid, emulator.getReturnAddress());
         this.threadPort = threadPort;
         this.thread_start = thread_start;
         this.thread = thread;
         this.fun = fun;
         this.arg = arg;
-        this.stack = thread;
+        this.stack = stack;
         this.stackSize = stackSize;
+        this.flags = flags;
     }
 
     @Override
     protected Number runThread(AbstractEmulator<?> emulator) {
         Backend backend = emulator.getBackend();
-
-        int pflags = 0;
 
         if (emulator.is32Bit()) {
             backend.reg_write(ArmConst.UC_ARM_REG_R0, this.thread.peer);
@@ -47,7 +50,7 @@ public class BsdThread extends ThreadTask {
             backend.reg_write(ArmConst.UC_ARM_REG_R2, this.fun.peer);
             backend.reg_write(ArmConst.UC_ARM_REG_R3, this.arg == null ? 0 : this.arg.peer);
             backend.reg_write(ArmConst.UC_ARM_REG_R4, stackSize);
-            backend.reg_write(ArmConst.UC_ARM_REG_R5, pflags);
+            backend.reg_write(ArmConst.UC_ARM_REG_R5, flags);
 
             backend.reg_write(ArmConst.UC_ARM_REG_SP, stack.peer);
             backend.reg_write(ArmConst.UC_ARM_REG_LR, until);
@@ -57,7 +60,7 @@ public class BsdThread extends ThreadTask {
             backend.reg_write(Arm64Const.UC_ARM64_REG_X2, this.fun.peer);
             backend.reg_write(Arm64Const.UC_ARM64_REG_X3, this.arg == null ? 0 : this.arg.peer);
             backend.reg_write(Arm64Const.UC_ARM64_REG_X4, stackSize);
-            backend.reg_write(Arm64Const.UC_ARM64_REG_X5, pflags);
+            backend.reg_write(Arm64Const.UC_ARM64_REG_X5, flags);
 
             backend.reg_write(Arm64Const.UC_ARM64_REG_SP, stack.peer);
             backend.reg_write(Arm64Const.UC_ARM64_REG_LR, until);

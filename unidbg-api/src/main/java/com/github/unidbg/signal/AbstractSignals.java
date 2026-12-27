@@ -149,7 +149,11 @@ public abstract class AbstractSignals<A extends SignalAction> {
         }
         int signum = getSignum(fault);
         AbstractSignalTask handler = createHandler(signum, getAction(signum), fault);
-        log.info("The guest handles signal {} with {}: {}", signum, handler.getHandler(emulator), fault.getMessage());
+        if (fault.getKind() == GuestFaultException.Kind.SYSCALL) { // of which there can be many
+            log.debug("The guest handles signal {}: {}", signum, fault.getMessage());
+        } else {
+            log.info("The guest handles signal {} with {}: {}", signum, handler.getHandler(emulator), fault.getMessage());
+        }
         addHandler(thread, handler);
         return true;
     }

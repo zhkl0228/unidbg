@@ -2114,50 +2114,52 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             threadPorts.remove(threadTask.getId()).destroy();
             cancellation.remove(threadTask.getId());
             threadTask.setExitStatus(0);
-            emulator.getMemory().munmap(freeaddr.peer, freesize);
+            if (freeaddr != null) { // else the guest made the stack, which it keeps
+                emulator.getMemory().munmap(freeaddr.peer, freesize);
+            }
             throw new ThreadContextSwitchException().setReturnValue(0);
         }
         return 0;
     }
 
+    private static final int PTHREAD_START_CUSTOM = 0x1000000;
+
+    /**
+     * @param stack  its size, or its highest address when the guest made it
+     * @param thread the struct pthread when the guest made that, for a stack of its own
+     */
     protected long bsdthread_create(Emulator<?> emulator, UnidbgPointer start_routine, UnidbgPointer arg, UnidbgPointer stack, UnidbgPointer thread, int flags) {
-        int threadId = incrementThreadId(emulator);
-
-        if (thread == null) {
-            if (thread_start == null || pthreadSize <= 0) {
-                throw new IllegalStateException();
-            }
-
-            int stackSize = (int) stack.toUIntPeer();
-            int pageSize = emulator.getPageSize();
-            MemoryBlock memoryBlock = emulator.getMemory().malloc(pageSize + stackSize + pthreadSize, true);
-            thread = memoryBlock.getPointer().share(pageSize + stackSize, 0);
-
-            String msg = "bsdthread_create start_routine=" + start_routine + ", arg=" + arg + ", stack=" + stack + ", thread=" + thread + ", flags=0x" + Integer.toHexString(flags);
-            if (threadDispatcherEnabled) {
-                if (log.isDebugEnabled()) {
-                    log.debug(msg);
-                }
-
-                if (verbose) {
-                    System.out.printf("bsdthread_create start_routine=%s, stack=%s, thread=%s%n", start_routine, stack, thread);
-                }
-                if (log.isTraceEnabled()) {
-                    createBreaker(emulator).debug("bsdthread_create start_routine=" + start_routine);
-                }
-
-                // The new thread stores its port itself once it is set up: pthread_join waits for that
-                emulator.getThreadDispatcher().addThread(new BsdThread(emulator, threadId, getThreadPort(threadId), thread_start, thread, start_routine, arg, stackSize));
-            } else {
-                Pthread pThread = Pthread.create(emulator, thread);
-                pThread.setMachThreadSelf(getThreadPort(threadId));
-                pThread.pack();
-                log.info(msg);
-            }
-            return thread.peer;
-        } else {
-            throw new UnsupportedOperationException();
+        if (thread_start == null || pthreadSize <= 0) {
+            throw new IllegalStateException();
         }
+        int threadId = incrementThreadId(emulator);
+        long stackSize = stack.peer;
+        if ((flags & PTHREAD_START_CUSTOM) == 0) {
+            int size = (int) stackSize + emulator.getPageSize(); // with a page that keeps it apart from what is below
+            MemoryBlock memoryBlock = emulator.getMemory().malloc(size + pthreadSize, true);
+            thread = memoryBlock.getPointer().share(size, 0);
+            stack = thread;
+        }
+
+        String msg = "bsdthread_create start_routine=" + start_routine + ", arg=" + arg + ", stack=" + stack + ", thread=" + thread + ", flags=0x" + Integer.toHexString(flags);
+        if (threadDispatcherEnabled) {
+            log.debug("{}", msg);
+            if (verbose) {
+                System.out.printf("bsdthread_create start_routine=%s, stack=%s, thread=%s%n", start_routine, stack, thread);
+            }
+            if (log.isTraceEnabled()) {
+                createBreaker(emulator).debug("bsdthread_create start_routine=" + start_routine);
+            }
+
+            // The new thread stores its port itself once it is set up: pthread_join waits for that
+            emulator.getThreadDispatcher().addThread(new BsdThread(emulator, threadId, getThreadPort(threadId), thread_start, thread, start_routine, arg, stack, stackSize, flags));
+        } else {
+            Pthread pThread = Pthread.create(emulator, thread);
+            pThread.setMachThreadSelf(getThreadPort(threadId));
+            pThread.pack();
+            log.info("{}", msg);
+        }
+        return thread.peer;
     }
 
     protected int swtch_pri(Emulator<?> emulator) {
