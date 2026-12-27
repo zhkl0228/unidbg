@@ -539,6 +539,15 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         }
     }
 
+    /**
+     * Ends the code that runs as an exception does that comes out of {@link #emulate(long, long)}.
+     *
+     * @return the result of the call
+     */
+    public final int fail(RuntimeException e) {
+        return handleEmuException(e, getContext().getPCPointer(), System.currentTimeMillis());
+    }
+
     private int handleEmuException(RuntimeException e, Pointer pointer, long start) {
         if (failure == null) {
             failure = e;

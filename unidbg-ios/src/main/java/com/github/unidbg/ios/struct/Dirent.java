@@ -12,6 +12,7 @@ public class Dirent extends UnidbgStructure {
     public static final byte DT_REG = 8;
     public static final byte DT_LNK = 10;
     public static final byte DT_SOCK = 12;
+    public static final byte DT_FIFO = 1;
 
     public Dirent(Pointer p) {
         super(p);

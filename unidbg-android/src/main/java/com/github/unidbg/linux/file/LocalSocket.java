@@ -432,6 +432,7 @@ public class LocalSocket extends SocketIO implements LimitedFileIO {
             }
             service = target.service;
             serviceName = name;
+            setPeer(INIT_PID, ROOT, ROOT);
             connected = true;
             return 0;
         }
@@ -539,6 +540,7 @@ public class LocalSocket extends SocketIO implements LimitedFileIO {
             throw new IllegalStateException("No connection yet, and only another thread of the guest can make one: call setEnableThreadDispatcher(true)");
         }
         LocalSocket connection = connections.remove();
+        connection.inheritCredentialsOption(this);
         if (addr != null) {
             writeAddress(connection.peer.name, addr, addrlen);
         }
@@ -603,14 +605,22 @@ public class LocalSocket extends SocketIO implements LimitedFileIO {
         if (outputEnded) {
             return -UnixEmulator.EPIPE;
         }
-        return service == null ? peer.incoming.write(data, ancillary, dontWait) : ask(service, data);
+        return service == null ? peer.incoming.write(data, ancillary, dontWait) : ask(service, serviceName, data);
     }
 
-    private int ask(Service service, byte[] data) {
+    private static final int INIT_PID = 1, ROOT = 0; // a service counts as a part of init
+
+    /**
+     * @param name of the socket that the service has
+     */
+    private int ask(Service service, byte[] name, byte[] data) {
         try {
             byte[] answer = service.handle(data);
             if (answer != null) {
-                incoming.write(answer, new Ancillary(), false);
+                Ancillary ancillary = new Ancillary();
+                ancillary.setCredentials(INIT_PID, ROOT, ROOT);
+                ancillary.setSender(name);
+                incoming.write(answer, ancillary, false);
             }
             return data.length;
         } catch (IOException e) {
@@ -638,15 +648,15 @@ public class LocalSocket extends SocketIO implements LimitedFileIO {
             return target.error;
         }
         if (target.service != null) {
-            return ask(target.service, data);
+            return ask(target.service, name == null ? serviceName : name, data);
         }
         LocalSocket receiver = target.socket;
-        if (receiver.isClosedTo(this)) {
-            return -UnixEmulator.EPERM;
-        }
         if (receiver.closed) {
             setReceiver(null);
             return -UnixEmulator.ECONNREFUSED;
+        }
+        if (receiver.isClosedTo(this)) {
+            return -UnixEmulator.EPERM;
         }
         if (receiver.isFullFor(this)) {
             waitedFor = receiver;
@@ -753,7 +763,7 @@ public class LocalSocket extends SocketIO implements LimitedFileIO {
             log.debug(Inspector.inspectString(data, "read " + this));
         }
         received = new Ancillary.Received(emulator, ancillary, peek);
-        if (src_addr != null && !hasConnections && ancillary.getSender().length > 0) {
+        if (src_addr != null && ancillary.getSender().length > 0) {
             writeAddress(ancillary.getSender(), src_addr, addrlen);
         } else {
             writeNoAddress(addrlen);

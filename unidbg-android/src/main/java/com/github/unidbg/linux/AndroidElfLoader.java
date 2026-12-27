@@ -7,7 +7,6 @@ import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.ArmSvc;
-import com.github.unidbg.file.AbstractFileIO;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
@@ -303,7 +302,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 resolveSymbols(false);
                 if (!callInitFunction) { // No need call init array
                     for (LinuxModule m : modules.values()) {
-                        m.initFunctionList.clear();
+                        m.skipInitFunctions();
                     }
                 }
             }
@@ -1094,12 +1093,18 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             log.debug("mmap2: start=0x{}, length=0x{}, prot=0x{}, fd={}, offset=0x{}", Long.toHexString(start), Long.toHexString(length), Integer.toHexString(prot), fd, Long.toHexString(offset));
         }
 
-        boolean isAnonymous = ((flags & MAP_ANONYMOUS) != 0) || (start == 0 && fd <= 0 && offset == 0);
-        FileIO file = isAnonymous || fd <= 0 ? null : syscallHandler.getFileIO(fd);
+        boolean shared = (flags & MAP_SHARED) != 0;
+        boolean isAnonymous = (flags & MAP_ANONYMOUS) != 0 || flags == 0 && fd <= 0; // the latter for Java code
+        FileIO file = isAnonymous ? null : syscallHandler.getFileIO(fd);
         if (!isAnonymous && file == null) {
-            String msg = "start=0x" + Long.toHexString(start) + ", length=" + length + ", prot=0x" + Integer.toHexString(prot) + ", flags=0x" + Integer.toHexString(flags) + ", fd=" + fd + ", offset=" + offset;
-            emulator.attach().debug("mmap2 failed: " + msg);
-            throw new AbstractMethodError("mmap2 " + msg);
+            return -UnixEmulator.EBADF;
+        }
+        if (length == 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        int error = checkMapping(file, prot, shared);
+        if (error != 0) {
+            return error;
         }
 
         boolean isAligned = start % emulator.getPageSize() == 0;
@@ -1121,18 +1126,11 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             }
         }
 
-        boolean reserved = isAnonymous && (flags & MAP_SHARED) == 0 && prot == UnicornConst.UC_PROT_NONE;
+        boolean reserved = isAnonymous && !shared && prot == UnicornConst.UC_PROT_NONE;
         if (file != null) {
-            SharedMappings sharedMappings = ((AndroidSyscallHandler) syscallHandler).sharedMappings;
-            sharedMappings.writeToFile(emulator, file);
-            try {
-                file.mmap2(emulator, addr, Math.toIntExact(aligned), prot, offset, (int) length);
-            } catch (IOException e) {
-                throw new IllegalStateException(e);
-            }
-            if ((flags & MAP_SHARED) != 0) {
-                boolean writable = (file.fcntl(emulator, AbstractFileIO.F_GETFL, 0) & IOConstants.O_ACCMODE) == IOConstants.O_RDWR;
-                sharedMappings.add(emulator, file, writable, offset, addr, (int) aligned);
+            error = mapFile(file, addr, aligned, prot, offset, length, shared);
+            if (error != 0) {
+                return error;
             }
         } else if (!reserved) {
             backend.mem_map(addr, aligned, prot);
@@ -1140,7 +1138,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         if (mMapListener != null) {
             mMapListener.onMap(addr, aligned, prot);
         }
-        MemoryMap map = reserved ? MemoryMap.reserve(addr, aligned) : new MemoryMap(addr, aligned, prot, file == null && (flags & MAP_SHARED) == 0);
+        MemoryMap map = reserved ? MemoryMap.reserve(addr, aligned) : new MemoryMap(addr, aligned, prot, file == null && !shared);
         if (memoryMap.put(addr, map) != null) {
             log.warn("mmap2 replace exists memory map addr=0x{}", Long.toHexString(addr));
         }
@@ -1148,11 +1146,6 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             log.debug("mmap2 addr=0x{}, mmapBaseAddress=0x{}, start=0x{}, flags=0x{}, fd={}, offset={}, aligned={}, LR={}", Long.toHexString(addr), Long.toHexString(mmapBaseAddress), Long.toHexString(start), Integer.toHexString(flags), fd, offset, aligned, emulator.getContext().getLRPointer());
         }
         return addr;
-    }
-
-    @Override
-    protected void beforeUnmap(long begin, long end) {
-        ((AndroidSyscallHandler) syscallHandler).sharedMappings.unmap(begin, end);
     }
 
     private Pointer errno;

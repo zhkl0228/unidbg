@@ -169,6 +169,7 @@ public class LinuxModule extends Module {
             return;
         }
         initialized = true;
+        initSkipped = false;
 
         int index = 0;
         for (InitFunction initFunction : takeInitFunctions()) {
@@ -192,6 +193,16 @@ public class LinuxModule extends Module {
             log.info("[{}]{} symbol is missing before init relocationAddr={}", name, moduleSymbol.getSymbolName(), moduleSymbol.getRelocationAddr());
         }
         return !unresolvedSymbol.isEmpty();
+    }
+
+    private boolean initSkipped;
+
+    /**
+     * Has neither its init functions nor its destructors run.
+     */
+    void skipInitFunctions() {
+        initSkipped = !initialized;
+        initFunctionList.clear();
     }
 
     /**
@@ -223,7 +234,7 @@ public class LinuxModule extends Module {
         if (isSymbolMissing()) {
             return;
         }
-        initialized = true;
+        initialized = !initSkipped;
         for (InitFunction initFunction : takeInitFunctions()) {
             long address = initFunction.getAddress();
             if (!isFunction(emulator, address)) {

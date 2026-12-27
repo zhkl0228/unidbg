@@ -85,11 +85,11 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
     }
 
     /**
-     * The file of a socket is a regular one on the host. It may be gone since the directory was opened.
+     * The file of a socket or of a pipe is a regular one on the host. It may be gone since the directory was opened.
      */
     private byte getEntryType(DirectoryEntry entry) {
         boolean file = entry.type == Dirent.DT_REG && entry.file != null && entry.file.exists();
-        return file && fileSystem.getInode(entry.file).isSocket() ? Dirent.DT_SOCK : entry.type;
+        return file ? fileSystem.getInode(entry.file).getDirentType() : entry.type;
     }
 
     public DirectoryFileIO(int oflags, String path, File dir) {

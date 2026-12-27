@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Map;
+import java.util.function.BiPredicate;
 
 /**
  * The user and the groups of the process, which is root at first. Root may become anybody, and anybody else only who it was:
@@ -46,6 +47,14 @@ public final class Credentials {
 
     private final Ids user = new Ids(), group = new Ids();
     private int[] groups = {};
+    private final BiPredicate<Emulator<?>, Integer> threads;
+
+    /**
+     * @param threads whether there is a thread with an id
+     */
+    public Credentials(BiPredicate<Emulator<?>, Integer> threads) {
+        this.threads = threads;
+    }
 
     public void addTo(Map<String, Syscall> calls) {
         add(calls, "getuid", (emulator, arguments) -> user.real);
@@ -212,8 +221,8 @@ public final class Credentials {
         return 0;
     }
 
-    private static boolean isThread(Emulator<?> emulator, int id) {
-        return ProcessIds.isSelf(emulator, id) || emulator.getThreadDispatcher().getTask(id) != null;
+    private boolean isThread(Emulator<?> emulator, int id) {
+        return ProcessIds.isSelf(emulator, id) || threads.test(emulator, id);
     }
 
     private static long readCapabilities(Pointer data, int count, int offset) {

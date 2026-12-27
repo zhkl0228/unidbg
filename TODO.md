@@ -13,6 +13,9 @@ take out what gets done, and add what a change leaves open.
 - A file of the guest has the same name on the host. One that is not ASCII ends the call of the function with an exception of
   Java on a Linux host whose locale is not UTF-8, as in many containers. `LC_ALL` with a UTF-8 locale that the host has avoids
   that.
+- What the guest stores to a file that it mapped with `MAP_SHARED` gets into the file with the next call that reads, writes or
+  maps the file, with `msync` and `munmap`, and when the emulator is closed. The other mappings of the file have it from then
+  on too, so two threads that use two mappings of one file without such a call do not see what the other stores.
 
 ## unidbg-android
 
@@ -24,7 +27,8 @@ take out what gets done, and add what a change leaves open.
 - `epoll_ctl` throws with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file that is not a pipe, a socket or one
   of `eventfd`, `timerfd` and `signalfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` report nothing for `exceptfds`: there is no out-of-band data.
-- `mknod` only makes regular files: there are no named pipes, which `mkfifo` makes.
+- `mknod` makes no devices and fails with `EPERM` for them. What it makes as a named pipe or as a socket is an empty file on the
+  host, and is only that for the next emulator.
 - Calls that are not implemented fail with `ENOSYS`: `splice`, `tee` and `vmsplice`, for which programs have another way, those of
   message queues and `io_uring`, and `pidfd_open` and `openat2`, among others.
 - `seccomp` fails with `EINVAL` for `SECCOMP_FILTER_FLAG_NEW_LISTENER`. A filter that ends the thread or the process with a call
@@ -46,8 +50,6 @@ take out what gets done, and add what a change leaves open.
   and the inode 0.
 - The link in `/proc/self/fd` leads to one of the names of a file that has several, not always to that it was opened with.
 - On Windows a directory cannot be renamed while the guest has a file in it open, `rename` throws then.
-- Two mappings of one file with `MAP_SHARED` see what is stored to the other only after a call that reads, writes or maps
-  the file, or `msync`.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready and `select` ignores its timeout, unless a
   TCP or UDP socket, a `timerfd` or a `signalfd` is among the files.
 - Without the thread dispatcher a signal that `tgkill` sends, which is what `raise` does, is lost.
@@ -118,12 +120,13 @@ take out what gets done, and add what a change leaves open.
   file of a socket.
 - The flags that `chflags` sets are only told by `stat`: a file with `UF_IMMUTABLE` can be written and deleted.
 - `kern.version` has the date and the number of xnu of iOS 7.1.2, whatever version the system has.
-- `fstat` tells of standard output and standard error as regular files, where a device has a terminal or `/dev/null`.
+- `fstat` tells of standard output and standard error as regular files, where a device has a terminal or `/dev/null`, and
+  `F_GETPATH` gives `/stdin`, `/stdout` and `/stderr` for the three.
 - Locks of files are always granted. Between processes nothing else can happen, but `flock`, `F_OFD_SETLK` (which throws) and
   `O_EXLOCK` of `open` also keep out another descriptor of the same process when it has opened the file itself. `flock` on
   Android has the same gap.
-- `mknod` and `mkfifo` fail with `ENOTSUP`: there are no named pipes. A symbolic link without a target fails, as Linux as
-  the host does not make one.
+- `mknod` only makes named pipes and fails with `EPERM` for anything else. On the host they are empty files.
+- A symbolic link without a target fails, as Linux as the host does not make one.
 - When the guest deletes its working directory, `open(".")` fails, and a file that it makes there makes the directory again.
 - `getattrlist` and `setattrlist` fail with `EINVAL` for what is not known: the text encoding, the generation and the time when a
   file came to its directory, so `NSURLAddedToDirectoryDateKey` and `NSURLGenerationIdentifierKey` have no value. No file has an

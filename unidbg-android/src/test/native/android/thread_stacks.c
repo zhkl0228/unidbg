@@ -2,11 +2,13 @@
 // which this file is compiled with -DMAIN and run.
 #define _GNU_SOURCE
 #include <pthread.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 
 #define COUNT 60
 #define LARGE (8 << 20)
@@ -127,6 +129,69 @@ int one_after_another() {
   return number;
 }
 
+// Without CLONE_SETTLS it has the thread local variables of its creator, and without CLONE_CHILD_CLEARTID nothing tells its end
+static int run_clone(void *arg) {
+  int *numbers = arg;
+  numbers[1] = syscall(__NR_gettid);
+  __sync_synchronize();
+  numbers[0] = 1;
+  return 0;
+}
+
+int cloned() {
+  static volatile int numbers[2], parent_tid, child_tid = -1;
+  size_t size = 256 << 10;
+  char *stack = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  int flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM;
+  int tid = clone(run_clone, stack + size, flags, (void *) numbers);
+  while (numbers[0] == 0) {
+    usleep(1000);
+  }
+  int result = tid > 0 && numbers[1] == tid && tid != getpid();
+  numbers[0] = 0;
+  usleep(20000); // until it has left its stack
+  tid = clone(run_clone, stack + size, flags | CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID, (void *) numbers, &parent_tid, NULL, &child_tid);
+  while (numbers[0] == 0 || child_tid != 0) {
+    usleep(1000);
+  }
+  usleep(20000);
+  return result * 10 + (tid > 0 && numbers[1] == tid && parent_tid == tid && munmap(stack, size) == 0);
+}
+
+// The same without the C library: the thread goes on behind the call
+int raw_clone(int flags, void *stack, volatile int *parent_tid, void *tls, volatile int *child_tid, void (*function)(int *), volatile int *numbers);
+#ifdef __aarch64__
+__asm__(".text\n.balign 4\n.globl raw_clone\nraw_clone: mov x8, #220\nsvc #0\ncbnz x0, 1f\nmov x0, x6\nblr x5\nmov x8, #93\nsvc #0\n1: ret\n");
+#else
+__asm__(".syntax unified\n.text\n.balign 4\n.arm\n.globl raw_clone\n.type raw_clone, %function\nraw_clone: push {r4-r7}\nldr r4, [sp, #16]\nldr r5, [sp, #20]\nldr r6, [sp, #24]\n"
+    "mov r7, #120\nsvc #0\ncmp r0, #0\npopne {r4-r7}\nbxne lr\nmov r0, r6\nblx r5\nmov r7, #1\nsvc #0\n");
+#endif
+
+static void look_around(int *numbers) { // it has nothing that the C library needs
+  uintptr_t tls;
+#ifdef __aarch64__
+  __asm__("mrs %0, tpidr_el0" : "=r"(tls));
+#else
+  __asm__("mrc p15, 0, %0, c13, c0, 3" : "=r"(tls));
+#endif
+  numbers[1] = (int) tls;
+  numbers[2] = (int) (uintptr_t) &tls;
+  numbers[0] = 1;
+}
+
+int raw_cloned() {
+  static volatile int numbers[3], child_tid = -1;
+  size_t size = 256 << 10;
+  char *stack = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  int tid = raw_clone(CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM | CLONE_SETTLS | CLONE_CHILD_CLEARTID, stack + size, NULL, stack, &child_tid, look_around, numbers);
+  while (child_tid != 0) {
+    usleep(1000);
+  }
+  unsigned int used = (unsigned int) (uintptr_t) (stack + size) - (unsigned int) numbers[2];
+  int result = tid > 0 && numbers[0] == 1 && numbers[1] == (int) (uintptr_t) stack && used > 0 && used < 4096;
+  return result * 10 + (munmap(stack, size) == 0 && syscall(__NR_gettid) == getpid());
+}
+
 #ifdef MAIN
 #define RUN(name) printf(#name " %d\n", name())
 int main() {
@@ -135,5 +200,7 @@ int main() {
   RUN(many);
   RUN(detached);
   RUN(one_after_another);
+  RUN(cloned);
+  RUN(raw_cloned);
 }
 #endif

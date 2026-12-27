@@ -98,8 +98,7 @@ final class MachTraps implements Mach {
         if (result != KERN_SUCCESS) {
             return result;
         }
-        long millis = waitMillis < 0 && !handler.canWait(emulator) ? 0 : waitMillis; // nobody would signal it meanwhile
-        return handler.waitForSemaphore(emulator, handler.getSemaphore(name), millis);
+        return waitMillis < 0 ? handler.waitForSemaphore(emulator, name) : handler.waitForSemaphore(emulator, handler.getSemaphore(name), waitMillis);
     }
 
     /**

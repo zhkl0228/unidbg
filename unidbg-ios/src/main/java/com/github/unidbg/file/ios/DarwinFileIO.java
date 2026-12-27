@@ -49,6 +49,7 @@ public interface DarwinFileIO extends NewFileIO {
     int ATTR_CMN_FILEID = 0x02000000;
     int ATTR_CMN_PARENTID = 0x04000000;
     int ATTR_CMN_FULLPATH = 0x08000000;
+    int ATTR_CMN_ERROR = 0x20000000;
     int ATTR_CMN_RETURNED_ATTRS = 0x80000000; // It is always the first attribute in the return buffer.
 
     int ATTR_VOL_INFO = 0x80000000;

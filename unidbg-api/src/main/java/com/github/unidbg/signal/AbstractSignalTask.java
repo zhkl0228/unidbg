@@ -4,7 +4,9 @@ import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.Cpsr;
 import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.GuestFaultException;
+import com.github.unidbg.arm.backend.MemoryAccessException;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.BaseTask;
 import com.github.unidbg.thread.RunnableTask;
@@ -68,9 +70,13 @@ public abstract class AbstractSignalTask extends BaseTask implements SignalTask 
     public final Number callHandler(AbstractEmulator<?> emulator) {
         if (isContextSaved()) {
             return continueRun(emulator, emulator.getReturnAddress());
-        } else {
-            return runHandler(emulator);
         }
+        try {
+            prepareHandler(emulator);
+        } catch (MemoryAccessException e) {
+            throw new BackendException("The stack has no space for the handler of signal " + signum + ": " + stack, fault == null ? e : fault);
+        }
+        return emulator.emulate(handler, emulator.getReturnAddress());
     }
 
     @Override
@@ -114,7 +120,7 @@ public abstract class AbstractSignalTask extends BaseTask implements SignalTask 
         return sp > end && sp <= stack.peer;
     }
 
-    private Number runHandler(AbstractEmulator<?> emulator) {
+    private void prepareHandler(AbstractEmulator<?> emulator) {
         Backend backend = emulator.getBackend();
         Task thread = emulator.get(Task.TASK_KEY);
         AlternateStack threadStack = emulator.getThreadDispatcher().getSignalOps(thread).getAlternateStack();
@@ -144,7 +150,6 @@ public abstract class AbstractSignalTask extends BaseTask implements SignalTask 
             backend.reg_write(Arm64Const.UC_ARM64_REG_X2, UnidbgPointer.nativeValue(ucontext));
             backend.reg_write(Arm64Const.UC_ARM64_REG_LR, emulator.getReturnAddress());
         }
-        return emulator.emulate(handler, emulator.getReturnAddress());
     }
 
     @Override

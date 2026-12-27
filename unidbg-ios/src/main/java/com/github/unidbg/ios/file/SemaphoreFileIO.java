@@ -1,20 +1,23 @@
 package com.github.unidbg.ios.file;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.file.ios.BaseDarwinFileIO;
-import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
-import com.github.unidbg.file.ios.PathLimits;
+import com.github.unidbg.file.ios.DatalessFileIO;
+import com.github.unidbg.file.ios.StatStructure;
+import com.github.unidbg.unix.UnixEmulator;
 
 /**
  * What sem_open gives a descriptor for. Only the calls for semaphores take it, and close.
  */
-public final class SemaphoreFileIO extends BaseDarwinFileIO {
+public final class SemaphoreFileIO extends DatalessFileIO {
 
     private final NamedSemaphore semaphore;
 
-    public SemaphoreFileIO(NamedSemaphore semaphore) {
-        super(IOConstants.O_RDWR);
+    /**
+     * @param oflags those of sem_open, which mean nothing for the semaphore itself
+     */
+    public SemaphoreFileIO(int oflags, NamedSemaphore semaphore) {
+        super(oflags & IOConstants.O_ACCMODE);
         this.semaphore = semaphore;
     }
 
@@ -23,13 +26,8 @@ public final class SemaphoreFileIO extends BaseDarwinFileIO {
     }
 
     @Override
-    public DarwinInode getInode(Emulator<?> emulator) {
-        return null;
-    }
-
-    @Override
-    public PathLimits getPathLimits() {
-        return PathLimits.NONE;
+    public int fstat(Emulator<?> emulator, StatStructure stat) {
+        return -UnixEmulator.EBADF;
     }
 
     @Override

@@ -15,7 +15,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/attr.h>
+#include <sys/event.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -265,6 +268,8 @@ int interval_timer(void) {
   FAILS(EINVAL, getitimer(5, &left));
   timer.it_value.tv_usec = 1000000;
   FAILS(EINVAL, setitimer(ITIMER_REAL, &timer, NULL));
+  CHECK(alarm(100) == 0 && setitimer(ITIMER_REAL, NULL, &left) == 0 && left.it_value.tv_sec >= 99); // which only asks
+  CHECK(getitimer(ITIMER_REAL, &left) == 0 && left.it_value.tv_sec >= 99 && alarm(0) >= 99);
   return sigaction(SIGALRM, &last, NULL);
 }
 
@@ -511,6 +516,86 @@ int own_task(void) {
   return 0;
 }
 
+// None of them ends before its time, which a wait in milliseconds would do that rounds down
+int short_waits(void) {
+  pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+  pthread_cond_t condition = PTHREAD_COND_INITIALIZER;
+  struct timespec time = {0, 1500000};
+  mach_timespec_t mach_time = {0, 1500000};
+  semaphore_t empty;
+  semaphore_create(mach_task_self(), &empty, SYNC_POLICY_FIFO, 0);
+  int queue = kqueue();
+  struct kevent event;
+  pthread_mutex_lock(&mutex);
+  for (int i = 0; i < 5; i++) {
+    uint64_t start = mach_absolute_time();
+    CHECK(semaphore_timedwait(empty, mach_time) == KERN_OPERATION_TIMED_OUT && mach_absolute_time() - start >= to_ticks(3) / 2);
+    start = mach_absolute_time();
+    CHECK(nanosleep(&time, NULL) == 0 && mach_absolute_time() - start >= to_ticks(3) / 2);
+    start = mach_absolute_time();
+    CHECK(pthread_cond_timedwait_relative_np(&condition, &mutex, &time) == ETIMEDOUT && mach_absolute_time() - start >= to_ticks(3) / 2);
+    start = mach_absolute_time();
+    CHECK(kevent(queue, NULL, 0, &event, 1, &time) == 0 && mach_absolute_time() - start >= to_ticks(3) / 2);
+    start = mach_absolute_time();
+    struct timeval duration = {0, 1500};
+    CHECK(select(0, NULL, NULL, NULL, &duration) == 0 && mach_absolute_time() - start >= to_ticks(3) / 2);
+  }
+  pthread_mutex_unlock(&mutex);
+  semaphore_destroy(mach_task_self(), empty);
+  return close(queue);
+}
+
+// The calls for files, on what is none
+static int no_file(int fd) {
+  char path[PATH_MAX];
+  struct statfs file_system;
+  struct attrlist attributes = {ATTR_BIT_MAP_COUNT, 0, ATTR_CMN_OBJTYPE};
+  int32_t values[4];
+  FAILS(EBADF, fcntl(fd, F_GETPATH, path));
+  FAILS(EBADF, fcntl(fd, F_FULLFSYNC));
+  FAILS(EBADF, fcntl(fd, F_NOCACHE, 1));
+  FAILS(EINVAL, fstatfs(fd, &file_system));
+  FAILS(EINVAL, fchmod(fd, 0600));
+  FAILS(EINVAL, ftruncate(fd, 0));
+  FAILS(EINVAL, fsync(fd));
+  FAILS(EINVAL, futimes(fd, NULL));
+  FAILS(EINVAL, fgetattrlist(fd, &attributes, values, sizeof(values), 0));
+  FAILS(EINVAL, fsetattrlist(fd, &attributes, values, 4, 0));
+  FAILS(ESPIPE, lseek(fd, 0, SEEK_CUR));
+  CHECK(mmap(NULL, 10, PROT_READ, MAP_PRIVATE, fd, 0) == MAP_FAILED && errno == EINVAL);
+  return 0;
+}
+
+int descriptors_without_files(void) {
+  int queue = kqueue(), pipes[2], pair[2];
+  CHECK(pipe(pipes) == 0 && socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+  RUN(no_file(queue));
+  RUN(no_file(pipes[0]));
+  RUN(no_file(pair[0]));
+  struct stat status;
+  char data[1] = {0};
+  CHECK(fstat(queue, &status) == 0 && status.st_mode == S_IFIFO && status.st_nlink == 0 && status.st_ino == 0 && status.st_dev == 0 && status.st_uid == 0 && status.st_size == 0);
+  CHECK(fcntl(queue, F_GETFL) == O_RDWR);
+  FAILS(ENOTTY, fcntl(queue, F_SETFL, O_NONBLOCK));
+  FAILS(ENXIO, read(queue, data, 1));
+  FAILS(ENXIO, write(queue, data, 1));
+  struct kevent event;
+  EV_SET(&event, pipes[0], EVFILT_READ, EV_ADD, 0, 0, NULL);
+  CHECK(kevent(queue, &event, 1, NULL, 0, NULL) == 0 && write(pipes[1], data, 1) == 1);
+  CHECK(fstat(queue, &status) == 0 && status.st_size == 1 && status.st_blksize == sizeof(event));
+
+  sem_unlink("/unidbg.semaphore");
+  int fd = (int) syscall(SYS_sem_open, "/unidbg.semaphore", O_CREAT, 0600, 1);
+  CHECK(fd > 0);
+  RUN(no_file(fd));
+  FAILS(EBADF, fstat(fd, &status));
+  FAILS(ENOTTY, fcntl(fd, F_SETFL, O_NONBLOCK));
+  FAILS(ENXIO, read(fd, data, 1));
+  FAILS(EBADF, write(fd, data, 1));
+  CHECK(sem_unlink("/unidbg.semaphore") == 0);
+  return close(fd) | close(queue) | close(pipes[0]) | close(pipes[1]) | close(pair[0]) | close(pair[1]);
+}
+
 static int system_signals;
 
 static void on_system_signal(int signum) {
@@ -643,6 +728,8 @@ int main(void) {
   SHOW(file_calls);
   SHOW(newer_file_calls);
   SHOW(mach_traps);
+  SHOW(short_waits);
+  SHOW(descriptors_without_files);
   SHOW(cancelled_threads);
   return 0;
 }

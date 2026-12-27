@@ -5,6 +5,7 @@ import com.github.unidbg.file.BaseFileSystem;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.FileSystem;
 import com.github.unidbg.ios.file.DirectoryFileIO;
+import com.github.unidbg.ios.file.FifoFileIO;
 import com.github.unidbg.ios.file.LinkFileIO;
 import com.github.unidbg.ios.file.SimpleFileIO;
 import com.github.unidbg.ios.file.Stdin;
@@ -39,7 +40,8 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
 
     @Override
     public DarwinFileIO createSimpleFileIO(File file, int oflags, String path) {
-        return new SimpleFileIO(oflags, file, path);
+        DarwinInode inode = getInode(file);
+        return inode.getPipe() == null ? new SimpleFileIO(oflags, file, path) : new FifoFileIO(oflags, inode, path);
     }
 
     @Override

@@ -126,6 +126,9 @@ public class ByteArrayFileIO extends BaseAndroidFileIO {
 
     @Override
     protected byte[] getMmapData(long addr, long offset, int length) {
+        if (path.startsWith("/proc/")) { // whose files cannot be mapped
+            return null;
+        }
         int end = (int) Math.min(offset + length, bytes.length); // what follows it in the last page is zero
         return offset < end ? Arrays.copyOfRange(bytes, (int) offset, end) : new byte[0];
     }

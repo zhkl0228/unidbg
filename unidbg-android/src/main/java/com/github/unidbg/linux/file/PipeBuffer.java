@@ -2,21 +2,20 @@ package com.github.unidbg.linux.file;
 
 import com.github.unidbg.file.BaseInode;
 import com.github.unidbg.unix.UnixEmulator;
-import com.github.unidbg.unix.file.DataQueue;
+import com.github.unidbg.unix.file.PipeQueue;
 
 /**
  * The bytes on their way through a pipe, in pages as Linux has them: how much fits depends on how the writes filled them.
  */
-public class PipeBuffer extends DataQueue {
+public class PipeBuffer extends PipeQueue {
 
     private static final int PAGE_SIZE = 0x1000;
+    private static final int USUAL_PAGES = 16;
     private static final int MAX_PAGES = 0x100; // /proc/sys/fs/pipe-max-size
 
     final long inode = BaseInode.nextAnonymous();
 
-    private int maxPages = 16;
-    private boolean writerClosed;
-    private boolean readerClosed;
+    private int maxPages = USUAL_PAGES;
 
     /**
      * @param limited false to take all of the data
@@ -26,7 +25,7 @@ public class PipeBuffer extends DataQueue {
         if (data.length == 0) {
             return 0;
         }
-        if (readerClosed) {
+        if (!hasReader()) {
             return -UnixEmulator.EPIPE;
         }
         int written = 0;
@@ -87,30 +86,15 @@ public class PipeBuffer extends DataQueue {
      * @return whether a read has something to give at once, which may be the end
      */
     boolean canRead() {
-        return available() > 0 || writerClosed;
-    }
-
-    boolean isWriterClosed() {
-        return writerClosed;
-    }
-
-    boolean isReaderClosed() {
-        return readerClosed;
+        return available() > 0 || !hasWriter();
     }
 
     /**
-     * @return how much was written so far, and one more for the end.
+     * When nobody has it open any more: what was not read is gone, one with a name begins anew.
      */
-    long getTotalInput() {
-        return writerClosed ? getTotalWritten() + 1 : getTotalWritten();
-    }
-
-    void closeWriter() {
-        writerClosed = true;
-    }
-
-    void closeReader() {
-        readerClosed = true;
+    void reset() {
+        clear();
+        maxPages = USUAL_PAGES;
     }
 
 }

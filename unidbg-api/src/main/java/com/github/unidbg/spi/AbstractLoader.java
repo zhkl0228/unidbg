@@ -7,6 +7,7 @@ import com.github.unidbg.Module;
 import com.github.unidbg.ModuleListener;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.hook.HookListener;
 import com.github.unidbg.memory.MMapListener;
@@ -14,8 +15,10 @@ import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.BaseTask;
+import com.github.unidbg.unix.SharedMappings;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.UnixSyscallHandler;
+import com.github.unidbg.unix.file.SharedFile;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -213,9 +216,32 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     }
 
     /**
-     * Called before part of a mapping is unmapped.
+     * @param aligned length of whole pages
+     * @param shared  whether it is mapped with MAP_SHARED
+     * @return 0, or a negative errno
      */
-    protected void beforeUnmap(long begin, long end) {
+    protected final int mapFile(FileIO file, long addr, long aligned, int prot, long offset, long length, boolean shared) {
+        SharedMappings sharedMappings = syscallHandler.getSharedMappings();
+        sharedMappings.writeToFile(emulator, file);
+        try {
+            long ret = file.mmap2(emulator, addr, Math.toIntExact(aligned), prot, offset, Math.toIntExact(length));
+            if (ret < 0) {
+                return (int) ret;
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("map " + file, e);
+        }
+        if (shared) {
+            sharedMappings.add(emulator, file, offset, addr, (int) aligned);
+        }
+        return 0;
+    }
+
+    /**
+     * @return 0, or a negative errno
+     */
+    protected static int checkMapping(FileIO file, int prot, boolean shared) {
+        return file instanceof SharedFile ? ((SharedFile) file).checkMapping(shared && (prot & UnicornConst.UC_PROT_WRITE) != 0) : 0;
     }
 
     @Override
@@ -231,7 +257,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             if (from >= to) {
                 continue;
             }
-            beforeUnmap(from, to);
+            syscallHandler.getSharedMappings().unmap(from, to);
             if (!map.reserved) {
                 backend.mem_unmap(from, to - from);
             }

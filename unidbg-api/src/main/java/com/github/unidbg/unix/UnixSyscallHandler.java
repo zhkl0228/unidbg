@@ -44,6 +44,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -366,18 +367,19 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             return FileResult.success(failResult.io);
         }
         
-        if (pathname.startsWith("/proc/" + emulator.getPid() + "/fd/") || pathname.startsWith("/proc/self/fd/")) {
-            int fd = Integer.parseInt(pathname.substring(pathname.lastIndexOf("/") + 1));
+        String name = pathname.endsWith("/") ? pathname.substring(0, pathname.length() - 1) : pathname;
+        if (("/proc/" + emulator.getPid() + "/fd").equals(name) || "/proc/self/fd".equals(name)) {
+            return createFdDir(oflags, pathname);
+        }
+        if (("/proc/" + emulator.getPid() + "/task").equals(name) || "/proc/self/task".equals(name)) {
+            return createTaskDir(emulator, oflags, pathname);
+        }
+        if (name.startsWith("/proc/" + emulator.getPid() + "/fd/") || name.startsWith("/proc/self/fd/")) {
+            int fd = Integer.parseInt(name.substring(name.lastIndexOf("/") + 1));
             T file = fdMap.get(fd);
             if (file != null) {
                 return FileResult.success(reopen(file, oflags));
             }
-        }
-        if (("/proc/" + emulator.getPid() + "/fd").equals(pathname) || "/proc/self/fd".equals(pathname)) {
-            return createFdDir(oflags, pathname);
-        }
-        if (("/proc/" + emulator.getPid() + "/task/").equals(pathname) || "/proc/self/task/".equals(pathname)) {
-            return createTaskDir(emulator, oflags, pathname);
         }
         
         return failResult;
@@ -577,6 +579,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
      * For a call that has waited: its descriptor may belong to another file by then.
      */
     protected final int read(Emulator<?> emulator, FileIO file, Pointer buffer, int count) {
+        sharedMappings.writeToFile(emulator, file);
         int read = file.read(emulator.getBackend(), buffer, count);
         if (verbose && !file.isStdIO()) {
             System.out.printf("Read %d bytes from '%s'%n", read, file);
@@ -603,14 +606,22 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             emulator.getMemory().setErrno(UnixEmulator.EBADF);
             return -1;
         }
-        if (offset < 0) {
-            return -UnixEmulator.EINVAL;
-        }
+        return offset < 0 ? -UnixEmulator.EINVAL : pread(emulator, file, buffer, count, offset);
+    }
+
+    public final int pread(Emulator<?> emulator, FileIO file, Pointer buffer, int count, long offset) {
+        sharedMappings.writeToFile(emulator, file);
         int read = file.pread(emulator.getBackend(), buffer, count, offset);
         if (verbose) {
             System.out.printf("PRead %d bytes with offset %d from '%s'%n", read, offset, file);
         }
         return read;
+    }
+
+    private final SharedMappings sharedMappings = new SharedMappings();
+
+    public final SharedMappings getSharedMappings() {
+        return sharedMappings;
     }
 
     public final int close(Emulator<?> emulator, int fd) {
@@ -1030,7 +1041,14 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
      * The guest gave the call a pointer to nothing, by which some find out whether there is memory at an address.
      */
     protected final void returnBadAddress(Emulator<?> emulator, int NR, MemoryAccessException e) {
-        log.warn("The system call {} fails with EFAULT for a pointer to no memory: NR={}, LR={}", getSyscallName(emulator, NR), NR, emulator.getContext().getLRPointer(), e);
+        returnBadAddress(emulator, getSyscallName(emulator, NR) + " (" + NR + ")", e);
+    }
+
+    /**
+     * @param call for the log
+     */
+    public final void returnBadAddress(Emulator<?> emulator, Object call, MemoryAccessException e) {
+        log.warn("The system call {} fails with EFAULT for a pointer to no memory: LR={}", call, emulator.getContext().getLRPointer(), e);
         returnResult(emulator, -UnixEmulator.EFAULT);
     }
 
@@ -1068,9 +1086,10 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
 
     @Override
     public void destroy() {
-        for (FileIO io : new HashSet<>(fdMap.values())) {
-            io.close();
-        }
+        sharedMappings.close();
+        Set<FileIO> files = new HashSet<>(fdMap.values());
+        files.addAll(sentFiles);
+        files.forEach(FileIO::close);
     }
 
     protected boolean threadDispatcherEnabled;

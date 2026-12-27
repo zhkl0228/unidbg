@@ -136,11 +136,18 @@ public final class IntervalTimers {
     }
 
     public int get(Emulator<?> emulator, Arguments arguments) {
+        return get(emulator, arguments, 1);
+    }
+
+    /**
+     * @param index of the argument with the pointer to write the timer to
+     */
+    public int get(Emulator<?> emulator, Arguments arguments, int index) {
         KernelTimer timer = getTimer(arguments.getInt(0));
         if (timer == null) {
             return -UnixEmulator.EINVAL;
         }
-        write(emulator, timer, arguments.getPointer(1));
+        write(emulator, timer, arguments.getPointer(index));
         return 0;
     }
 

@@ -96,6 +96,7 @@ public interface MachO {
     int VM_FLAGS_FIXED = 0x0000;
     int VM_FLAGS_ANYWHERE = 0x0001;
     int VM_FLAGS_OVERWRITE = 0x4000; /* delete any existing mappings first */
+    int VM_FLAGS_OF_MMAP = 0xff070002; /* those that mmap takes for a descriptor: the tag, VM_FLAGS_SUPERPAGE_MASK, VM_FLAGS_PURGABLE */
 
     int F_GETPATH = 50; /* return the full path of the fd */
 

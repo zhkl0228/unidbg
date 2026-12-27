@@ -7,6 +7,7 @@ import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
+import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.linux.file.DirectoryFileIO;
 import com.github.unidbg.linux.file.MemoryFileIO;
 import com.github.unidbg.linux.struct.Stat64;
@@ -376,13 +377,17 @@ final class FileCalls {
         String name = arguments.getPointer(0).getString(0);
         int flags = arguments.getInt(1);
         AndroidFileIO file = MemoryFileIO.create(name, flags);
-        return file == null ? -UnixEmulator.EINVAL : handler.openFile(emulator, file, "memfd_create(" + name + ")", MemoryFileIO.getOpenFlags(flags));
+        if (file == null) {
+            return -UnixEmulator.EINVAL;
+        }
+        file.onOpen(emulator);
+        return handler.openFile(emulator, file, "memfd_create(" + name + ")", MemoryFileIO.getOpenFlags(flags));
     }
 
     private static final int S_IFMT = 0xf000;
 
     /**
-     * Java makes no pipes on the host: that fails as it does in a file system without them.
+     * On the host it is an empty file, whatever it is for the guest.
      */
     private int makeNode(AndroidEmulator emulator, int dirfd, Pointer pathname, int mode) {
         String path = handler.getPath(emulator, dirfd, pathname);
@@ -393,7 +398,7 @@ final class FileCalls {
             return -UnixEmulator.EEXIST;
         }
         int type = mode & S_IFMT;
-        if (type != 0 && type != IO.S_IFREG && type != IO.S_IFSOCK) {
+        if (type != 0 && type != IO.S_IFREG && type != IO.S_IFSOCK && type != IO.S_IFIFO) {
             log.warn("mknod makes no file of the type 0x{} and fails with EPERM: path={}, LR={}", Integer.toHexString(type), path, emulator.getContext().getLRPointer());
             return -UnixEmulator.EPERM;
         }
@@ -401,8 +406,11 @@ final class FileCalls {
         if (fd < 0) {
             return fd;
         }
+        Inode inode = handler.getFileIO(fd).getInode(emulator);
         if (type == IO.S_IFSOCK) {
-            handler.getFileIO(fd).getInode(emulator).makeSocket(null);
+            inode.makeSocket(null);
+        } else if (type == IO.S_IFIFO) {
+            inode.makePipe();
         }
         return handler.close(emulator, fd);
     }

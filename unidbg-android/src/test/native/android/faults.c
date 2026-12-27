@@ -502,6 +502,21 @@ int while_blocked() {
   return fault_read(8);
 }
 
+static void ignore_handler(int signo, siginfo_t *info, void *ptr) {
+}
+
+static __attribute__((noinline)) int recurse(volatile char *last) {
+  volatile char buffer[4096];
+  buffer[0] = last[0];
+  return recurse(buffer) + buffer[0];
+}
+
+int no_space() { // the handler has the same stack
+  handle(SIGSEGV, ignore_handler, 0);
+  char last = 0;
+  return recurse(&last);
+}
+
 int handled_once() {
   handle(SIGSEGV, info_handler, SA_RESETHAND);
   fault_read(8);

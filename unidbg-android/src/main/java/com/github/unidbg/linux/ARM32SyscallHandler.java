@@ -306,9 +306,6 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 143:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, flock(backend));
                     return;
-                case 144:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, msync(emulator));
-                    return;
                 case 146:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, writev(emulator));
                     return;
@@ -801,7 +798,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
 
     private int fallocate(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        return fallocate(context.getIntArg(0), context.getIntArg(1), getLong(context, ArmConst.UC_ARM_REG_R2, ArmConst.UC_ARM_REG_R3), getLong(context, ArmConst.UC_ARM_REG_R4, ArmConst.UC_ARM_REG_R5));
+        return fallocate(emulator, context.getIntArg(0), context.getIntArg(1), getLong(context, ArmConst.UC_ARM_REG_R2, ArmConst.UC_ARM_REG_R3), getLong(context, ArmConst.UC_ARM_REG_R4, ArmConst.UC_ARM_REG_R5));
     }
 
     private int newselect(Emulator<?> emulator) {
@@ -938,7 +935,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 log.debug(msg);
             }
         }
-        return (int) emulator.getMemory().mmap2(start, length, prot, flags, fd, offset);
+        return (int) mmap(emulator, start, length, prot, flags, fd, offset);
     }
 
     private int ioctl(Emulator<?> emulator) {

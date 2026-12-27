@@ -21,7 +21,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
-public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
+public abstract class SocketIO extends StreamFileIO implements DarwinFileIO {
 
     private static final Logger log = LoggerFactory.getLogger(SocketIO.class);
 

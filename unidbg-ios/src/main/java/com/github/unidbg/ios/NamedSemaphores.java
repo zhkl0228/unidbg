@@ -82,7 +82,7 @@ final class NamedSemaphores {
             semaphore = new NamedSemaphore(name, value);
             names.put(name, semaphore);
         }
-        int fd = handler.addFileIO(new SemaphoreFileIO(semaphore));
+        int fd = handler.addFileIO(new SemaphoreFileIO(flags, semaphore));
         log.debug("sem_open flags=0x{}, semaphore={}, fd={}", Integer.toHexString(flags), semaphore, fd);
         return fd;
     }

@@ -8,18 +8,17 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.linux.AndroidElfLoader;
 import com.github.unidbg.linux.ThreadLocals;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.github.unidbg.thread.ThreadTask;
 import com.sun.jna.Pointer;
 import unicorn.ArmConst;
 
-public class KitKatThread extends ThreadTask {
+public class KitKatThread extends AndroidThread {
 
     private final UnidbgPointer child_stack;
     private final UnidbgPointer fn;
     private final UnidbgPointer arg;
 
     public KitKatThread(int tid, long until, UnidbgPointer child_stack, UnidbgPointer fn, UnidbgPointer arg) {
-        super(tid, until);
+        super(tid, until, null);
         this.child_stack = child_stack;
         this.fn = fn;
         this.arg = arg;

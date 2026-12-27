@@ -79,6 +79,15 @@ public final class MemoryFileIO extends SimpleFileIO {
     private MemoryFileIO(int oflags, String path, Content content) {
         super(oflags, content.file, path);
         this.content = content;
+    }
+
+    private boolean open; // not when it only was looked up
+
+    @Override
+    public void onOpen(Emulator<?> emulator) {
+        super.onOpen(emulator);
+
+        open = true;
         content.users++;
     }
 
@@ -97,7 +106,7 @@ public final class MemoryFileIO extends SimpleFileIO {
     @Override
     public void close() {
         super.close();
-        if (--content.users == 0 && !file.delete()) { // a mapping of it goes on, but on Windows
+        if (open && --content.users == 0 && !file.delete()) { // a mapping of it goes on, but on Windows
             log.debug("The host does not delete {}", file);
         }
     }
@@ -120,6 +129,9 @@ public final class MemoryFileIO extends SimpleFileIO {
         if (isSealed(F_SEAL_SEAL) || (oflags & IOConstants.O_ACCMODE) == IOConstants.O_RDONLY) {
             return -UnixEmulator.EPERM;
         }
+        if ((arg & F_SEAL_WRITE) != 0 && content.inode.isMappedToWrite()) {
+            return -UnixEmulator.EBUSY;
+        }
         content.seals |= (int) arg;
         return 0;
     }
@@ -128,6 +140,16 @@ public final class MemoryFileIO extends SimpleFileIO {
     public int write(byte[] data) {
         boolean grows = isSealed(F_SEAL_GROW) && lseek(0, SEEK_CUR) + data.length > getFileLength();
         return grows || isSealed(F_SEAL_WRITE | F_SEAL_FUTURE_WRITE) ? -UnixEmulator.EPERM : super.write(data);
+    }
+
+    @Override
+    public int fallocate(int mode, long offset, long length) {
+        return offset + length > getFileLength() && isSealed(F_SEAL_GROW) ? -UnixEmulator.EPERM : super.fallocate(mode, offset, length);
+    }
+
+    @Override
+    public int checkMapping(boolean write) {
+        return write && isSealed(F_SEAL_WRITE | F_SEAL_FUTURE_WRITE) ? -UnixEmulator.EPERM : super.checkMapping(write);
     }
 
     @Override

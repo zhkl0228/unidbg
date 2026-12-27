@@ -1,7 +1,9 @@
 package com.github.unidbg.file.linux;
 
 import com.github.unidbg.file.BaseInode;
+import com.github.unidbg.linux.file.DirectoryFileIO.DirentType;
 import com.github.unidbg.linux.file.LocalSocket;
+import com.github.unidbg.linux.file.PipeBuffer;
 import com.github.unidbg.unix.IO;
 
 import java.io.File;
@@ -23,7 +25,7 @@ public final class Inode extends BaseInode {
         super(number, file);
     }
 
-    private boolean socketFile;
+    private int type; // S_IFSOCK or S_IFIFO, 0 for any other file
     private LocalSocket socket; // null once it is closed
 
     /**
@@ -33,14 +35,14 @@ public final class Inode extends BaseInode {
      */
     public void makeSocket(LocalSocket socket) {
         this.socket = socket;
-        socketFile = true;
+        type = IO.S_IFSOCK;
     }
 
     /**
      * @return also when the socket is closed
      */
     public boolean isSocket() {
-        return socketFile;
+        return type == IO.S_IFSOCK;
     }
 
     /**
@@ -52,6 +54,27 @@ public final class Inode extends BaseInode {
 
     public void onSocketClosed() {
         socket = null;
+    }
+
+    private PipeBuffer pipe;
+
+    /**
+     * Makes a pipe with a name of the file that was just made.
+     */
+    public void makePipe() {
+        pipe = new PipeBuffer();
+        type = IO.S_IFIFO;
+    }
+
+    /**
+     * @return null for any other file
+     */
+    public PipeBuffer getPipe() {
+        return pipe;
+    }
+
+    public DirentType getDirentType() {
+        return type == IO.S_IFSOCK ? DirentType.DT_SOCK : type == IO.S_IFIFO ? DirentType.DT_FIFO : DirentType.DT_REG;
     }
 
     private File lastFile; // the name on the host that went last
@@ -96,10 +119,10 @@ public final class Inode extends BaseInode {
     }
 
     /**
-     * @param hostType S_IFREG, S_IFDIR or S_IFLNK
+     * @param hostType S_IFREG, S_IFIFO, S_IFDIR or S_IFLNK
      */
     public void stat(StatStructure stat, int hostType, int links, long size) {
-        int type = socketFile ? IO.S_IFSOCK : hostType;
+        int type = isSocket() ? IO.S_IFSOCK : hostType;
         stat.st_dev = 1;
         stat.setSt_ino(getNumber());
         stat.st_mode = getMode(type, 0777);

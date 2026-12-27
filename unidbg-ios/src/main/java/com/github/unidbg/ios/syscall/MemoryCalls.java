@@ -2,6 +2,7 @@ package com.github.unidbg.ios.syscall;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.unix.MappedMemory;
+import com.github.unidbg.unix.SharedMappings;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.syscall.Arguments;
 import com.github.unidbg.unix.syscall.Syscall;
@@ -24,10 +25,11 @@ public final class MemoryCalls {
     private MemoryCalls() {
     }
 
-    public static void addTo(Map<String, Syscall> calls) {
+    public static void addTo(Map<String, Syscall> calls, SharedMappings sharedMappings) {
         calls.put("madvise", MemoryCalls::advise);
-        calls.put("msync", MemoryCalls::synchronize);
-        calls.put("msync_nocancel", MemoryCalls::synchronize);
+        Syscall msync = (emulator, arguments) -> synchronize(emulator, arguments, sharedMappings);
+        calls.put("msync", msync);
+        calls.put("msync_nocancel", msync);
         calls.put("mincore", MemoryCalls::getResidentPages);
         calls.put("mlock", MemoryCalls::lock);
         calls.put("munlock", MemoryCalls::lock);
@@ -51,13 +53,14 @@ public final class MemoryCalls {
         return valid ? 0 : -UnixEmulator.EINVAL;
     }
 
-    private static int synchronize(Emulator<?> emulator, Arguments arguments) {
+    private static int synchronize(Emulator<?> emulator, Arguments arguments, SharedMappings sharedMappings) {
         long address = arguments.getLong(0);
         long size = arguments.getLong(1);
         boolean both = (arguments.getInt(2) & (MS_ASYNC | MS_SYNC)) == (MS_ASYNC | MS_SYNC);
         if (address % emulator.getPageSize() != 0 || size == 0 || both) {
             return -UnixEmulator.EINVAL;
         }
+        sharedMappings.writeToFile(address, address + size);
         return isMapped(emulator, address, size) ? 0 : -UnixEmulator.ENOMEM;
     }
 

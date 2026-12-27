@@ -333,6 +333,59 @@ int share_file() {
   return result * 10 + (fstat(fd, &st) == 0 && st.st_size == 3 * PAGE);
 }
 
+// The mappings of one file have what is stored to one of them, and nothing behind the end that the file gets.
+int share_between_mappings() {
+  int fd = open(TMP "shared_mappings", O_RDWR | O_CREAT | O_TRUNC, 0600), reader = open(TMP "shared_mappings", O_RDONLY);
+  write(fd, "0123456789", 10);
+  char *p = mmap(NULL, 100, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0), *q = mmap(NULL, 100, PROT_READ, MAP_SHARED, reader, 0);
+  char buffer[20];
+  p[0] = 'a';
+  int result = pread(reader, buffer, 20, 0) == 10 && memcmp(buffer, "a123456789", 10) == 0 && q[0] == 'a';
+  p[50] = 'x';
+  result = result * 10 + (ftruncate(fd, 60) == 0 && p[50] == 0 && p[9] == '9');
+  p[7] = 'y';
+  result = result * 10 + (ftruncate(fd, 5) == 0 && p[7] == 0 && q[7] == 0 && pread(fd, buffer, 20, 0) == 5);
+  result = result * 10 + (ftruncate(fd, 10) == 0 && p[7] == 0 && p[4] == '4');
+  p[5] = 'e';
+  struct iovec parts[2] = {{buffer, 1}, {buffer + 1, 1}};
+  result = result * 10 + (lseek(reader, 4, SEEK_SET) == 4 && readv(reader, parts, 2) == 2 && memcmp(buffer, "4e", 2) == 0);
+  result = result * 10 + (mprotect(q, 100, PROT_READ | PROT_WRITE) == -1 && errno == EACCES && mprotect(q, 100, PROT_READ) == 0);
+  p[1] = 'b';
+  result = result * 10 + (msync(p + 1, 1, MS_SYNC) == -1 && errno == EINVAL && msync(p, 100, MS_SYNC | MS_ASYNC) == -1 && errno == EINVAL && msync(p, 100, MS_ASYNC) == 0 && q[1] == 'b');
+  munmap(p, 100);
+  munmap(q, 100);
+  close(fd);
+  close(reader);
+  unlink(TMP "shared_mappings");
+  return result * 10 + (msync(p, 100, MS_SYNC) == -1 && errno == ENOMEM);
+}
+
+static int error_of_mapping(int protection, int flags, int fd) {
+  char *p = mmap(NULL, 10, protection, flags, fd, 0);
+  return p == MAP_FAILED ? errno : munmap(p, 10);
+}
+
+// What has no content to map, and descriptors that do not allow it
+int map_no_file() {
+  int fd = create(TMP "map_no_file"), reader = open(TMP "map_no_file", O_RDONLY), writer = open(TMP "map_no_file", O_WRONLY), pipes[2], pair[2];
+  pipe(pipes);
+  socketpair(AF_UNIX, SOCK_STREAM, 0, pair);
+  int directory = open(TMP, O_RDONLY), random = open("/dev/urandom", O_RDONLY), null = open("/dev/null", O_RDONLY), maps = open("/proc/self/maps", O_RDONLY);
+  int result = error_of_mapping(PROT_READ, MAP_PRIVATE, pipes[0]) == ENODEV && error_of_mapping(PROT_READ, MAP_PRIVATE, pipes[1]) == EACCES;
+  result = result * 10 + (error_of_mapping(PROT_READ, MAP_SHARED, pair[0]) == ENODEV && error_of_mapping(PROT_READ, MAP_PRIVATE, directory) == ENODEV);
+  result = result * 10 + (error_of_mapping(PROT_READ, MAP_PRIVATE, random) == ENODEV && error_of_mapping(PROT_READ, MAP_PRIVATE, null) == ENODEV);
+  result = result * 10 + (error_of_mapping(PROT_READ, MAP_PRIVATE, maps) == ENODEV);
+  result = result * 10 + (error_of_mapping(PROT_READ, MAP_PRIVATE, writer) == EACCES && error_of_mapping(PROT_READ | PROT_WRITE, MAP_SHARED, writer) == EACCES);
+  result = result * 10 + (error_of_mapping(PROT_READ | PROT_WRITE, MAP_SHARED, reader) == EACCES && error_of_mapping(PROT_READ | PROT_WRITE, MAP_PRIVATE, reader) == 0);
+  result = result * 10 + (error_of_mapping(PROT_READ, 0, fd) == EINVAL && error_of_mapping(PROT_READ, MAP_ANONYMOUS, -1) == EINVAL);
+  int all[] = {fd, reader, writer, pipes[0], pipes[1], pair[0], pair[1], directory, random, null, maps};
+  for (int i = 0; i < 11; i++) {
+    close(all[i]);
+  }
+  unlink(TMP "map_no_file");
+  return result;
+}
+
 // A shared mapping that mremap moves and makes longer is one of the file still.
 int move_shared_file() {
   int fd = create(TMP "move_shared_file");
@@ -456,6 +509,8 @@ int main() {
   RUN(file_system);
   RUN(rename_file);
   RUN(share_file);
+  RUN(share_between_mappings);
+  RUN(map_no_file);
   RUN(move_shared_file);
   RUN(unlink_shared_file);
   RUN(rename_open_file);

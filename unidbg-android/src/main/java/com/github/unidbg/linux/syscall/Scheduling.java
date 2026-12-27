@@ -14,6 +14,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.BiPredicate;
 
 /**
  * The policy and the priority of each thread, which make no difference: the threads run one after the other.
@@ -50,6 +51,14 @@ public final class Scheduling {
     }
 
     private final Map<Integer, Schedule> schedules = new HashMap<>(); // by the ids of the threads
+    private final BiPredicate<Emulator<?>, Integer> threads;
+
+    /**
+     * @param threads whether there is a thread with an id
+     */
+    public Scheduling(BiPredicate<Emulator<?>, Integer> threads) {
+        this.threads = threads;
+    }
 
     public void addTo(Map<String, Syscall> calls) {
         calls.put("sched_get_priority_max", (emulator, arguments) -> getPriorityLimit(arguments.getInt(0), MAX_REAL_TIME_PRIORITY));
@@ -66,8 +75,8 @@ public final class Scheduling {
      * @return null without such a thread
      */
     private Schedule get(Emulator<?> emulator, int id) {
-        Task thread = id == 0 ? emulator.get(Task.TASK_KEY) : emulator.getThreadDispatcher().getTask(id);
-        return id < 0 || thread == null ? null : schedules.computeIfAbsent(thread.getId(), key -> new Schedule());
+        int thread = id == 0 ? emulator.<Task>get(Task.TASK_KEY).getId() : id;
+        return threads.test(emulator, thread) ? schedules.computeIfAbsent(thread, key -> new Schedule()) : null;
     }
 
     /**

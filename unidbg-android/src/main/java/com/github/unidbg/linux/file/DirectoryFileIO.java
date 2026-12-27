@@ -72,7 +72,7 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
         if (!file.isFile()) {
             return DirentType.DT_DIR;
         }
-        return fileSystem != null && fileSystem.getInode(file).isSocket() ? DirentType.DT_SOCK : DirentType.DT_REG;
+        return fileSystem == null ? DirentType.DT_REG : fileSystem.getInode(file).getDirentType();
     }
 
     private final String path;

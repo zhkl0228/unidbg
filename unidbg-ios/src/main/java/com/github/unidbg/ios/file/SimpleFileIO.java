@@ -13,6 +13,7 @@ import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.file.SharedFile;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -24,7 +25,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 
-public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO {
+public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO, SharedFile {
 
     private static final Logger log = LoggerFactory.getLogger(SimpleFileIO.class);
 
@@ -66,6 +67,17 @@ public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO {
             inode = ((DarwinFileSystem) emulator.getFileSystem()).getInode(file);
         }
         return inode;
+    }
+
+    @SuppressWarnings("resource")
+    @Override
+    public final OpenFile shareOpenFile() {
+        return checkOpenFile().share();
+    }
+
+    @Override
+    public int checkMapping(boolean write) {
+        return !isReadable() || write && !isWritable() ? -UnixEmulator.EACCES : 0;
     }
 
     public SimpleFileIO(int oflags, File file, String path) {

@@ -97,6 +97,9 @@ public class UdpSocket extends InetSocketIO implements FileIO {
         if ((flags & ~(IGNORED_SEND_FLAGS | MSG_MORE)) != 0) {
             return super.sendto(data, flags, dest_addr, addrlen); // throws
         }
+        if (dest_addr != null && addrlen == 0) {
+            return -UnixEmulator.EINVAL;
+        }
         try {
             return send(data, (flags & MSG_MORE) != 0, dest_addr == null ? null : getAddress(dest_addr, dest_addr.getShort(0)));
         } catch (IOException e) {

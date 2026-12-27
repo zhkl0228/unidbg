@@ -240,6 +240,47 @@ int datagrams() {
   return result;
 }
 
+// What was connected to somebody else when it was closed is gone, as any other
+int closed_receiver() {
+  int receiver = socket(AF_UNIX, SOCK_DGRAM, 0), other = socket(AF_UNIX, SOCK_DGRAM, 0), sender = socket(AF_UNIX, SOCK_DGRAM, 0);
+  bind_to(receiver, "@unidbg receiver"), bind_to(other, "@unidbg other");
+  int result = connect_to(sender, "@unidbg receiver") == 0 && connect_to(receiver, "@unidbg other") == 0 && failed(write(sender, "x", 1), EPERM);
+  close(receiver);
+  result = result * 10 + (failed(write(sender, "x", 1), ECONNREFUSED) && failed(write(sender, "x", 1), ENOTCONN));
+  close(other), close(sender);
+  return result;
+}
+
+static int names_of_connection(int type, const char *name, const char *client_name) {
+  int server = listen_at(type, name, 5), client = socket(AF_UNIX, type, 0), on = 1, passes = 0;
+  setsockopt(server, SOL_SOCKET, SO_PASSCRED, &on, sizeof(on));
+  bind_to(client, client_name), connect_to(client, name);
+  int accepted = accept(server, NULL, NULL);
+  int result = says(client, "one") && receive_from(accepted, "one", client_name) && says(accepted, "two") && receive_from(client, "two", name);
+  result = result && getsockopt(accepted, SOL_SOCKET, SO_PASSCRED, &passes, &(socklen_t) {sizeof(passes)}) == 0 && passes == 1; // it has that of the server
+  close(accepted);
+  result = result && receive_from(client, "", NULL);
+  close(server), close(client);
+  int pair[2];
+  socketpair(AF_UNIX, type, 0, pair);
+  result = result && says(pair[0], "one") && receive_from(pair[1], "one", NULL);
+  close(pair[0]), close(pair[1]);
+  return result;
+}
+
+int names_of_connections() {
+  return names_of_connection(SOCK_STREAM, "@unidbg stream", "@unidbg stream client") * 10 + names_of_connection(SOCK_SEQPACKET, "@unidbg packet", "@unidbg packet client");
+}
+
+// An entry without any end of its tag
+int log_entry() {
+  int fd = connected(SOCK_DGRAM, "/dev/socket/logdw");
+  char entry[] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 't', 'a', 'g'}; // LOG_ID_MAIN, the thread, the time, ANDROID_LOG_INFO
+  int result = write(fd, entry, sizeof(entry)) == sizeof(entry);
+  close(fd);
+  return result;
+}
+
 int packets() {
   int server = listen_at(SOCK_SEQPACKET, "@unidbg packets", 5), client = connected(SOCK_SEQPACKET, "@unidbg packets"), accepted = accept(server, NULL, NULL);
   char data[10];
@@ -274,6 +315,22 @@ static void prepare(struct message *message, const char *text, size_t control) {
     message->header.msg_control = message->control;
     message->header.msg_controllen = control;
   }
+}
+
+// For a socket that Java answers, with what came: LocalSocketsTest has it
+int service() {
+  int fd = connected(SOCK_STREAM, "/dev/socket/unidbg"), on = 1;
+  struct credentials peer = {0}, got = {0};
+  int result = getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &(socklen_t) {sizeof(peer)}) == 0 && peer.pid == 1 && peer.uid == 0 && peer.gid == 0;
+  setsockopt(fd, SOL_SOCKET, SO_PASSCRED, &on, sizeof(on));
+  says(fd, "x");
+  struct message message;
+  prepare(&message, NULL, CMSG_SPACE(sizeof(got)));
+  result = result * 10 + (recvmsg(fd, &message.header, 0) == 1 && message.data[0] == 'x' && message.align.cmsg_type == SCM_CREDENTIALS);
+  memcpy(&got, CMSG_DATA(&message.align), sizeof(got));
+  result = result * 10 + (memcmp(&peer, &got, sizeof(got)) == 0 && says(fd, "y") && receive_from(fd, "y", "/dev/socket/unidbg"));
+  close(fd);
+  return result;
 }
 
 static void set_control(struct message *message, int level, int type, const void *data, size_t size) {
@@ -566,7 +623,7 @@ int closed_meanwhile() {
 #define RUN(name) printf(#name " %d\n", name())
 int main() {
   setvbuf(stdout, NULL, _IOLBF, 0);
-  RUN(by_path); RUN(abstract_names); RUN(errors); RUN(backlog); RUN(datagrams); RUN(packets); RUN(pass_files); RUN(lost_files); RUN(wrong_control); RUN(credentials); RUN(with_threads); RUN(full_backlog); RUN(ended); RUN(closed_meanwhile);
+  RUN(by_path); RUN(abstract_names); RUN(errors); RUN(backlog); RUN(datagrams); RUN(closed_receiver); RUN(names_of_connections); RUN(packets); RUN(pass_files); RUN(lost_files); RUN(wrong_control); RUN(credentials); RUN(with_threads); RUN(full_backlog); RUN(ended); RUN(closed_meanwhile);
   return 0;
 }
 #endif

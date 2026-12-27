@@ -54,6 +54,21 @@ public class NetworkTest extends NativeLibraryTest {
     }
 
     @Test
+    public void longRequests() throws IOException {
+        check(1111, "long_requests");
+    }
+
+    @Test
+    public void dropped() throws IOException {
+        check(111, "dropped");
+    }
+
+    @Test
+    public void timeouts() throws IOException {
+        check(1111, "timeouts");
+    }
+
+    @Test
     public void namesOfNetlink() throws IOException {
         check(1111111, "names_of_netlink");
     }

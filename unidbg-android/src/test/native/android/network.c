@@ -332,6 +332,60 @@ int routes() {
   return result;
 }
 
+int long_requests() {
+  int fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
+  char request[2000] __attribute__((aligned(4))) = {0}, answer[4096] __attribute__((aligned(4)));
+  struct nlmsghdr *header = (struct nlmsghdr *) request, *answered = (struct nlmsghdr *) answer;
+  struct nlmsgerr *error = NLMSG_DATA(answered);
+  *header = (struct nlmsghdr) {sizeof(request), 1000, NLM_F_REQUEST, 1234, 0};
+  int result = write(fd, request, sizeof(request)) == sizeof(request) && recv(fd, answer, sizeof(answer), MSG_DONTWAIT) == 2020 && error->error == -EOPNOTSUPP && error->msg.nlmsg_len == 2000;
+  *header = (struct nlmsghdr) {60, NLMSG_NOOP, NLM_F_REQUEST | NLM_F_ACK, 1234, 0};
+  result = result * 10 + (write(fd, request, 60) == 60 && recv(fd, answer, sizeof(answer), MSG_DONTWAIT) == 36 && error->error == 0 && error->msg.nlmsg_len == 60); // only its header
+  struct ifinfomsg *link = NLMSG_DATA(header);
+  struct rtattr *name = IFLA_RTA(link);
+  *header = (struct nlmsghdr) {NLMSG_LENGTH(sizeof(*link)) + 8, RTM_GETLINK, NLM_F_REQUEST, 1234, 0};
+  *name = (struct rtattr) {RTA_LENGTH(3), IFLA_IFNAME};
+  strcpy(RTA_DATA(name), "lo");
+  result = result * 10 + (write(fd, request, header->nlmsg_len) == 40 && recv(fd, answer, sizeof(answer), MSG_DONTWAIT) > 100 && is_loopback_link(answered));
+  strcpy(RTA_DATA(name), "zz");
+  result = result * 10 + (write(fd, request, header->nlmsg_len) == 40 && get_error(fd) == ENODEV);
+  close(fd);
+  return result;
+}
+
+// MSG_TRUNC drops what a connection has
+int dropped() {
+  int pair[2];
+  connect_streams(pair);
+  write(pair[0], "abcdefgh", 8);
+  char data[10] = "........";
+  struct iovec vector = {data, 3};
+  struct msghdr message = {.msg_iov = &vector, .msg_iovlen = 1};
+  int result = recvmsg(pair[1], &message, MSG_TRUNC) == 3 && data[0] == '.' && message.msg_flags == 0;
+  vector.iov_base = NULL;
+  result = result * 10 + (recvmsg(pair[1], &message, MSG_TRUNC) == 3 && read(pair[1], data, 8) == 2 && memcmp(data, "gh", 2) == 0);
+  write(pair[0], "abc", 3);
+  result = result * 10 + failed(recvmsg(pair[1], &message, 0), EFAULT);
+  close(pair[0]), close(pair[1]);
+  return result;
+}
+
+int timeouts() {
+  int pair[2];
+  connect_datagrams(pair);
+  char data[4];
+  struct timeval timeout = {-5, 0};
+  int result = setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) == 0 && failed(read(pair[0], data, 4), EAGAIN); // no time at all
+  timeout = (struct timeval) {-5, -1};
+  result = result * 10 + failed(setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)), EDOM);
+  timeout = (struct timeval) {0, 1000000};
+  result = result * 10 + failed(setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)), EDOM);
+  struct sockaddr_in address = {.sin_family = AF_INET};
+  result = result * 10 + failed(sendto(pair[0], "x", 1, 0, (struct sockaddr *) &address, 0), EINVAL);
+  close(pair[0]), close(pair[1]);
+  return result;
+}
+
 int names_of_netlink() {
   struct sockaddr_nl name = {.nl_family = AF_NETLINK, .nl_pid = -1};
   socklen_t size = sizeof(name);
@@ -388,6 +442,9 @@ int main() {
   RUN(states);
   RUN(interfaces);
   RUN(routes);
+  RUN(long_requests);
+  RUN(dropped);
+  RUN(timeouts);
   RUN(names_of_netlink);
   RUN(list_of_library);
 }

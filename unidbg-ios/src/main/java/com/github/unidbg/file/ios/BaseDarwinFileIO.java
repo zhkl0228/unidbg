@@ -47,8 +47,30 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
     private static final int FLOCK_TYPE = 20; // the offset of l_type in a struct flock
     private static final short F_UNLCK = 2;
 
+    private static boolean isFileCommand(int cmd) {
+        switch (cmd) {
+            case F_GETLK:
+            case F_SETLK:
+            case F_SETLKW:
+            case F_PREALLOCATE:
+            case F_RDADVISE:
+            case F_NOCACHE:
+            case F_GETPATH:
+            case F_FULLFSYNC:
+            case F_SETPROTECTIONCLASS:
+            case F_GETPROTECTIONCLASS:
+            case F_SINGLE_WRITER:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     @Override
     public int fcntl(Emulator<?> emulator, int cmd, long arg) {
+        if (isFileCommand(cmd) && getInode(emulator) == null) {
+            return -UnixEmulator.EBADF;
+        }
         if (cmd == F_NOCACHE || cmd == F_RDADVISE) {
             return 0;
         }
@@ -132,13 +154,16 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
 
     @Override
     public int getattrlist(Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize) {
+        if (getInode(emulator) == null) {
+            return -UnixEmulator.EINVAL;
+        }
         if (attrList.bitmapcount != ATTR_BIT_MAP_COUNT) {
             throw new UnsupportedOperationException("bitmapcount=" + attrList.bitmapcount);
         }
         if (attrBufSize < 4) {
             return -UnixEmulator.ERANGE; // not even for the length
         }
-        byte[] data = getAttributes(emulator, attrList.attributeSet);
+        byte[] data = getAttributes(emulator, attrList.attributeSet, false);
         if (data == null) {
             return -UnixEmulator.EINVAL;
         }
@@ -147,9 +172,10 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
     }
 
     /**
+     * @param withError whether to have ATTR_CMN_ERROR among them although there is none
      * @return null when one of them is not known
      */
-    public final byte[] getAttributes(Emulator<?> emulator, AttributeSet set) {
+    public final byte[] getAttributes(Emulator<?> emulator, AttributeSet set, boolean withError) {
         StatStructure stat = new FileStatus();
         fstat(emulator, stat);
         if (set.volattr != 0 && ((set.dirattr | set.fileattr | set.forkattr) != 0 || (set.commonattr & (ATTR_CMN_FILEID | ATTR_CMN_FULLPATH)) != 0)) {
@@ -163,6 +189,10 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         if (tellsGiven) {
             asked[COMMON_GROUP] &= ~ATTR_CMN_EXTENDED_SECURITY; // no file has an access control list
             buffer.addReturnedAttributes();
+            if (withError && (asked[COMMON_GROUP] & ATTR_CMN_ERROR) != 0) { // before all others
+                buffer.addInt(0);
+                given[COMMON_GROUP] |= ATTR_CMN_ERROR;
+            }
         }
         for (int group = 0; group < asked.length; group++) {
             for (int bit = 0; bit < Integer.SIZE; bit++) {
@@ -367,6 +397,10 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
 
     @Override
     public int setattrlist(Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize) {
+        DarwinInode inode = getInode(emulator);
+        if (inode == null) {
+            return -UnixEmulator.EINVAL;
+        }
         if (attrList.bitmapcount != ATTR_BIT_MAP_COUNT) {
             throw new UnsupportedOperationException("bitmapcount=" + attrList.bitmapcount);
         }
@@ -381,7 +415,6 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         if (attrBufSize < size) {
             return -UnixEmulator.EINVAL;
         }
-        DarwinInode inode = getInode(emulator);
         Pointer pointer = attrBuf; // without a length before the first one
         for (int bit = 0; bit < Integer.SIZE; bit++) {
             int attribute = attributes & (1 << bit);
@@ -499,4 +532,10 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         final int flags = IOConstants.O_APPEND | IOConstants.O_NONBLOCK; // how the file was opened stays
         oflags = oflags & ~flags | (int) arg & flags;
     }
+
+    @Override
+    protected int getMmapError() {
+        return -UnixEmulator.EINVAL;
+    }
+
 }

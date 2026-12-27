@@ -4,6 +4,8 @@ import com.alibaba.fastjson.JSON;
 import com.github.unidbg.file.BaseInode;
 import com.github.unidbg.file.UnidbgFileFilter;
 import com.github.unidbg.ios.file.LocalSocket;
+import com.github.unidbg.ios.file.PipeBuffer;
+import com.github.unidbg.ios.struct.Dirent;
 import com.github.unidbg.unix.IO;
 import org.apache.commons.io.FileUtils;
 
@@ -51,7 +53,7 @@ public final class DarwinInode extends BaseInode {
     private Integer protectionClass; // null as long as the guest did not say
     private Map<String, byte[]> xattr = new HashMap<>();
     private FileTime birthTime; // null as long as nobody asked for it
-    private boolean socketFile;
+    private int type; // S_IFSOCK or S_IFIFO, 0 for any other file
     private LocalSocket socket; // null once it is closed
 
     private long eventCount;
@@ -93,7 +95,8 @@ public final class DarwinInode extends BaseInode {
         try {
             DarwinFileAttr attr = JSON.parseObject(FileUtils.readFileToString(attrFile, StandardCharsets.UTF_8), DarwinFileAttr.class);
             restore(attr.mode == 0 ? null : (Integer) (attr.mode & 07777), attr.uid, attr.gid);
-            socketFile = (attr.mode & ~07777) == IO.S_IFSOCK;
+            int type = attr.mode & ~07777;
+            this.type = type == IO.S_IFSOCK || type == IO.S_IFIFO ? type : 0;
             flags = attr.flags;
             protectionClass = attr.protectionClass;
             xattr = attr.xattr == null ? new HashMap<>() : attr.xattr;
@@ -109,7 +112,7 @@ public final class DarwinInode extends BaseInode {
         }
         Integer mode = getMode();
         DarwinFileAttr attr = new DarwinFileAttr();
-        int type = isDirectory(getFile()) ? IO.S_IFDIR : isSymbolicLink() ? IO.S_IFLNK : socketFile ? IO.S_IFSOCK : IO.S_IFREG;
+        int type = isDirectory(getFile()) ? IO.S_IFDIR : isSymbolicLink() ? IO.S_IFLNK : this.type == 0 ? IO.S_IFREG : this.type;
         attr.mode = mode == null ? 0 : mode | type; // so that it is not 0 without permissions
         attr.uid = getUid();
         attr.gid = getGid();
@@ -209,8 +212,13 @@ public final class DarwinInode extends BaseInode {
      */
     public void makeSocket(LocalSocket socket, int mode) {
         this.socket = socket;
-        socketFile = true;
-        setMode(mode);
+        setType(IO.S_IFSOCK, mode);
+    }
+
+    private void setType(int type, int mode) {
+        setMode(mode); // which reads what is kept with the file
+        this.type = type;
+        save();
     }
 
     /**
@@ -218,7 +226,7 @@ public final class DarwinInode extends BaseInode {
      */
     public boolean isSocket() {
         load();
-        return socketFile;
+        return type == IO.S_IFSOCK;
     }
 
     /**
@@ -230,6 +238,36 @@ public final class DarwinInode extends BaseInode {
 
     public void onSocketClosed() {
         socket = null;
+    }
+
+    private PipeBuffer pipe;
+
+    /**
+     * Makes a pipe with a name of the file that was just made.
+     *
+     * @param mode the permission bits
+     */
+    public void makePipe(int mode) {
+        setType(IO.S_IFIFO, mode);
+    }
+
+    /**
+     * @return null for any other file
+     */
+    public PipeBuffer getPipe() {
+        load();
+        if (type == IO.S_IFIFO && pipe == null) {
+            pipe = PipeBuffer.createNamed();
+        }
+        return pipe;
+    }
+
+    /**
+     * @return that of a regular file on the host
+     */
+    public byte getDirentType() {
+        load();
+        return type == IO.S_IFSOCK ? Dirent.DT_SOCK : type == IO.S_IFIFO ? Dirent.DT_FIFO : Dirent.DT_REG;
     }
 
     /**
@@ -321,7 +359,7 @@ public final class DarwinInode extends BaseInode {
      */
     public void stat(StatStructure stat, String path, int hostType, int links, long size) {
         load();
-        int type = socketFile ? IO.S_IFSOCK : hostType;
+        int type = this.type == 0 ? hostType : this.type;
         stat.st_dev = DarwinVolume.of(path).getDevice();
         stat.st_ino = getNumber();
         stat.st_mode = (short) getMode(type, 0755);

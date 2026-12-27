@@ -278,6 +278,25 @@ int iterate() {
   return result * 10 + found.named;
 }
 
+static int count_all(struct dl_phdr_info *info, size_t size, void *data) {
+  ++*(int *) data;
+  return 0;
+}
+
+// It keeps what the caller has in the registers that a function has to keep
+int iterate_and_keep() {
+#ifdef __aarch64__
+  register long first __asm__("x19") = 0x1234, second __asm__("x20") = 0x5678;
+#else
+  register long first __asm__("r4") = 0x1234, second __asm__("r5") = 0x5678;
+#endif
+  int modules = 0;
+  __asm__ volatile("" : "+r"(first), "+r"(second));
+  dl_iterate_phdr(count_all, &modules);
+  __asm__ volatile("" : "+r"(first), "+r"(second));
+  return (modules > 3) * 100 + (first == 0x1234) * 10 + (second == 0x5678);
+}
+
 // Libraries of the app itself, which are in its APK: by name, as a needed library, and by the path they are unpacked to.
 int of_app() {
   void *user = dlopen("libplugin_user.so", RTLD_NOW);
@@ -412,6 +431,7 @@ int main() {
   printf("from_memory %d\n", from_memory());
   printf("unload %d\n", unload());
   printf("iterate %d\n", iterate());
+  printf("iterate_and_keep %d\n", iterate_and_keep());
   printf("iterate_more %d\n", iterate_more());
   printf("init_arguments %d\n", init_arguments());
   printf("symbols %d\n", symbols());

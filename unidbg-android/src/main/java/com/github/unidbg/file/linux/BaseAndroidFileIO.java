@@ -108,4 +108,10 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
         final int flags = IOConstants.O_APPEND | IOConstants.O_NONBLOCK; // how the file was opened stays
         oflags = oflags & ~flags | (int) arg & flags;
     }
+
+    @Override
+    protected int getMmapError() {
+        return (oflags & IOConstants.O_ACCMODE) == IOConstants.O_WRONLY ? -UnixEmulator.EACCES : super.getMmapError();
+    }
+
 }

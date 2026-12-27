@@ -473,9 +473,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 226:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, mprotect(emulator));
                     return;
-                case 227:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, msync(emulator));
-                    return;
                 case 93:
                     exit(emulator);
                     return;
@@ -736,7 +733,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 log.debug(msg);
             }
         }
-        long mapped = emulator.getMemory().mmap2(start, length, prot, flags, fd, offset);
+        long mapped = mmap(emulator, start, length, prot, flags, fd, offset);
         if (log.isDebugEnabled()) {
             log.debug("mmap start=0x{}, mapped=0x{}, length=0x{}, prot=0x{}, flags=0x{}, fd={}, offset={}, task={}", Long.toHexString(start), Long.toHexString(mapped), Long.toHexString(length), Integer.toHexString(prot), Integer.toHexString(flags), fd, offset, emulator.getThreadDispatcher().getRunningTask());
         }
@@ -745,7 +742,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
 
     private int fallocate(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        return fallocate(context.getIntArg(0), context.getIntArg(1), context.getLongArg(2), context.getLongArg(3));
+        return fallocate(emulator, context.getIntArg(0), context.getIntArg(1), context.getLongArg(2), context.getLongArg(3));
     }
 
     private int ioctl(Emulator<?> emulator) {

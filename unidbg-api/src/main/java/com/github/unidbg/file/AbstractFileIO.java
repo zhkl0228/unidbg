@@ -120,13 +120,26 @@ public abstract class AbstractFileIO implements NewFileIO {
     public final long mmap2(Emulator<?> emulator, long addr, int aligned, int prot, long offset, int length) throws IOException {
         Backend backend = emulator.getBackend();
         byte[] data = getMmapData(addr, offset, length);
+        if (data == null) {
+            return getMmapError();
+        }
         backend.mem_map(addr, aligned, prot);
         emulator.getMemory().pointer(addr).write(data);
         return addr;
     }
 
+    /**
+     * @return null for what is no file that can be mapped
+     */
     protected byte[] getMmapData(long addr, long offset, int length) throws IOException {
-        throw new AbstractMethodError(getClass().getName() + ", addr=0x" + Long.toHexString(addr) + ", offset=" + offset + ", length=" + length);
+        return null;
+    }
+
+    /**
+     * @return the negative errno of mapping what cannot be mapped
+     */
+    protected int getMmapError() {
+        return -UnixEmulator.ENODEV;
     }
 
     @Override

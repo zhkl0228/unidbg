@@ -2498,10 +2498,15 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     @Override
     public long mmap2(long start, long length, int prot, int flags, int fd, long offset) {
         long aligned = ARM.alignSize(length, emulator.getPageSize());
-        boolean isAnonymous = (flags & com.github.unidbg.ios.MachO.MAP_ANONYMOUS) != 0 || (start == 0 && fd <= 0 && offset == 0);
+        boolean shared = (flags & com.github.unidbg.ios.MachO.MAP_SHARED) != 0;
+        boolean isAnonymous = (flags & com.github.unidbg.ios.MachO.MAP_ANONYMOUS) != 0 || flags == 0 && fd <= 0; // the latter for Java code
         FileIO file = isAnonymous ? null : syscallHandler.getFileIO(fd);
         if (!isAnonymous && file == null) {
             return -UnixEmulator.EBADF;
+        }
+        int error = checkMapping(file, prot, shared);
+        if (error != 0) {
+            return error;
         }
 
         final long addr;
@@ -2523,10 +2528,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         if (file == null) {
             mapMemory(addr, aligned, prot);
         } else {
-            try {
-                file.mmap2(emulator, addr, Math.toIntExact(aligned), prot, offset, Math.toIntExact(length));
-            } catch (IOException e) {
-                throw new IllegalStateException(e);
+            error = mapFile(file, addr, aligned, prot, offset, length, shared);
+            if (error != 0) {
+                return error;
             }
             addMapping(new MemoryMap(addr, aligned, prot, false));
         }

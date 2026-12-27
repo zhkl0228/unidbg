@@ -11,8 +11,11 @@ final class RouteMessage {
 
     static final int HEADER_SIZE = 16;
 
+    /**
+     * More than a message takes, without the request that some have.
+     */
     private static final int CAPACITY = 1024;
-    private static final int ATTRIBUTE_HEADER_SIZE = 4;
+    static final int ATTRIBUTE_HEADER_SIZE = 4;
 
     /**
      * @return the size with what is left free before the next message or attribute
@@ -21,13 +24,21 @@ final class RouteMessage {
         return (size + 3) & -4;
     }
 
-    private final ByteBuffer buffer = ByteBuffer.allocate(CAPACITY).order(ByteOrder.LITTLE_ENDIAN);
+    private final ByteBuffer buffer;
 
     /**
      * @param sequence that of the request
      * @param port     of the socket that gets it
      */
     RouteMessage(int type, int flags, int sequence, int port) {
+        this(type, flags, sequence, port, 0);
+    }
+
+    /**
+     * @param dataSize how much {@link #putAll(byte[])} gets
+     */
+    RouteMessage(int type, int flags, int sequence, int port, int dataSize) {
+        buffer = ByteBuffer.allocate(CAPACITY + dataSize).order(ByteOrder.LITTLE_ENDIAN);
         buffer.putInt(0); // the size
         buffer.putShort((short) type).putShort((short) flags).putInt(sequence).putInt(port);
     }

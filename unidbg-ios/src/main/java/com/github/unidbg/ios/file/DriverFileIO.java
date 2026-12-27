@@ -7,6 +7,7 @@ import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.PathLimits;
 import com.github.unidbg.file.ios.StatStructure;
+import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 
 public class DriverFileIO extends BaseDarwinFileIO implements NewFileIO, DarwinFileIO {
@@ -31,6 +32,11 @@ public class DriverFileIO extends BaseDarwinFileIO implements NewFileIO, DarwinF
 
     @Override
     public void close() {
+    }
+
+    @Override
+    protected int getMmapError() {
+        return -UnixEmulator.ENODEV;
     }
 
     @Override

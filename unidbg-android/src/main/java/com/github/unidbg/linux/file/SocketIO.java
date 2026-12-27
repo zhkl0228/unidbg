@@ -408,6 +408,13 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     }
 
     /**
+     * What a connection of a local socket has from the one that listens, unlike all other options.
+     */
+    protected final void inheritCredentialsOption(SocketIO listener) {
+        options.inherit(listener.options, SOL_SOCKET, SO_PASSCRED);
+    }
+
+    /**
      * @param option of SOL_SOCKET
      */
     protected final boolean isFlagSet(int option) {
@@ -502,7 +509,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
             return 0;
         }
         long millis = getMillis(optval, optlen);
-        if (millis < 0) {
+        if (millis == -1) {
             return -UnixEmulator.EDOM;
         }
         if (optname == SO_RCVTIMEO) {
@@ -531,7 +538,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
 
     /**
      * @param optlen the size of the struct timeval, which has two numbers of the size of a pointer
-     * @return -1 for one that cannot be
+     * @return -1 for one that cannot be. Without any time, which is what a negative one means, it still is a millisecond
      */
     private static long getMillis(Pointer timeval, int optlen) {
         boolean is64Bit = optlen >= 16;
@@ -540,7 +547,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         if (micros < 0 || micros >= 1000000) {
             return -1;
         }
-        return TimeUnit.SECONDS.toMillis(seconds) + (micros + 999) / 1000; // 0 is no limit
+        return seconds < 0 ? 1 : TimeUnit.SECONDS.toMillis(seconds) + (micros + 999) / 1000; // 0 is no limit
     }
 
     /**

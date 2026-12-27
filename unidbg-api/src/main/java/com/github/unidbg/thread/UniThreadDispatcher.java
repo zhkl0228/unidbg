@@ -1,6 +1,7 @@
 package com.github.unidbg.thread;
 
 import com.github.unidbg.AbstractEmulator;
+import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.signal.AlternateStack;
 import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
@@ -256,7 +257,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     }
 
     /**
-     * For a thread that has ended, whose memory another one may get.
+     * Another thread may get the memory of one that has ended.
      */
     private void remove(Task task) {
         log.debug("Finish task={}", task);
@@ -331,6 +332,9 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             } catch (PopContextException e) {
                 this.runningTask.popContext(emulator);
                 return false;
+            } catch (BackendException e) { // it cannot run, which a kernel ends the process for
+                finish(task, emulator.fail(e));
+                return false;
             }
         }
         return true;
@@ -404,8 +408,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
 
     private void finish(Task task, Number ret) {
         task.setResult(emulator, ret);
-        task.destroy(emulator);
-        taskList.remove(task);
+        remove(task);
         if (task.isMainThread()) {
             results.put(task, ret);
         }
@@ -423,7 +426,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             long lastRunNanos = System.nanoTime();
             while (true) {
                 if (taskList.isEmpty()) {
-                    throw new IllegalStateException();
+                    return null; // the last thread ended in an earlier run
                 }
                 emulator.getSyscallHandler().onDispatch(emulator);
                 for (Task task : new ArrayList<>(taskList)) { // a run that Java code of a task starts changes the list

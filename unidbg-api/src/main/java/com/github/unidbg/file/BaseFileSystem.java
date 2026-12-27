@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileSystemException;
 import java.nio.file.FileSystemLoopException;
@@ -253,6 +254,8 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
         }
     }
 
+    private static final int NAME_MAX = 255;
+
     /**
      * @return the errno of a path that {@link #locate(String, boolean)} does not get to the end of
      */
@@ -263,6 +266,9 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
         }
         if (e instanceof NotDirectoryException) {
             return UnixEmulator.ENOTDIR;
+        }
+        if (new File(e.getFile()).getName().getBytes(StandardCharsets.UTF_8).length > NAME_MAX) {
+            return UnixEmulator.ENAMETOOLONG;
         }
         return e instanceof NoSuchFileException ? UnixEmulator.ENOENT : UnixEmulator.EACCES;
     }

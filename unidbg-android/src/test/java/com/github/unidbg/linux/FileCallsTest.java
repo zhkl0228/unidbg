@@ -3,8 +3,12 @@ package com.github.unidbg.linux;
 import com.sun.jna.Platform;
 import org.junit.Test;
 
+import java.io.File;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.Objects;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assume.assumeFalse;
 
 /**
@@ -69,14 +73,43 @@ public class FileCallsTest extends NativeLibraryTest {
         check(11111, "wrong_files");
     }
 
+    /** It leaves nothing behind in the directory for temporary files. */
     @Test
     public void memoryFile() throws IOException {
+        String[] before = getTemporaryFiles();
         check(1111111, "memory_file");
+        assertArrayEquals(before, getTemporaryFiles());
     }
 
     @Test
     public void seals() throws IOException {
         check(11111, "seals");
+    }
+
+    @Test
+    public void sealedMappings() throws IOException {
+        check(111111, "sealed_mappings");
+    }
+
+    @Test
+    public void descriptors() throws IOException {
+        check(11, "descriptors");
+    }
+
+    @Test
+    public void longNames() throws IOException {
+        check(11, "long_names");
+    }
+
+    @Test
+    public void badPointerAfterWait() throws IOException {
+        check(11, "bad_pointer_after_wait");
+    }
+
+    private static String[] getTemporaryFiles() {
+        String[] names = new File(System.getProperty("java.io.tmpdir")).list((directory, name) -> name.endsWith(".memfd"));
+        Arrays.sort(Objects.requireNonNull(names));
+        return names;
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.github.unidbg.unix.thread;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.backend.MemoryAccessException;
 import com.github.unidbg.thread.AbstractWaiter;
 import com.github.unidbg.unix.UnixSyscallHandler;
 
@@ -22,7 +23,15 @@ public abstract class CallWaiter extends AbstractWaiter {
 
     @Override
     public void onContinueRun(Emulator<?> emulator) {
-        ((UnixSyscallHandler<?>) emulator.getSyscallHandler()).returnResult(emulator, getResult());
+        UnixSyscallHandler<?> handler = (UnixSyscallHandler<?>) emulator.getSyscallHandler();
+        int result;
+        try {
+            result = getResult();
+        } catch (MemoryAccessException e) {
+            handler.returnBadAddress(emulator, this, e);
+            return;
+        }
+        handler.returnResult(emulator, result);
     }
 
 }

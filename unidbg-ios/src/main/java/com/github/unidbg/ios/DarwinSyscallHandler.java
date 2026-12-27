@@ -10,6 +10,7 @@ import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.file.ios.DatalessFileIO;
 import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.DarwinVolume;
@@ -17,6 +18,7 @@ import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.ios.file.DirectoryFileIO;
 import com.github.unidbg.ios.file.LocalSocket;
+import com.github.unidbg.ios.file.FifoFileIO;
 import com.github.unidbg.ios.file.PipedFileIO;
 import com.github.unidbg.ios.file.ReceiveWaiter;
 import com.github.unidbg.ios.file.SimpleFileIO;
@@ -209,12 +211,13 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         credentials.addTo(syscalls);
         processIds.addTo(syscalls);
         intervalTimers.addTo(syscalls);
+        syscalls.put("setitimer", this::setIntervalTimer);
         machTraps.addTo(syscalls);
         syscalls.put("__pthread_markcancel", this::pthread_markcancel);
         syscalls.put("__pthread_canceled", (e, arguments) -> cancellation.call(getThreadId(e), arguments.getInt(0)));
         new Priorities(credentials, processIds).addTo(syscalls);
         new ResourceLimits(emulator, credentials).addTo(syscalls);
-        MemoryCalls.addTo(syscalls);
+        MemoryCalls.addTo(syscalls, getSharedMappings());
         new Processes(this, emulator).addTo(syscalls);
         new NamedSemaphores(this, fdMap).addTo(syscalls);
         new AsynchronousFiles(this, fdMap).addTo(syscalls);
@@ -234,6 +237,13 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (getSyscallName(emulator, NR) == null && sendToProcess(emulator, Signals.SIGSYS)) {
             throw new ThreadContextSwitchException();
         }
+    }
+
+    /**
+     * Without a new time the timer goes on, unlike on Linux.
+     */
+    private int setIntervalTimer(Emulator<?> emulator, Arguments arguments) {
+        return arguments.getOptionalPointer(1) == null ? intervalTimers.get(emulator, arguments, 2) : intervalTimers.set(emulator, arguments);
     }
 
     /**
@@ -336,11 +346,11 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     /**
-     * One of nothing does not, except that it takes a message.
+     * One of nothing does not, except that it takes a message, and neither does one of what has no data.
      */
     @Override
     protected final boolean waitsToRead(DarwinFileIO file, int count) {
-        return count > 0 || file.isSocket() && ((SocketIO) file).hasMessages();
+        return count > 0 && !(file instanceof DatalessFileIO) || file.isSocket() && ((SocketIO) file).hasMessages();
     }
 
     @Override
@@ -453,13 +463,13 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      *
      * @param note for what the call does besides making the file longer
      */
-    private static int change(Emulator<?> emulator, FileIO file, int note, IntSupplier call) {
+    private int change(Emulator<?> emulator, FileIO file, int note, IntSupplier call) {
         if (!(file instanceof RegularFileIO)) {
             return call.getAsInt();
         }
         RegularFileIO regularFile = (RegularFileIO) file;
         long length = regularFile.getLength();
-        int ret = call.getAsInt();
+        int ret = getSharedMappings().change(emulator, file, call);
         if (ret >= 0) {
             regularFile.getInode(emulator).post(regularFile.getLength() > length ? note | DarwinInode.NOTE_EXTEND : note);
         }
@@ -626,8 +636,8 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     /**
      * @return the descriptors of the end to read from and of the one to write to
      */
-    protected final int[] pipe() {
-        DarwinFileIO[] pipe = PipedFileIO.createPipe();
+    protected final int[] pipe(Emulator<?> emulator) {
+        DarwinFileIO[] pipe = PipedFileIO.createPipe(emulator);
         int[] fds = {addFileIO(pipe[0]), addFileIO(pipe[1])};
         log.debug("pipe readfd={}, writefd={}", fds[0], fds[1]);
         return fds;
@@ -779,6 +789,9 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     @Override
     protected final int checkOpen(Emulator<DarwinFileIO> emulator, DarwinFileIO file, int oflags) {
+        if (file instanceof FifoFileIO) {
+            return ((FifoFileIO) file).isRefused() ? UnixEmulator.ENXIO : 0;
+        }
         return file instanceof SimpleFileIO && file.getInode(emulator).isSocket() ? UnixEmulator.EOPNOTSUPP : 0;
     }
 
@@ -792,10 +805,14 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             return -emulator.getMemory().getLastErrno();
         }
         setCloseOnExec(fd, (oflags & IOConstants.O_CLOEXEC) != 0);
+        DarwinFileIO file = fdMap.get(fd);
+        if (file instanceof FifoFileIO) {
+            return waitToOpen(emulator, fd, ((FifoFileIO) file)::isOpen, () -> fd);
+        }
         if ((oflags & (IOConstants.O_CREAT | IOConstants.O_TRUNC)) == 0) {
             return fd;
         }
-        DarwinInode inode = fdMap.get(fd).getInode(emulator);
+        DarwinInode inode = file.getInode(emulator);
         if (inode == null) {
             return fd;
         }
@@ -1102,7 +1119,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             DirectoryFileIO directory = (DirectoryFileIO) result.io;
             base.setInt(0, (int) directory.lseek(0, FileIO.SEEK_CUR));
             state.setInt(0, directory.getInode(emulator).getWriteState());
-            ret = readEntries(emulator, directory, attrList.attributeSet, 4, buf, bufSize, count.getInt(0));
+            ret = readEntries(emulator, directory, attrList.attributeSet, false, 4, buf, bufSize, count.getInt(0));
             if (ret >= 0) {
                 count.setInt(0, ret);
                 ret = directory.getNextPath() == null ? 1 : 0;
@@ -1115,6 +1132,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return ret;
     }
 
+    private static final long FSOPT_PACK_INVAL_ATTRS = 0x8;
     private static final int REQUIRED_ATTRIBUTES = DarwinFileIO.ATTR_CMN_NAME | DarwinFileIO.ATTR_CMN_RETURNED_ATTRS;
 
     /**
@@ -1136,7 +1154,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             ret = -UnixEmulator.EINVAL;
         } else {
             DirectoryFileIO directory = (DirectoryFileIO) result.io;
-            ret = readEntries(emulator, directory, attrList.attributeSet, 8, buf, bufSize, Integer.MAX_VALUE);
+            ret = readEntries(emulator, directory, attrList.attributeSet, (context.getLongArg(4) & FSOPT_PACK_INVAL_ATTRS) != 0, 8, buf, bufSize, Integer.MAX_VALUE);
             if (ret == 0 && directory.getNextPath() != null) {
                 ret = -UnixEmulator.ERANGE;
             }
@@ -1151,17 +1169,18 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     /**
      * Reads what is next in a directory, together with the attributes.
      *
+     * @param withError whether ATTR_CMN_ERROR is among the attributes that an entry has
      * @param alignment of the length of an entry
      * @return how many entries there are, or a negative errno
      */
-    private int readEntries(Emulator<DarwinFileIO> emulator, DirectoryFileIO directory, AttributeSet set, int alignment, Pointer buf, int bufSize, int max) {
+    private int readEntries(Emulator<DarwinFileIO> emulator, DirectoryFileIO directory, AttributeSet set, boolean withError, int alignment, Pointer buf, int bufSize, int max) {
         int count = 0;
         int offset = 0;
         String path;
         while (count < max && (path = directory.getNextPath()) != null) {
             FileResult<DarwinFileIO> result = lookup(emulator, path, false);
             if (result.isSuccess()) {
-                byte[] data = ((BaseDarwinFileIO) result.io).getAttributes(emulator, set);
+                byte[] data = ((BaseDarwinFileIO) result.io).getAttributes(emulator, set, withError);
                 if (data == null) {
                     return -UnixEmulator.EINVAL;
                 }
@@ -1672,15 +1691,21 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             createBreaker(emulator).debug("_semaphore_wait_trap port=" + port);
         }
         int result = checkSemaphore(port);
-        if (result != Mach.KERN_SUCCESS) {
-            return result;
-        }
+        return result == Mach.KERN_SUCCESS ? waitForSemaphore(emulator, port) : result;
+    }
+
+    /**
+     * Waits without a limit.
+     *
+     * @param port of a semaphore
+     */
+    final int waitForSemaphore(Emulator<?> emulator, int port) {
         SemaphorePort semaphore = getSemaphore(port);
         if (canWait(emulator)) {
             return waitForSemaphore(emulator, semaphore, -1);
         }
         if (LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
-            createBreaker(emulator).debug("_semaphore_wait_trap port=" + port);
+            createBreaker(emulator).debug("semaphore_wait port=" + port);
         }
         return semaphore.new Wait().finish(Mach.KERN_SUCCESS, Mach.KERN_TERMINATED); // goes on even if it was not signaled: nobody would do it meanwhile
     }
@@ -1743,8 +1768,11 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return result;
     }
 
+    /**
+     * @return not less, as no wait may end early
+     */
     static long toMillis(long sec, long nsec) {
-        return TimeUnit.SECONDS.toMillis(sec) + TimeUnit.NANOSECONDS.toMillis(nsec);
+        return TimeUnit.SECONDS.toMillis(sec) + TimeUnit.NANOSECONDS.toMillis(nsec + TimeUnit.MILLISECONDS.toNanos(1) - 1);
     }
 
     /**

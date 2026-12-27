@@ -138,6 +138,16 @@ public class FilesTest extends NativeLibraryTest {
     }
 
     @Test
+    public void shareBetweenMappings() throws IOException {
+        check(11111111, "share_between_mappings");
+    }
+
+    @Test
+    public void mapNoFile() throws IOException {
+        check(1111111, "map_no_file");
+    }
+
+    @Test
     public void moveSharedFile() throws IOException {
         check(111, "move_shared_file");
     }

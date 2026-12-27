@@ -74,6 +74,16 @@ public class SystemCallsTest extends AbstractNativeTest {
         check("mach_traps", "own_task");
     }
 
+    @Test
+    public void shortWaits() throws IOException {
+        check("short_waits");
+    }
+
+    @Test
+    public void descriptorsWithoutFiles() throws IOException {
+        check("descriptors_without_files");
+    }
+
     /** Those that the kernel does not have, and those with a pointer to no memory. */
     @Test
     public void wrongCalls() throws IOException {

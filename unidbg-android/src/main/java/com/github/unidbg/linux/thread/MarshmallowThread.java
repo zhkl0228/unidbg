@@ -6,12 +6,11 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.linux.AndroidElfLoader;
 import com.github.unidbg.linux.ThreadLocals;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.github.unidbg.thread.ThreadTask;
 import com.sun.jna.Pointer;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
-public class MarshmallowThread extends ThreadTask {
+public class MarshmallowThread extends AndroidThread {
 
     protected final UnidbgPointer fn;
     protected final UnidbgPointer thread;
@@ -22,11 +21,10 @@ public class MarshmallowThread extends ThreadTask {
      * @param stack the highest address of the one that the guest gives the thread
      */
     public MarshmallowThread(Emulator<?> emulator, UnidbgPointer fn, UnidbgPointer thread, Pointer tidptr, int tid, UnidbgPointer stack) {
-        super(tid, emulator.getReturnAddress());
+        super(tid, emulator.getReturnAddress(), tidptr);
         this.threadLocals = ((AndroidElfLoader) emulator.getMemory()).getThreadLocals();
         this.fn = fn;
         this.thread = thread;
-        this.tidptr = tidptr;
         this.stack = stack;
         this.pointerSize = emulator.getPointerSize();
     }
@@ -34,11 +32,6 @@ public class MarshmallowThread extends ThreadTask {
     @Override
     public void setExitStatus(int status) {
         super.setExitStatus(status);
-
-        if (tidptr != null) {
-            // set tid
-            tidptr.setInt(0, 0);
-        }
         exitThreadLocals(); // another thread may get the memory of this one next
     }
 
@@ -94,12 +87,6 @@ public class MarshmallowThread extends ThreadTask {
             backend.reg_write(Arm64Const.UC_ARM64_REG_LR, until);
         }
         return emulator.emulate(this.fn.peer, until);
-    }
-
-    private Pointer tidptr;
-
-    public void set_tid_address(Pointer tidptr) {
-        this.tidptr = tidptr;
     }
 
 }

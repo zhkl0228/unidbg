@@ -69,7 +69,7 @@ final class LogDaemon implements LocalSocket.Service {
         }
         LogCatLevel level = LogCatLevel.valueOf(entry[HEADER_SIZE]);
         int tagStart = HEADER_SIZE + 1, tagEnd = findEnd(entry, tagStart);
-        int textStart = tagEnd + 1, textEnd = findEnd(entry, textStart);
+        int textStart = Math.min(tagEnd + 1, entry.length), textEnd = findEnd(entry, textStart);
         String tag = new String(entry, tagStart, tagEnd - tagStart);
         String text = new String(entry, textStart, textEnd - textStart);
         LogCatHandler handler = ((LinuxFileSystem) emulator.getFileSystem()).getLogCatHandler();

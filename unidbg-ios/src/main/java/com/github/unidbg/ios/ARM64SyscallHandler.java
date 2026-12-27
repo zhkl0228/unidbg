@@ -389,7 +389,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, dup(emulator));
                     return;
                 case 42:
-                    int[] fds = pipe();
+                    int[] fds = pipe(emulator);
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fds[0]);
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X1, fds[1]);
                     return;
@@ -3352,14 +3352,18 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private long mmap(Emulator<?> emulator) {
         Arm64RegisterContext context = emulator.getContext();
         UnidbgPointer addr = context.getXPointer(0);
-        int length = context.getXInt(1);
+        long length = context.getXLong(1);
         int prot = context.getXInt(2);
         int flags = context.getXInt(3);
         int fd = context.getXInt(4);
         long offset = context.getXLong(5);
 
-        int tag = fd >>> 24;
-        if (tag != 0) {
+        int tag = 0;
+        if ((flags & MachO.MAP_ANONYMOUS) != 0) {
+            if (fd != -1 && (fd & ~MachO.VM_FLAGS_OF_MMAP) != 0) {
+                return -UnixEmulator.EINVAL;
+            }
+            tag = fd >>> 24;
             fd = -1;
         }
 
@@ -3441,7 +3445,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("mprotect address=0x{}, alignedAddress=0x{}, offset={}, length={}, alignedLength={}, prot=0x{}", Long.toHexString(address), Long.toHexString(alignedAddress), offset, length, alignedLength, Integer.toHexString(prot));
         }
-        return emulator.getMemory().mprotect(alignedAddress, (int) alignedLength, prot);
+        if ((prot & UnicornConst.UC_PROT_WRITE) != 0 && getSharedMappings().isReadOnly(alignedAddress, alignedAddress + alignedLength)) {
+            return -UnixEmulator.EACCES;
+        }
+        return emulator.getMemory().mprotect(alignedAddress, alignedLength, prot);
     }
 
     @Override

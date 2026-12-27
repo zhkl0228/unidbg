@@ -213,7 +213,7 @@ public abstract class BaseInode {
     }
 
     /**
-     * @param type     S_IFREG, S_IFSOCK, S_IFDIR, S_IFLNK or S_IFCHR
+     * @param type     S_IFREG, S_IFSOCK, S_IFIFO, S_IFDIR, S_IFLNK or S_IFCHR
      * @param linkMode the permission bits of a symbolic link that nothing changed
      * @return the type with the permission bits
      */
@@ -223,6 +223,7 @@ public abstract class BaseInode {
                 return type | (mode == null ? linkMode : mode);
             case IO.S_IFREG:
             case IO.S_IFSOCK:
+            case IO.S_IFIFO:
                 return type | (mode == null ? FILE_MODE : mode);
             case IO.S_IFDIR:
                 return type | (mode == null ? DIRECTORY_MODE : mode);
@@ -327,6 +328,19 @@ public abstract class BaseInode {
      */
     protected static long getBlocks(long size) {
         return (size + BLOCK_SIZE - 1) / BLOCK_SIZE * (BLOCK_SIZE / 512);
+    }
+
+    private int writableMappings;
+
+    /**
+     * @param change 1 for a shared mapping that writes to the file, -1 when it goes
+     */
+    public final void countWritableMapping(int change) {
+        writableMappings += change;
+    }
+
+    public final boolean isMappedToWrite() {
+        return writableMappings > 0;
     }
 
 }

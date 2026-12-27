@@ -3,7 +3,6 @@ package com.github.unidbg.linux.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Utils;
 import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.file.OpenFile;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
@@ -12,6 +11,7 @@ import com.github.unidbg.file.linux.LinuxFileSystem;
 import com.github.unidbg.file.linux.StatStructure;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.file.SharedFile;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.apache.commons.io.IOUtils;
@@ -24,7 +24,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 
-public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
+public class SimpleFileIO extends BaseAndroidFileIO implements SharedFile {
 
     private static final Logger log = LoggerFactory.getLogger(SimpleFileIO.class);
 
@@ -73,10 +73,8 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
         return inode;
     }
 
-    /**
-     * @return the open file on the host for a mapping, which goes on when the descriptor is closed
-     */
     @SuppressWarnings("resource")
+    @Override
     public final OpenFile shareOpenFile() {
         return checkOpenFile().share();
     }
@@ -300,6 +298,11 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    @Override
+    public int checkMapping(boolean write) {
+        return (oflags & IOConstants.O_ACCMODE) == IOConstants.O_WRONLY || write && !isWritable() ? -UnixEmulator.EACCES : 0;
     }
 
     private static final int FALLOC_FL_KEEP_SIZE = 1;

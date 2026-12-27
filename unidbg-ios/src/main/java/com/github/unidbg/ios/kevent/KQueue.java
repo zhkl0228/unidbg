@@ -1,12 +1,12 @@
 package com.github.unidbg.ios.kevent;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
-import com.github.unidbg.file.ios.PathLimits;
+import com.github.unidbg.file.ios.DatalessFileIO;
 import com.github.unidbg.file.ios.RegularFileIO;
+import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.DarwinErrno;
 import com.github.unidbg.ios.DarwinSyscall;
 import com.github.unidbg.ios.file.DirectoryFileIO;
@@ -15,6 +15,7 @@ import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.mach.MachMessenger;
 import com.github.unidbg.ios.mach.PortSet;
 import com.github.unidbg.ios.mach.PortSpace;
+import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -27,7 +28,7 @@ import java.util.Map;
 /**
  * The events that a kqueue watches for. Which of them there are is asked for when the guest waits.
  */
-public class KQueue extends BaseDarwinFileIO implements KEventSource {
+public class KQueue extends DatalessFileIO implements KEventSource {
 
     private static final Logger log = LoggerFactory.getLogger(KQueue.class);
 
@@ -83,14 +84,23 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
         this.messenger = messenger;
     }
 
+    /**
+     * It has neither a number nor permissions.
+     */
     @Override
-    public DarwinInode getInode(Emulator<?> emulator) {
-        return null;
-    }
-
-    @Override
-    public PathLimits getPathLimits() {
-        return PathLimits.NONE;
+    public int fstat(Emulator<?> emulator, StatStructure stat) {
+        stat.st_dev = 0;
+        stat.st_mode = IO.S_IFIFO;
+        stat.st_nlink = 0;
+        stat.st_ino = 0;
+        stat.st_uid = 0;
+        stat.st_gid = 0;
+        stat.setSize(getInputSize());
+        stat.setBlockCount(0);
+        stat.st_blksize = extended ? KEVENT64_SIZE : KEVENT_SIZE;
+        stat.setLastModification(0);
+        stat.pack();
+        return 0;
     }
 
     /**

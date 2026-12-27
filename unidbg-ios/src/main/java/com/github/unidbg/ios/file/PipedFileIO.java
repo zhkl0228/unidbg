@@ -1,93 +1,96 @@
 package com.github.unidbg.ios.file;
 
+import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
-import com.github.unidbg.unix.file.DataQueue;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * One of the two ends of a pipe.
+ * An end of a pipe, or both for one with a name that is open with O_RDWR.
  */
-public final class PipedFileIO extends UnnamedFileIO {
+public class PipedFileIO extends StreamFileIO {
 
     private static final Logger log = LoggerFactory.getLogger(PipedFileIO.class);
 
-    private static final int SIZE = 0x10000;
-    private static final int FIRST_SIZE = 0x4000; // of the buffer, until a write needs more
     private static final int PIPE_BUF = 512; // a write up to this size is never split
 
     /**
      * @return the end to read from, and the one to write to
      */
-    public static DarwinFileIO[] createPipe() {
-        DataQueue queue = new DataQueue();
-        PipedFileIO reader = new PipedFileIO(IOConstants.O_RDONLY, queue);
-        PipedFileIO writer = new PipedFileIO(IOConstants.O_WRONLY, queue);
-        reader.other = writer;
-        writer.other = reader;
+    public static DarwinFileIO[] createPipe(Emulator<?> emulator) {
+        PipeBuffer buffer = PipeBuffer.create();
+        PipedFileIO reader = new PipedFileIO(IOConstants.O_RDONLY, buffer);
+        PipedFileIO writer = new PipedFileIO(IOConstants.O_WRONLY, buffer);
+        reader.onOpen(emulator);
+        writer.onOpen(emulator);
         return new DarwinFileIO[]{reader, writer};
     }
 
-    private final boolean writer;
-    private final DataQueue queue;
-    private PipedFileIO other;
+    final PipeBuffer buffer;
+    final boolean reads;
+    final boolean writes;
     private boolean closed;
-    private boolean expanded; // for the writer
 
-    private PipedFileIO(int oflags, DataQueue queue) {
+    PipedFileIO(int oflags, PipeBuffer buffer) {
         super(oflags);
-        this.writer = oflags == IOConstants.O_WRONLY;
-        this.queue = queue;
+        this.buffer = buffer;
+        this.reads = isReadable();
+        this.writes = isWritable();
+    }
+
+    @Override
+    public void onOpen(Emulator<?> emulator) {
+        buffer.open(reads, writes);
     }
 
     @Override
     public void close() {
         closed = true;
+        buffer.close(reads, writes);
+        if (!buffer.hasReader() && !buffer.hasWriter()) {
+            buffer.reset();
+        }
     }
 
     @Override
     protected boolean isInputEnded() {
-        return other.closed;
+        return reads ? !buffer.hasWriter() : !buffer.hasReader();
     }
 
     @Override
     protected boolean hasInput() {
-        return !writer && queue.available() > 0;
+        return reads && buffer.available() > 0;
     }
 
     @Override
     protected boolean isOutputEnded() {
-        return other.closed;
+        return writes ? !buffer.hasReader() : !buffer.hasWriter();
     }
 
     @Override
     protected boolean hasSpace() {
-        return writer && SIZE - queue.available() >= PIPE_BUF;
+        return writes && buffer.getSpace() >= PIPE_BUF;
     }
 
     @Override
     protected int available() {
-        return queue.available();
+        return buffer.available();
     }
 
     @Override
     public long getInputSize() {
-        return queue.available();
-    }
-
-    private int getCapacity() {
-        return (writer ? this : other).expanded ? SIZE : FIRST_SIZE;
+        return buffer.available();
     }
 
     @Override
     public boolean hasInput(long lowWaterMark) {
-        return queue.available() >= Math.min(lowWaterMark, getCapacity());
+        return buffer.available() >= Math.min(lowWaterMark, buffer.getCapacity());
     }
 
     /**
@@ -95,12 +98,12 @@ public final class PipedFileIO extends UnnamedFileIO {
      */
     @Override
     public boolean hasSpace(long lowWaterMark) {
-        return getOutputSpace() >= Math.max(Math.min(lowWaterMark, getCapacity()), PIPE_BUF);
+        return getOutputSpace() >= Math.max(Math.min(lowWaterMark, buffer.getCapacity()), PIPE_BUF);
     }
 
     @Override
     public long getOutputSpace() {
-        return other.closed ? 0 : getCapacity() - queue.available();
+        return isOutputEnded() ? 0 : buffer.getCapacity() - buffer.available();
     }
 
     @Override
@@ -113,8 +116,8 @@ public final class PipedFileIO extends UnnamedFileIO {
      */
     @Override
     public long getTotalInput() {
-        long totalRead = queue.getTotalWritten() - queue.available();
-        return queue.getTotalWritten() + totalRead;
+        long totalRead = buffer.getTotalWritten() - buffer.available();
+        return buffer.getTotalWritten() + totalRead;
     }
 
     @Override
@@ -124,19 +127,19 @@ public final class PipedFileIO extends UnnamedFileIO {
 
     @Override
     public boolean canRead() {
-        return writer || closed || other.closed || queue.available() > 0;
+        return !reads || closed || !buffer.hasWriter() || buffer.available() > 0;
     }
 
     @Override
     public int read(Backend backend, Pointer buffer, int count) {
-        if (writer) {
+        if (!reads) {
             return -UnixEmulator.EBADF;
         }
         if (count == 0) {
             return 0;
         }
         checkInput();
-        byte[] data = queue.read(count, false);
+        byte[] data = this.buffer.read(count, false);
         buffer.write(0, data, 0, data.length);
         if (log.isDebugEnabled()) {
             log.debug(Inspector.inspectString(data, "read " + this));
@@ -146,21 +149,20 @@ public final class PipedFileIO extends UnnamedFileIO {
 
     @Override
     public int write(byte[] data, boolean dontWait) {
-        if (!writer) {
+        if (!writes) {
             return -UnixEmulator.EBADF;
         }
         if (log.isDebugEnabled()) {
             log.debug(Inspector.inspectString(data, "write " + this));
         }
-        if (closed || other.closed) {
+        if (closed || !buffer.hasReader()) {
             return -UnixEmulator.EPIPE; // also without any data
         }
-        int length = dontWait ? Math.min(data.length, SIZE - queue.available()) : data.length;
+        int length = dontWait ? Math.min(data.length, buffer.getSpace()) : data.length;
         if (length < data.length && (length == 0 || data.length <= PIPE_BUF)) {
             return -UnixEmulator.EAGAIN;
         }
-        expanded |= queue.available() + data.length > FIRST_SIZE;
-        queue.add(data, 0, length);
+        buffer.write(data, length);
         return length;
     }
 
@@ -176,7 +178,7 @@ public final class PipedFileIO extends UnnamedFileIO {
 
     @Override
     public String toString() {
-        return (writer ? "PipedWrite@" : "PipedRead@") + Integer.toHexString(System.identityHashCode(queue));
+        return (writes ? "PipedWrite@" : "PipedRead@") + Integer.toHexString(System.identityHashCode(buffer));
     }
 
 }

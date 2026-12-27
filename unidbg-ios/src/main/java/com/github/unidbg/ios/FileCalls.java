@@ -11,6 +11,7 @@ import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.kevent.KQueue;
 import com.github.unidbg.ios.mach.FilePort;
 import com.github.unidbg.ios.mach.MachPort;
+import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.syscall.Arguments;
 import com.github.unidbg.unix.syscall.Syscall;
@@ -51,10 +52,10 @@ final class FileCalls {
             calls.put("pwritev" + suffix, (emulator, arguments) -> writeVector(arguments));
         }
         calls.put("sendfile", (emulator, arguments) -> sendFile(arguments));
-        calls.put("mkfifo", (emulator, arguments) -> makeNode(DarwinSyscallHandler.AT_FDCWD, 0));
-        calls.put("mknod", (emulator, arguments) -> makeNode(DarwinSyscallHandler.AT_FDCWD, 0));
-        calls.put("mkfifoat", (emulator, arguments) -> makeNode(arguments.getInt(0), 1));
-        calls.put("mknodat", (emulator, arguments) -> makeNode(arguments.getInt(0), 1));
+        calls.put("mkfifo", (emulator, arguments) -> makeNode(DarwinSyscallHandler.AT_FDCWD, arguments, 0, IO.S_IFIFO));
+        calls.put("mknod", (emulator, arguments) -> makeNode(DarwinSyscallHandler.AT_FDCWD, arguments, 0, 0));
+        calls.put("mkfifoat", (emulator, arguments) -> makeNode(arguments.getInt(0), arguments, 1, IO.S_IFIFO));
+        calls.put("mknodat", (emulator, arguments) -> makeNode(arguments.getInt(0), arguments, 1, 0));
         calls.put("fsctl", (emulator, arguments) -> handler.withPath(this.emulator, DarwinSyscallHandler.AT_FDCWD, 0, path -> {
             FileResult<DarwinFileIO> result = handler.lookup(this.emulator, path);
             return result.isSuccess() ? refuseControl(path, arguments) : -result.errno;
@@ -108,7 +109,7 @@ final class FileCalls {
         int count = arguments.getInt(2);
         Pointer vector = arguments.getPointer(1);
         int capacity = DarwinSyscallHandler.getCapacity(emulator, vector, count);
-        return DarwinSyscallHandler.scatter(emulator, vector, count, buffer -> file.pread(emulator.getBackend(), buffer, capacity, arguments.getLong(3)));
+        return DarwinSyscallHandler.scatter(emulator, vector, count, buffer -> handler.pread(emulator, file, buffer, capacity, arguments.getLong(3)));
     }
 
     private int writeVector(Arguments arguments) {
@@ -148,7 +149,7 @@ final class FileCalls {
         data.write(header, 0, header.length);
         if (size > 0) {
             Memory buffer = new Memory(size);
-            data.write(buffer.getByteArray(0, file.pread(emulator.getBackend(), buffer, size, offset)), 0, size);
+            data.write(buffer.getByteArray(0, handler.pread(emulator, file, buffer, size, offset)), 0, size);
         }
         data.write(trailer, 0, trailer.length);
         return handler.send(emulator, socket, data.toByteArray(), count -> length.setLong(0, count));
@@ -163,17 +164,26 @@ final class FileCalls {
     }
 
     /**
-     * Java makes no pipes on the host: that fails as it does in a file system without them.
-     *
-     * @param index of the path in the arguments
+     * @param index of the path, which the mode follows
+     * @param type  0 for that in the mode
      */
-    private int makeNode(int dirfd, int index) {
+    private int makeNode(int dirfd, Arguments arguments, int index, int type) {
+        int mode = arguments.getInt(index + 1);
+        int nodeType = type == 0 ? mode & ~07777 : type;
         return handler.withPath(emulator, dirfd, index, path -> {
             if (handler.lookup(emulator, path, false).isSuccess()) {
                 return -UnixEmulator.EEXIST;
             }
-            log.warn("There are no pipes with a name, and making one fails with ENOTSUP: path={}, LR={}", path, emulator.getContext().getLRPointer());
-            return -DarwinSyscall.ENOTSUP;
+            if (nodeType != IO.S_IFIFO) {
+                log.warn("mknod makes no file of the type 0x{} and fails with EPERM: path={}, LR={}", Integer.toHexString(nodeType), path, emulator.getContext().getLRPointer());
+                return -UnixEmulator.EPERM;
+            }
+            int fd = handler.open(emulator, path, IOConstants.O_CREAT | IOConstants.O_EXCL | IOConstants.O_WRONLY, mode);
+            if (fd < 0) {
+                return fd;
+            }
+            files.get(fd).getInode(emulator).makePipe(handler.applyMask(mode & 07777));
+            return handler.close(emulator, fd);
         });
     }
 

@@ -36,12 +36,14 @@
 #ifdef __arm__
 #define OFFSET(offset) (unsigned long) (offset), (unsigned long) ((uint64_t) (offset) >> 32)
 #define SEND_FILE __NR_sendfile64
+#define ALLOCATE(fd, offset, length) syscall(__NR_fallocate, fd, 0, OFFSET(offset), OFFSET(length))
 #define ADVISE(fd, offset, length, advice) syscall(__NR_arm_fadvise64_64, fd, advice, OFFSET(offset), OFFSET(length))
 #define READ_AHEAD(fd, offset, count) syscall(__NR_readahead, fd, 0, OFFSET(offset), count)
 #define SYNC_RANGE(fd, offset, length) syscall(__NR_arm_sync_file_range, fd, 0, OFFSET(offset), OFFSET(length))
 #else
 #define OFFSET(offset) (offset), 0UL
 #define SEND_FILE __NR_sendfile
+#define ALLOCATE(fd, offset, length) syscall(__NR_fallocate, fd, 0, offset, length)
 #define ADVISE(fd, offset, length, advice) syscall(__NR_fadvise64, fd, offset, length, advice)
 #define READ_AHEAD(fd, offset, count) syscall(__NR_readahead, fd, offset, count)
 #define SYNC_RANGE(fd, offset, length) syscall(__NR_sync_file_range, fd, offset, length, 0)
@@ -273,6 +275,69 @@ int seals() {
   return result * 10 + (failed(fcntl(fd, ADD_SEALS, 2), EPERM) && failed(fcntl(make_file(DIR_PATH "seals", ""), GET_SEALS), EINVAL));
 }
 
+// Mappings that can write to it keep the seal away, and it keeps those away
+int sealed_mappings() {
+  int fd = syscall(__NR_memfd_create, "mapped", 2U);
+  ftruncate(fd, 4096);
+  char *memory = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  int result = failed(fcntl(fd, ADD_SEALS, 4 | 8), EBUSY) && fcntl(fd, GET_SEALS) == 0;
+  munmap(memory, 4096);
+  result = result * 10 + (fcntl(fd, ADD_SEALS, 4 | 8) == 0 && failed(ALLOCATE(fd, 0L, 8192L), EPERM));
+  result = result * 10 + (mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) == MAP_FAILED && errno == EPERM);
+  memory = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+  result = result * 10 + (memory != MAP_FAILED && munmap(memory, 4096) == 0);
+  close(fd);
+  close(make_file(DIR_PATH "seals", "text"));
+  int file = open(DIR_PATH "seals", O_RDONLY);
+  result = result * 10 + (mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0) == MAP_FAILED && errno == EACCES);
+  result = result * 10 + (mmap(NULL, 4096, PROT_READ, MAP_SHARED, NO_FD, 0) == MAP_FAILED && errno == EBADF && mmap(NULL, 0, PROT_READ, MAP_SHARED, file, 0) == MAP_FAILED && errno == EINVAL);
+  close(file);
+  return result;
+}
+
+int descriptors() {
+  int fd = open("/dev/null", O_RDONLY), found = 0;
+  int result = failed(fcntl(fd, F_DUPFD, -5), EINVAL) && failed(fcntl(NO_FD, F_DUPFD, -5), EBADF) && failed(syscall(__NR_dup3, fd, -1, 0), EBADF);
+  DIR *directory = opendir("/proc/self/fd/");
+  char name[12];
+  sprintf(name, "%d", fd);
+  for (struct dirent *entry; (entry = readdir(directory));) {
+    found += strcmp(entry->d_name, name) == 0;
+  }
+  closedir(directory);
+  close(fd);
+  return result * 10 + (found == 1);
+}
+
+int long_names() {
+  char path[300] = DIR_PATH;
+  size_t length = strlen(path);
+  memset(path + length, 'a', 256);
+  struct stat stat;
+  int result = failed(open(path, O_RDONLY), ENAMETOOLONG) && failed(open(path, O_RDWR | O_CREAT, 0600), ENAMETOOLONG) && failed(lstat(path, &stat), ENAMETOOLONG)
+      && failed(mkdir(path, 0700), ENAMETOOLONG) && failed(unlink(path), ENAMETOOLONG) && failed(access(path, F_OK), ENAMETOOLONG);
+  path[length + 255] = 0;
+  return result * 10 + failed(lstat(path, &stat), ENOENT);
+}
+
+static void *write_later(void *arg) {
+  usleep(20000);
+  write(*(int *) arg, "text", 4);
+  return NULL;
+}
+
+// The call finds out only when there is something to read
+int bad_pointer_after_wait() {
+  int pipes[2];
+  pipe(pipes);
+  pthread_t thread;
+  pthread_create(&thread, NULL, write_later, &pipes[1]);
+  int result = failed(syscall(__NR_read, pipes[0], (void *) 8, 4), EFAULT);
+  pthread_join(thread, NULL);
+  close(pipes[0]), close(pipes[1]);
+  return result * 10 + failed(lseek(NO_FD, 0, SEEK_CUR), EBADF);
+}
+
 int make_node() {
   struct stat stat;
   unlink(DIR_PATH "node");
@@ -396,6 +461,7 @@ int precise_wait() {
 int main() {
   setvbuf(stdout, NULL, _IOLBF, 0);
   RUN(send_file); RUN(copy_range); RUN(vectors); RUN(vectors_with_flags); RUN(file_advice); RUN(extended_status); RUN(access_with_flags); RUN(close_many); RUN(descriptor_flags); RUN(wrong_files); RUN(memory_file); RUN(seals);
+  RUN(sealed_mappings); RUN(descriptors); RUN(long_names); RUN(bad_pointer_after_wait);
   RUN(make_node); RUN(attributes); RUN(thread_signals); RUN(disk_priority); RUN(schedule_attributes); RUN(precise_wait); RUN(capabilities);
   return 0;
 }

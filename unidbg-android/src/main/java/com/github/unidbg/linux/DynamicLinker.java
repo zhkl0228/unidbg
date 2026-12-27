@@ -133,7 +133,7 @@ public final class DynamicLinker {
     }
 
     private byte[] readContent(String path, AndroidFileIO file) throws LinkerException {
-        byte[] content = AndroidSyscallHandler.readContent(emulator, file);
+        byte[] content = ((AndroidSyscallHandler) emulator.getSyscallHandler()).readContent(emulator, file);
         if (content == null) {
             throw new LinkerException("can't read file \"" + path + "\"");
         }

@@ -110,7 +110,7 @@ final class AsynchronousFiles {
         }
         if (error == 0) {
             results.put(address, operation == LIO_WRITE ? handler.pwrite(emulator, file, buffer.getByteArray(0, (int) size), offset) :
-                    file.pread(emulator.getBackend(), buffer, (int) size, offset));
+                    handler.pread(emulator, file, buffer, (int) size, offset));
         }
         return error;
     }

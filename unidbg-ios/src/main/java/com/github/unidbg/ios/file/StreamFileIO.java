@@ -2,30 +2,28 @@ package com.github.unidbg.ios.file;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.file.BaseInode;
-import com.github.unidbg.file.ios.BaseDarwinFileIO;
-import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
+import com.github.unidbg.file.ios.NamelessFileIO;
 import com.github.unidbg.file.ios.PathLimits;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.kevent.KEventSource;
-import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.LimitedFileIO;
 
 import java.util.Objects;
 
 /**
- * What has no name in the file system: a socket, or one end of a pipe.
+ * What data goes through without staying there: a socket, or one end of a pipe. Only a pipe that mkfifo made has a name in
+ * the file system.
  */
-abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO, KEventSource {
+abstract class StreamFileIO extends NamelessFileIO implements LimitedFileIO, KEventSource {
 
     private static final int FIONREAD = 0x4004667f;
     private static final int FIONBIO = 0x8004667e;
 
     private final long inode = BaseInode.nextAnonymous();
 
-    UnnamedFileIO(int oflags) {
+    StreamFileIO(int oflags) {
         super(oflags);
     }
 
@@ -97,11 +95,6 @@ abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO, 
     }
 
     @Override
-    public int fcntl(Emulator<?> emulator, int cmd, long arg) {
-        return cmd == F_GETPATH ? -UnixEmulator.EBADF : super.fcntl(emulator, cmd, arg);
-    }
-
-    @Override
     public int ioctl(Emulator<?> emulator, long request, long argp) {
         switch ((int) request) {
             case FIONBIO:
@@ -116,17 +109,7 @@ abstract class UnnamedFileIO extends BaseDarwinFileIO implements LimitedFileIO, 
     }
 
     @Override
-    public final DarwinInode getInode(Emulator<?> emulator) {
-        return null;
-    }
-
-    @Override
-    public final int fstatfs(StatFS statFS) {
-        return -UnixEmulator.EINVAL;
-    }
-
-    @Override
-    public final PathLimits getPathLimits() {
+    public PathLimits getPathLimits() {
         return PathLimits.STREAM;
     }
 

@@ -379,6 +379,13 @@ static int check_bulk(void) {
   EXPECT(1, getattrlistbulk(fd, &list, entries, 60, 0));
   EXPECT(1, getattrlistbulk(fd, &list, entries, 60, 0));
   EXPECT(0, getattrlistbulk(fd, &list, entries, 60, 0));
+  for (int option = 0; option <= FSOPT_PACK_INVAL_ATTRS; option += FSOPT_PACK_INVAL_ATTRS) { // with the errors there are
+    struct attrlist errors = {ATTR_BIT_MAP_COUNT, 0, ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_ERROR};
+    lseek(fd, 0, SEEK_SET);
+    EXPECT(2, getattrlistbulk(fd, &errors, entries, sizeof(entries), option));
+    CHECK(((bulk_entry_t *) entries)->given.commonattr == (option ? errors.commonattr : errors.commonattr & ~ATTR_CMN_ERROR));
+    CHECK(!option || *(uint32_t *) (entries + offsetof(bulk_entry_t, name)) == 0); // where the error is
+  }
   list.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_OBJTYPE;
   EXPECT(-EINVAL, getattrlistbulk(fd, &list, entries, sizeof(entries), 0));
   list.commonattr |= ATTR_CMN_NAME;

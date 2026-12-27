@@ -3,10 +3,10 @@ package com.github.unidbg.ios.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
+import com.github.unidbg.file.ios.DarwinVolume;
 import com.github.unidbg.file.ios.PathLimits;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.kevent.KEventSource;
-import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
@@ -114,17 +114,13 @@ public class Stdin extends BaseDarwinFileIO implements KEventSource {
 
     @Override
     public int fstatfs(StatFS statFS) {
-        throw new UnsupportedOperationException();
+        DarwinVolume.DEVICES.stat(statFS);
+        return 0;
     }
 
     @Override
     public String toString() {
         return "stdin";
-    }
-
-    @Override
-    public int getattrlist(Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize) {
-        throw new UnsupportedOperationException();
     }
 
 }

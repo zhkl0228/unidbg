@@ -2,6 +2,7 @@ package com.github.unidbg.linux;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.linux.file.SocketIO;
+import com.github.unidbg.linux.file.TcpSocket;
 import com.github.unidbg.linux.struct.MessageHeader;
 import com.sun.jna.Memory;
 
@@ -39,6 +40,10 @@ final class MessageReception {
         return socket.receiveMessage(emulator.getBackend(), buffer.share(offset), capacity - offset, receiveFlags, message.getName(), message.getNameLengthPointer());
     }
 
+    private boolean isDropped() {
+        return socket instanceof TcpSocket && (flags & SocketIO.MSG_TRUNC) != 0;
+    }
+
     /**
      * Fills in the message.
      *
@@ -49,7 +54,9 @@ final class MessageReception {
         if (received < 0) {
             return received;
         }
-        message.setData(buffer, received);
+        if (!isDropped()) {
+            message.setData(buffer, received);
+        }
         boolean closeOnExec = (flags & SocketIO.MSG_CMSG_CLOEXEC) != 0;
         int lost = socket.writeControl(message.getControl(), message.getControlLengthPointer(), closeOnExec);
         message.setFlags(lost | flags & SocketIO.MSG_CMSG_CLOEXEC | (received > capacity ? SocketIO.MSG_TRUNC : 0));

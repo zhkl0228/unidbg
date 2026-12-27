@@ -4,6 +4,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.MappedMemory;
+import com.github.unidbg.unix.SharedMappings;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.syscall.Arguments;
 import com.github.unidbg.unix.syscall.Syscall;
@@ -18,6 +19,10 @@ import java.util.Map;
  */
 public final class MemoryCalls {
 
+    private static final int MS_ASYNC = 1;
+    private static final int MS_INVALIDATE = 2;
+    private static final int MS_SYNC = 4;
+
     private static final int MCL_CURRENT = 1;
     private static final int MCL_FUTURE = 2;
     private static final int MCL_ONFAULT = 4;
@@ -28,7 +33,8 @@ public final class MemoryCalls {
     private MemoryCalls() {
     }
 
-    public static void addTo(Map<String, Syscall> calls) {
+    public static void addTo(Map<String, Syscall> calls, SharedMappings sharedMappings) {
+        calls.put("msync", (emulator, arguments) -> writeToFiles(emulator, arguments, sharedMappings));
         calls.put("mincore", MemoryCalls::getResidentPages);
         calls.put("mlock", MemoryCalls::lock);
         calls.put("mlock2", MemoryCalls::lock);
@@ -38,6 +44,17 @@ public final class MemoryCalls {
         calls.put("membarrier", (emulator, arguments) -> synchronize(arguments.getInt(0)));
         calls.put("process_vm_readv", (emulator, arguments) -> copy(emulator, arguments, UnicornConst.UC_PROT_READ));
         calls.put("process_vm_writev", (emulator, arguments) -> copy(emulator, arguments, UnicornConst.UC_PROT_WRITE));
+    }
+
+    private static int writeToFiles(Emulator<?> emulator, Arguments arguments, SharedMappings sharedMappings) {
+        long address = arguments.getLong(0);
+        long size = ARM.alignSize(arguments.getLong(1), emulator.getPageSize());
+        int flags = arguments.getInt(2);
+        if (address % emulator.getPageSize() != 0 || (flags & ~(MS_ASYNC | MS_INVALIDATE | MS_SYNC)) != 0 || (flags & MS_ASYNC) != 0 && (flags & MS_SYNC) != 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        sharedMappings.writeToFile(address, address + size);
+        return arguments.getLong(1) == 0 || MappedMemory.isMapped(emulator, address, size) ? 0 : -UnixEmulator.ENOMEM;
     }
 
     private static int getResidentPages(Emulator<?> emulator, Arguments arguments) {

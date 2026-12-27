@@ -80,6 +80,7 @@ public class DynamicLibrariesTest extends NativeLibraryTest {
     @Test
     public void iterate() throws IOException {
         checkSinceAndroid6(111, "iterate");
+        checkSinceAndroid6(111, "iterate_and_keep");
     }
 
     @Test

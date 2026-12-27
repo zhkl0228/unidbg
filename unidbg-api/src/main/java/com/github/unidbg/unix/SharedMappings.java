@@ -1,27 +1,29 @@
-package com.github.unidbg.linux;
+package com.github.unidbg.unix;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.file.BaseInode;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.OpenFile;
-import com.github.unidbg.file.linux.Inode;
-import com.github.unidbg.linux.file.SimpleFileIO;
+import com.github.unidbg.unix.file.SharedFile;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
+import java.util.function.IntSupplier;
 
 /**
- * The files mapped with MAP_SHARED, whose memory and content are the same on Linux. A store to the memory is no call here:
+ * The files mapped with MAP_SHARED, whose memory and content are the same on a device. A store to the memory is no call here:
  * what changed is written to the file when it can matter, which is when the guest calls msync or munmap, when it reads,
  * writes or maps the file, and when the emulator is closed. What the guest writes to the file goes to the memory.
  */
-final class SharedMappings {
+public final class SharedMappings {
 
     private static final class Mapping {
         final Backend backend;
-        final Inode inode;
+        final BaseInode inode;
         /**
          * That of the descriptor, open as long as the file is mapped.
          */
@@ -34,7 +36,7 @@ final class SharedMappings {
          */
         byte[] content;
 
-        Mapping(Backend backend, Inode inode, OpenFile io, long offset, long base, int size, byte[] content) {
+        Mapping(Backend backend, BaseInode inode, OpenFile io, long offset, long base, int size, byte[] content) {
             this.backend = backend;
             this.inode = inode;
             this.io = io;
@@ -42,6 +44,9 @@ final class SharedMappings {
             this.base = base;
             this.size = size;
             this.content = content;
+            if (content != null) {
+                inode.countWritableMapping(1);
+            }
         }
 
         private boolean overlaps(long begin, long end) {
@@ -55,22 +60,28 @@ final class SharedMappings {
             return (int) Math.max(0, Math.min(size, io.length() - offset));
         }
 
-        void writeToFile() {
+        /**
+         * @return whether the guest had stored something to the memory
+         */
+        boolean writeToFile() {
             if (content == null) {
-                return;
+                return false;
             }
+            boolean changed = false;
             byte[] memory = backend.mem_read(base, size);
             try {
                 int length = getFileSize();
                 for (int i = nextDifference(memory, content, 0, length); i < length; ) {
                     int end = nextEqual(memory, content, i, length);
                     io.write(memory, i, end - i, offset + i);
+                    changed = true;
                     i = nextDifference(memory, content, end, length);
                 }
             } catch (IOException e) {
                 throw new IllegalStateException("write back " + io, e);
             }
             content = memory;
+            return changed;
         }
 
         void readFromFile() {
@@ -83,12 +94,11 @@ final class SharedMappings {
             } catch (IOException e) {
                 throw new IllegalStateException("read " + io, e);
             }
-            for (int i = nextDifference(memory, data, 0, length); i < length; ) {
-                int end = nextEqual(memory, data, i, length);
-                byte[] changed = new byte[end - i];
-                System.arraycopy(data, i, changed, 0, changed.length);
-                backend.mem_write(base + i, changed);
-                i = nextDifference(memory, data, end, length);
+            Arrays.fill(data, length, size, (byte) 0); // what was stored behind the end is lost
+            for (int i = nextDifference(memory, data, 0, size); i < size; ) {
+                int end = nextEqual(memory, data, i, size);
+                backend.mem_write(base + i, Arrays.copyOfRange(data, i, end));
+                i = nextDifference(memory, data, end, size);
             }
             if (content != null) {
                 content = data;
@@ -96,6 +106,9 @@ final class SharedMappings {
         }
 
         void closeFile() {
+            if (content != null) {
+                inode.countWritableMapping(-1);
+            }
             try {
                 io.close();
             } catch (IOException e) {
@@ -130,15 +143,27 @@ final class SharedMappings {
     private final List<Mapping> mappings = new ArrayList<>();
 
     /**
-     * @param size     of whole pages
-     * @param writable whether the file was opened to be written
+     * @param size of whole pages
      */
-    void add(Emulator<?> emulator, FileIO io, boolean writable, long offset, long base, int size) {
-        if (io instanceof SimpleFileIO) {
-            SimpleFileIO file = (SimpleFileIO) io;
+    public void add(Emulator<?> emulator, FileIO io, long offset, long base, int size) {
+        if (io instanceof SharedFile) {
+            SharedFile file = (SharedFile) io;
             Backend backend = emulator.getBackend();
+            boolean writable = file.checkMapping(true) == 0;
             mappings.add(new Mapping(backend, file.getInode(emulator), file.shareOpenFile(), offset, base, size, writable ? backend.mem_read(base, size) : null));
         }
+    }
+
+    /**
+     * @return whether mprotect refuses to let the guest write there, as the file was opened to be read only
+     */
+    public boolean isReadOnly(long begin, long end) {
+        for (Mapping mapping : mappings) {
+            if (mapping.content == null && mapping.overlaps(begin, end)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -146,26 +171,35 @@ final class SharedMappings {
      *
      * @return whether the file is mapped
      */
-    boolean writeToFile(Emulator<?> emulator, FileIO io) {
-        if (mappings.isEmpty() || !(io instanceof SimpleFileIO)) {
+    public boolean writeToFile(Emulator<?> emulator, FileIO io) {
+        if (mappings.isEmpty() || !(io instanceof SharedFile)) {
             return false;
         }
-        Inode inode = ((SimpleFileIO) io).getInode(emulator);
-        boolean mapped = false;
-        for (Mapping mapping : mappings) {
-            if (mapping.inode == inode) {
-                mapping.writeToFile();
-                mapped = true;
-            }
-        }
-        return mapped;
+        return writeToFile(((SharedFile) io).getInode(emulator));
     }
 
     /**
-     * Call after the guest wrote a file.
+     * What is stored to one mapping of a file the others have from then on too.
      */
-    void readFromFile(Emulator<?> emulator, FileIO io) {
-        Inode inode = ((SimpleFileIO) io).getInode(emulator);
+    private boolean writeToFile(BaseInode inode) {
+        int count = 0;
+        boolean changed = false;
+        for (Mapping mapping : mappings) {
+            if (mapping.inode == inode) {
+                changed |= mapping.writeToFile();
+                count++;
+            }
+        }
+        if (changed && count > 1) {
+            readFromFile(inode);
+        }
+        return count > 0;
+    }
+
+    /**
+     * Call after the guest wrote a file, or changed its length.
+     */
+    private void readFromFile(BaseInode inode) {
         for (Mapping mapping : mappings) {
             if (mapping.inode == inode) {
                 mapping.readFromFile();
@@ -173,18 +207,29 @@ final class SharedMappings {
         }
     }
 
-    void writeToFile(long begin, long end) {
-        for (Mapping mapping : mappings) {
-            if (mapping.overlaps(begin, end)) {
-                mapping.writeToFile();
-            }
+    /**
+     * @param call writes to the file or changes its length, which its mappings have too
+     */
+    public int change(Emulator<?> emulator, FileIO file, IntSupplier call) {
+        boolean mapped = writeToFile(emulator, file);
+        int ret = call.getAsInt();
+        if (mapped) {
+            readFromFile(((SharedFile) file).getInode(emulator));
         }
+        return ret;
+    }
+
+    /**
+     * That of msync.
+     */
+    public void writeToFile(long begin, long end) {
+        mappings.stream().filter(mapping -> mapping.overlaps(begin, end)).map(mapping -> mapping.inode).distinct().forEach(this::writeToFile);
     }
 
     /**
      * Call when the emulator is closed.
      */
-    void close() {
+    public void close() {
         for (Mapping mapping : mappings) {
             mapping.writeToFile();
         }
@@ -223,13 +268,13 @@ final class SharedMappings {
     /**
      * Call before memory is unmapped.
      */
-    void unmap(long begin, long end) {
+    public void unmap(long begin, long end) {
         for (Mapping mapping : remove(begin, end)) {
             mapping.closeFile();
         }
     }
 
-    boolean contains(long address) {
+    public boolean contains(long address) {
         for (Mapping mapping : mappings) {
             if (mapping.overlaps(address, address + 1)) {
                 return true;
@@ -241,7 +286,7 @@ final class SharedMappings {
     /**
      * What mremap moves.
      */
-    interface Moved {
+    public interface Moved {
         /**
          * Maps the file at the new address, which has anonymous memory of whole pages.
          */
@@ -253,7 +298,7 @@ final class SharedMappings {
      *
      * @return null when no file is mapped there
      */
-    Moved move(long begin, long end) {
+    public Moved move(long begin, long end) {
         List<Mapping> removed = remove(begin, end);
         if (removed.isEmpty()) {
             return null;

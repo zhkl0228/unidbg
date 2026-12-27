@@ -1,6 +1,7 @@
 package com.github.unidbg.unix;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.backend.MemoryAccessException;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.AbstractFileIO;
 import com.github.unidbg.file.FileIO;
@@ -186,6 +187,10 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
             return failWithoutWaiting(emulator);
         }
         if (!canWait(emulator)) {
+            if (timeoutMillis > 0) {
+                waitInJava(file, canRead, timeoutMillis);
+                return canRead.getAsBoolean() ? call.getAsInt() : -UnixEmulator.EAGAIN;
+            }
             return call.getAsInt();
         }
         return waitFor(emulator, new ReadWaiter(askInThread(emulator, canRead), call, timeoutMillis, UnixEmulator.EAGAIN));
@@ -278,6 +283,32 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
         return waitFor(emulator, new ReadWaiter(ready, () -> result[0], file.getSendTimeout(), UnixEmulator.EAGAIN));
     }
 
+    /**
+     * Has the open of a pipe with a name wait for somebody who opens its other end. A signal can end that, which closes the
+     * file again.
+     *
+     * @param onOpen gives what the call returns
+     */
+    protected final int waitToOpen(Emulator<?> emulator, int fd, BooleanSupplier isOpen, IntSupplier onOpen) {
+        if (isOpen.getAsBoolean()) {
+            return onOpen.getAsInt();
+        }
+        if (!canWait(emulator)) {
+            removeFile(fd);
+            throw new IllegalStateException("Only another thread of the guest can open the other end of the pipe: call setEnableThreadDispatcher(true)");
+        }
+        return waitFor(emulator, new ReadWaiter(isOpen, onOpen, 0, 0) {
+            @Override
+            protected int getResult() {
+                int result = super.getResult();
+                if (result < 0) {
+                    removeFile(fd);
+                }
+                return result;
+            }
+        });
+    }
+
     private static final int F_DUPFD = 0;
 
     /**
@@ -289,6 +320,9 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     protected int fcntl(Emulator<?> emulator, int fd, int cmd, long arg) {
         if (cmd != F_DUPFD && cmd != getDupCloexecCommand()) {
             return super.fcntl(emulator, fd, cmd, arg);
+        }
+        if ((int) arg < 0) {
+            return fdMap.containsKey(fd) ? -UnixEmulator.EINVAL : -UnixEmulator.EBADF;
         }
         int copy = dup2(fd, getFreeFd((int) arg));
         if (copy >= 0) {
@@ -312,7 +346,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
         if (log.isDebugEnabled()) {
             log.debug("dup2 fd={}, newFd={}, file={}", fd, newFd, file);
         }
-        if (file == null) {
+        if (file == null || newFd < 0) {
             return -UnixEmulator.EBADF;
         }
         if (fd != newFd) {
@@ -366,10 +400,18 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
         for (int i = 0; i < iovcnt; i++) {
             int iov_len = iov.getInt((i * 2L + 1) * pointerSize);
             if (iov_len > 0) {
-                buffer.put(iov.getPointer(i * 2L * pointerSize).getByteArray(0, iov_len));
+                buffer.put(getBase(iov, i * 2L * pointerSize).getByteArray(0, iov_len));
             }
         }
         return buffer.array();
+    }
+
+    private static Pointer getBase(Pointer iov, long offset) {
+        Pointer base = iov.getPointer(offset);
+        if (base == null) {
+            throw new MemoryAccessException("iov_base", 0, 0, null);
+        }
+        return base;
     }
 
     /**
@@ -394,7 +436,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
         for (int i = 0; i < iovcnt && offset < Math.min(count, capacity); i++) {
             int length = Math.min(iov.getInt((i * 2L + 1) * pointerSize), Math.min(count, capacity) - offset);
             if (length > 0) {
-                iov.getPointer(i * 2L * pointerSize).write(0, buffer.getByteArray(offset, length), 0, length);
+                getBase(iov, i * 2L * pointerSize).write(0, buffer.getByteArray(offset, length), 0, length);
                 offset += length;
             }
         }

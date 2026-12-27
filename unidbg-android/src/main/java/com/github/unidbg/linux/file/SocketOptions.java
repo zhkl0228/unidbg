@@ -107,6 +107,11 @@ final class SocketOptions {
         });
     }
 
+    void inherit(SocketOptions listener, int level, int option) {
+        long key = getKey(level, option);
+        options.get(key).value = listener.options.get(key).value;
+    }
+
     private static final long PRIORITY = getKey(SocketIO.SOL_SOCKET, 12);
     private static final long FAST_OPEN = getKey(SocketIO.IPPROTO_TCP, 23);
 

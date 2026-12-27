@@ -82,10 +82,6 @@ public final class Credentials {
         return user.effective;
     }
 
-    public int getEffectiveGid() {
-        return group.effective;
-    }
-
     public boolean isRoot() {
         return user.effective == 0;
     }

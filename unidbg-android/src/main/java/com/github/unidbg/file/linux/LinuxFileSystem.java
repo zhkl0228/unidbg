@@ -9,6 +9,7 @@ import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.linux.android.LogCatHandler;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
 import com.github.unidbg.linux.file.DirectoryFileIO;
+import com.github.unidbg.linux.file.FifoFileIO;
 import com.github.unidbg.linux.file.LinkFileIO;
 import com.github.unidbg.linux.file.MapsFileIO;
 import com.github.unidbg.linux.file.NullFileIO;
@@ -208,7 +209,8 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
 
     @Override
     public AndroidFileIO createSimpleFileIO(File file, int oflags, String path) {
-        return new SimpleFileIO(oflags, file, path);
+        Inode inode = getInode(file);
+        return inode.getPipe() == null ? new SimpleFileIO(oflags, file, path) : new FifoFileIO(oflags, inode, path);
     }
 
     @Override

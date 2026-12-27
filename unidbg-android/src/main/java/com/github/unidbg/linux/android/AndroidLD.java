@@ -349,7 +349,7 @@ abstract class AndroidLD extends Dlfcn {
             info.setPointer(0, base); // dlpi_addr
             info.setPointer(pointerSize, module.createPathMemory(emulator)); // dlpi_name
             info.setPointer(pointerSize * 2L, UnidbgPointer.pointer(emulator, module.virtualBase + module.elfFile.ph_offset)); // dlpi_phdr
-            info.setLong(pointerSize * 3L, module.elfFile.num_ph & 0xffff); // dlpi_phnum
+            info.setShort(pointerSize * 3L, module.elfFile.num_ph); // dlpi_phnum
             if (extended) { // for 64-bit code only
                 info.setLong(32, loader.getLoads()); // dlpi_adds
                 info.setLong(40, loader.getUnloads()); // dlpi_subs

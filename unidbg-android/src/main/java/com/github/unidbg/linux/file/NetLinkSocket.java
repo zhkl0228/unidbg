@@ -15,6 +15,8 @@ import java.io.IOException;
 import java.net.Inet4Address;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -197,8 +199,21 @@ public class NetLinkSocket extends SocketIO {
             }
         }
         if (error != 0 || (flags & NLM_F_ACK) != 0) {
-            add(new RouteMessage(NLMSG_ERROR, 0, sequence, port).putInts(error).putAll(request).toBytes());
+            addResult(request, sequence, error);
         }
+    }
+
+    private static final int NLM_F_CAPPED = 0x100;
+    private static final int ANDROID_16 = 36;
+
+    /**
+     * Has the request behind it, of which only the header for one that succeeds.
+     */
+    private void addResult(byte[] request, int sequence, int error) {
+        boolean capped = error == 0;
+        int flags = capped && getSyscallHandler().getSdk() >= ANDROID_16 ? NLM_F_CAPPED : 0; // since Linux 4.12
+        byte[] data = capped ? Arrays.copyOf(request, RouteMessage.HEADER_SIZE) : request;
+        add(new RouteMessage(NLMSG_ERROR, flags, sequence, port, data.length).putInts(error).putAll(data).toBytes());
     }
 
     private int refuse(byte[] request, int type) {
@@ -266,18 +281,41 @@ public class NetLinkSocket extends SocketIO {
 
     private int giveLink(byte[] request, int sequence) throws IOException {
         int index = ByteBuffer.wrap(request).order(ByteOrder.LITTLE_ENDIAN).getInt(RouteMessage.HEADER_SIZE + 4); // of a struct ifinfomsg
-        if (index == 0) {
+        String name = index == 0 ? findName(request) : null;
+        if (index == 0 && name == null) {
             return -UnixEmulator.EINVAL;
         }
         List<NetworkIF> list = getNetworkIFs(emulator);
         for (NetworkIF networkIF : list) {
-            if (networkIF.index == index) {
+            if (name == null ? networkIF.index == index : networkIF.ifName.equals(name)) {
                 add(createLink(networkIF, 0, sequence));
                 return 0;
             }
         }
-        warnMissing("with index " + index, list);
+        warnMissing(name == null ? "with index " + index : name, list);
         return -UnixEmulator.ENODEV;
+    }
+
+    private static final int LINK_SIZE = 16; // of a struct ifinfomsg
+
+    /**
+     * @return the name of the interface in the attributes of the request, null without one
+     */
+    private static String findName(byte[] request) {
+        ByteBuffer buffer = ByteBuffer.wrap(request).order(ByteOrder.LITTLE_ENDIAN);
+        for (int position = RouteMessage.HEADER_SIZE + LINK_SIZE; position + RouteMessage.ATTRIBUTE_HEADER_SIZE <= request.length; ) {
+            int size = buffer.getShort(position) & 0xffff;
+            if (size < RouteMessage.ATTRIBUTE_HEADER_SIZE || size > request.length - position) {
+                break;
+            }
+            if (buffer.getShort(position + 2) == IFLA_IFNAME) {
+                String name = new String(request, position + RouteMessage.ATTRIBUTE_HEADER_SIZE, size - RouteMessage.ATTRIBUTE_HEADER_SIZE, StandardCharsets.UTF_8);
+                int end = name.indexOf('\0');
+                return end == -1 ? name : name.substring(0, end);
+            }
+            position += RouteMessage.align(size);
+        }
+        return null;
     }
 
     private static final int IFA_F_PERMANENT = 0x80;
