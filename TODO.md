@@ -205,7 +205,8 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
   `ulistfmt_*`, `ureldatefmt_*`, `ufieldpositer_*`), and the grammar of a text a class that Foundation does not have,
   `NSMorphology`. ICU 51 also knows less of locales: "en" is the parent of "en-AU", not "en-GB".
 - `Accelerate` misses 358 functions of vDSP, vForce and vImage, `Network` 152 of `nw_*`, and `CoreGraphics` 40 for paths and
-  contexts, as the stand-ins do not have them.
+  contexts, as the stand-ins do not have them. `Security` misses those that only the TLS of `Network` takes: `sec_protocol_*`,
+  `sec_identity_*`, `sec_trust_*` and `sec_certificate_*`.
 - `WebKit` needs the `ProxyConfiguration` of `Network`.
 - Without a library here: `CarPlay`, `CoreMIDI`, `CryptoTokenKit`, `ExtensionFoundation`, `HealthKit`, `IdentityLookup`,
   `MLCompute`, `NearbyInteraction`, `OSLog`, `PassKit`, `PencilKit`, `QuickLook`, `ShazamKit`, `SoundAnalysis`, `Spatial`,
@@ -238,12 +239,12 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
 `CFNetwork`, `Security` and `SystemConfiguration` are those of iOS 7.1.2. What they ask the system for is played in Java
 (`configd`, `notifyd`, `securityd`, the routes), as far as a program needed it:
 
-- What newer systems added to `Security` is in `libsecurity_additions` (`src/main/native/ios/foundation`). These functions are
-  missing, a call of which jumps to the address 0: those for the TLS of `Network` (`sec_protocol_options_...`,
-  `sec_protocol_metadata_...`), those for ALPN and the settings of a session of SecureTransport (`SSLSetALPNProtocols`,
-  `SSLCopyALPNProtocols`, `SSLSetSessionConfig`, `SSLReHandshake`, `SSLSetSessionTicketsEnabled`, `SSLSetError`,
-  `SSLSetOCSPResponse`, `SSLCopyRequestedPeerName`), and those for web credentials that an app shares with Safari
-  (`SecAddSharedWebCredential`, `SecRequestSharedWebCredential`, `SecCreateSharedWebCredentialPassword`).
+- What newer systems added to `Security` is in `libsecurity_additions` (`src/main/native/ios/foundation`). The TLS below is
+  that of iOS 7.1.2: up to TLS 1.2, without GCM, session tickets and a stapled answer of OCSP, for which there are functions
+  that change nothing. `SSLSetSessionConfig` leaves these suites out, and a client that falls back to TLS 1.0 does not tell so
+  (`TLS_FALLBACK_SCSV`). A server has neither ECDHE nor a way to ask for another handshake.
+  With datagrams of 64 bytes, the least that `SSLSetMaxDatagramRecordSize` takes, it fails with -1, as on macOS.
+- Safari has no passwords to share with an app, and nobody is there to agree to keep one (`SecAddSharedWebCredential`).
 - The policies that a certificate is checked with are those of iOS 7.1.2. Newer systems refuse a server whose name is only the
   common name of its certificate, a wildcard for a part of a name, a certificate that does not say that it is for a server,
   and one that is valid for a long time.
