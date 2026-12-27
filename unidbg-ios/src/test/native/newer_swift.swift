@@ -3,6 +3,7 @@ import Dispatch
 import Foundation
 import Observation
 import Synchronization
+import UniformTypeIdentifiers
 import os
 import simd
 
@@ -569,5 +570,28 @@ public func locales() -> Int32 {
     try expect(Locale.Collation.availableCollations(for: german.language).contains("phonebook"))
     let copy = try JSONDecoder().decode(Locale.Components.self, from: JSONEncoder().encode(components))
     try expect(copy == components)
+  }
+}
+
+@_cdecl("newer_types")
+public func types() -> Int32 {
+  run {
+    try expect(UTType(filenameExtension: "jpg") == .jpeg)
+    try expect(UTType(mimeType: "application/json") == .json)
+    try expect(UTType("public.png") == .png && UTType("unidbg.nothing") == nil)
+    try expect(UTType.jpeg.identifier == "public.jpeg" && UTType.jpeg.preferredFilenameExtension == "jpeg")
+    try expect(UTType.jpeg.conforms(to: .image) && !UTType.jpeg.conforms(to: .text))
+    try expect(UTType.text.isSupertype(of: .html) && UTType.html.isSubtype(of: .text))
+    try expect(UTType.png.supertypes.contains(.data) && UTType.png.tags[.filenameExtension] == ["png"])
+    try expect(UTType.png.isDeclared && UTType.png.isPublic && !UTType.png.isDynamic)
+    try expect("\(UTType.png)" == "public.png" && Set([UTType.png, .png, .jpeg]).count == 2)
+    let encoded = try JSONEncoder().encode([UTType.pdf])
+    try expect(try JSONDecoder().decode([UTType].self, from: encoded) == [.pdf])
+    try expect(("file" as NSString).appendingPathExtension(for: .png) == "file.png")
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("unidbg_types.txt")
+    try Data("x".utf8).write(to: url)
+    defer { try? FileManager.default.removeItem(at: url) }
+    try expect(try url.resourceValues(forKeys: [.contentTypeKey]).contentType == .plainText)
+    try expect(url.deletingPathExtension().appendingPathExtension(for: .png).lastPathComponent == "unidbg_types.png")
   }
 }

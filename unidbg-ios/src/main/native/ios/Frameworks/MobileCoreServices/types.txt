@@ -1,0 +1,1355 @@
+public.item		item	wildcard					
+public.data	public.item	data	wildcard		application/octet-stream			
+public.directory	public.item	directory	wildcard					
+public.content		content	wildcard					
+public.composite-content	public.content	content						
+public.named-pipe	public.item							
+public.character-special	public.item							
+public.block-special	public.item							
+public.socket	public.item							
+public.executable		executable						
+public.unix-executable	com.apple.application-icon public.data public.executable	Unix executable						
+com.apple.application	public.executable	application						
+public.archive		file archive						
+public.bookmark		Bookmark						
+public.database		database						
+com.apple.csstore	public.data public.database			csstore				
+public.presentation	public.composite-content	presentation						
+public.spreadsheet	public.content	Spreadsheet						
+com.apple.icloud	public.item	iCloud						
+public.3d-content	public.content	3D Content						
+public.alembic	public.3d-content public.data	Alembic 3D Scene		abc				
+public.geometry-definition-format	public.3d-content public.text	Geometry Definition File Format		obj	model/obj			
+public.standard-tesselated-geometry-format	public.3d-content public.data	Standard Tesselated Geometry File Format		stl				
+public.polygon-file-format	public.3d-content public.data	Polygon File Format		ply				
+com.pixar.universal-scene-description	public.3d-content public.data	Universal Scene Description		usd				https://openusd.org
+com.pixar.universal-scene-description-binary	com.pixar.universal-scene-description	Universal Scene Description		usdc				https://openusd.org
+com.pixar.universal-scene-description-utf8	com.pixar.universal-scene-description public.utf8-plain-text	Universal Scene Description		usda				https://openusd.org
+com.pixar.universal-scene-description-mobile	com.pixar.universal-scene-description	Universal Scene Description Package		usdz	model/vnd.usdz+zip			https://openusd.org
+com.apple.reality	public.data	Reality File		reality	model/vnd.reality			
+com.apple.scenekit.scene	public.data public.3d-content	SceneKit serialized format		scn scnz				
+com.apple.arobject	public.data	AR Reference Object		arobject				
+com.apple.mxi.file	public.plain-text	MXI File		mxi mxif				
+public.message		message						
+public.email-message	public.message	email message						
+public.to-do-item		to-do item						
+public.calendar-event		calendar event						
+com.apple.ical.vcs	public.text public.item public.calendar-event	VCS File		vcs vcal	text/x-vcalendar			
+com.apple.ical.ics	public.text public.item public.calendar-event	ICS File		ics	text/calendar			
+public.contact		contact information						
+public.vcard	public.text public.contact	electronic business card		vcf vcard	text/vcard text/directory text/x-vcard			https://tools.ietf.org/html/rfc6350
+com.apple.shazamsignature	public.data	Shazam Signature Data		shazamsignature				
+com.apple.shazamcatalog	public.data	Shazam Catalog		shazamcatalog				
+public.text	public.data public.content	text						
+public.plain-text	public.text			txt text	text/plain			
+public.utf8-plain-text	public.plain-text				text/plain;charset=utf-8 text/plain;charset="utf-8"			
+public.utf16-external-plain-text	public.plain-text							
+public.utf16-plain-text	public.plain-text				text/plain;charset=utf-16 text/plain;charset="utf-16"			
+com.apple.traditional-mac-plain-text	public.plain-text							
+public.case-insensitive-text	public.text							
+public.log	public.item	Log file						
+com.apple.log	public.plain-text public.log			log				
+com.apple.shutdownstall	public.utf8-plain-text public.log	Shutdown Stall		shutdownstall				
+com.apple.gpurestart	public.utf8-plain-text public.log	GPU Restart		gpurestart				
+com.apple.crashreport	public.utf8-plain-text public.log	Crash Report		crash				
+com.apple.hangreport	public.utf8-plain-text public.log	Hang Report		hang				
+com.apple.spinreport	public.utf8-plain-text public.log	Spin Report		spin				
+com.apple.panicreport	public.utf8-plain-text public.log	Panic Report		panic				
+com.apple.trace	public.data	Apple Trace File		atrc				
+com.apple.ktrace	com.apple.trace	Darwin kernel trace file		ktrace				
+public.filename-extension	public.case-insensitive-text	file name extension						
+public.mime-type	public.case-insensitive-text	MIME type						
+com.apple.ostype	public.text	four-character code						
+com.apple.nspboard-type	public.text	NSPasteboard type						
+com.apple.device-model-code	public.text	device model code						
+public.bluetooth-vendor-product-id	public.text	Bluetooth Product ID						
+com.apple.pasteboard.promised-file-url		Promised file URL						
+com.apple.pasteboard.promised-file-content-type		Promised file content type						
+com.apple.cocoa.pasteboard.color	public.data	color						
+com.apple.cocoa.pasteboard.sound	public.data	sound						
+com.apple.cocoa.pasteboard.character-formatting	public.data	character format						
+com.apple.cocoa.pasteboard.paragraph-formatting	public.data	paragraph format						
+com.apple.cocoa.pasteboard.multiple-text-selection	public.data	text selection						
+com.apple.cocoa.pasteboard.find-panel-search-options	public.data	search options						
+com.apple.mapkit.map-item	public.data	Map Item						
+com.apple.resolvable		resolvable						
+public.symlink	public.item com.apple.resolvable	symbolic link						
+com.apple.mount-point	public.item com.apple.resolvable	mount point						
+com.apple.bookmark	public.data com.apple.resolvable	bookmark						
+com.apple.alias-file	public.data com.apple.resolvable	alias						
+com.apple.alias-record	public.data com.apple.resolvable	alias data						
+com.apple.icloud-file-fault	public.data	iCloud synchronization file		icloud				
+com.apple.finder.clipping	public.data	clipping						
+com.apple.finder.sound-clipping	com.apple.finder.clipping	Sound Clipping		sndclipping				
+com.apple.finder.textclipping	com.apple.finder.clipping	text clipping		textclipping				
+com.apple.finder.pictclipping	com.apple.finder.clipping public.image	picture clipping		pictclipping				
+com.apple.finder.burn-folder	public.folder	Burn Folder		fpbf				
+com.apple.iconset	public.folder	Icon Set		iconset				
+com.apple.finder.smart-folder	public.data	Smart Folder		savedsearch				
+com.apple.finder.recent-items	com.apple.finder.smart-folder	Recent Items						
+public.object-code	public.data public.executable	object code		o				
+com.apple.mach-o-binary	public.unix-executable	Mach-O binary						
+com.apple.mach-o-object	com.apple.mach-o-binary	Mach-O object						
+com.apple.mach-o-executable	com.apple.mach-o-binary	Mach-O executable						
+com.apple.x11-mach-o-executable	com.apple.mach-o-binary	X11 application						
+com.apple.mach-o-core	com.apple.mach-o-binary	Mach-O core						
+com.apple.mach-o-dylib	com.apple.mach-o-binary	Mach-O dynamic library		dylib				
+com.apple.mach-o-bundle	com.apple.mach-o-binary	Mach-O bundle						
+com.apple.pef-binary	public.data public.executable	PEF binary						
+public.elf-binary	public.data public.executable	ELF binary						
+com.microsoft.windows-executable	public.data public.executable	Microsoft Windows application		exe	application/x-msdownload			
+com.microsoft.windows-dynamic-link-library	public.data public.executable	Microsoft dynamic link library		dll	application/x-msdownload			
+com.sun.java-class	public.data public.executable	Java class		class				
+com.sun.java-archive	public.zip-archive public.executable	Java archive		jar	application/java-archive			
+com.sun.web-application-archive	com.sun.java-archive	web application archive		war				
+com.apple.quartz-composer-composition	public.data public.executable	Quartz Composer composition		qtz	application/x-quartzcomposer			
+public.python-bytecode	public.data public.executable	Python Bytecode		pyc				
+com.apple.bom-archive	public.archive	BOM-compatible archive						
+public.disk-image	public.archive	disk image						
+org.gnu.gnu-tar-archive	public.data public.archive	GNU tar archive		gtar	application/x-gtar			
+public.tar-archive	org.gnu.gnu-tar-archive	tar archive		tar	application/x-tar application/tar			
+org.gnu.gnu-zip-archive	public.data public.archive	GZip archive		gz gzip	application/x-gzip application/gzip			
+org.gnu.gnu-zip-tar-archive	org.gnu.gnu-zip-archive	gzip tar archive		tgz				
+public.bzip2-archive	public.data public.archive	Bzip2 archive		bz2 bz	application/x-bzip2 application/x-bzip application/bzip2 application/bzip application/x-bz2			
+public.tar-bzip2-archive	public.bzip2-archive	Bzip2 compressed tar archive		tbz2 tbz				
+com.apple.binhex-archive	public.data public.archive	BinHex archive		hqx	application/mac-binhex40 application/mac-binhex application/binhex			
+com.apple.macbinary-archive	public.data public.archive	MacBinary archive		bin	application/macbinary application/x-macbinary			
+com.apple.applesingle-archive	public.data public.archive	AppleSingle archive		as				
+public.uuencoded-archive	public.data public.archive	UUEncoded archive		uu	text/x-uuencode			
+public.z-archive	public.data public.archive	Z archive		z	application/x-compress			
+com.apple.bom-compressed-cpio	public.data com.apple.bom-archive	BOM-generated compressed CPIO archive		cpgz				
+public.cpio-archive	public.data public.archive	CPIO archive		cpio pax				
+com.pkware.zip-archive	public.data public.archive	PKZip archive						
+public.zip-archive	com.pkware.zip-archive	Zip archive		zip	application/zip application/x-zip-compressed			
+com.apple.xar-archive	public.data public.archive	XAR Archive		xar				
+com.apple.xip-archive	com.apple.xar-archive	XIP Secure Archive		xip				
+com.apple.installer-package-archive	public.data public.archive	Installer package archive		pkg mpkg				
+com.apple.archive	public.data public.archive	Apple Archive		aar yaa				
+com.apple.encrypted-archive	public.data public.archive	Apple Encrypted Archive		aea				
+public.url	public.data	URL						
+public.file-url	public.url	file URL						
+public.url-name	public.data	URL name						
+public.stored-url								
+com.apple.internet-location	public.stored-url public.data	internet location						
+com.apple.web-internet-location	com.apple.internet-location	web internet location		webloc				
+com.apple.vnc-internet-location	com.apple.internet-location	VNC Internet Location		vncloc				
+com.apple.mail-internet-location	com.apple.internet-location	mail internet location		mailloc				
+com.apple.afp-internet-location	com.apple.internet-location	AFP internet location		afploc				
+com.apple.file-internet-location	com.apple.internet-location	file internet location		fileloc				
+com.apple.ftp-internet-location	com.apple.internet-location	FTP internet location		ftploc				
+com.apple.news-internet-location	com.apple.internet-location	news internet location		newsloc				
+com.apple.generic-internet-location	com.apple.internet-location	internet location		inetloc				
+com.microsoft.internet-shortcut	public.stored-url public.data	Windows Internet shortcut		url				
+com.apple.itunes.store-url	public.url	iTunes store URL		itms				
+public.delimited-values-text	public.text	delimited text values						
+public.comma-separated-values-text	public.plain-text public.delimited-values-text	comma-separated values		csv	text/csv text/comma-separated-values			http://www.ietf.org/rfc/rfc4180.txt
+public.tab-separated-values-text	public.plain-text public.delimited-values-text	tab-separated values		tsv	text/tab-separated-values			
+public.utf8-tab-separated-values-text	public.tab-separated-values-text public.utf8-plain-text							
+public.rtf	public.text	rich text (RTF)		rtf	text/rtf			
+public.html	public.text	HTML text		html htm shtml shtm	text/html			
+public.xml	public.text	XML text		xml	application/xml text/xml			
+public.xhtml	public.xml	XHTML		xhtml xhtm xht	application/xhtml+xml			
+public.rss	public.xml	RSS web feed		rss	application/rss+xml			
+public.xfd	public.xml	XML Form (XFD)		xfd				
+public.css	public.text	CSS		css	text/css			
+public.patch-file	public.plain-text	Patch File		patch diff				
+public.json	public.text	JSON		json	application/json			
+public.geojson	public.json	GeoJSON		geojson	application/geo+json			
+public.ndjson	public.text	NDJSON		ndjson	application/x-ndjson			http://ndjson.org
+public.yaml	public.text	YAML		yml yaml	application/x-yaml			
+com.scenarist.closed-caption	public.text	Scenarist Closed Caption		scc				
+org.w3.webvtt	public.text	WebVTT Format		vtt	text/vtt			
+com.apple.generic-stationery	public.data	Stationery						
+com.apple.property-list	public.data	property list		plist				
+com.apple.xml-property-list	public.xml com.apple.property-list	XML property list		plist				
+com.apple.binary-property-list	com.apple.property-list	binary property list		plist				
+com.apple.ascii-property-list	public.text com.apple.property-list	ASCII property list		plist				
+public.source-code	public.plain-text	source code						
+public.source-code.preprocessed	public.source-code	preprocessed source code						
+public.c-source	public.source-code	C source code		c				
+public.c-source.preprocessed	public.c-source public.source-code.preprocessed	preprocessed C source code		i				
+com.apple.iig-source	public.c-source	IOKit Interface Generator source code		iig				
+public.objective-c-source	public.source-code	Objective-C source code		m				
+public.objective-c-source.preprocessed	public.objective-c-source public.source-code.preprocessed	preprocessed Objective-C source code		mi				
+public.c-plus-plus-source	public.source-code	C++ source code		cp cpp c++ cc cxx				
+public.c-plus-plus-source.preprocessed	public.c-plus-plus-source public.source-code.preprocessed	preprocessed C++ source code		ii				
+public.objective-c-plus-plus-source	public.source-code	Objective-C++ source code		mm				
+public.objective-c-plus-plus-source.preprocessed	public.objective-c-plus-plus-source public.source-code.preprocessed	preprocessed Objective-C++ source code		mii				
+public.c-header	public.source-code	C header code		h				
+public.precompiled-c-header	public.source-code	precompiled C header		pch				
+public.c-plus-plus-header	public.source-code	C++ header code		hh hp hpp hxx h++ ipp				
+public.c-plus-plus-inline-header	public.c-plus-plus-header	C++ Inline Header		inl				
+public.precompiled-c-plus-plus-header	public.source-code	precompiled C++ header		pch++				
+public.swift-source	public.source-code	Swift Source Code		swift				
+public.swift-interface	public.swift-source	Swift Interface		swiftinterface				
+com.sun.java-source	public.source-code	Java source code		java jav				
+public.script	public.source-code	script						
+public.assembly-source	public.source-code	assembly source code		s				
+com.apple.rez-source	public.source-code	Rez source code		r				
+public.lex-source	public.source-code	Lex source code		l lm lmm lpp lxx ll				
+public.yacc-source	public.source-code	Yacc source code		y ym ymm ypp yxx yy				
+public.mig-source	public.source-code	Mig definition source code		defs mig				
+com.apple.symbol-export	public.source-code	symbol export list		exp				
+public.fortran-source	public.source-code	Fortran source code		f for				
+public.fortran-77-source	public.fortran-source			f77				
+public.fortran-90-source	public.fortran-source			f90				
+public.fortran-95-source	public.fortran-source			f95				
+public.pascal-source	public.source-code	Pascal source code		pas				
+public.ada-source	public.source-code	Ada source code		ada adb ads				
+public.dylan-source	public.source-code	Dylan source code		dlyan lid				
+com.netscape.javascript-source	public.script public.executable	JavaScript		js jscript javascript mjs	text/javascript			
+com.apple.xcode.dsym	com.apple.package			dsym				http://developer.apple.com/tools/xcode/
+public.shell-script	public.script	shell script		sh				
+public.bash-script	public.shell-script	Bourne-Again Shell script		bash				
+public.csh-script	public.shell-script	C Shell script		csh				
+public.ksh-script	public.shell-script	Korn Shell script		ksh				
+public.tcsh-script	public.shell-script	Tenex C Shell script		tcsh				
+public.zsh-script	public.shell-script	Z Shell script		zsh				
+public.perl-script	public.shell-script	Perl script		pl pm	text/x-perl-script			
+public.python-script	public.shell-script	Python script		py	text/x-python-script			
+public.ruby-script	public.shell-script	Ruby script		rb rbw	text/x-ruby-script			
+public.php-script	public.shell-script	PHP script		php php3 php4 ph3 ph4 phtml	text/php text/x-php-script application/php			
+com.sun.java-web-start	public.xml	Java web start		jnlp	application/x-java-jnlp-file application/jnlp			
+public.make-source	public.script	Makefile		make mak gmk mk				
+public.image	public.data public.content	image						
+com.apple.live-photo		Live Photo						
+com.apple.private.live-photo-bundle	com.apple.live-photo com.apple.bundle com.apple.package			pvt				
+public.fax	public.image public.message	fax						
+public.camera-raw-image	public.image	camera raw image						
+public.jpeg	public.image	JPEG image		jpeg jpg jpe	image/jpeg image/jpg			
+public.jpeg-2000	public.image	JPEG 2000 image		jp2 jpf jpx j2k j2c	image/jp2			
+public.jpeg-xl	public.image	JPEG XL		jxl	image/jxl			https://jpeg.org/jpegxl/
+public.tiff	public.image	TIFF image		tiff tif	image/tiff			
+com.apple.pict	public.image	QuickDraw picture		pict pct pic	image/pict image/x-pict image/x-macpict			
+com.apple.macpaint-image	public.image	MacPaint image		pntg				
+public.png	public.image	PNG image		png	image/png			
+public.svg-image	public.image public.xml	SVG image		svg svgz	image/svg+xml			
+com.apple.quicktime-image	public.image	QuickTime image		qtif qti	image/x-quicktime			
+com.apple.icns	public.image	Apple icon image		icns				
+public.xbitmap-image	public.image	X bitmap image		xbm	image/x-xbitmap			
+public.mpo-image	public.image	Multiple Picture Object image		mpo				
+ca.mcgill.mni.bic.mnc	public.image	MINC Image		mnc minc				http://www.bic.mni.mcgill.ca/software/minc/
+org.nema.dicom	public.image	DICOM		dcm dicom	application/dicom			http://dicom.nema.org
+gov.nih.nifti-1	public.data	NIfTI-1		nii				http://nifti.nimh.nih.gov
+public.audiovisual-content	public.data public.content	Audiovisual Content						
+public.movie	public.audiovisual-content	movie						
+public.video	public.movie	video						
+public.audio	public.audiovisual-content	Audio						
+public.voice-audio	public.audio	Voice Audio						
+com.apple.quicktime-movie	public.movie	QuickTime movie		mov qt	video/quicktime			
+public.mpeg	public.movie	MPEG movie		mpg mpeg mpe m75 m15	video/mpeg video/mpg video/x-mpeg video/x-mpg			
+public.mpeg-2-video	public.video	MPEG-2 video		m2v	video/mpeg2 video/mpeg2-video			
+public.mpeg-4	public.movie	MPEG-4 movie		mp4 mpg4	video/mp4 video/mp4v-es			
+com.apple.m4v-video	public.mpeg-4	Apple MPEG-4 movie		m4v	video/x-m4v			
+com.apple.protected-mpeg-4-video	com.apple.m4v-video	protected MPEG-4 movie						
+public.dv-movie	public.movie	DV movie		dv dif	video/x-dv			
+public.avi	public.movie	AVI movie		avi vfw	video/avi video/msvideo video/x-msvideo			
+public.3gpp	public.movie	3GPP movie		3gp 3gpp sdv	video/3gpp audio/3gpp			
+public.3gpp2	public.movie	3GPP2 movie		3g2 3gp2	video/3gpp2 audio/3gpp2			
+public.flc-animation	public.movie	FLC animation		flc fli cel	video/flc			
+public.mpeg-2-transport-stream	public.movie	MPEG-2 Transport Stream		ts				
+public.audiovisual-content-collection		Audiovisual Collection						
+public.avchd-collection	com.apple.package public.audiovisual-content-collection	AVCHD Collection		avchd				
+com.apple.mediaextension-content	public.movie	Professional Video Workflow						
+com.apple.avurlasset-content	public.movie	AVURL Asset Media Format						
+com.apple.audio-unit-preset	com.apple.xml-property-list	audio unit preset		aupreset				
+public.mp2	public.audio	MP2 audio		mp2				
+public.mp3	public.audio	MP3 audio		mp3 mpga	audio/mpeg audio/mpeg3 audio/mpg audio/mp3 audio/x-mpeg audio/x-mpeg3 audio/x-mpg audio/x-mp3			
+public.playlist		playlist						
+public.m3u-playlist	public.plain-text public.playlist	M3U Playlist		m3u m3u8	audio/mpegurl application/vnd.apple.mpegurl audio/x-mpegurl			http://www.schworak.com/programming/music/playlist_m3u.asp
+public.pls-playlist	public.text public.playlist	PLS Playlist		pls	audio/x-scpls			
+public.mpeg-4-audio	public.audio	MPEG-4 audio		mp4 mpg4	audio/mp4 audio/mp4a-latm			
+com.apple.m4a-audio	public.mpeg-4-audio	Apple MPEG-4 audio		m4a	audio/x-m4a			
+com.apple.mpeg-4-ringtone	public.mpeg-4-audio	Ringtone		m4r	audio/x-m4r			
+com.apple.protected-mpeg-4-audio	public.audio	protected MPEG-4 audio		m4p				
+com.apple.protected-mpeg-4-audio-b	com.apple.protected-mpeg-4-audio	protected MPEG-4 audio		m4b				
+public.ulaw-audio	public.audio	µLaw audio		ul ulw ulaw				
+public.au-audio	public.audio	AU audio		au snd	audio/basic			
+public.aifc-audio	public.audio	AIFF-C audio		aifc				
+public.aiff-audio	public.aifc-audio	AIFF audio		aiff aif	audio/aiff audio/x-aiff			
+public.cdda-audio	public.aifc-audio	CDDA audio		cdda				
+public.midi-audio	public.audio	MIDI audio		midi mid smf kar	audio/midi audio/x-midi			
+public.downloadable-sound	public.audio	downloadable sound		dls	audio/dls			
+com.apple.coreaudio-format	public.audio	Apple CoreAudio format		caf				
+public.ac3-audio	public.audio	AC-3 audio		ac3	audio/ac3			
+public.enhanced-ac3-audio	public.audio	Enhanced AC-3 audio		eac3 ec3	audio/eac3			
+org.3gpp.adaptive-multi-rate-audio	public.audio	Adaptive Multi-rate audio		amr	audio/amr			
+public.aac-audio	public.audio	AAC audio		aac adts	audio/aac audio/x-aac			
+com.audible.aa-audio	public.audio	Audible.com Audio						
+com.audible.aa-audiobook	com.audible.aa-audio	Audible.com Audiobook		aa	audio/audible audio/x-pn-audibleaudio audio/x-audible			
+com.audible.aax-audiobook	com.audible.aa-audio	Audible.com Audiobook		aax	audio/vnd.audible.aax			
+com.sony.wave64	public.audio	Wave64 Audio		w64				
+com.apple.quicktime-audio	public.audio	QuickTime Audio		qta	audio/x-quicktime			
+public.font	public.data	font						
+public.truetype-font	public.font	TrueType® font						
+com.adobe.postscript-font	public.font	PostScript® font						
+com.apple.truetype-datafork-suitcase-font	public.truetype-font	TrueType® datafork font		dfont				
+public.opentype-font	public.font	PostScript® OpenType® font		otf	font/otf			
+public.opentype-collection-font	public.opentype-font	PostScript® OpenType® collection font		otc				
+public.truetype-ttf-font	public.truetype-font	TrueType® OpenType® font		ttf	font/ttf			
+public.truetype-collection-font	public.truetype-font	TrueType® collection font		ttc				
+com.apple.font-suitcase	public.font	font suitcase		suit				
+com.adobe.postscript-lwfn-font	com.adobe.postscript-font	PostScript® Type 1 outline font						
+com.adobe.postscript-pfb-font	com.adobe.postscript-font	PostScript® Type 1 outline font		pfb				
+com.adobe.postscript-pfa-font	com.adobe.postscript-font	PostScript® Type 1 outline font		pfa				
+com.apple.profile-font-icon	public.item	Profile Font						
+com.apple.applescript.text	public.script	AppleScript text		applescript				
+com.apple.applescript.script	public.data public.script	AppleScript		scpt				
+com.apple.applescript.script-bundle	com.apple.bundle com.apple.package	Script bundle		scptd				
+com.apple.scripting-definition	public.xml	Scripting Definition		sdef				
+public.folder	public.directory	folder	wildcard					
+com.apple.drop-folder	public.folder							
+com.apple.applications-folder	public.folder							
+com.apple.server-applications-folder	public.folder							
+com.apple.library-folder	public.folder							
+com.apple.document-type.system-folder	public.folder	System Folder						
+com.apple.trash-empty	public.folder	Trash						
+com.apple.trash-full	public.folder	Full Trash						
+com.apple.sites-folder	public.folder	Sites Folder						
+com.apple.groups-folder	public.folder	Groups Folder						
+com.apple.servers-folder	public.folder							
+com.apple.desktop-folder	public.folder	Desktop Folder						
+com.apple.documents-folder	public.folder	Documents Folder						
+com.apple.downloads-folder	public.folder	Downloads Folder						
+com.apple.movie-folder	public.folder	Movie Folder						
+com.apple.music-folder	public.folder	Music Folder						
+com.apple.pictures-folder	public.folder	Pictures Folder						
+com.apple.public-folder	public.folder	Public Folder						
+com.apple.home-folder	public.folder	Home Folder						
+com.apple.developer-folder	public.folder	Developer Folder						
+com.apple.users-folder	public.folder	Users Folder						
+com.apple.utilities-folder	public.folder	Utilities Folder						
+public.volume	public.folder	volume						
+public.file-sharepoint		sharepoint						
+com.apple.network-neighborhood		neighborhood						
+com.apple.dot-mac		.Mac						
+com.apple.idisk		iDisk						
+com.apple.user-idisk		User iDisk						
+com.apple.package	public.directory	Package	wildcard					
+com.apple.bundle	public.directory	bundle	wildcard					
+com.apple.generic-bundle	com.apple.bundle com.apple.package	bundle		bundle				
+com.apple.systempreference.prefpane	com.apple.package com.apple.bundle	System Preference pane		prefpane				
+com.apple.systempreference.screen-saver	com.apple.package com.apple.bundle	Screen Saver		saver				
+com.apple.systempreference.screen-slide-saver	com.apple.package com.apple.bundle	Screen Slide Saver		slidesaver				
+com.apple.menu-extra	com.apple.package com.apple.bundle	System Menu Extra		menu				
+com.apple.localizable-name-bundle	com.apple.bundle							
+com.apple.framework	com.apple.bundle	framework		framework				
+com.apple.application-bundle	com.apple.application com.apple.localizable-name-bundle com.apple.package			app				
+com.apple.application-file	com.apple.application public.data			app				
+com.apple.deprecated-application-file	com.apple.application-file							
+com.apple.flat-rtfd	public.data public.composite-content	rich text with attachments (RTFD) data						
+com.apple.installer-package	com.apple.bundle com.apple.package	Installer package		pkg				
+com.apple.installer-distribution-package	com.apple.bundle com.apple.package	Installer distribution		dist distz				
+com.apple.installer-meta-package	com.apple.bundle com.apple.package	Installer package		mpkg				
+com.apple.intelligentsuggestions.assets	com.apple.bundle com.apple.package	Intelligent Suggestions assets		suggestionsassets				
+com.apple.rtfd	com.apple.package public.composite-content	rich text with attachments (RTFD)		rtfd				
+com.apple.application-placeholder	com.apple.application-bundle			placeholder				
+com.apple.remote-application-placeholder	com.apple.application-placeholder			remoteplaceholder				
+com.apple.service-application	com.apple.application-bundle			service				
+com.apple.plugin	com.apple.bundle com.apple.package	plug-in		plugin				
+com.apple.xpc-service	com.apple.bundle com.apple.package	XPC Service		xpc				
+com.apple.kernel-extension	com.apple.bundle com.apple.package	Kernel Extension		kext				
+com.apple.application-and-system-extension	com.apple.xpc-service	Application and System Extension		appex				
+com.apple.pluginkit	com.apple.bundle com.apple.package	PlugInKit plug-in		pluginkit				
+com.apple.webkit-plugin	com.apple.plugin	WebKit plug-in		webplugin				
+com.apple.metadata-importer	com.apple.plugin	Spotlight importer		mdimporter				
+com.apple.quicklook-generator	com.apple.plugin	QuickLook preview generator		qlgenerator				
+com.apple.dashboard-widget	com.apple.localizable-name-bundle com.apple.package	Dashboard widget		wdgt				
+com.apple.driver-extension	com.apple.localizable-name-bundle com.apple.package	Driver Extension		dext				
+com.apple.system-extension	com.apple.localizable-name-bundle com.apple.package	System Extension		systemextension				
+com.apple.ppp-plug-in	com.apple.plugin	PPP Plug-in		ppp				
+com.apple.file-system-plug-in	com.apple.plugin	File System Plug-in		fs				
+com.apple.data-container	public.folder com.apple.localizable-name-bundle							
+org.openxmlformats.openxml	public.data	Office Open XML						
+org.oasis-open.opendocument	public.data	OpenDocument						
+com.rsa.pkcs-12	public.data	personal information exchange (PKCS#12)		p12 pfx	application/x-pkcs12			
+public.x509-certificate	public.data	certificate (X.509)		cer der crt pem	application/x-x509-ca-cert			
+com.apple.alert		Alert						
+com.apple.alert-note	com.apple.alert	Alert Note						
+com.apple.alert-caution	com.apple.alert	Alert Caution						
+com.apple.alert-stop	com.apple.alert	Alert Stop						
+com.apple.webarchive	public.data public.composite-content	web archive		webarchive	application/x-webarchive			
+org.idpf.epub-container	public.data public.composite-content	EPUB publication		epub	application/epub+zip			
+com.apple.localized-pdf-bundle	com.apple.localizable-name-bundle com.apple.package public.composite-content	localized PDF		lpdf				
+org.aafassociation.advanced-authoring-format	public.data public.composite-content	Advanced Authoring Format		aaf				
+com.apple.txn.text-multimedia-data	public.data public.composite-content	text with multimedia						
+com.apple.colorsync-profile	public.data	ColorSync profile		icc icm pf				
+com.apple.profile-background-color	public.data	Profile Background Color						
+com.apple.profile-font-and-color	public.data	Profile Font And Color						
+com.apple.color-file	public.data	Color File		clr ccl				
+com.apple.ink.inktext	public.data	writing						
+com.apple.mobileconfig	public.xml	Mobile configuration		mobileconfig mobile	application/x-apple-aspen-config			
+com.apple.provisionprofile	public.xml	provision profile		provisionprofile				
+com.apple.configprofile	public.xml	configuration profile		configprofile				
+com.apple.user		User						
+com.apple.guest-user	com.apple.user	Guest User						
+com.apple.help-document	public.data	Help Document						
+com.apple.user-group		User Group						
+com.apple.user-unknown		User Unknown						
+com.apple.airdrop		AirDrop						
+com.apple.bonjour		Bonjour						
+com.apple.notifications		Notifications						
+com.apple.mobileprovision	public.data	mobile provision		mobileprovision	application/x-apple-aspen-mobileprovision			
+com.apple.pkpass	com.apple.bundle com.apple.package	Pass		pkpass	application/vnd.apple.pkpass			
+com.apple.pkpass-data	public.data	Pass		pkpass				
+com.apple.pkpasses-data	public.data	Passes		pkpasses	application/vnd.apple.pkpasses			
+com.apple.finance.order	com.apple.bundle com.apple.package	Order		order	application/vnd.apple.finance.order			
+com.apple.watchface	public.data public.content	Watchface		watchface				
+public.media-streaming-protocol		Media Streaming Protocol						
+com.apple.linkpresentation.metadata	public.data	Link Presentation URL Metadata						
+com.apple.arkit.referenceobject	public.data	ARKit Reference Object		referenceobject				
+com.apple.arkit.referenceaccessory	public.data	ARKit Reference Accessory		referenceaccessory				
+com.apple.gamesave.bundle	com.apple.bundle com.apple.package	GameSave Bundle		gamesavebundle				
+com.apple.paperkit	public.data	PaperKit Data		paperkit				
+public.device		Device						
+com.apple.virtual-machine	com.apple.mac	Virtual Machine				VMWare|VirtualMac		
+public.display		Display						
+public.speaker	public.device	Speaker						
+public.headphones	public.speaker	Headphones						
+public.computer	public.device	Computer						
+public.generic-pc	public.computer	PC				Windows|Windows2000|WindowsXP|Windows2003|WindowsVista|Windows2008|Windows7		
+public.video-camera	public.device	Video Camera						
+com.apple.device	public.device	Apple device						
+com.apple.mac	public.computer com.apple.device	Mac				Macintosh|Mac		
+com.apple.mac.laptop	com.apple.mac	Laptop				Laptop		
+com.apple.mac.notchless-laptop	com.apple.mac.laptop							
+com.apple.mac.notched-laptop	com.apple.mac.laptop							
+com.apple.macbookpro-13-retina-usbc	com.apple.macbookpro					MacBookPro13,1		
+com.apple.macbookpro-13-retina-usbc-silver	com.apple.macbookpro-13-retina-usbc					MacBookPro13,1@ECOLOR=225,225,223		
+com.apple.macbookpro-13-retina-usbc-space-gray	com.apple.macbookpro-13-retina-usbc					MacBookPro13,1@ECOLOR=157,157,160		
+com.apple.macbookpro-13-retina-usbc-2017	com.apple.macbookpro-13-retina-usbc					MacBookPro14,1		
+com.apple.macbookpro-13-retina-usbc-silver-2017	com.apple.macbookpro-13-retina-usbc-silver					MacBookPro14,1@ECOLOR=225,225,223		
+com.apple.macbookpro-13-retina-usbc-space-gray-2017	com.apple.macbookpro-13-retina-usbc-space-gray					MacBookPro14,1@ECOLOR=157,157,160		
+com.apple.macbookpro-13-retina-touchid	com.apple.macbookpro					MacBookPro13,2		
+com.apple.macbookpro-13-retina-touchid-silver	com.apple.macbookpro-13-retina-touchid					MacBookPro13,2@ECOLOR=225,225,223		
+com.apple.macbookpro-13-retina-touchid-space-gray	com.apple.macbookpro-13-retina-touchid					MacBookPro13,2@ECOLOR=157,157,160		
+com.apple.macbookpro-13-retina-touchid-2017	com.apple.macbookpro-13-retina-touchid					MacBookPro14,2		
+com.apple.macbookpro-13-retina-touchid-silver-2017	com.apple.macbookpro-13-retina-touchid-silver					MacBookPro14,2@ECOLOR=225,225,223		
+com.apple.macbookpro-13-retina-touchid-space-gray-2017	com.apple.macbookpro-13-retina-touchid-space-gray					MacBookPro14,2@ECOLOR=157,157,160		
+com.apple.macbookpro-13-retina-touchid-2018	com.apple.macbookpro-13-retina-touchid					MacBookPro15,2		
+com.apple.macbookpro-13-retina-touchid-silver-2018	com.apple.macbookpro-13-retina-touchid-silver com.apple.macbookpro-13-retina-touchid-2018					MacBookPro15,2@ECOLOR=225,225,223		
+com.apple.macbookpro-13-retina-touchid-space-gray-2018	com.apple.macbookpro-13-retina-touchid-space-gray com.apple.macbookpro-13-retina-touchid-2018					MacBookPro15,2@ECOLOR=157,157,160		
+com.apple.macbookpro-13-retina-usbc-2019	com.apple.macbookpro-13-retina-usbc					MacBookPro15,4		
+com.apple.macbookpro-13-retina-usbc-silver-2019	com.apple.macbookpro-13-retina-usbc-silver com.apple.macbookpro-13-retina-usbc-2019					MacBookPro15,4@ECOLOR=225,225,223		
+com.apple.macbookpro-13-retina-usbc-space-gray-2019	com.apple.macbookpro-13-retina-usbc-space-gray com.apple.macbookpro-13-retina-usbc-2019					MacBookPro15,4@ECOLOR=157,157,160		
+com.apple.macbookpro-15-retina-touchid	com.apple.macbookpro					MacBookPro13,3		
+com.apple.macbookpro-15-retina-touchid-silver	com.apple.macbookpro-15-retina-touchid					MacBookPro13,3@ECOLOR=225,225,223		
+com.apple.macbookpro-15-retina-touchid-space-gray	com.apple.macbookpro-15-retina-touchid					MacBookPro13,3@ECOLOR=157,157,160		
+com.apple.macbookpro-15-retina-touchid-2017	com.apple.macbookpro-15-retina-touchid					MacBookPro14,3		
+com.apple.macbookpro-15-retina-touchid-silver-2017	com.apple.macbookpro-15-retina-touchid-silver					MacBookPro14,3@ECOLOR=225,225,223		
+com.apple.macbookpro-15-retina-touchid-space-gray-2017	com.apple.macbookpro-15-retina-touchid-space-gray					MacBookPro14,3@ECOLOR=157,157,160		
+com.apple.macbookpro-15-retina-touchid-2018	com.apple.macbookpro-15-retina-touchid					MacBookPro15,1		
+com.apple.macbookpro-15-retina-touchid-silver-2018	com.apple.macbookpro-15-retina-touchid-silver com.apple.macbookpro-15-retina-touchid-2018					MacBookPro15,1@ECOLOR=225,225,223		
+com.apple.macbookpro-15-retina-touchid-space-gray-2018	com.apple.macbookpro-15-retina-touchid-space-gray com.apple.macbookpro-15-retina-touchid-2018					MacBookPro15,1@ECOLOR=157,157,160		
+com.apple.macbookpro-15-late-2018	com.apple.macbookpro-15-retina-touchid					MacBookPro15,3		
+com.apple.macbookpro-15-silver-late-2018	com.apple.macbookpro-15-retina-touchid-silver com.apple.macbookpro-15-late-2018					MacBookPro15,3@ECOLOR=225,225,223		
+com.apple.macbookpro-15-space-gray-late-2018	com.apple.macbookpro-15-retina-touchid-space-gray com.apple.macbookpro-15-late-2018					MacBookPro15,3@ECOLOR=157,157,160		
+com.apple.mac.tower	com.apple.mac	Tower				Tower		
+com.apple.mac.rackmount	com.apple.mac	Rack Mount				RackMount		
+com.apple.powerbook	com.apple.mac.notchless-laptop	PowerBook				PowerBook		
+com.apple.powerbook-g4-titanium	com.apple.powerbook	PowerBook G4				PowerBook3,2|PowerBook3,3|PowerBook3,4|PowerBook3,5		
+com.apple.powerbook-g4-12	com.apple.powerbook	PowerBook G4				PowerBook6,1|PowerBook6,2|PowerBook6,4|PowerBook6,8		
+com.apple.powerbook-g4-15	com.apple.powerbook	PowerBook G4				PowerBook5,2|PowerBook5,4|PowerBook5,6|PowerBook5,8		
+com.apple.powerbook-g4-17	com.apple.powerbook	PowerBook G4				PowerBook5,1|PowerBook5,3|PowerBook5,5|PowerBook5,7|PowerBook5,9		
+com.apple.ibook-g4	com.apple.mac.notchless-laptop	iBook G4				PowerBook6,3|PowerBook6,5|PowerBook6,7		
+com.apple.powermac	com.apple.mac.tower	Power Mac				PowerMac		
+com.apple.powermac-g4-quicksilver	com.apple.powermac	Power Mac G4				PowerMac3,5		
+com.apple.powermac-g4-mirrored-drive-doors	com.apple.powermac	Power Mac G4				PowerMac3,6		
+com.apple.powermac-g5	com.apple.powermac	Power Mac G5				PowerMac7,2|PowerMac7,3|PowerMac9,1|PowerMac11,2|PowerMac11,2,Quad		
+com.apple.xserve	com.apple.mac.rackmount	Xserve				RackMac|Xserve		
+com.apple.xserve-g4	com.apple.xserve					RackMac1,1|RackMac1,2		
+com.apple.xserve-g5	com.apple.xserve	Xserve G5				RackMac3,1		
+com.apple.xserve-xeon	com.apple.xserve					Xserve1,1|Xserve2,1|Xserve3,1		
+com.apple.macmini	com.apple.mac	Mac mini						
+com.apple.macmini-g4	com.apple.macmini					PowerMac10,1|PowerMac10,2		
+com.apple.macmini-core-duo	com.apple.macmini					Macmini1,1|Macmini2,1|Macmini3,1		
+com.apple.macmini-unibody	com.apple.macmini					Macmini4,1		
+com.apple.macmini-unibody-no-optical	com.apple.macmini					Macmini5|Macmini6|Macmini7		
+com.apple.macmini-2018	com.apple.macmini					Macmini|Macmini8,1		
+com.apple.emac	com.apple.mac	eMac				PowerMac4,4|PowerMac6,4		
+com.apple.imac	com.apple.mac	iMac				iMac		
+com.apple.imac-g4-15	com.apple.imac					PowerMac4,2		
+com.apple.imac-g4-17	com.apple.imac					PowerMac4,5|PowerMac6,1		
+com.apple.imac-g4-20	com.apple.imac					PowerMac6,3		
+com.apple.imac-g5	com.apple.imac	iMac G5				PowerMac8,1|PowerMac8,2		
+com.apple.imac-g5-isight	com.apple.imac					PowerMac12,1		
+com.apple.imac-core-duo	com.apple.imac					iMac4,1|iMac4,2		
+com.apple.imac-core-2-duo	com.apple.imac					iMac5,1|iMac5,2		
+com.apple.imac-isight-24	com.apple.imac					iMac6,1		
+com.apple.imac-aluminum-20	com.apple.imac					iMac7,1|iMac8,1		
+com.apple.imac-aluminum-24	com.apple.imac					iMac9,1		
+com.apple.imac-unibody-21	com.apple.imac					iMac11,2|iMac12,1		
+com.apple.imac-unibody	com.apple.imac					iMac10,1|iMac11,1|iMac11,3|iMac12,2		
+com.apple.imac-unibody-21-no-optical	com.apple.imac					iMac13,1|iMac13,3|iMac14,3|iMac14,4		
+com.apple.imac-unibody-27-no-optical	com.apple.imac					iMac13,2|iMac14,1|iMac14,2		
+com.apple.imac-15-1	com.apple.imac-unibody-27-no-optical					iMac15,1		
+com.apple.imac-unibody-21-no-optical.mid-2015	com.apple.imac-unibody-21-no-optical					iMac16,1|iMac16,2		
+com.apple.imac-unibody-27-no-optical-late-2015	com.apple.imac-unibody-27-no-optical					iMac17,1		
+com.apple.imac-unibody-21-no-optical-2017	com.apple.imac-unibody-21-no-optical					iMac18,1|iMac18,2		
+com.apple.imac-unibody-27-no-optical-2017	com.apple.imac-unibody-27-no-optical					iMac18,3		
+com.apple.imac-unibody-21-no-optical-2019	com.apple.imac-unibody-21-no-optical					iMac19,2		
+com.apple.imac-unibody-27-no-optical-2019	com.apple.imac-unibody-27-no-optical					iMac19,1		
+com.apple.imac-unibody-27-no-optical-2020	com.apple.imac-unibody-27-no-optical					iMac20,1|iMac20,2		
+com.apple.imacpro-2017	com.apple.imac	iMac Pro				iMacPro1,1		
+com.apple.macbook	com.apple.mac.notchless-laptop	MacBook				MacBook		
+com.apple.macbook-white	com.apple.macbook					MacBook1,1|MacBook2,1|MacBook3,1|MacBook4,1|MacBook5,2|MacBook1,1,White|MacBook2,1,White|MacBook3,1,White|MacBook4,1,White		
+com.apple.macbook-black	com.apple.macbook					MacBook1,1,Black|MacBook2,1,Black|MacBook3,1,Black|MacBook4,1,Black		
+com.apple.macbook-unibody	com.apple.macbook					MacBook5,1		
+com.apple.macbook-unibody-plastic	com.apple.macbook					MacBook6,1|MacBook7,1		
+com.apple.macbook-retina	com.apple.macbook					MacBook8,1|MacBook9,1		
+com.apple.macbook-retina-silver	com.apple.macbook-retina					MacBook8,1@ECOLOR=225,225,223|MacBook9,1@ECOLOR=225,225,223		
+com.apple.macbook-retina-gold	com.apple.macbook-retina					MacBook8,1@ECOLOR=235,215,191|MacBook9,1@ECOLOR=235,215,191		
+com.apple.macbook-retina-space-gray	com.apple.macbook-retina					MacBook8,1@ECOLOR=155,158,159|MacBook8,1@ECOLOR=157,157,160|MacBook9,1@ECOLOR=157,157,160		
+com.apple.macbook-retina-rose-gold	com.apple.macbook-retina					MacBook9,1@ECOLOR=232,201,195		
+com.apple.macbook-retina-silver-2017	com.apple.macbook-retina-silver					MacBook10,1@ECOLOR=225,225,223		
+com.apple.macbook-retina-gold-2017	com.apple.macbook-retina-gold					MacBook10,1@ECOLOR=235,215,191		
+com.apple.macbook-retina-space-gray-2017	com.apple.macbook-retina-space-gray					MacBook10,1@ECOLOR=157,157,160		
+com.apple.macbook-retina-rose-gold-2017	com.apple.macbook-retina-rose-gold					MacBook10,1@ECOLOR=232,201,195		
+com.apple.macbook-retina-gold-2018	com.apple.macbook-retina					MacBook10,1@ECOLOR=217,180,154		
+com.apple.macbookpro-13-unibody	com.apple.macbookpro					MacBookPro5,5|MacBookPro7,1|MacBookPro8,1|MacBookPro9,2		
+com.apple.macbookpro-13-retina-display	com.apple.macbookpro					MacBookPro10,2|MacBookPro11,1|MacBookPro12,1		
+com.apple.macbookpro	com.apple.mac.notchless-laptop	MacBook Pro				MacBookPro		
+com.apple.macbookpro-15	com.apple.macbookpro					MacBookPro1,1|MacBookPro2,2|MacBookPro3,1|MacBookPro4,1		
+com.apple.macbookpro-15-unibody	com.apple.macbookpro					MacBookPro5,1|MacBookPro5,3|MacBookPro5,4|MacBookPro6,2|MacBookPro8,2|MacBookPro9,1		
+com.apple.macbookpro-15-retina-display	com.apple.macbookpro					MacBookPro10,1|MacBookPro11,2|MacBookPro11,3|MacBookPro11,4|MacBookPro11,5		
+com.apple.macbookpro-17-unibody	com.apple.macbookpro					MacBookPro5,2|MacBookPro6,1|MacBookPro8,3		
+com.apple.macbookpro-17	com.apple.macbookpro					MacBookPro1,2|MacBookPro2,1		
+com.apple.macbookpro-16	com.apple.macbookpro					MacBookPro16,1		
+com.apple.macbookpro-16-silver	com.apple.macbookpro-16					MacBookPro16,1@ECOLOR=225,225,223		
+com.apple.macbookpro-16-space-gray	com.apple.macbookpro-16					MacBookPro16,1@ECOLOR=157,157,160		
+com.apple.macbookpro-13-retina-four-usb-ports-2020	com.apple.macbookpro-13-retina-touchid					MacBookPro16,2		
+com.apple.macbookpro-13-retina-four-usb-ports-silver-2020	com.apple.macbookpro-13-retina-touchid-silver com.apple.macbookpro-13-retina-four-usb-ports-2020					MacBookPro16,2@ECOLOR=225,225,223		
+com.apple.macbookpro-13-retina-four-usb-ports-space-gray-2020	com.apple.macbookpro-13-retina-touchid-space-gray com.apple.macbookpro-13-retina-four-usb-ports-2020					MacBookPro16,2@ECOLOR=157,157,160		
+com.apple.macbookpro-13-retina-touchid-2020	com.apple.macbookpro-13-retina-touchid					MacBookPro16,3		
+com.apple.macbookpro-13-retina-touchid-silver-2020	com.apple.macbookpro-13-retina-touchid-silver com.apple.macbookpro-13-retina-touchid-2020					MacBookPro16,3@ECOLOR=225,225,223		
+com.apple.macbookpro-13-retina-touchid-space-gray-2020	com.apple.macbookpro-13-retina-touchid-space-gray com.apple.macbookpro-13-retina-touchid-2020					MacBookPro16,3@ECOLOR=157,157,160		
+com.apple.macbookpro-16-mid-2020	com.apple.macbookpro-16					MacBookPro16,4		
+com.apple.macbookpro-16-silver-mid-2020	com.apple.macbookpro-16-silver com.apple.macbookpro-16-mid-2020					MacBookPro16,4@ECOLOR=225,225,223		
+com.apple.macbookpro-16-space-gray-mid-2020	com.apple.macbookpro-16-space-gray com.apple.macbookpro-16-mid-2020					MacBookPro16,4@ECOLOR=157,157,160		
+com.apple.macbookair	com.apple.mac.notchless-laptop	MacBook Air				MacBookAir1,1|MacBookAir2,1		
+com.apple.macbookair-11-unibody	com.apple.macbookair					MacBookAir3,1|MacBookAir4,1|MacBookAir5,1|MacBookAir6,1|MacBookAir7,1		
+com.apple.macbookair-13-unibody	com.apple.macbookair					MacBookAir|MacBookAir3,2|MacBookAir4,2|MacBookAir5,2|MacBookAir6,2|MacBookAir7,2		
+com.apple.macbookair-2018	com.apple.macbookair					MacBookAir8,1		
+com.apple.macbookair-2018-silver	com.apple.macbookair-2018					MacBookAir8,1@ECOLOR=225,225,223		
+com.apple.macbookair-2018-space-gray	com.apple.macbookair-2018					MacBookAir8,1@ECOLOR=157,157,160		
+com.apple.macbookair-2018-gold	com.apple.macbookair-2018					MacBookAir8,1@ECOLOR=217,180,154		
+com.apple.macbookair-2019	com.apple.macbookair-2018					MacBookAir8,2		
+com.apple.macbookair-2019-silver	com.apple.macbookair-2018-silver					MacBookAir8,2@ECOLOR=225,225,223		
+com.apple.macbookair-2019-space-gray	com.apple.macbookair-2018-space-gray					MacBookAir8,2@ECOLOR=157,157,160		
+com.apple.macbookair-2019-gold	com.apple.macbookair-2018-gold					MacBookAir8,2@ECOLOR=217,180,154		
+com.apple.macbookair-2020	com.apple.macbookair-2019					MacBookAir9,1		
+com.apple.macbookair-2020-silver	com.apple.macbookair-2019-silver					MacBookAir9,1@ECOLOR=225,225,223		
+com.apple.macbookair-2020-space-gray	com.apple.macbookair-2019-space-gray					MacBookAir9,1@ECOLOR=157,157,160		
+com.apple.macbookair-2020-gold	com.apple.macbookair-2019-gold					MacBookAir9,1@ECOLOR=217,180,154		
+com.apple.macpro	com.apple.mac	Mac Pro				MacPro		
+com.apple.macpro-firewire	com.apple.macpro com.apple.mac.tower					MacPro1,1|MacPro2,1|MacPro3,1|MacPro4,1|MacPro5,1		
+com.apple.macpro-cylinder	com.apple.macpro com.apple.mac.tower					MacPro6,1		
+com.apple.macpro-2019	com.apple.macpro com.apple.mac.tower					MacPro7,1|MacPro7,1@ECOLOR=225,225,223		
+com.apple.macpro-2019-rackmount	com.apple.macpro com.apple.mac.rackmount					MacPro7,1@ECOLOR=226,226,224		
+com.apple.macmini-2020	com.apple.macmini					Macmini9,1		
+com.apple.macbookair-late-2020	com.apple.macbookair-2020					MacBookAir10,1		
+com.apple.macbookair-late-2020-silver	com.apple.macbookair-2020-silver com.apple.macbookair-late-2020					MacBookAir10,1@ECOLOR=1		
+com.apple.macbookair-late-2020-space-gray	com.apple.macbookair-2020-space-gray com.apple.macbookair-late-2020					MacBookAir10,1@ECOLOR=2		
+com.apple.macbookair-late-2020-gold	com.apple.macbookair-2020-gold com.apple.macbookair-late-2020					MacBookAir10,1@ECOLOR=3		
+com.apple.macbookpro-13-retina-touchid-late-2020	com.apple.macbookpro-13-retina-touchid-2020					MacBookPro17,1		
+com.apple.macbookpro-13-retina-touchid-silver-late-2020	com.apple.macbookpro-13-retina-touchid-silver-2020 com.apple.macbookpro-13-retina-touchid-late-2020					MacBookPro17,1@ECOLOR=1		
+com.apple.macbookpro-13-retina-touchid-space-gray-late-2020	com.apple.macbookpro-13-retina-touchid-space-gray-2020 com.apple.macbookpro-13-retina-touchid-late-2020					MacBookPro17,1@ECOLOR=2		
+com.apple.imac-2021	com.apple.imac					iMac21,1|iMac21,2		
+com.apple.imac-2021-silver	com.apple.imac-2021					iMac21,1@ECOLOR=1|iMac21,2@ECOLOR=1		
+com.apple.imac-2021-yellow	com.apple.imac-2021					iMac21,1@ECOLOR=3		
+com.apple.imac-2021-green	com.apple.imac-2021					iMac21,1@ECOLOR=4|iMac21,2@ECOLOR=4		
+com.apple.imac-2021-blue	com.apple.imac-2021					iMac21,1@ECOLOR=5|iMac21,2@ECOLOR=5		
+com.apple.imac-2021-red	com.apple.imac-2021					iMac21,1@ECOLOR=6|iMac21,2@ECOLOR=6		
+com.apple.imac-2021-purple	com.apple.imac-2021					iMac21,1@ECOLOR=7		
+com.apple.imac-2021-orange	com.apple.imac-2021					iMac21,1@ECOLOR=8		
+com.apple.macbookpro-14	com.apple.macbookpro							
+com.apple.macbookpro-14-silver	com.apple.macbookpro-14							
+com.apple.macbookpro-14-space-gray	com.apple.macbookpro-14							
+com.apple.macbookpro-2021	com.apple.mac.notched-laptop com.apple.macbookpro	MacBook Pro						
+com.apple.macbookpro-14-2021	com.apple.macbookpro-2021 com.apple.macbookpro-14					MacBookPro18,3|MacBookPro18,4		
+com.apple.macbookpro-14-2021-silver	com.apple.macbookpro-14-2021 com.apple.macbookpro-14-silver					MacBookPro18,3@ECOLOR=1|MacBookPro18,4@ECOLOR=1		
+com.apple.macbookpro-14-2021-space-gray	com.apple.macbookpro-14-2021 com.apple.macbookpro-14-space-gray					MacBookPro18,3@ECOLOR=2|MacBookPro18,4@ECOLOR=2		
+com.apple.macbookpro-16-2021	com.apple.macbookpro-2021 com.apple.macbookpro-16					MacBookPro18,1|MacBookPro18,2		
+com.apple.macbookpro-16-2021-silver	com.apple.macbookpro-16-2021 com.apple.macbookpro-16-silver					MacBookPro18,1@ECOLOR=1|MacBookPro18,2@ECOLOR=1		
+com.apple.macbookpro-16-2021-space-gray	com.apple.macbookpro-16-2021 com.apple.macbookpro-16-space-gray					MacBookPro18,1@ECOLOR=2|MacBookPro18,2@ECOLOR=2		
+com.apple.studio-display	public.display	Studio Display				AppleDisplay2,1		
+com.apple.macstudio	com.apple.mac	Mac Studio				Mac13,1|Mac13,2		
+com.apple.macbookpro-13-2022	com.apple.macbookpro-13-retina-touchid					Mac14,7		
+com.apple.macbookpro-13-2022-silver	com.apple.macbookpro-13-retina-touchid-silver com.apple.macbookpro-13-2022					Mac14,7@ECOLOR=1		
+com.apple.macbookpro-13-2022-space-gray	com.apple.macbookpro-13-retina-touchid-space-gray com.apple.macbookpro-13-2022					Mac14,7@ECOLOR=2		
+com.apple.macbookair.notched	com.apple.mac.notched-laptop com.apple.macbookair	MacBook Air						
+com.apple.macbookair-13-2022	com.apple.macbookair.notched					Mac14,2		
+com.apple.macbookair-13-2022-silver	com.apple.macbookair-13-2022					Mac14,2@ECOLOR=1		
+com.apple.macbookair-13-2022-space-gray	com.apple.macbookair-13-2022					Mac14,2@ECOLOR=2		
+com.apple.macbookair-13-2022-stardust	com.apple.macbookair-13-2022					Mac14,2@ECOLOR=8		
+com.apple.macbookair-13-2022-midnight	com.apple.macbookair-13-2022					Mac14,2@ECOLOR=7		
+com.apple.accessory-device	com.apple.device	Apple Accessory						
+com.apple.airtag	com.apple.accessory-device	AirTag				Device1,21760	76:21760	
+com.apple.magic-mouse	com.apple.accessory-device	Magic Mouse					76:781 76:617	
+com.apple.pencil	com.apple.accessory-device	Apple Pencil				Pencil1,1		
+com.apple.apple-tv-remote-gen1	com.apple.accessory-device	Apple TV Remote (1st Generation)						
+com.apple.apple-tv-remote-gen2	com.apple.accessory-device	Apple TV Remote (2nd Generation)						
+com.apple.apple-tv-siri-remote-gen1	com.apple.accessory-device	Apple TV Siri Remote (1st Generation)				ATVRemote1,1	76:614	
+com.apple.apple-tv-siri-remote-gen2	com.apple.accessory-device	Apple TV Siri Remote (2nd Generation)				ATVRemote1,2	76:621	
+com.apple.accessory.headphones	com.apple.accessory-device public.headphones	Apple Headphones						
+com.apple.airpods	com.apple.accessory.headphones	AirPods				AirPods1,1	76:8194	
+com.apple.airpods-gen2	com.apple.airpods	AirPods (2nd Generation)				AirPods1,2|AirPods1,3	76:8207	
+com.apple.airpods-gen3	com.apple.airpods	AirPods (3rd Generation)				Device1,8211	76:8211	
+com.apple.airpods-pro	com.apple.accessory.headphones	AirPods Pro				AirPodsPro1,1	76:8206	
+com.apple.airpods-max	com.apple.accessory.headphones	AirPods Max				Device1,8202|AirPodsMax1,1	76:8202	
+com.apple.beats-headphones	com.apple.accessory.headphones	Beats				BeatsSolo3,1|BeatsSoloPro1,1|BeatsStudio3,2	76:8198 76:8204 76:8201	
+com.apple.power-beats-4	com.apple.accessory.headphones	Powerbeats 4				PowerBeats4,1	76:8205	
+com.apple.power-beats-3	com.apple.accessory.headphones	Powerbeats 3				PowerBeats3,1	76:8195	
+com.apple.power-beats-pro	com.apple.accessory.headphones	Powerbeats Pro				PowerbeatsPro1,1	76:8203	
+com.apple.beats-studio-buds	com.apple.accessory.headphones	Beats Studio Buds				Device1,8209|BeatsStudioBuds1,1	76:8209	
+com.apple.beats-x	com.apple.accessory.headphones	BeatsX				BeatsX1,1	76:8197	
+com.apple.beats-flex	com.apple.accessory.headphones	Beats Flex				Device1,8208|BeatsX2,1	76:8208	
+com.apple.beats-fit-pro	com.apple.accessory.headphones	Beats Fit Pro				BeatsFitPro1,1	76:8210	
+com.apple.airpods-charging-case	com.apple.accessory-device	AirPods Charging Case						
+com.apple.airpods-wireless-charging-case	com.apple.accessory-device	AirPods Wireless Charging Case						
+com.apple.airpods-pro-charging-case	com.apple.accessory-device	AirPods Pro Charging Case						
+com.apple.airpods-gen3-charging-case	com.apple.accessory-device	AirPods (3rd Generation) Charging Case						
+com.apple.beats-studio-buds-charging-case	com.apple.accessory-device	Beats Studio Buds Charging Case						
+com.apple.beats-fit-pro-charging-case	com.apple.accessory-device	Beats Fit Pro Charging Case						
+com.apple.power-beats-pro-charging-case	com.apple.accessory-device	Powerbeats Pro Charging Case						
+com.apple.developer-transition-kit-2005	com.apple.mac.tower					ADP2,1		
+com.apple.developer-transition-kit-2020	com.apple.mac					ADP3,2		
+com.apple.ios-device	com.apple.device	iOS device						
+com.apple.apple-tv	com.apple.ios-device	Apple TV				AppleTV|AppleTV1,1		
+com.apple.homepod	com.apple.ios-device public.speaker	HomePod						
+com.apple.homepod-mini	com.apple.homepod	HomePod mini						
+com.apple.ios-simulator	com.apple.ios-device	iOS Simulator						
+com.apple.iphone	com.apple.ios-device	iPhone				M68AP|iPhone1,1		
+com.apple.iphone-3g	com.apple.iphone	iPhone 3G				N82AP|iPhone1,2		
+com.apple.iphone-3gs	com.apple.iphone	iPhone 3GS				N88AP|iPhone2,1		
+com.apple.iphone-4	com.apple.iphone	iPhone 4				N90AP|iPhone|iPhone3,1		
+com.apple.iphone-8	com.apple.iphone	iPhone 8						
+com.apple.iphone-8-2	com.apple.iphone-8	iPhone 8 (Model A1863, A1905, A1906, A1907)				D20AP|D201AP|iPhone10,1|iPhone10,4|iPhone		
+com.apple.iphone-8-7	com.apple.iphone-8	iPhone 8 (Model A1863, A1905, A1906, A1907)				D20AP|D201AP|iPhone10,1|iPhone10,4|iPhone		
+com.apple.iphone-8-8	com.apple.iphone-8	iPhone 8 (Model A1863, A1905, A1906, A1907)				D20AP|D201AP|iPhone10,1|iPhone10,4|iPhone		
+com.apple.iphone-8-plus	com.apple.iphone	iPhone 8 Plus						
+com.apple.iphone-8-plus-2	com.apple.iphone-8-plus	iPhone 8 Plus (Model A1864, A1897, A1898, A1899)				D21AP|D211AP|iPhone10,2|iPhone10,5|iPhone		
+com.apple.iphone-8-plus-3	com.apple.iphone-8-plus	iPhone 8 Plus (Model A1864, A1897, A1898, A1899)				D21AP|D211AP|iPhone10,2|iPhone10,5|iPhone		
+com.apple.iphone-8-plus-1	com.apple.iphone-8-plus	iPhone 8 Plus (Model A1864, A1897, A1898, A1899)				D21AP|D211AP|iPhone10,2|iPhone10,5|iPhone		
+com.apple.iphone-x	com.apple.homebuttonless-iphone	iPhone X						
+com.apple.iphone-x-1	com.apple.iphone-x	iPhone X (Model A1865, A1901, A1902, A1903)				D22AP|D221AP|iPhone10,3|iPhone10,6|iPhone		
+com.apple.iphone-x-2	com.apple.iphone-x	iPhone X (Model A1865, A1901, A1902, A1903)				D22AP|D221AP|iPhone10,3|iPhone10,6|iPhone		
+com.apple.legacy-ipod	com.apple.device	iPod						
+com.apple.ipod-shuffle	com.apple.legacy-ipod	iPod shuffle						
+com.apple.ipod-shuffle-gen1	com.apple.ipod-shuffle	iPod shuffle						
+com.apple.ipod-shuffle-gen2	com.apple.ipod-shuffle	iPod shuffle (2nd generation)						
+com.apple.ipod-shuffle-gen3	com.apple.ipod-shuffle	iPod shuffle (3rd generation)						
+com.apple.ipod-shuffle-gen4	com.apple.ipod-shuffle	iPod shuffle (4th generation)						
+com.apple.ipod-nano	com.apple.legacy-ipod	iPod nano						
+com.apple.ipod-mini	com.apple.legacy-ipod	iPod nano						
+com.apple.ipod-classic	com.apple.legacy-ipod	iPod classic						
+com.apple.ipod	com.apple.ios-device	iPod				iPod		
+com.apple.ipod-touch	com.apple.ipod	iPod touch				N45AP|iPod1,1		
+com.apple.ipod-touch-2	com.apple.ipod	iPod touch				N72AP|iPod2,1		
+com.apple.ipod-touch-3	com.apple.ipod	iPod touch				N18AP|iPod3,1		
+com.apple.ipod-touch-4	com.apple.ipod	iPod touch				N81AP|iPod4,1		
+com.apple.ipad	com.apple.ios-device	iPad				K48AP|iPad|iPad1,1		
+com.apple.homebuttonless-ipad	com.apple.ipad com.apple.homebuttonless-device							
+com.apple.homebuttonless-iphone	com.apple.iphone com.apple.homebuttonless-device							
+com.apple.dynamic-island-iphone	com.apple.homebuttonless-iphone							
+com.apple.d7x-device	com.apple.dynamic-island-iphone							
+com.apple.watch	com.apple.ios-device	Apple Watch				Watch		
+com.apple.airport-express	com.apple.device	AirPort Express				AirPort4|AirPort4,102|AirPort4,107		
+com.apple.airport	com.apple.device	AirPort Extreme				AirPort|AirPort5|AirPort5,104|AirPort5,105|AirPort5,108|AirPort5,114|AirPort5,117		
+com.apple.time-capsule	com.apple.device	Time Capsule				AirPort6|AirPort6,106|TimeCapsule|TimeCapsule6|TimeCapsule6,106|TimeCapsule6,109|TimeCapsule6,113|TimeCapsule6,116		
+com.apple.airport-extreme-tower	com.apple.airport	AirPort Extreme				AirPort7,120		
+com.apple.airport-time-capsule-tower	com.apple.time-capsule	Time Capsule				TimeCapsule8,119		
+com.apple.cinema-display	public.display	Cinema Display						
+com.apple.led-cinema-display-24	public.display	LED Cinema Display						
+com.apple.led-cinema-display-27	public.display	LED Cinema Display						
+com.apple.pro-display-xdr	public.display	Pro Display XDR						
+com.apple.spatial-device	public.device	Spatial Input Device						
+com.apple.spatial-gamepad	com.apple.spatial-device	Spatial Gamepad						
+com.apple.spatial-stylus	com.apple.spatial-device	Spatial Stylus						
+public.storage		Storage						
+com.apple.storage-external	public.storage com.apple.raw-icon	External Disk						
+com.apple.generic-time-machine-disk	public.storage	Generic Time Machine Disk						
+com.apple.storage-netboot	public.storage	NetBootVolume						
+com.apple.file-server	public.storage com.apple.raw-icon	File Server						
+com.apple.storage-internal	public.storage	Internal Disk						
+com.apple.storage-removable	public.storage com.apple.raw-icon	Removable Disk						
+com.apple.file-vault		FileVault						
+com.apple.generic-airdisk	public.storage	Generic AirDisk						
+public.optical-storage-media	public.storage	optical storage media						
+public.cd-based-media	public.optical-storage-media	CD						
+public.cd-media	public.cd-based-media	CD						
+public.cd-r-media	public.cd-based-media	CD-R						
+public.cd-rw-media	public.cd-based-media	CD-RW						
+public.dvd-based-media	public.optical-storage-media	DVD						
+public.dvd-media	public.dvd-based-media	DVD						
+public.dvd-r-media	public.dvd-based-media	DVD-R						
+public.dvd-rw-media	public.dvd-based-media	DVD-RW						
+public.dvd-ram-media	public.dvd-based-media	DVD-RAM						
+public.dvd-plus-r-media	public.dvd-based-media	DVD+R						
+public.dvd-plus-rw-media	public.dvd-based-media	DVD+RW						
+public.hd-dvd-based-media	public.optical-storage-media	HD DVD						
+public.hd-dvd-media	public.hd-dvd-based-media	HD DVD						
+public.hd-dvd-r-media	public.hd-dvd-based-media	HD DVD-R						
+public.hd-dvd-rw-media	public.hd-dvd-based-media	HD DVD-RW						
+public.hd-dvd-ram-media	public.hd-dvd-based-media	HD DVD-RAM						
+public.app-category		Application						
+public.app-category.business	public.app-category	Business						
+public.app-category.developer-tools	public.app-category	Developer Tools						
+public.app-category.education	public.app-category	Education						
+public.app-category.entertainment	public.app-category	Entertainment						
+public.app-category.finance	public.app-category	Finance						
+public.app-category.games	public.app-category	Games						
+public.app-category.action-games	public.app-category.games	Action Games						
+public.app-category.adventure-games	public.app-category.games	Adventure Games						
+public.app-category.arcade-games	public.app-category.games	Arcade Games						
+public.app-category.board-games	public.app-category.games	Board Games						
+public.app-category.card-games	public.app-category.games	Card Games						
+public.app-category.casino-games	public.app-category.games	Casino Games						
+public.app-category.dice-games	public.app-category.games	Dice Games						
+public.app-category.educational-games	public.app-category.games	Educational Games						
+public.app-category.family-games	public.app-category.games	Family Games						
+public.app-category.kids-games	public.app-category.games	Kids Games						
+public.app-category.music-games	public.app-category.games	Music Games						
+public.app-category.puzzle-games	public.app-category.games	Puzzle Games						
+public.app-category.racing-games	public.app-category.games	Racing Games						
+public.app-category.role-playing-games	public.app-category.games	Role Playing Games						
+public.app-category.simulation-games	public.app-category.games	Simulation Games						
+public.app-category.sports-games	public.app-category.games	Sports Games						
+public.app-category.strategy-games	public.app-category.games	Strategy Games						
+public.app-category.trivia-games	public.app-category.games	Trivia Games						
+public.app-category.word-games	public.app-category.games	Word Games						
+public.app-category.graphics-design	public.app-category	Graphics & Design						
+public.app-category.healthcare-fitness	public.app-category	Healthcare & Fitness						
+public.app-category.lifestyle	public.app-category	Lifestyle						
+public.app-category.medical	public.app-category	Medical						
+public.app-category.music	public.app-category	Music						
+public.app-category.news	public.app-category	News						
+public.app-category.photography	public.app-category	Photography						
+public.app-category.productivity	public.app-category	Productivity						
+public.app-category.reference	public.app-category	Reference						
+public.app-category.social-networking	public.app-category	Social Networking						
+public.app-category.sports	public.app-category	Sports						
+public.app-category.travel	public.app-category	Travel						
+public.app-category.utilities	public.app-category	Utilities						
+public.app-category.video	public.app-category	Video						
+public.app-category.weather	public.app-category	Weather						
+public.app-category.bookmarks	public.app-category	Bookmarks						
+public.app-category.books	public.app-category	Books						
+public.app-category.navigation	public.app-category	Navigation						
+public.app-category.photography-and-video	public.app-category.photography public.app-category.video	Photo & Video						
+public.app-category.food-and-drink	public.app-category	Food & Drink						
+public.app-category.shopping	public.app-category	Shopping						
+public.app-category.magazines-and-newspapers	public.app-category	Magazines & Newspapers						
+com.apple.default-app-category		Default Application						
+com.apple.default-app.web-browser	com.apple.default-app-category	Web Browser						
+com.apple.default-app.mail-client	com.apple.default-app-category	Mail Client						
+com.apple.default-app.messaging	com.apple.default-app-category	Messaging App						
+com.apple.default-app.phone	com.apple.default-app-category	Phone App						
+com.apple.default-app.contactless-payment	com.apple.default-app-category	Contactless Payment App						
+com.apple.default-app.navigation	com.apple.default-app-category	Navigation App						
+com.apple.default-app.translation	com.apple.default-app-category	Translation App						
+com.apple.default-app.dialer	com.apple.default-app-category	Dialer App						
+com.apple.default-app.carrier-messaging	com.apple.default-app-category	Carrier Messaging App						
+com.apple.structured-text	public.plain-text	Structured Text						
+com.apple.structured-text.date	com.apple.structured-text	Date (Structured Text)						
+com.apple.structured-text.address	com.apple.structured-text	Address (Structured Text)						
+com.apple.structured-text.telephone-number	com.apple.structured-text	Telephone Number (Structured Text)						
+com.apple.structured-text.transit-information	com.apple.structured-text	Transit Information (Structured Text)						
+com.apple.ui-element		UI Element						
+com.apple.window	com.apple.ui-element	Window						
+com.apple.window-tab	com.apple.ui-element	Window Tab						
+com.apple.active-webpage		Active Web Page						
+com.adobe.pdf	public.data public.composite-content	PDF document		pdf	application/pdf			
+com.adobe.edn	public.data	Adobe DRM Activation Key (EDN)		edn				
+com.adobe.etd	public.data	Adobe Digital Editions (ETD)		etd				
+com.adobe.xfdf	public.data public.composite-content	Adobe Acrobat Forms Document (XFDF)		xfdf				
+com.adobe.fdf	public.data	Adobe Acrobat Forms Document (FDF)		fdf				
+com.adobe.postscript	public.data public.composite-content	PostScript®		ps	application/postscript			
+com.adobe.encapsulated-postscript	com.adobe.postscript	Encapsulated PostScript®		eps				
+com.compuserve.gif	public.image	GIF image		gif	image/gif			
+com.microsoft.bmp	public.image	Windows BMP image		bmp dib	image/bmp			
+com.microsoft.ico	public.image	Windows icon image		ico	image/vnd.microsoft.icon			
+org.webmproject.webp	public.image	WebP Image		webp	image/webp			https://developers.google.com/speed/webp
+org.webmproject.webm	public.movie	WebM Media		webm	video/webm audio/webm			https://www.webmproject.org/docs/container/
+public.ofd	public.data public.composite-content	Open Fixed-layout Document		ofd	application/ofd			
+org.openoffice.text	public.data public.content	OpenOffice.org 1.0 Text		sxw sdw	application/vnd.sun.xml.writer application/vnd.stardivision.writer			
+org.openoffice.text-template	public.data public.content	OpenOffice.org 1.0 Text Template		stw	application/vnd.sun.xml.writer.template			
+org.oasis-open.opendocument.text	org.oasis-open.opendocument public.composite-content	OpenDocument text		odt	application/vnd.oasis.opendocument.text			
+org.oasis-open.opendocument.text-template	org.oasis-open.opendocument public.composite-content	OpenDocument text template		ott	application/vnd.oasis.opendocument.text-template			
+org.openoffice.graphics	public.data public.content	OpenOffice.org 1.0 Drawing		sxd sda	application/vnd.sun.xml.draw application/vnd.stardivision.draw			
+org.openoffice.graphics-template	public.data public.content	OpenOffice.org 1.0 Drawing Template		std	application/vnd.sun.xml.draw.template			
+org.oasis-open.opendocument.graphics	org.oasis-open.opendocument public.composite-content	OpenDocument graphics		odg	application/vnd.oasis.opendocument.graphics			
+org.oasis-open.opendocument.graphics-template	org.oasis-open.opendocument public.composite-content	OpenDocument graphics template		otg	application/vnd.oasis.opendocument.graphics-template			
+org.openoffice.presentation	public.data public.content public.presentation	OpenOffice.org 1.0 Presentation		sxi sdd sdp	application/vnd.sun.xml.impress application/vnd.stardivision.impress application/vnd.stardivision.impress-packed			
+org.openoffice.presentation-template	public.data public.content public.presentation	OpenOffice.org 1.0 Presentation Template		sti	application/vnd.sun.xml.impress.template			
+org.oasis-open.opendocument.presentation	org.oasis-open.opendocument public.composite-content public.presentation	OpenDocument presentation		odp	application/vnd.oasis.opendocument.presentation			
+org.oasis-open.opendocument.presentation-template	org.oasis-open.opendocument public.composite-content public.presentation	OpenDocument presentation template		otp	application/vnd.oasis.opendocument.presentation-template			
+org.openoffice.spreadsheet	public.data public.spreadsheet	OpenOffice.org 1.0 Spreadsheet		sxc sdc	application/vnd.sun.xml.calc application/vnd.stardivision.calc			
+org.openoffice.spreadsheet-template	public.data public.spreadsheet	OpenOffice.org 1.0 Spreadsheet Template		stc	application/vnd.sun.xml.calc.template			
+org.oasis-open.opendocument.spreadsheet	org.oasis-open.opendocument public.composite-content public.spreadsheet	OpenDocument spreadsheet		ods	application/vnd.oasis.opendocument.spreadsheet			
+org.oasis-open.opendocument.spreadsheet-template	org.oasis-open.opendocument public.composite-content public.spreadsheet	OpenDocument spreadsheet template		ots	application/vnd.oasis.opendocument.spreadsheet-template			
+org.oasis-open.opendocument.chart	org.oasis-open.opendocument public.composite-content	OpenDocument chart		odc	application/vnd.oasis.opendocument.chart			
+org.oasis-open.opendocument.chart-template	org.oasis-open.opendocument public.composite-content	OpenDocument chart template		otc	application/vnd.oasis.opendocument.chart-template			
+org.oasis-open.opendocument.image	org.oasis-open.opendocument public.image	OpenDocument image		odi	application/vnd.oasis.opendocument.image			
+org.oasis-open.opendocument.image-template	org.oasis-open.opendocument public.image	OpenDocument image template		oti	application/vnd.oasis.opendocument.image-template			
+org.openoffice.formula	public.data public.content	OpenOffice.org 1.0 Formula		sxm smf	application/vnd.sun.xml.math application/vnd.stardivision.math			
+org.oasis-open.opendocument.formula	org.oasis-open.opendocument public.content	OpenDocument formula		odf	application/vnd.oasis.opendocument.formula			
+org.oasis-open.opendocument.formula-template	org.oasis-open.opendocument public.content	OpenDocument formula template		otf	application/vnd.oasis.opendocument.formula-template			
+org.openoffice.text-master	public.data public.content	OpenOffice.org 1.0 Master		sxg	application/vnd.sun.xml.writer.global			
+org.oasis-open.opendocument.text-master	org.oasis-open.opendocument public.composite-content	OpenDocument text master		odm	application/vnd.oasis.opendocument.text-master			
+org.oasis-open.opendocument.text-web	org.oasis-open.opendocument public.composite-content	OpenDocument HTML template		oth	application/vnd.oasis.opendocument.text-web			
+org.oasis-open.opendocument.database	public.data public.content public.database	OpenDocument database		odb	application/vnd.oasis.opendocument.database			
+com.microsoft.word.wordml	public.xml public.composite-content	Microsoft Word 2003 XML document		xml				
+org.openxmlformats.wordprocessingml.document	org.openxmlformats.openxml public.composite-content	Office Open XML word processing document		docx	application/vnd.openxmlformats-officedocument.wordprocessingml.document			
+org.openxmlformats.wordprocessingml.document.macroenabled	org.openxmlformats.openxml public.composite-content public.executable	Office Open XML word processing document (macros enabled)		docm	application/vnd.ms-word.document.macroenabled.12			
+org.openxmlformats.wordprocessingml.template	org.openxmlformats.openxml public.composite-content	Office Open XML word processing template		dotx	application/vnd.openxmlformats-officedocument.wordprocessingml.template			
+org.openxmlformats.wordprocessingml.template.macroenabled	org.openxmlformats.openxml public.composite-content public.executable	Office Open XML word processing template (macros enabled)		dotm	application/vnd.ms-word.template.macroenabled.12			
+org.openxmlformats.spreadsheetml.sheet	org.openxmlformats.openxml public.composite-content public.spreadsheet	Office Open XML spreadsheet		xlsx	application/vnd.openxmlformats-officedocument.spreadsheetml.sheet			
+org.openxmlformats.spreadsheetml.sheet.macroenabled	org.openxmlformats.openxml public.composite-content public.spreadsheet public.executable	Office Open XML spreadsheet (macros enabled)		xlsm	application/vnd.ms-excel.sheet.macroenabled.12			
+com.microsoft.excel.sheet.binary.macroenabled	public.zip-archive public.composite-content public.spreadsheet public.executable	Microsoft Excel 2007 spreadsheet (macros enabled)		xlsb	application/vnd.ms-excel.sheet.binary.macroenabled.12			
+org.openxmlformats.spreadsheetml.template	org.openxmlformats.openxml public.composite-content public.spreadsheet	Office Open XML spreadsheet template		xltx	application/vnd.openxmlformats-officedocument.spreadsheetml.template			
+org.openxmlformats.spreadsheetml.template.macroenabled	org.openxmlformats.openxml public.composite-content public.spreadsheet public.executable	Office Open XML spreadsheet template (macros enabled)		xltm	application/vnd.ms-excel.template.macroenabled.12			
+org.openxmlformats.presentationml.presentation	org.openxmlformats.openxml public.presentation	Office Open XML presentation		pptx	application/vnd.openxmlformats-officedocument.presentationml.presentation			
+org.openxmlformats.presentationml.presentation.macroenabled	org.openxmlformats.openxml public.presentation public.executable	Office Open XML presentation (macros enabled)		pptm	application/vnd.ms-powerpoint.presentation.macroenabled.12			
+org.openxmlformats.presentationml.slideshow	org.openxmlformats.openxml public.presentation	Office Open XML slide show		ppsx	application/vnd.openxmlformats-officedocument.presentationml.slideshow			
+org.openxmlformats.presentationml.slideshow.macroenabled	org.openxmlformats.openxml public.presentation public.executable	Office Open XML slide show (macros enabled)		ppsm	application/vnd.ms-powerpoint.slideshow.macroenabled.12			
+org.openxmlformats.presentationml.template	org.openxmlformats.openxml public.presentation	Office Open XML presentation template		potx	application/vnd.openxmlformats-officedocument.presentationml.template			
+org.openxmlformats.presentationml.template.macroenabled	org.openxmlformats.openxml public.presentation public.executable	Office Open XML presentation template (macros enabled)		potm	application/vnd.ms-powerpoint.template.macroenabled.12			
+com.microsoft.word.doc	public.data public.composite-content	Microsoft Word 97-2004 document		doc	application/msword			
+com.microsoft.word.dot	public.data public.composite-content	Microsoft Word 97-2004 template		dot	application/msword			
+com.microsoft.excel.xls	public.data public.composite-content public.spreadsheet	Microsoft Excel 97-2004 worksheet		xls	application/vnd.ms-excel application/msexcel			
+com.microsoft.excel.xlt	public.data public.spreadsheet	Microsoft Excel 97-2004 template		xlt	application/vnd.ms-excel application/msexcel			
+com.microsoft.excel.xlw	public.data public.spreadsheet	Microsoft Excel 97-2004 workspace		xlw	application/vnd.ms-excel application/msexcel			
+com.microsoft.excel.xla	public.data	Microsoft Excel add-in		xla				
+com.microsoft.powerpoint.ppt	public.data public.presentation	Microsoft PowerPoint 97-2004 presentation		ppt	application/vnd.ms-powerpoint application/mspowerpoint			
+com.microsoft.powerpoint.pot	public.data public.presentation	Microsoft PowerPoint 97-2004 template		pot	application/vnd.ms-powerpoint application/mspowerpoint			
+com.microsoft.powerpoint.pps	public.data public.presentation	Microsoft PowerPoint 97-2004 slide show		pps	application/vnd.ms-powerpoint application/mspowerpoint			
+com.apple.keynote.key	com.apple.package public.presentation	Keynote document						
+com.apple.keynote.kth	com.apple.package public.presentation	Keynote theme						
+com.apple.iwork.keynote.key	com.apple.package public.presentation com.apple.keynote.key	Keynote document		key				http://www.apple.com/iwork/keynote/
+com.apple.iwork.keynote.key-tef	com.apple.package public.presentation com.apple.keynote.key	Keynote document		key-tef				http://www.apple.com/iwork/keynote/
+com.apple.iwork.keynote.sffkey	public.data public.presentation	Keynote document		key	application/x-iwork-keynote-sffkey			http://www.apple.com/iwork/keynote/
+com.apple.iwork.keynote.kth	com.apple.package public.presentation com.apple.keynote.kth	Keynote theme		kth				http://www.apple.com/iwork/keynote/
+com.apple.iwork.keynote.sffkth	public.data public.presentation	Keynote theme		kth	application/x-iwork-keynote-sffkth			http://www.apple.com/iwork/keynote/
+com.apple.iwork.pages.pages	com.apple.package public.composite-content	Pages document		pages				http://www.apple.com/iwork/pages/
+com.apple.iwork.pages.pages-tef	com.apple.package public.composite-content	Pages document		pages-tef				http://www.apple.com/iwork/pages/
+com.apple.iwork.pages.sffpages	public.data public.composite-content	Pages document		pages	application/x-iwork-pages-sffpages			http://www.apple.com/iwork/pages/
+com.apple.iwork.pages.template	com.apple.package public.composite-content	Pages template		template				http://www.apple.com/iwork/pages/
+com.apple.iwork.pages.sfftemplate	public.data public.composite-content	Pages template		template	application/x-iwork-pages-sfftemplate			http://www.apple.com/iwork/pages/
+com.apple.iwork.numbers.numbers	com.apple.package public.composite-content public.spreadsheet	Numbers document		numbers				http://www.apple.com/iwork/numbers/
+com.apple.iwork.numbers.numbers-tef	com.apple.package public.composite-content public.spreadsheet	Numbers document		numbers-tef				http://www.apple.com/iwork/numbers/
+com.apple.iwork.numbers.sffnumbers	public.data public.composite-content public.spreadsheet	Numbers document		numbers	application/x-iwork-numbers-sffnumbers			http://www.apple.com/iwork/numbers/
+com.apple.iwork.numbers.template	com.apple.package public.composite-content public.spreadsheet	Numbers template		nmbtemplate				http://www.apple.com/iwork/numbers/
+com.apple.iwork.numbers.sfftemplate	public.data public.composite-content public.spreadsheet	Numbers template		nmbtemplate	application/x-iwork-numbers-sfftemplate			http://www.apple.com/iwork/numbers/
+com.apple.garageband.project	com.apple.package public.audiovisual-content	GarageBand Project		band gbproj				http://www.apple.com/ilife/garageband/
+com.adobe.photoshop-image	public.image	Adobe Photoshop document		psd	image/vnd.adobe.photoshop image/photoshop image/x-photoshop image/psd application/photoshop			
+com.adobe.photoshop-large-image	public.image	Adobe Photoshop large document		psb				
+com.adobe.illustrator.ai-image	public.image	Adobe Illustrator document		ai				
+com.truevision.tga-image	public.image	TGA image		tga	image/targa image/tga application/tga			
+com.sgi.sgi-image	public.image	Silicon Graphics image		sgi	image/sgi			
+com.ilm.openexr-image	public.image	OpenEXR image		exr				
+com.kodak.flashpix-image	public.image	FlashPix image		fpx	image/fpx application/vnd.fpx			
+public.heif-standard	public.image	HEIF Image						
+public.heif	public.heif-standard			heif hif	image/heif			
+public.heic	public.heif-standard			heic	image/heic			
+public.avci	public.heif-standard			avci	image/avci			
+public.heifs	public.heif-standard	HEIF Image Sequence		heifs	image/heif-sequence			
+public.heics	public.heif-standard	HEIF Image Sequence		heics	image/heic-sequence			
+public.avcs	public.heif-standard	HEIF Image Sequence		avcs	image/avcs			
+public.avif	public.heif-standard	AV1 Image File Format		avif	image/avif			
+com.apple.drawing	public.image	Apple Drawing Format		drawing				
+com.j2.jfx-fax	public.fax	J2 fax		jfx				
+com.j2.efx-fax	public.fax	eFax fax		efx	image/efax			
+com.digidesign.sd2-audio	public.audio	Sound Designer II audio		sd2				
+com.microsoft.waveform-audio	public.audio	Waveform audio		wav wave bwf	audio/vnd.wave audio/wav audio/wave audio/x-wav			
+com.microsoft.advanced-systems-format	public.audiovisual-content	Microsoft Advanced Systems Format		asf	video/x-ms-asf			
+com.microsoft.windows-media-wm	public.movie com.microsoft.advanced-systems-format	Windows media		wm	video/x-ms-wm			
+com.microsoft.windows-media-wmv	public.movie com.microsoft.advanced-systems-format	Windows media		wmv	video/x-ms-wmv			
+com.microsoft.windows-media-wmp	public.movie com.microsoft.advanced-systems-format	Windows media		wmp	video/x-ms-wmp			
+com.microsoft.windows-media-wma	public.audio com.microsoft.advanced-systems-format	Windows media audio		wma	video/x-ms-wma			
+com.microsoft.advanced-stream-redirector	public.audiovisual-content public.xml	Advanced Stream Redirector		asx	video/x-ms-asx			
+com.microsoft.windows-media-wmx	public.movie com.microsoft.advanced-stream-redirector	Windows media		wmx	video/x-ms-wmx			
+com.microsoft.windows-media-wvx	public.movie com.microsoft.advanced-stream-redirector	Windows media		wvx	video/x-ms-wvx			
+com.microsoft.windows-media-wax	public.audio com.microsoft.advanced-stream-redirector	Windows media audio		wax	video/x-ms-wax			
+com.real.realmedia	public.movie	RealMedia		rm	application/vnd.rn-realmedia			
+com.real.realmedia-vbr	public.movie	RealMedia Variable Bitrate		rmvb	application/vnd.rn-realmedia-vbr			
+org.smpte.mxf	public.movie	Material eXchange Format		mxf	application/mxf			
+com.real.realaudio	public.audio	RealMedia Audio		ram ra	audio/vnd.rn-realaudio audio/x-pn-realaudio audio/x-realaudio			
+com.soundblaster.soundfont	public.audio	SoundFont audio		sf2				
+org.xiph.flac	public.audio	FLAC audio		flac	audio/flac			
+com.avid.open-media-framework	public.audiovisual-content	Open Media Framework interchange format		omf				
+public.mp4a-loas	public.audio	Low Overhead MPEG-4 Audio Stream		loas latm				
+public.mp4a-latm	public.audio	Low-overhead MPEG-4 Audio Transport Multiplex			audio/mp4a-latm			
+org.xiph.ogg-audio	public.audio	Ogg Audio		ogg oga opus	audio/ogg			https://xiph.org/ogg/
+com.allume.stuffit-archive	public.data public.archive	StuffIt archive family						
+com.stuffit.archive.sitx	com.allume.stuffit-archive	StuffIt X archive		sitx	application/x-stuffitx application/x-sitx			
+com.stuffit.archive.sidx	com.allume.stuffit-archive	StuffIt X index		sidx	application/x-stuffitx-index application/x-sitx-index			
+com.stuffit.archive.sit	com.allume.stuffit-archive	StuffIt archive		sit sea	application/x-stuffit application/x-sit			
+com.adobe.flash.video	public.movie	Flash video		flv f4v f4p f4a f4b	video/x-flv			
+org.khronos.collada.digital-asset-exchange	public.xml public.audiovisual-content public.3d-content	Digital Asset Exchange (DAE)		dae				
+com.apple.imovielibrary	com.apple.package	iMovie Library		imovielibrary				
+com.apple.imovietheater	com.apple.package	iMovie Theater		theater				
+org.7-zip.7-zip-archive	public.data public.archive	7-Zip archive		7z	application/x-7z-compressed			https://www.7-zip.org/7z.html
+org.tukaani.xz-archive	public.data public.archive	xz compressed archive		xz	application/x-xz			https://tukaani.org/xz/format.html
+org.tukaani.tar-xz-archive	public.data public.archive	xz compressed tar archive		txz				https://tukaani.org/xz/format.html
+com.microsoft.cab	public.data public.archive	Microsoft Cabinet archive		cab				https://docs.microsoft.com/en-us/windows/win32/msi/cabinet-files
+public.haptics-content		Haptics content						
+com.apple.haptics.ahap	public.haptics-content public.json	Apple Haptics Audio Pattern		ahap				
+com.apple.coreml.model	public.data	Core ML Machine Learning Model		mlmodel mlkitmodel				
+com.apple.coreml.mlpackage	com.apple.package	Core ML Machine Learning Model Package		mlpackage				
+com.apple.groupactivities.activity	public.data	Group Activity		groupactivity				
+com.apple.icon-decoration		Icon Decoration	wildcard					
+com.apple.icon-decoration-position		Icon Decoration Position	wildcard					
+com.apple.icon-decoration-position.center	com.apple.icon-decoration-position	Icon Decoration Position Center						
+com.apple.icon-decoration-position.leading-bottom	com.apple.icon-decoration-position	Icon Decoration Position Leading Bottom						
+com.apple.icon-decoration-position.trailing-bottom	com.apple.icon-decoration-position	Icon Decoration Position Trailing Bottom						
+com.apple.icon-decoration-position.overlay	com.apple.icon-decoration-position	Icon Decoration Position Overlay						
+com.apple.icon-decoration.badge	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration	Icon Decoration Badge						
+com.apple.icon-decoration.emboss	com.apple.icon-decoration-position.center com.apple.icon-decoration	Icon Decoration Emboss						
+com.apple.icon-decoration.system	com.apple.icon-decoration	Icon Decoration System						
+com.apple.graphic-icon		Graphic Icon						
+com.apple.application-icon		Application Icon						
+com.apple.raw-icon		Raw Icon						
+com.apple.icon-decoration.system.unsupported	com.apple.icon-decoration.system	Icon Decoration Unsupported						
+com.apple.icon-decoration.system.caution-alert	com.apple.icon-decoration.system	Icon Decoration Alert Caution						
+com.apple.icon-decoration.system.alias	com.apple.icon-decoration-position.leading-bottom com.apple.icon-decoration.system	Icon Decoration Alias						
+com.apple.icon-decoration.system.new-folder	com.apple.icon-decoration.system	Icon Decoration New Folder						
+com.apple.icon-decoration.badge.locked	com.apple.icon-decoration-position.leading-bottom com.apple.icon-decoration.system	Icon Decoration Locked Badge						
+com.apple.icon-decoration.badge.checkmark	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration Checkmark Badge						
+com.apple.icon-decoration.badge.comments	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration Comments Badge						
+com.apple.icon-decoration.badge.drop-folder	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration Drop Folder Badge						
+com.apple.icon-decoration.badge.heart	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration Heart Badge						
+com.apple.icon-decoration.badge.in-review	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration In Review Badge						
+com.apple.icon-decoration.badge.locked-by-collaborator	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration Locked By Collaborator Badge						
+com.apple.icon-decoration.badge.locked-by-user	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration Locked By User Badge						
+com.apple.icon-decoration.badge.pinned	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration Pinned Badge						
+com.apple.icon-decoration.badge.private-folder	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration Private Folder Badge						
+com.apple.icon-decoration.badge.syncing	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration Syncing Badge						
+com.apple.icon-decoration.badge.trending	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration Trending Badge						
+com.apple.icon-decoration.badge.warning	com.apple.icon-decoration-position.trailing-bottom com.apple.icon-decoration.badge	Icon Decoration Warning Badge						
+com.apple.graphic-icon.wifi	com.apple.graphic-icon	Wireless Network Graphic Icon						
+com.apple.graphic-icon.bluetooth	com.apple.graphic-icon	Bluetooth Graphic Icon						
+com.apple.graphic-icon.vpn	com.apple.graphic-icon	VPN Graphic Icon						
+com.apple.graphic-icon.sound	com.apple.graphic-icon	Sound Graphic Icon						
+com.apple.graphic-icon.focus	com.apple.graphic-icon	Focus Graphic Icon						
+com.apple.graphic-icon.accessibility	com.apple.graphic-icon	Accessibility Graphic Icon						
+com.apple.graphic-icon.desktop	com.apple.graphic-icon	Desktop Graphic Icon						
+com.apple.graphic-icon.privacy	com.apple.graphic-icon	Privacy Graphic Icon						
+com.apple.graphic-icon.keyboard	com.apple.graphic-icon	Keyboard Graphic Icon						
+com.apple.graphic-icon.input-monitoring	com.apple.graphic-icon	Input Monitoring Graphic Icon						
+com.apple.graphic-icon.location	com.apple.graphic-icon	Location Graphic Icon						
+com.apple.graphic-icon.video-camera	com.apple.graphic-icon	Video Camera Graphic Icon						
+com.apple.graphic-icon.microphone	com.apple.graphic-icon	Microphone Graphic Icon						
+com.apple.graphic-icon.waveform	com.apple.graphic-icon	Waveform Graphic Icon						
+com.apple.graphic-icon.screen-recording	com.apple.graphic-icon	Screen Recording Graphic Icon						
+com.apple.graphic-icon.automation	com.apple.graphic-icon	Automation Graphic Icon						
+com.apple.graphic-icon.developer-tools	com.apple.graphic-icon	Developer Tools Graphic Icon						
+com.apple.graphic-icon.ethernet	com.apple.graphic-icon	Ethernet Graphic Icon						
+com.apple.graphic-icon.cellular	com.apple.graphic-icon	Cellular Graphic Icon						
+com.apple.graphic-icon.more	com.apple.graphic-icon	More Graphic Icon						
+com.apple.graphic-icon.airdrop	com.apple.graphic-icon	AirDrop Graphic Icon						
+com.apple.graphic-icon.battery	com.apple.graphic-icon	Battery Graphic Icon						
+com.apple.graphic-icon.notifications	com.apple.graphic-icon	Notifications Graphic Icon						
+com.apple.graphic-icon.search	com.apple.graphic-icon	Search Graphic Icon						
+com.apple.graphic-icon.display	com.apple.graphic-icon	Display Graphic Icon						
+com.apple.graphic-icon.account	com.apple.graphic-icon	Account Graphic Icon						
+com.apple.graphic-icon.group	com.apple.graphic-icon	Group Graphic Icon						
+com.apple.graphic-icon.internal-drive	com.apple.graphic-icon	Internal Drive Graphic Icon						
+com.apple.graphic-icon.usb	com.apple.graphic-icon	USB Graphic Icon						
+com.apple.graphic-icon.airplay-video	com.apple.graphic-icon	AirPlay Video Graphic Icon						
+com.apple.graphic-icon.screen-time	com.apple.graphic-icon	Screen Time Graphic Icon						
+com.apple.graphic-icon.subscriptions	com.apple.graphic-icon	Subscription Graphic Icon						
+com.apple.graphic-icon.thunderbolt	com.apple.graphic-icon	Thunderbolt Graphic Icon						
+com.apple.graphic-icon.airplay-audio	com.apple.graphic-icon	AirPlay Audio Graphic Icon						
+com.apple.graphic-icon.energy-saver	com.apple.graphic-icon	Energy Saver Graphic Icon						
+com.apple.graphic-icon.sd-card	com.apple.graphic-icon	SD Card Graphic Icon						
+com.apple.graphic-icon.airplane-mode	com.apple.graphic-icon	Airplane Mode Graphic Icon						
+com.apple.graphic-icon.cellular-settings	com.apple.graphic-icon	Cellular Settings Graphic Icon						
+com.apple.graphic-icon.personal-hotspot	com.apple.graphic-icon	Personal Hotspot Graphic Icon						
+com.apple.graphic-icon.gear	com.apple.graphic-icon	Gear Graphic Icon						
+com.apple.graphic-icon.control-center	com.apple.graphic-icon	Control Center Graphic Icon						
+com.apple.graphic-icon.text-size	com.apple.graphic-icon	Text Size Graphic Icon						
+com.apple.graphic-icon.wallpaper	com.apple.graphic-icon	Wallpaper Graphic Icon						
+com.apple.graphic-icon.pencil	com.apple.graphic-icon	Pencil Graphic Icon						
+com.apple.graphic-icon.face-id	com.apple.graphic-icon	Face ID Graphic Icon						
+com.apple.graphic-icon.touch-id	com.apple.graphic-icon	Touch ID Graphic Icon						
+com.apple.graphic-icon.emergency-sos	com.apple.graphic-icon	Emergency SOS Graphic Icon						
+com.apple.graphic-icon.exposure-notifications	com.apple.graphic-icon	Exposure Notifications Graphic Icon						
+com.apple.graphic-icon.passwords	com.apple.application-icon.passwords	Passwords Graphic Icon						
+com.apple.graphic-icon.calendar	com.apple.graphic-icon	Calendar Graphic Icon						
+com.apple.graphic-icon.tv-provider	com.apple.graphic-icon	TV Provider Graphic Icon						
+com.apple.graphic-icon.carrier-settings	com.apple.graphic-icon	Carrier Settings Graphic Icon						
+com.apple.graphic-icon.internal-settings	com.apple.graphic-icon	Internal Settings Graphic Icon						
+com.apple.graphic-icon.apple-connect	com.apple.graphic-icon	Apple Connect Graphic Icon						
+com.apple.graphic-icon.downtime	com.apple.graphic-icon	Downtime Graphic Icon						
+com.apple.graphic-icon.app-limits	com.apple.graphic-icon	App Limits Graphic Icon						
+com.apple.graphic-icon.communication-limits	com.apple.graphic-icon	Communication Limits Graphic Icon						
+com.apple.graphic-icon.always-allowed	com.apple.graphic-icon	Always Allowed Graphic Icon						
+com.apple.graphic-icon.content-and-privacy-restrictions	com.apple.graphic-icon	Content & Privacy Restrictions Graphic Icon						
+com.apple.graphic-icon.communication-safety	com.apple.graphic-icon	Communication Safety Graphic Icon						
+com.apple.graphic-icon.sensitive-media-check	com.apple.graphic-icon	Communication Safety Graphic Icon						
+com.apple.graphic-icon.videomail	com.apple.graphic-icon	Video Voice Mail Graphic Icon						
+com.apple.graphic-icon.mdm	com.apple.graphic-icon	MDM Graphic Icon						
+com.apple.graphic-icon.flashlight	com.apple.graphic-icon	Flashlight Graphic Icon						
+com.apple.graphic-icon.silent-mode	com.apple.graphic-icon	Silent Mode Graphic Icon						
+com.apple.graphic-icon.timer	com.apple.graphic-icon	Timer Graphic Icon						
+com.apple.graphic-icon.calculator	com.apple.graphic-icon	Calculator Graphic Icon						
+com.apple.graphic-icon.camera	com.apple.graphic-icon	Camera Graphic Icon						
+com.apple.graphic-icon.tap-to-radar	com.apple.graphic-icon	Tap To Radar Graphic Icon						
+com.apple.graphic-icon.alarm	com.apple.graphic-icon	Alarm Graphic Icon						
+com.apple.graphic-icon.apple-tv-remote-settings	com.apple.graphic-icon	Apple TV Remote Graphic Icon						
+com.apple.graphic-icon.code-scanner	com.apple.graphic-icon	Code Scanner Graphic Icon						
+com.apple.graphic-icon.dark-mode	com.apple.graphic-icon	Dark Mode Graphic Icon						
+com.apple.graphic-icon.hearing	com.apple.graphic-icon	Hearing Graphic Icon						
+com.apple.graphic-icon.home	com.apple.graphic-icon	Home Graphic Icon						
+com.apple.graphic-icon.low-power-mode	com.apple.graphic-icon	Low Power Mode Graphic Icon						
+com.apple.graphic-icon.magnifier	com.apple.graphic-icon	Magnifier Graphic Icon						
+com.apple.graphic-icon.music-recognition	com.apple.graphic-icon	Music Recognition Graphic Icon						
+com.apple.graphic-icon.notes	com.apple.graphic-icon	Notes Graphic Icon						
+com.apple.graphic-icon.quick-note	com.apple.graphic-icon	Quick Note Graphic Icon						
+com.apple.graphic-icon.performance-trace	com.apple.graphic-icon	Performance Trace Graphic Icon						
+com.apple.graphic-icon.sound-recognition	com.apple.graphic-icon	Sound Recognition Graphic Icon						
+com.apple.graphic-icon.stopwatch	com.apple.graphic-icon	Stopwatch Graphic Icon						
+com.apple.graphic-icon.voice-memos	com.apple.graphic-icon	Voice Memos Graphic Icon						
+com.apple.graphic-icon.wallet	com.apple.graphic-icon	Wallet Graphic Icon						
+com.apple.graphic-icon.keyboard-brightness	com.apple.graphic-icon	Keyboard Brightness Graphic Icon						
+com.apple.graphic-icon.stage-manager	com.apple.graphic-icon	Stage Manager Graphic Icon						
+com.apple.graphic-icon.feedback-assistant	com.apple.graphic-icon	Feedback Assistant Graphic Icon						
+com.apple.graphic-icon.r-and-d	com.apple.graphic-icon	R&D Graphic Icon						
+com.apple.graphic-icon.voice-over	com.apple.graphic-icon	VoiceOver Graphic Icon						
+com.apple.graphic-icon.zoom	com.apple.graphic-icon	Zoom Graphic Icon						
+com.apple.graphic-icon.motion	com.apple.graphic-icon	Motion Graphic Icon						
+com.apple.graphic-icon.spoken-content	com.apple.graphic-icon	Spoken Content Graphic Icon						
+com.apple.graphic-icon.audio-descriptions	com.apple.graphic-icon	Audio Descriptions Graphic Icon						
+com.apple.graphic-icon.touch	com.apple.graphic-icon	Touch Graphic Icon						
+com.apple.graphic-icon.switch-control	com.apple.graphic-icon	Switch Control Graphic Icon						
+com.apple.graphic-icon.side-button	com.apple.graphic-icon	Side Button Graphic Icon						
+com.apple.graphic-icon.tty	com.apple.graphic-icon	TTY Graphic Icon						
+com.apple.graphic-icon.subtitles-and-captioning	com.apple.graphic-icon	Subtitles & Captioning Graphic Icon						
+com.apple.graphic-icon.per-app-settings	com.apple.graphic-icon	Per-App Settings Graphic Icon						
+com.apple.graphic-icon.app-tracking-transparency	com.apple.graphic-icon	App Tracking Transparency Graphic Icon						
+com.apple.graphic-icon.local-network	com.apple.graphic-icon	Local Network Graphic Icon						
+com.apple.graphic-icon.nearby-interactions	com.apple.graphic-icon	Nearby Interactions Graphic Icon						
+com.apple.graphic-icon.microphone-access	com.apple.graphic-icon	Microphone Access Graphic Icon						
+com.apple.graphic-icon.research-sensor-and-usage-data	com.apple.graphic-icon	Research Sensor & Usage Data Graphic Icon						
+com.apple.graphic-icon.motion-and-fitness	com.apple.graphic-icon	Motion & Fitness Graphic Icon						
+com.apple.graphic-icon.safety-check	com.apple.graphic-icon	Safety Check Graphic Icon						
+com.apple.graphic-icon.private-relay	com.apple.graphic-icon	Private Relay Graphic Icon						
+com.apple.graphic-icon.hide-my-email	com.apple.graphic-icon	Hide My Email Graphic Icon						
+com.apple.graphic-icon.incoming-phone-calls	com.apple.graphic-icon	Incoming Phone Calls Graphic Icon						
+com.apple.graphic-icon.announce-phone-calls	com.apple.graphic-icon	Announce Phone Calls Graphic Icon						
+com.apple.graphic-icon.incoming-facetime-calls	com.apple.graphic-icon	Incoming FaceTime Calls Graphic Icon						
+com.apple.graphic-icon.uninstalled-apps	com.apple.graphic-icon	Uninstalled Apps Graphic Icon						
+com.apple.graphic-icon.apps-on-watch	com.apple.graphic-icon	Apps On Watch Graphic Icon						
+com.apple.graphic-icon.shareplay	com.apple.graphic-icon	SharePlay Graphic Icon						
+com.apple.graphic-icon.app-clips	com.apple.graphic-icon	App Clips Graphic Icon						
+com.apple.graphic-icon.language	com.apple.graphic-icon	Language Graphic Icon						
+com.apple.graphic-icon.apps-on-iphone	com.apple.graphic-icon	Apps On iPhone Graphic Icon						
+com.apple.graphic-icon.apps-on-ipad	com.apple.graphic-icon	Apps On iPad Graphic Icon						
+com.apple.graphic-icon.passcode	com.apple.graphic-icon	Passcode Graphic Icon						
+com.apple.graphic-icon.live-activities	com.apple.graphic-icon	Live Activities Graphic Icon						
+com.apple.graphic-icon.carplay	com.apple.graphic-icon	CarPlay Graphic Icon						
+com.apple.graphic-icon.person-passkey	com.apple.graphic-icon	Person Passkey Graphic Icon						
+com.apple.graphic-icon.screen-sharing	com.apple.graphic-icon	Screen Sharing Graphic Icon						
+com.apple.graphic-icon.file-sharing	com.apple.graphic-icon	File Sharing Graphic Icon						
+com.apple.graphic-icon.media-sharing	com.apple.graphic-icon	Media Sharing Graphic Icon						
+com.apple.graphic-icon.printer-sharing	com.apple.graphic-icon	Printer Sharing Graphic Icon						
+com.apple.graphic-icon.internet-sharing	com.apple.graphic-icon	Internet Sharing Graphic Icon						
+com.apple.graphic-icon.remote-login	com.apple.graphic-icon	Remote Login Graphic Icon						
+com.apple.graphic-icon.remote-management	com.apple.graphic-icon	Remote Management Graphic Icon						
+com.apple.graphic-icon.remote-application-scripting	com.apple.graphic-icon	Remote Application Scripting Graphic Icon						
+com.apple.graphic-icon.content-caching	com.apple.graphic-icon	Content Caching Graphic Icon						
+com.apple.graphic-icon.health-data	com.apple.graphic-icon	Health Data Graphic Icon						
+com.apple.graphic-icon.photo-library	com.apple.graphic-icon	Photo Library Graphic Icon						
+com.apple.graphic-icon.web-browsing	com.apple.graphic-icon	Web Browsing Graphic Icon						
+com.apple.graphic-icon.standby	com.apple.graphic-icon	StandBy Graphic Icon						
+com.apple.graphic-icon.remote-desktop	com.apple.graphic-icon	Remote Desktop Graphic Icon						
+com.apple.graphic-icon.home-screen	com.apple.graphic-icon	Home Screen Graphic Icon						
+com.apple.graphic-icon.auto-brightness	com.apple.graphic-icon	Auto-Brightness Graphic Icon						
+com.apple.graphic-icon.auto-lock	com.apple.graphic-icon	Auto-Lock Graphic Icon						
+com.apple.graphic-icon.ongoing-restore	com.apple.graphic-icon	Ongoing Restore Graphic Icon						
+com.apple.graphic-icon.recent-usage	com.apple.graphic-icon	Recent Usage Graphic Icon						
+com.apple.graphic-icon.journaling-suggestions	com.apple.graphic-icon	Journaling Suggestions Graphic Icon						
+com.apple.graphic-icon.app-installation	com.apple.graphic-icon	App Installation Graphic Icon						
+com.apple.graphic-icon.iphone-action-button	com.apple.graphic-icon	iPhone Action Button Graphic Icon						
+com.apple.graphic-icon.app-privacy-report	com.apple.graphic-icon	App Privacy Report Graphic Icon						
+com.apple.graphic-icon.analytics-and-improvements	com.apple.graphic-icon	Analytics & Improvements Graphic Icon						
+com.apple.graphic-icon.apple-advertising	com.apple.graphic-icon	Apple Advertising Graphic Icon						
+com.apple.graphic-icon.contactless-and-nfc	com.apple.graphic-icon	Contactless & NFC Graphic Icon						
+com.apple.graphic-icon.secure-element	com.apple.graphic-icon	Secure Element Graphic Icon						
+com.apple.graphic-icon.about-current-device	com.apple.graphic-icon	About Current Device Graphic Icon						
+com.apple.graphic-icon.software-update	com.apple.graphic-icon	Software Update Graphic Icon						
+com.apple.graphic-icon.software-update-complete	com.apple.graphic-icon	Software Update Complete Graphic Icon						
+com.apple.graphic-icon.iphone-on-iphone	com.apple.graphic-icon	iPhone on iPhone Graphic Icon						
+com.apple.graphic-icon.applecare	com.apple.graphic-icon	AppleCare Graphic Icon						
+com.apple.graphic-icon.picture-in-picture	com.apple.graphic-icon	Picture in Picture Graphic Icon						
+com.apple.graphic-icon.external-drive	com.apple.graphic-icon	External Drive Graphic Icon						
+com.apple.graphic-icon.background-app-refresh	com.apple.graphic-icon	Background App Refresh Graphic Icon						
+com.apple.graphic-icon.date-and-time	com.apple.graphic-icon	Date & Time Graphic Icon						
+com.apple.graphic-icon.autofill	com.apple.graphic-icon	Autofill Graphic Icon						
+com.apple.graphic-icon.fonts	com.apple.graphic-icon	Fonts Graphic Icon						
+com.apple.graphic-icon.dictionary	com.apple.graphic-icon	Dictionary Graphic Icon						
+com.apple.graphic-icon.device-management	com.apple.graphic-icon	Device Management Graphic Icon						
+com.apple.graphic-icon.legal-and-regulatory	com.apple.graphic-icon	Legal & Regulatory Graphic Icon						
+com.apple.graphic-icon.transfer-or-reset-iphone	com.apple.graphic-icon	Transfer or Reset iPhone Graphic Icon						
+com.apple.graphic-icon.transfer-or-reset-ipad	com.apple.graphic-icon	Transfer or Reset iPad Graphic Icon						
+com.apple.graphic-icon.matter-accessories	com.apple.graphic-icon	Matter Accessories Graphic Icon						
+com.apple.graphic-icon.game-controller	com.apple.graphic-icon	Game Controller Graphic Icon						
+com.apple.graphic-icon.trackpad-and-mouse	com.apple.graphic-icon	Trackpad & Mouse Graphic Icon						
+com.apple.graphic-icon.hidden-apps	com.apple.graphic-icon	Hidden Apps Graphic Icon						
+com.apple.graphic-icon.accessories	com.apple.graphic-icon	Accessories Graphic Icon						
+com.apple.graphic-icon.satellite	com.apple.graphic-icon	Satellite Graphic Icon						
+com.apple.graphic-icon.iphone-home-button	com.apple.graphic-icon	iPhone Home Button Graphic Icon						
+com.apple.graphic-icon.data-and-sensors	com.apple.graphic-icon	Data & Sensors Graphic Icon						
+com.apple.graphic-icon.intelligence	com.apple.application-icon.apple-intelligence							
+com.apple.graphic-icon.stolen-device-protection	com.apple.graphic-icon	Stolen Device Protection Graphic Icon						
+com.apple.graphic-icon.icloud-backup	com.apple.graphic-icon	iCloud Backup Graphic Icon						
+com.apple.graphic-icon.iphone.battery-ongoing-restore	com.apple.graphic-icon	Battery Ongoing Restore Graphic Icon - iPhone						
+com.apple.graphic-icon.ipad.battery-ongoing-restore	com.apple.graphic-icon	Battery Ongoing Restore Graphic Icon - iPad						
+com.apple.graphic-icon.account.info	com.apple.graphic-icon	Account Personal Information Graphic Icon						
+com.apple.graphic-icon.account.security	com.apple.graphic-icon	Account Sign-In and Security Graphic Icon						
+com.apple.graphic-icon.account.payment	com.apple.graphic-icon	Account Payment and Shipping Graphic Icon						
+com.apple.graphic-icon.account.subscriptions	com.apple.graphic-icon	Account Subscriptions Graphic Icon						
+com.apple.graphic-icon.account.contact-key-verification	com.apple.graphic-icon	Account Contact Key Verification Graphic Icon						
+com.apple.graphic-icon.energy	com.apple.graphic-icon	Energy Graphic Icon						
+com.apple.graphic-icon.default-apps	com.apple.graphic-icon	Default Apps Graphic Icon						
+com.apple.graphic-icon.paired-devices	com.apple.graphic-icon	Paired Devices Graphic Icon						
+com.apple.graphic-icon.critical-messages	com.apple.graphic-icon	Critical Messages Graphic Icon						
+com.apple.graphic-icon.payment-and-contactless	com.apple.application-icon	Payments & Contactless Graphic Icon						
+com.apple.graphic-icon.usb-c-port	com.apple.graphic-icon	USB-C Graphic Icon						
+com.apple.graphic-icon.no-connection	com.apple.graphic-icon	No Connection Graphic Icon						
+com.apple.graphic-icon.avp-setup	com.apple.graphic-icon	Vision Pro Setup Graphic Icon						
+com.apple.graphic-icon.extended-research-program	com.apple.graphic-icon	Extended Research Program Graphic Icon						
+com.apple.graphic-icon.screenshots	com.apple.graphic-icon	Screen Capture Graphic Icon						
+com.apple.graphic-icon.iphone.always-on-display	com.apple.graphic-icon	Always On Display Graphic Icon						
+com.apple.graphic-icon.background-security-improvements	com.apple.graphic-icon	Background Security Improvements Graphic Icon						
+com.apple.graphic-icon.repairassistant	com.apple.graphic-icon	Repair Assistant Icon						
+com.apple.graphic-icon.localcapture	com.apple.graphic-icon	Local Capture Icon						
+com.apple.application-icon.icloud	com.apple.application-icon	iCloud Application Icon						
+com.apple.application-icon.classroom	com.apple.application-icon	Classroom Application Icon						
+com.apple.application-icon.passwords	com.apple.application-icon	Passwords Application Icon						
+com.apple.application-icon.apple-intelligence	com.apple.application-icon	Apple Intelligence Application Icon						
+com.apple.application-icon.family	com.apple.application-icon	Family Application Icon						
+com.apple.application-icon.classkit	com.apple.application-icon	ClassKit Application Icon						
+com.apple.application-icon.siri	com.apple.application-icon	Siri Application Icon						
+com.apple.application-icon.siri-intelligence	com.apple.application-icon.siri	Siri Apple Intelligence Application Icon						
+com.apple.application-icon.icloud-apps	com.apple.application-icon	iCloud Apps Application Icon						
+com.apple.application-icon.icloud-custom-email-domain	com.apple.application-icon	iCloud Custom Email Domain Application Icon						
+com.apple.application-icon.icloud-hide-my-email	com.apple.application-icon	iCloud Hide My Email Application Icon						
+com.apple.application-icon.icloud-homekit-secure-video	com.apple.application-icon	iCloud HomeKit Secure Video Application Icon						
+com.apple.application-icon.icloud-private-relay	com.apple.application-icon	iCloud Private Relay Application Icon						
+com.apple.application-icon.calendar.base	com.apple.application-icon	Calendar Base Application Icon						
+com.apple.application-icon.clock.base	com.apple.application-icon	Clock Base Application Icon						
+com.apple.application-icon.clock.base.deva	com.apple.application-icon.clock.base	Devanagari Clock Base Application Icon						
+com.apple.application-icon.clock.base.arab	com.apple.application-icon.clock.base	Arabic Clock Base Application Icon						
+com.apple.application-icon.icloud-invites	com.apple.application-icon	iCloud Invites Application Icon						
+com.apple.application-icon.icloud-storage	com.apple.application-icon	iCloud Storage Application Icon						
+com.apple.application-icon.ar	com.apple.application-icon	AR Application Icon						
+com.apple.application-icon.sensor-kit	com.apple.application-icon	SensorKit Application Icon						
+com.apple.application-icon.airdrop	com.apple.application-icon	Airdrop Application Icon						
+com.apple.icon-package								
+com.apple.icon-package-attribute								
+com.apple.icon-package-attribute.embossable	com.apple.icon-package-attribute							
+com.apple.icon-package-attribute.tintable	com.apple.icon-package-attribute							
+com.apple.icon-package-attribute.optional	com.apple.icon-package-attribute							
+com.apple.icon-package.folder	com.apple.icon-package							
+com.apple.icon-package.folder.back-flap	com.apple.icon-package.folder com.apple.icon-package-attribute.tintable	Back Flap Component						
+com.apple.icon-package.folder.paper-sheet	com.apple.icon-package.folder com.apple.icon-package-attribute.optional	File Component						
+com.apple.icon-package.folder.front-flap	com.apple.icon-package.folder com.apple.icon-package-attribute.embossable com.apple.icon-package-attribute.tintable	Front Flap Component						
+com.apple.document-type	public.item	Document Type	wildcard					
+com.apple.document-type.dictionary	com.apple.document-type	Dictionary						
+com.apple.accounts-icon	com.apple.document-type	Accounts Icon						
+com.apple.legacy.actions-icon	com.apple.document-type	Actions Icon						
+com.apple.everyone-icon	com.apple.document-type	Everyone Icon						
+com.apple.legacy.general-icon	com.apple.document-type	General Icon						
+com.apple.legacy.sidebar-prefs-icon	com.apple.document-type	Sidebar Prefs Icon						
+com.apple.legacy.toolbar-advanced-icon	com.apple.document-type	Toolbar Advanced Icon						
+com.apple.legacy.toolbar-info-icon	com.apple.document-type	Toolbar Info Icon						
+com.apple.legacy.toolbar-labels-icon	com.apple.document-type	Toolbar Labels Icon						
+com.apple.legacy.clock-icon	com.apple.document-type	Clock Icon						
+com.apple.legacy.synchronize	com.apple.document-type	Synchronize						
+com.apple.legacy.finder-icon	com.apple.document-type	Finder						
+com.apple.unknown-object	com.apple.document-type	Unknown Object						
+com.apple.not-loaded	com.apple.document-type	Not Loaded						
+com.apple.legacy.window	com.apple.document-type	Window						
+com.apple.legacy.question-mark	com.apple.document-type	Question Mark						
+com.apple.legacy.eject-media	com.apple.document-type	Eject Media						
+com.apple.legacy.burn	com.apple.document-type	Burn						
+com.apple.legacy.customize-toolbar	com.apple.document-type	Customize Toolbar						
+com.apple.legacy.delete-toolbar	com.apple.document-type	Delete Toolbar						
+com.apple.legacy.right-container-arrow	com.apple.document-type	Right Container Arrow						
+com.apple.icon-overlay.private-folder	com.apple.document-type	Private Folder						
+com.apple.legacy.open-folder	com.apple.document-type	Open Folder						
+com.apple.legacy.favorite-items	com.apple.document-type	Favorite Items						
+com.apple.legacy.locked	com.apple.document-type	Locked						
+com.apple.legacy.unlocked	com.apple.document-type	Unlocked						
+com.apple.legacy.no-write	com.apple.document-type	No Write						
+com.apple.legacy.keep-arranged	com.apple.document-type	Keep Arranged						
+com.apple.legacy.grid	com.apple.document-type	Grid						
+com.apple.legacy.connect-to	com.apple.document-type	Connect To						
+com.apple.legacy.backward-arrow	com.apple.document-type	Backward Arrow						
+com.apple.legacy.forward-arrow	com.apple.document-type	Forward Arrow						
+com.apple.legacy.magnifying-glass	com.apple.document-type	Magnifying Glass						
+com.apple.legacy.erasing	com.apple.document-type	Erasing						
+com.apple.legacy.multiple-items	com.apple.document-type	Multiple Items						
+com.apple.videoapps.fcpproj	com.apple.package	Final Cut Pro for iPad Project		fcpproj				
+org.khronos.gltf	public.3d-content public.json	GL Transmission Format - JSON		gltf	model/gltf+json			
+org.khronos.glb	public.3d-content public.data	GL Transmission Format - Binary		glb	model/gltf-binary			
+io.aswf.materialx	public.3d-content public.data public.xml	MaterialX Shader Document		mtlx				
+io.aswf.openvdb	public.3d-content public.data	OpenVDB Volume		vdb				
+io.aswf.nanovdb	public.3d-content public.data	NanoVDB Volume		nvdb				
+com.autodesk.mac.fbx	public.3d-content public.data	FBX File		fbx				
+com.apple.macstudio-2023	com.apple.macstudio					Mac14,13|Mac14,14		
+com.apple.airpods-pro-gen2	com.apple.airpods-pro	AirPods Pro (2nd generation)				Device1,8212|AirPods3,1	76:8212	
+com.apple.visionpro	com.apple.device	Apple Vision Pro				RealityDevice|RealityDevice14,1		
+com.apple.virtual-vision-pro	com.apple.vision-pro	Apple Vision Pro				RealityDevice99,1|RealityDevice99,3|RealityDevice99		
+com.apple.macbookpro-14-2023	com.apple.macbookpro-14-2021	MacBook Pro				Mac14,9|Mac14,5		
+com.apple.macbookpro-14-2023-silver	com.apple.macbookpro-14-2021-silver com.apple.macbookpro-14-2023	MacBook Pro				Mac14,9@ECOLOR=1|Mac14,5@ECOLOR=1		
+com.apple.macbookpro-14-2023-space-gray	com.apple.macbookpro-14-2021-space-gray com.apple.macbookpro-14-2023	MacBook Pro				Mac14,9@ECOLOR=2|Mac14,5@ECOLOR=2		
+com.apple.macbookpro-16-2023	com.apple.macbookpro-16-2021	MacBook Pro				Mac14,10|Mac14,6		
+com.apple.macbookpro-16-2023-silver	com.apple.macbookpro-16-2021-silver com.apple.macbookpro-16-2023	MacBook Pro				Mac14,10@ECOLOR=1|Mac14,6@ECOLOR=1		
+com.apple.macbookpro-16-2023-space-gray	com.apple.macbookpro-16-2021-space-gray com.apple.macbookpro-16-2023	MacBook Pro				Mac14,10@ECOLOR=2|Mac14,6@ECOLOR=2		
+com.apple.macmini-2023	com.apple.macmini-2020	Mac mini				Mac14,3|Mac14,12		
+com.apple.beats-studio-buds-plus	com.apple.beats-studio-buds	Beats Studio Buds +				Device1,8214	76:8214	
+com.apple.beats-studio-pro	com.apple.accessory.headphones	Beats Studio Pro				Device1,8215	76:8215	
+com.apple.macbookair-15-2023	com.apple.macbookair.notched					Mac14,15		
+com.apple.macbookair-15-2023-silver	com.apple.macbookair-15-2023					Mac14,15@ECOLOR=1		
+com.apple.macbookair-15-2023-space-gray	com.apple.macbookair-15-2023					Mac14,15@ECOLOR=2		
+com.apple.macbookair-15-2023-starlight	com.apple.macbookair-15-2023					Mac14,15@ECOLOR=8		
+com.apple.macbookair-15-2023-midnight	com.apple.macbookair-15-2023					Mac14,15@ECOLOR=7		
+com.apple.macpro-2023	com.apple.macpro-2019 com.apple.macpro					Mac14,8|Mac14,8@ECOLOR=0		
+com.apple.macpro-2023-rackmount	com.apple.macpro-2019-rackmount com.apple.macpro					Mac14,8@ECOLOR=1		
+com.apple.macbookpro-14-late-2023	com.apple.macbookpro-14-2023					Mac15,3		
+com.apple.macbookpro-14-late-2023-silver	com.apple.macbookpro-14-2023-silver com.apple.macbookpro-14-late-2023					Mac15,3@ECOLOR=1		
+com.apple.macbookpro-14-late-2023-space-gray	com.apple.macbookpro-14-2023-space-gray com.apple.macbookpro-14-late-2023					Mac15,3@ECOLOR=2		
+com.apple.imac-2023	com.apple.imac-2021					Mac15,4|Mac15,5		
+com.apple.imac-2023-silver	com.apple.imac-2021-silver					Mac15,4@ECOLOR=1|Mac15,5@ECOLOR=1		
+com.apple.imac-2023-yellow	com.apple.imac-2021-yellow					Mac15,4@ECOLOR=3|Mac15,5@ECOLOR=3		
+com.apple.imac-2023-green	com.apple.imac-2021-green					Mac15,4@ECOLOR=4|Mac15,5@ECOLOR=4		
+com.apple.imac-2023-blue	com.apple.imac-2021-blue					Mac15,4@ECOLOR=5|Mac15,5@ECOLOR=5		
+com.apple.imac-2023-pink	com.apple.imac-2021-red					Mac15,4@ECOLOR=6|Mac15,5@ECOLOR=6		
+com.apple.imac-2023-purple	com.apple.imac-2021-purple					Mac15,4@ECOLOR=7|Mac15,5@ECOLOR=7		
+com.apple.imac-2023-orange	com.apple.imac-2021-orange					Mac15,4@ECOLOR=8|Mac15,5@ECOLOR=8		
+com.apple.airpods-pro-gen2-2023	com.apple.airpods-pro-gen2					Device1,8228|AirPods3,1	76:8228	
+com.apple.macbookpro-14-late-2023-2	com.apple.macbookpro-14-2023					Mac15,6|Mac15,8|Mac15,10		
+com.apple.macbookpro-14-late-2023-2-silver	com.apple.macbookpro-14-2023-silver com.apple.macbookpro-14-late-2023-2					Mac15,6@ECOLOR=1|Mac15,8@ECOLOR=1|Mac15,10@ECOLOR=1		
+com.apple.macbookpro-14-late-2023-2-space-black	com.apple.macbookpro-14-late-2023-2					Mac15,6@ECOLOR=9|Mac15,8@ECOLOR=9|Mac15,10@ECOLOR=9		
+com.apple.macbookpro-16-late-2023-2	com.apple.macbookpro-16-2023					Mac15,7|Mac15,9|Mac15,11		
+com.apple.macbookpro-16-late-2023-2-silver	com.apple.macbookpro-16-2023-silver com.apple.macbookpro-16-late-2023-2					Mac15,7@ECOLOR=1|Mac15,9@ECOLOR=1|Mac15,11@ECOLOR=1		
+com.apple.macbookpro-16-late-2023-2-space-black	com.apple.macbookpro-16-late-2023-2					Mac15,7@ECOLOR=9|Mac15,9@ECOLOR=9|Mac15,11@ECOLOR=9		
+com.apple.macbookair-13-2024	com.apple.macbookair-13-2022					Mac15,12		
+com.apple.macbookair-13-2024-silver	com.apple.macbookair-13-2022-silver com.apple.macbookair-13-2024					Mac15,12@ECOLOR=1		
+com.apple.macbookair-13-2024-space-gray	com.apple.macbookair-13-2022-space-gray com.apple.macbookair-13-2024					Mac15,12@ECOLOR=2		
+com.apple.macbookair-13-2024-starlight	com.apple.macbookair-13-2022-stardust com.apple.macbookair-13-2024					Mac15,12@ECOLOR=8		
+com.apple.macbookair-13-2024-midnight	com.apple.macbookair-13-2022-midnight com.apple.macbookair-13-2024					Mac15,12@ECOLOR=7		
+com.apple.macbookair-15-2024	com.apple.macbookair-15-2023					Mac15,13		
+com.apple.macbookair-15-2024-silver	com.apple.macbookair-15-2023-silver com.apple.macbookair-15-2024					Mac15,13@ECOLOR=1		
+com.apple.macbookair-15-2024-space-gray	com.apple.macbookair-15-2023-space-gray com.apple.macbookair-15-2024					Mac15,13@ECOLOR=2		
+com.apple.macbookair-15-2024-starlight	com.apple.macbookair-15-2023-starlight com.apple.macbookair-15-2024					Mac15,13@ECOLOR=8		
+com.apple.macbookair-15-2024-midnight	com.apple.macbookair-15-2023-midnight com.apple.macbookair-15-2024					Mac15,13@ECOLOR=7		
+com.apple.beats-solo-4	com.apple.beats-headphones	Beats Solo 4				Device1,8229	76:8229	
+com.apple.power-beats-pro-gen2	com.apple.power-beats-pro					Device1,8221|Powerb3,1	76:8221	
+com.apple.pencil-pro	com.apple.pencil	Apple Pencil Pro				Device1,1106	76:1106	
+com.apple.beats-solo-buds	com.apple.beats-headphones	Beats Solo Buds				Device1,8230	76:8230	
+com.apple.beats-pill	com.apple.beats-headphones	Beats Pill				Device1,8218	76:8218	
+com.apple.airpods-max-2024	com.apple.airpods-max					Device1,8223	76:8223	
+com.apple.airpods-gen4	com.apple.airpods	AirPods 4				Device1,8220|Device1,8222|Device1,8224|Device1,8217|Device1,8219|AirPods3,2|AirPods3,3	76:8220 76:8222 76:8224 76:8217 76:8219	
+com.apple.macbookpro-14-2024	com.apple.macbookpro-14-late-2023-2					Mac16,1		
+com.apple.macbookpro-14-2024-silver	com.apple.macbookpro-14-2023-silver com.apple.macbookpro-14-2024					Mac16,1@ECOLOR=1		
+com.apple.macbookpro-14-2024-space-black	com.apple.macbookpro-14-late-2023-2-space-black com.apple.macbookpro-14-2024					Mac16,1@ECOLOR=9		
+com.apple.imac-2024	com.apple.imac-2023					Mac16,2|Mac16,3		
+com.apple.imac-2024-silver	com.apple.imac-2023-silver com.apple.imac-2024					Mac16,2@ECOLOR=6|Mac16,3@ECOLOR=6		
+com.apple.imac-2024-yellow	com.apple.imac-2024					Mac16,2@ECOLOR=9|Mac16,3@ECOLOR=9		
+com.apple.imac-2024-green	com.apple.imac-2024					Mac16,2@ECOLOR=10|Mac16,3@ECOLOR=10		
+com.apple.imac-2024-blue	com.apple.imac-2024					Mac16,2@ECOLOR=11|Mac16,3@ECOLOR=11		
+com.apple.imac-2024-pink	com.apple.imac-2024					Mac16,2@ECOLOR=12|Mac16,3@ECOLOR=12		
+com.apple.imac-2024-purple	com.apple.imac-2024					Mac16,2@ECOLOR=13|Mac16,3@ECOLOR=13		
+com.apple.imac-2024-orange	com.apple.imac-2024					Mac16,2@ECOLOR=14|Mac16,3@ECOLOR=14		
+com.apple.macmini-2024	com.apple.macmini-2023					Mac16,10		
+com.apple.macmini-2024-2	com.apple.macmini-2024					Mac16,11		
+com.apple.macbookpro-14-2024-2	com.apple.macbookpro-14-2024					Mac16,6|Mac16,8		
+com.apple.macbookpro-14-2024-2-silver	com.apple.macbookpro-14-2024-silver com.apple.macbookpro-14-2024-2					Mac16,6@ECOLOR=1|Mac16,8@ECOLOR=1		
+com.apple.macbookpro-14-2024-2-space-black	com.apple.macbookpro-14-2024-space-black com.apple.macbookpro-14-2024-2					Mac16,6@ECOLOR=9|Mac16,8@ECOLOR=9		
+com.apple.macbookpro-16-2024	com.apple.macbookpro-16-late-2023-2					Mac16,5|Mac16,7		
+com.apple.macbookpro-16-2024-silver	com.apple.macbookpro-16-late-2023-2-silver com.apple.macbookpro-16-2024					Mac16,5@ECOLOR=1|Mac16,7@ECOLOR=1		
+com.apple.macbookpro-16-2024-space-black	com.apple.macbookpro-16-late-2023-2-space-black com.apple.macbookpro-16-2024					Mac16,5@ECOLOR=9|Mac16,7@ECOLOR=9		
+com.apple.macbookair-13-2025	com.apple.macbookair-13-2024					Mac16,12		
+com.apple.macbookair-13-2025-silver	com.apple.macbookair-13-2024-silver com.apple.macbookair-13-2025					Mac16,12@ECOLOR=1		
+com.apple.macbookair-13-2025-starlight	com.apple.macbookair-13-2024-starlight com.apple.macbookair-13-2025					Mac16,12@ECOLOR=8		
+com.apple.macbookair-13-2025-midnight	com.apple.macbookair-13-2024-midnight com.apple.macbookair-13-2025					Mac16,12@ECOLOR=7		
+com.apple.macbookair-13-2025-sky-blue	com.apple.macbookair-13-2025					Mac16,12@ECOLOR=11		
+com.apple.macbookair-15-2025	com.apple.macbookair-15-2024					Mac16,13		
+com.apple.macbookair-15-2025-silver	com.apple.macbookair-15-2024-silver com.apple.macbookair-15-2025					Mac16,13@ECOLOR=1		
+com.apple.macbookair-15-2025-starlight	com.apple.macbookair-15-2024-starlight com.apple.macbookair-15-2025					Mac16,13@ECOLOR=8		
+com.apple.macbookair-15-2025-midnight	com.apple.macbookair-15-2024-midnight com.apple.macbookair-15-2025					Mac16,13@ECOLOR=7		
+com.apple.macbookair-15-2025-sky-blue	com.apple.macbookair-15-2025					Mac16,13@ECOLOR=11		
+com.apple.beats-fit-pro-2025	com.apple.beats-fit-pro						76:8239	
+com.apple.airpods-pro-2025	com.apple.airpods-pro					AirPods3,4	76:8231	
+com.apple.macbookpro-14-2025	com.apple.macbookpro-14-2024					Mac17,2		
+com.apple.macbookpro-14-2025-silver	com.apple.macbookpro-14-2024-silver com.apple.macbookpro-14-2025					Mac17,2@ECOLOR=1		
+com.apple.macbookpro-14-2025-space-black	com.apple.macbookpro-14-2024-space-black com.apple.macbookpro-14-2025					Mac17,2@ECOLOR=9		
+com.apple.visionpro-m5	com.apple.visionpro					RealityDevice17,1		
+com.apple.default-app.side-button	com.apple.default-app-category	Side Button App						
+com.apple.macbookair-13-2026	com.apple.macbookair-13-2025					Mac17,3		
+com.apple.macbookair-13-2026-silver	com.apple.macbookair-13-2025-silver com.apple.macbookair-13-2026					Mac17,3@ECOLOR=1		
+com.apple.macbookair-13-2026-starlight	com.apple.macbookair-13-2025-starlight com.apple.macbookair-13-2026					Mac17,3@ECOLOR=8		
+com.apple.macbookair-13-2026-midnight	com.apple.macbookair-13-2025-midnight com.apple.macbookair-13-2026					Mac17,3@ECOLOR=7		
+com.apple.macbookair-13-2026-sky-blue	com.apple.macbookair-13-2025-sky-blue com.apple.macbookair-13-2026					Mac17,3@ECOLOR=11		
+com.apple.macbookair-15-2026	com.apple.macbookair-15-2025					Mac17,4		
+com.apple.macbookair-15-2026-silver	com.apple.macbookair-15-2025-silver com.apple.macbookair-15-2026					Mac17,4@ECOLOR=1		
+com.apple.macbookair-15-2026-starlight	com.apple.macbookair-15-2025-starlight com.apple.macbookair-15-2026					Mac17,4@ECOLOR=8		
+com.apple.macbookair-15-2026-midnight	com.apple.macbookair-15-2025-midnight com.apple.macbookair-15-2026					Mac17,4@ECOLOR=7		
+com.apple.macbookair-15-2026-sky-blue	com.apple.macbookair-15-2025-sky-blue com.apple.macbookair-15-2026					Mac17,4@ECOLOR=11		
+com.apple.macbookneo	com.apple.mac.notchless-laptop	MacBook Neo						
+com.apple.macbookneo-2026	com.apple.macbookneo					Mac17,5		
+com.apple.macbookneo-2026-silver	com.apple.macbookneo-2026					Mac17,5@ECOLOR=1		
+com.apple.macbookneo-2026-indigo	com.apple.macbookneo-2026					Mac17,5@ECOLOR=12		
+com.apple.macbookneo-2026-citrus	com.apple.macbookneo-2026					Mac17,5@ECOLOR=13		
+com.apple.macbookneo-2026-blush	com.apple.macbookneo-2026					Mac17,5@ECOLOR=14		
+com.apple.macbook-notchless-2026	com.apple.macbookneo-2026							
+com.apple.macbook-notchless-2026-silver	com.apple.macbookneo-2026-silver com.apple.macbookneo-2026 com.apple.macbook-notchless-2026							
+com.apple.macbook-notchless-2026-blue	com.apple.macbookneo-2026-indigo com.apple.macbookneo-2026 com.apple.macbook-notchless-2026							
+com.apple.macbook-notchless-2026-yellow	com.apple.macbookneo-2026-citrus com.apple.macbookneo-2026 com.apple.macbook-notchless-2026							
+com.apple.macbook-notchless-2026-pink	com.apple.macbookneo-2026-blush com.apple.macbookneo-2026 com.apple.macbook-notchless-2026							
+com.apple.studio-display-2026	com.apple.studio-display	Studio Display (2026)				AppleDisplay18,2		
+com.apple.macbookpro-14-2026	com.apple.macbookpro-14-2025					Mac17,7|Mac17,9		
+com.apple.macbookpro-14-2026-silver	com.apple.macbookpro-14-2024-silver com.apple.macbookpro-14-2026					Mac17,7@ECOLOR=1|Mac17,9@ECOLOR=1		
+com.apple.macbookpro-14-2026-space-black	com.apple.macbookpro-14-2024-space-black com.apple.macbookpro-14-2026					Mac17,7@ECOLOR=9|Mac17,9@ECOLOR=9		
+com.apple.macbookpro-16-2026	com.apple.macbookpro-16-2024					Mac17,6|Mac17,8		
+com.apple.macbookpro-16-2026-silver	com.apple.macbookpro-16-late-2023-2-silver com.apple.macbookpro-16-2026					Mac17,6@ECOLOR=1|Mac17,8@ECOLOR=1		
+com.apple.macbookpro-16-2026-space-black	com.apple.macbookpro-16-late-2023-2-space-black com.apple.macbookpro-16-2026					Mac17,6@ECOLOR=9|Mac17,8@ECOLOR=9		
+com.apple.studio-display-xdr-2026	com.apple.pro-display-xdr					AppleDisplay18,2		
+com.apple.airpods-max-2	com.apple.airpods-max					Device1,8237	76:8237	
+com.sony.playstation.vr2-sense.left	com.apple.spatial-gamepad	PlayStation VR2 Sense Controller (Left)						
+com.sony.playstation.vr2-sense.right	com.apple.spatial-gamepad	PlayStation VR2 Sense Controller (Right)						
+com.adobe.raw-image	public.camera-raw-image	Adobe raw image		dng	image/x-adobe-dng			
+com.dxo.raw-image	public.camera-raw-image	DxO raw image		dxo	image/x-dxo-dxo			
+com.canon.crw-raw-image	public.camera-raw-image	Canon CRW raw image		crw	image/x-canon-crw			
+com.canon.cr2-raw-image	public.camera-raw-image	Canon CR2 raw image		cr2	image/x-canon-cr2			
+com.canon.cr3-raw-image	public.camera-raw-image	Canon CR3 raw image		cr3	image/x-canon-cr3			
+com.canon.tif-raw-image	public.camera-raw-image	Canon TIF raw image		tif	image/x-canon-tif			
+com.epson.raw-image	public.camera-raw-image	Epson raw image		erf	image/x-epson-erf			
+com.fuji.raw-image	public.camera-raw-image	Fuji raw image		raf	image/x-fuji-raf			
+com.hasselblad.fff-raw-image	public.camera-raw-image	Hasselblad FFF raw image		fff	image/x-hasselblad-fff			
+com.hasselblad.3fr-raw-image	public.camera-raw-image	Hasselblad 3FR raw image		3fr	image/x-hasselblad-3fr			
+com.kodak.raw-image	public.camera-raw-image	Kodak raw image		dcr	image/x-kodak-dcr			
+com.konicaminolta.raw-image	public.camera-raw-image	Minolta raw image		mrw	image/x-minolta-mrw			
+com.leafamerica.raw-image	public.camera-raw-image	Leaf raw image		mos	image/x-leaf-mos			
+com.leica.pwl-raw-image	public.camera-raw-image	Leica PWL raw image		pwl	image/x-leica-pwl			
+com.nikon.raw-image	public.camera-raw-image	Nikon raw image		nef	image/x-nikon-nef			
+com.nikon.nrw-raw-image	public.camera-raw-image	Nikon NRW raw image		nrw	image/x-nikon-nrw			
+com.nikon.nefx-raw-image	public.camera-raw-image	Nikon raw image		nefx	image/x-nikon-nefx			
+com.olympus.raw-image	public.camera-raw-image	Olympus raw image		orf ori	image/x-olympus-orf			
+com.panasonic.raw-image	public.camera-raw-image	Panasonic raw image		raw	image/x-panasonic-raw			
+com.panasonic.rw2-raw-image	public.camera-raw-image	Panasonic raw 2 image		rw2	image/x-panasonic-rw2			
+com.leica.raw-image	public.camera-raw-image	Leica raw image		raw	image/x-leica-raw			
+com.samsung.raw-image	public.camera-raw-image	Samsung raw image		srw	image/x-samsung-srw			
+com.leica.rwl-raw-image	public.camera-raw-image	Leica raw image		rwl	image/x-leica-rwl			
+com.pentax.raw-image	public.camera-raw-image	Pentax raw image		pef	image/x-pentax-pef			
+com.sony.raw-image	public.camera-raw-image	Sony raw image		srf	image/x-sony-srf			
+com.sony.arw-raw-image	public.camera-raw-image	Sony ARW raw image		arw	image/x-sony-arw			
+com.sony.axr-raw-image	public.camera-raw-image	Sony AXR raw image		axr	image/x-sony-axr			
+com.sony.sr2-raw-image	public.camera-raw-image	Sony SR2 raw image		sr2	image/x-sony-sr2			
+com.olympus.sr-raw-image	com.olympus.raw-image	Olympus SR raw image		orf	image/x-olympus-sr			
+com.olympus.or-raw-image	com.olympus.raw-image	Olympus OR raw image		orf	image/x-olympus-or			
+com.phaseone.raw-image	public.camera-raw-image	Phase One raw image		iiq	image/x-phaseone-iiq			

@@ -165,8 +165,9 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
 
 - What newer systems added to the overlays is there for `Foundation`, `Dispatch`, `os`, `Darwin`, `ModelIO` and `QuartzCore`, as
   far as it is used most. The other ones are as of Swift 5.2: `CloudKit`, `Accelerate`, `AVFoundation`, `CoreLocation`,
-  `HomeKit`, `Photos`, `XPC` and `UniformTypeIdentifiers` miss most, and `Network` nearly all of the API of iOS 26. `simd` has no
-  math of vectors in Swift (`simd.sin`).
+  `HomeKit`, `Photos` and `XPC` miss most, and `Network` nearly all of the API of iOS 26. `UniformTypeIdentifiers` is that of
+  iOS 15 and misses `NSItemProvider` and the types since iOS 18, such as `UTType.tarArchive`. `simd` has no math of vectors in
+  Swift (`simd.sin`).
 - Of Foundation these are missing: the formats of `Duration`, `Calendar.RecurrenceRule`, `Predicate` and `Expression`,
   `LocalizedStringResource`, `URL.FormatStyle` and `URL.Template`, `ProgressManager`, `Morphology`, the typed notifications and
   the attributed strings of iOS 26.

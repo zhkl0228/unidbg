@@ -65,7 +65,11 @@ build_CoreGraphics CoreGraphics "CoreFoundation"
 build_framework Accelerate "Foundation"
 build_framework VideoToolbox "Foundation"
 build_framework CoreText "CoreFoundation"
-build_framework MobileCoreServices "CoreFoundation" -Wl,-upward_framework,Foundation
+build_framework MobileCoreServices "CoreFoundation" MobileCoreServices/{types,properties,newer_properties}.m MobileCoreServices/constants.c -O2 -Xclang -fobjc-arc \
+  -install_name /System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices -Wl,-upward_framework,Foundation \
+  -Wl,-sectcreate,__TEXT,__types,MobileCoreServices/types.txt
+build_framework CoreServices "Foundation" -Wl,-reexport_framework,MobileCoreServices
+build_framework UniformTypeIdentifiers "Foundation" -O2 ../../../resources/ios/7.1/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices
 build_framework CoreImage "CoreFoundation"
 build_framework ImageIO "Foundation"
 build_framework CoreVideo "CoreFoundation"
