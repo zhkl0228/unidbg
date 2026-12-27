@@ -99,13 +99,12 @@ public class FastTracer implements CodeHook, TraceHook {
     }
 
     private String moduleAt(long address) {
-        if (lastModule != null && address >= lastModule.base
-                && address < lastModule.base + lastModule.size) {
+        if (lastModule != null && lastModule.contains(address)) {
             return lastModule.name + "+0x" + Long.toHexString(address - lastModule.base);
         }
         Collection<Module> modules = emulator.getMemory().getLoadedModules();
         for (Module m : modules) {
-            if (address >= m.base && address < m.base + m.size) {
+            if (m.contains(address)) {
                 lastModule = m;
                 return m.name + "+0x" + Long.toHexString(address - m.base);
             }

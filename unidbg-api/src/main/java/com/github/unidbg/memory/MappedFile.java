@@ -1,0 +1,23 @@
+package com.github.unidbg.memory;
+
+/**
+ * The file that memory is mapped from, as the guest is told of it.
+ */
+public interface MappedFile {
+
+    /**
+     * @return the path that it has by now
+     */
+    String getPath();
+
+    /**
+     * @return st_dev of its stat
+     */
+    long getDevice();
+
+    /**
+     * @return st_ino of its stat
+     */
+    long getNumber();
+
+}

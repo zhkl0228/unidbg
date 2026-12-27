@@ -5,6 +5,7 @@ import com.github.unidbg.linux.syscall.Credentials;
 import com.github.unidbg.pointer.UnidbgPointer;
 import net.fornwall.jelf.ElfFile;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.LinkedHashMap;
@@ -91,8 +92,8 @@ final class AuxiliaryVector {
     /**
      * @param base what is added to the addresses in the file
      */
-    void setProgram(ElfFile file, long base, String path) {
-        values.put(AT_PHDR, base + file.ph_offset);
+    void setProgram(ElfFile file, long base, String path) throws IOException {
+        values.put(AT_PHDR, base + file.getHeadersAddress());
         values.put(AT_PHENT, (long) file.ph_entry_size);
         values.put(AT_PHNUM, (long) file.num_ph);
         values.put(AT_ENTRY, base + file.entry_point);

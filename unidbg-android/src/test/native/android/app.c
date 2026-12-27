@@ -1,5 +1,6 @@
 // A library with JNI_OnLoad and a program for AndroidAppTest, which gives what is checked here: each digit of a number tells
 // whether something was right.
+#include <dlfcn.h>
 #include <elf.h>
 #include <fcntl.h>
 #include <jni.h>
@@ -14,7 +15,8 @@
 #include <sys/system_properties.h>
 #include <unistd.h>
 
-static int initialized, loaded;
+static volatile int initialized; // else the compiler does the work of the constructor
+static int loaded;
 
 __attribute__((constructor)) static void initialize() {
   initialized = 1;
@@ -151,11 +153,12 @@ NATIVE(void, callMissing) {
 // Where the program is by the auxiliary vector, and its path.
 static int tells_of_program(char *argv[]) {
   const ElfW(Phdr) *headers = (const ElfW(Phdr) *) getauxval(AT_PHDR);
+  const ElfW(Ehdr) *header = (const ElfW(Ehdr) *) headers - 1; // they are behind it
   int is_program = 0;
   for (unsigned long i = 0; i < getauxval(AT_PHNUM); i++) {
     if (headers[i].p_type == PT_PHDR) {
-      uintptr_t base = (uintptr_t) headers - headers[i].p_vaddr;
-      is_program = memcmp((void *) base, ELFMAG, SELFMAG) == 0 && getauxval(AT_ENTRY) == base + ((const ElfW(Ehdr) *) base)->e_entry;
+      uintptr_t moved_by = (uintptr_t) headers - headers[i].p_vaddr; // 0 for app_fixed_program
+      is_program = memcmp(header, ELFMAG, SELFMAG) == 0 && getauxval(AT_ENTRY) == moved_by + header->e_entry;
     }
   }
   int result = is_program && getauxval(AT_PHENT) == sizeof(ElfW(Phdr));
@@ -164,6 +167,46 @@ static int tells_of_program(char *argv[]) {
   result += 10 * (readlink("/proc/self/exe", executable, sizeof(executable) - 1) > 0 && strcmp(path, executable) == 0);
   result += 100 * (strcmp(strrchr(path, '/') + 1, argv[0]) == 0);
   return result;
+}
+
+#ifndef PROGRAM
+#define PROGRAM "app_program"
+#endif
+
+#ifdef __LP64__ // 32-bit code has the function since Android 5
+struct found {
+  const void *headers;
+  uintptr_t moved_by;
+  int count;
+};
+
+static int look(struct dl_phdr_info *info, size_t size, void *data) {
+  struct found *found = data;
+  if (info->dlpi_phdr == found->headers) {
+    found->moved_by = info->dlpi_addr;
+    found->count++;
+  }
+  return 0;
+}
+#endif
+
+/**
+ * It starts with the header of the file, which app_fixed_program asks for at an address of its own.
+ */
+static int tells_of_base() {
+  const ElfW(Phdr) *headers = (const ElfW(Phdr) *) getauxval(AT_PHDR), *first = headers;
+  while (first->p_type != PT_LOAD) {
+    first++;
+  }
+  Dl_info info;
+  int result = dladdr(tells_of_base, &info) != 0 && info.dli_fbase == (const ElfW(Ehdr) *) headers - 1;
+#ifdef __LP64__
+  struct found found = {headers, 0, 0};
+  dl_iterate_phdr(look, &found);
+  return result * 10 + (found.count == 1 && found.moved_by == (uintptr_t) info.dli_fbase - first->p_vaddr);
+#else
+  return result * 10 + 1;
+#endif
 }
 
 int main(int argc, char *argv[]) {
@@ -177,9 +220,13 @@ int main(int argc, char *argv[]) {
         crash();
       case 'a':
         return tells_of_program(argv);
+      case 'b':
+        return tells_of_base();
+      case 'i':
+        return initialized;
     }
   }
-  static const char arguments[] = "app_program\0-v\0a.txt";
-  int result = argc == 3 && strcmp(argv[0], "app_program") == 0 && strcmp(argv[1], "-v") == 0 && strcmp(argv[2], "a.txt") == 0;
+  static const char arguments[] = PROGRAM "\0-v\0a.txt";
+  int result = argc == 3 && strcmp(argv[0], PROGRAM) == 0 && strcmp(argv[1], "-v") == 0 && strcmp(argv[2], "a.txt") == 0;
   return result * 10 + contains("/proc/self/cmdline", arguments, sizeof(arguments));
 }

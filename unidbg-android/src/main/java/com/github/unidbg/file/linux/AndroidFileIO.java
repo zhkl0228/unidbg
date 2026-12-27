@@ -44,6 +44,32 @@ public interface AndroidFileIO extends NewFileIO {
     }
 
     /**
+     * @return whether it was deleted while it is open
+     */
+    default boolean isDeleted(Emulator<?> emulator) {
+        Inode inode = getInode(emulator);
+        return inode != null && inode.getLinks() == 0;
+    }
+
+    /**
+     * @return where the link in /proc/self/fd leads to
+     */
+    default String getDescriptorPath(Emulator<AndroidFileIO> emulator) {
+        String path = getPath();
+        if (path == null || !path.startsWith("/")) {
+            return path; // of a pipe or a socket
+        }
+        return emulator.getFileSystem().getPath(this) + (isDeleted(emulator) ? " (deleted)" : "");
+    }
+
+    /**
+     * @return what /proc/self/maps calls memory that is mapped from it
+     */
+    default String getMappedPath(Emulator<AndroidFileIO> emulator) {
+        return getDescriptorPath(emulator);
+    }
+
+    /**
      * Allocates space, which makes the file longer when it ends before.
      */
     default int fallocate(int mode, long offset, long length) {

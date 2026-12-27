@@ -46,6 +46,7 @@ import com.github.unidbg.linux.file.SocketNames;
 import com.github.unidbg.linux.file.TcpSocket;
 import com.github.unidbg.linux.file.TimerFD;
 import com.github.unidbg.linux.file.UdpSocket;
+import com.github.unidbg.linux.signal.RtSigAction32;
 import com.github.unidbg.linux.signal.SigAction;
 import com.github.unidbg.linux.signal.SignalEvent;
 import com.github.unidbg.linux.signal.SignalFunction;
@@ -241,6 +242,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return growMapping(emulator, old_address.peer, oldSize, newSize);
         }
         byte[] data = old_address.getByteArray(0, Math.min(oldSize, newSize));
+        MemoryMap map = MappedMemory.find(emulator, old_address.peer);
         SharedMappings.Moved shared = getSharedMappings().move(old_address.peer, old_address.peer + oldSize);
         int prot = memory.munmap(old_address.peer, oldSize);
         final long address;
@@ -252,6 +254,9 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         UnidbgPointer pointer = UnidbgPointer.pointer(emulator, address);
         assert pointer != null;
         pointer.write(0, data, 0, data.length);
+        if (map != null) {
+            ((AndroidElfLoader) memory).moveMap(map.part(old_address.peer, newSize, map.prot), address);
+        }
         if (shared != null) {
             shared.to(pointer.peer, newSize);
         }
@@ -268,10 +273,12 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         for (long page = address + oldSize; page < address + newSize; page += emulator.getPageSize()) {
             free &= !MappedMemory.isMapped(emulator, page, 1);
         }
-        if (map == null || !free || getSharedMappings().contains(address)) {
+        if (map == null || !free || map.file != null) {
             return -UnixEmulator.ENOMEM;
         }
-        emulator.getMemory().mmap2(address + oldSize, newSize - oldSize, map.prot, AndroidElfLoader.MAP_ANONYMOUS | AndroidElfLoader.MAP_FIXED, 0, 0);
+        AndroidElfLoader loader = (AndroidElfLoader) emulator.getMemory();
+        loader.mmap2(address + oldSize, newSize - oldSize, map.prot, AndroidElfLoader.MAP_ANONYMOUS | AndroidElfLoader.MAP_FIXED, 0, 0);
+        loader.moveMap(map.part(address + oldSize, newSize - oldSize, map.prot), address + oldSize);
         return address;
     }
 
@@ -1071,7 +1078,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         int size = context.getIntArg(1);
         String path = getWorkPath(emulator);
         log.debug("getcwd buf={}, size={}, path={}", buf, size, path);
-        if (workDir != null && isDeleted(emulator, workDir)) {
+        if (workDir != null && workDir.isDeleted(emulator)) {
             return -UnixEmulator.ENOENT;
         }
         byte[] data = (path + '\0').getBytes(StandardCharsets.UTF_8);
@@ -1240,7 +1247,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         int fd = parseProcFd(path, emulator.getPid());
         if (fd >= 0) {
             AndroidFileIO file = fdMap.get(fd);
-            return file == null ? null : getDescriptorPath(emulator, file);
+            return file == null ? null : file.getDescriptorPath(emulator);
         }
         String target = readSystemLink(emulator, path);
         return target == null ? emulator.getFileSystem().readLink(path) : target;
@@ -1257,7 +1264,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             case "exe":
                 return ((AndroidElfLoader) emulator.getMemory()).getExecutable();
             case "cwd":
-                return workDir == null ? "/" : getDescriptorPath(emulator, workDir);
+                return workDir == null ? "/" : workDir.getDescriptorPath(emulator);
             case "root":
                 return "/";
             default:
@@ -1274,7 +1281,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         for (int end = path.indexOf('/', processes.length()); end != -1; end = path.indexOf('/', end + 1)) {
             String link = path.substring(0, end);
             AndroidFileIO file = fdMap.get(parseProcFd(link, emulator.getPid()));
-            String target = file == null ? readSystemLink(emulator, link) : getDescriptorPath(emulator, file);
+            String target = file == null ? readSystemLink(emulator, link) : file.getDescriptorPath(emulator);
             if (target != null && target.startsWith("/")) {
                 return target + path.substring(end);
             }
@@ -1293,22 +1300,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             content.write(buffer.getByteArray(0, read), 0, read);
         }
         return read < 0 ? null : content.toByteArray();
-    }
-
-    /**
-     * @return where the link in /proc/self/fd leads to
-     */
-    static String getDescriptorPath(Emulator<AndroidFileIO> emulator, AndroidFileIO file) {
-        String path = file.getPath();
-        if (path == null || !path.startsWith("/")) {
-            return path; // of a pipe or a socket
-        }
-        return emulator.getFileSystem().getPath(file) + (isDeleted(emulator, file) ? " (deleted)" : "");
-    }
-
-    private static boolean isDeleted(Emulator<AndroidFileIO> emulator, AndroidFileIO file) {
-        Inode inode = file.getInode(emulator);
-        return inode != null && inode.getLinks() == 0;
     }
 
     protected int mkdirat(Emulator<AndroidFileIO> emulator) {
@@ -1455,8 +1446,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         emulator.getBackend().emu_stop();
     }
 
-    private static final int SIG_ERR = -1;
-
     private Signals signals;
 
     @Override
@@ -1478,34 +1467,48 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     @Override
     protected int sigaction(Emulator<?> emulator, int signum, Pointer act, Pointer oldact) {
-        SigAction action = SigAction.create(emulator, act);
-        SigAction oldAction = SigAction.create(emulator, oldact);
+        return sigaction(emulator, signum, SigAction.create(emulator, act), SigAction.create(emulator, oldact));
+    }
+
+    /**
+     * @param action    null to ask only
+     * @param oldAction null when nobody asks for it
+     */
+    private int sigaction(Emulator<?> emulator, int signum, SigAction action, SigAction oldAction) {
         if (log.isDebugEnabled()) {
             log.debug("sigaction signum={}, action={}, oldAction={}", signum, action, oldAction);
         }
-        if (action != null && (signum == Signals.SIGKILL || signum == Signals.SIGSTOP)) {
-            if (oldAction != null) {
-                oldAction.setSaHandler(SIG_ERR);
-                oldAction.pack();
-            }
+        if (signum < 1 || signum > 64 || action != null && (signum == Signals.SIGKILL || signum == Signals.SIGSTOP)) {
             return -UnixEmulator.EINVAL;
         }
         SigAction lastAction = getSignals(emulator).getAction(signum);
-        if (action != null) { // else it only asks
+        if (action != null) {
             getSignals(emulator).setAction(signum, action);
         }
         if (oldAction != null) {
-            if (lastAction == null) {
-                oldact.write(0, new byte[oldAction.size()], 0, oldAction.size());
-            } else {
-                oldAction.setSaHandler(lastAction.getSaHandler());
-                oldAction.setSaRestorer(lastAction.getSaRestorer());
-                oldAction.setFlags(lastAction.getFlags());
-                oldAction.setMask(lastAction.getMask());
-                oldAction.pack();
-            }
+            oldAction.set(lastAction);
         }
         return 0;
+    }
+
+    /**
+     * 64-bit code has no other call. That of 32-bit code knows all 64 signals, unlike {@link #sigaction(Emulator)}.
+     */
+    protected final int rt_sigaction(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        if (context.getIntArg(3) != 8) { // the size of the mask
+            return -UnixEmulator.EINVAL;
+        }
+        if (emulator.is64Bit()) {
+            return sigaction(emulator);
+        }
+        Pointer act = context.getPointerArg(1);
+        Pointer oldact = context.getPointerArg(2);
+        RtSigAction32 action = act == null ? null : new RtSigAction32(act);
+        if (action != null) {
+            action.unpack();
+        }
+        return sigaction(emulator, context.getIntArg(0), action, oldact == null ? null : new RtSigAction32(oldact));
     }
 
     protected int kill(Emulator<?> emulator) {
@@ -2258,6 +2261,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     private static final int PR_SET_NAME = 15;
     private static final int PR_GET_NAME = 16;
     private static final int BIONIC_PR_SET_VMA = 0x53564d41;
+    private static final int PR_SET_VMA_ANON_NAME = 0;
     private static final int PR_SET_PTRACER = 0x59616d61;
 
     /**
@@ -2284,7 +2288,31 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return task == null ? emulator.getPid() : task.getId();
     }
 
-    protected final int prctl(Emulator<?> emulator, int option, long arg2, Pointer arg3, int arg4, Pointer arg5) {
+    /**
+     * The older kernels of Android leave out the memory of a file.
+     */
+    private int nameMemory(AndroidEmulator emulator, long address, long length, Pointer pointer) {
+        String name = pointer == null ? null : pointer.getString(0);
+        log.debug("prctl set vma addr=0x{}, len=0x{}, name={}", Long.toHexString(address), Long.toHexString(length), name);
+        if (address % emulator.getPageSize() != 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (length == 0) {
+            return 0;
+        }
+        AndroidElfLoader loader = (AndroidElfLoader) emulator.getMemory();
+        if (isKernelBefore(emulator, 5, 17)) {
+            return loader.nameMemory(address, length, name, false);
+        }
+        if (name != null && (name.length() >= MAX_MEMORY_NAME || !name.chars().allMatch(c -> c > 0x1f && c < 0x7f && "\\`$[]".indexOf(c) == -1))) {
+            return -UnixEmulator.EINVAL;
+        }
+        return loader.nameMemory(address, length, name, true);
+    }
+
+    private static final int MAX_MEMORY_NAME = 80; // with the 0 at its end
+
+    protected final int prctl(Emulator<?> emulator, int option, long arg2, Pointer arg3, long arg4, Pointer arg5) {
         if (log.isDebugEnabled()) {
             log.debug("prctl option=0x{}, arg2=0x{}, task={}", Integer.toHexString(option), Long.toHexString(arg2), emulator.getThreadDispatcher().getRunningTask());
         }
@@ -2305,10 +2333,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
                 buffer.setString(0, name);
                 return 0;
             case BIONIC_PR_SET_VMA:
-                if (log.isDebugEnabled()) {
-                    log.debug("prctl set vma addr={}, len={}, pointer={}, name={}", arg3, arg4, arg5, arg5.getString(0));
-                }
-                return 0;
+                return arg2 == PR_SET_VMA_ANON_NAME ? nameMemory((AndroidEmulator) emulator, UnidbgPointer.nativeValue(arg3), arg4, arg5) : -UnixEmulator.EINVAL;
             case PR_SET_PTRACER:
                 int pid = (int) arg2;
                 if (log.isDebugEnabled()) {
@@ -3449,6 +3474,26 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
     }
 
+    private String[] kernelRelease;
+
+    /**
+     * @return whether the kernel is older than this version
+     */
+    public final boolean isKernelBefore(AndroidEmulator emulator, int major, int minor) {
+        if (kernelRelease == null) {
+            kernelRelease = getKernelVersion(emulator).split(" ")[2].split("\\.");
+        }
+        int kernelMajor = Integer.parseInt(kernelRelease[0]);
+        return kernelMajor < major || kernelMajor == major && Integer.parseInt(kernelRelease[1]) < minor;
+    }
+
+    /**
+     * @return the CPU of the device that the libraries are from, as its kernel calls it
+     */
+    public final String getMachine(Emulator<?> emulator) {
+        return emulator.is64Bit() ? "aarch64" : getSdk() == 19 ? "armv7l" : "armv8l";
+    }
+
     protected int uname(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         Pointer buf = context.getPointerArg(0);
@@ -3460,8 +3505,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         String kernel = getKernelVersion((AndroidEmulator) emulator);
         String release = kernel.split(" ")[2];
         String version = kernel.substring(kernel.indexOf('#')).trim();
-        String machine = emulator.is64Bit() ? "aarch64" : getSdk() == 19 ? "armv7l" : "armv8l"; // of the device that the libraries are from
-        String[] names = {"Linux", "localhost", release, version, machine, "localdomain"};
+        String[] names = {"Linux", "localhost", release, version, getMachine(emulator), "localdomain"};
         for (int i = 0; i < names.length; i++) {
             buf.share((long) i * SYS_NMLN).setString(0, names[i]);
         }

@@ -58,8 +58,16 @@ public abstract class Module {
         return libraryFile;
     }
 
+    /**
+     * Where its memory starts, with the header of its file. A file may ask for an address behind {@link #base}, above all a
+     * program that only runs at the addresses in it, for which the base is 0.
+     */
     public long getBaseHeader() {
         return base;
+    }
+
+    public final boolean contains(long address) {
+        return address >= getBaseHeader() && address < base + size;
     }
 
     public final List<MemRegion> getRegions() {

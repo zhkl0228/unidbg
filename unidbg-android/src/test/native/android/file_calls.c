@@ -223,6 +223,16 @@ int descriptor_flags() {
   return result * 10 + (again == pipes[0] && fcntl(again, F_GETFD) == 0);
 }
 
+// 32-bit code has another number for the one that the C library calls.
+int call_fcntl() {
+  int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
+  int result = syscall(__NR_fcntl, fd, F_GETFD) == FD_CLOEXEC;
+  result = result * 10 + (syscall(__NR_fcntl, fd, F_SETFD, 0) == 0 && fcntl(fd, F_GETFD) == 0);
+  close(fd);
+  result = result * 10 + (syscall(__NR_fcntl, fd, F_GETFD) == -1 && errno == EBADF);
+  return result;
+}
+
 // What a file does not have gives an error, and nothing else happens.
 int wrong_files() {
   int epoll = epoll_create(1), pipes[2], file = make_file(DIR_PATH "wrong", "x"), dir = open(DIR_PATH, O_RDONLY | O_DIRECTORY);

@@ -255,13 +255,48 @@ public final class ElfFile {
 		return programHeaders[index].getValue();
 	}
 
+	/**
+	 * @return where the program headers are in memory: the first segment starts with the header of the file, and has them behind it.
+	 */
+	public long getHeadersAddress() throws IOException {
+		for (int i = 0; ; i++) {
+			ElfSegment segment = getProgramHeader(i);
+			if (segment.type == ElfSegment.PT_LOAD) {
+				return segment.virtual_address - segment.offset + ph_offset;
+			}
+		}
+	}
+
 	public static ElfFile fromBuffer(ByteBuffer buffer) throws ElfException {
 		return new ElfFile(buffer);
 	}
 
+	private boolean symbolVersions = true;
+
+	/**
+	 * Has the symbols found by their name only, as before Android 6. Call before anything of the file is used.
+	 */
+	public void ignoreSymbolVersions() {
+		symbolVersions = false;
+	}
+
+	boolean hasSymbolVersions() {
+		return symbolVersions;
+	}
+
+	/**
+	 * @return that of a program which does without the linker, whatever the file has
+	 */
+	public ElfDynamicStructure createEmptyDynamicStructure() throws IOException {
+		return new ElfDynamicStructure(this, parser, 0, 0);
+	}
+
+	private final ElfParser parser;
+
 	private ElfFile(ByteBuffer buffer) throws ElfException {
 		byte[] ident = new byte[16];
 		final ElfParser parser = new ElfParser(this, buffer);
+		this.parser = parser;
 
 		int bytesRead = parser.read(ident);
 		if (bytesRead != ident.length) {
@@ -292,7 +327,7 @@ public final class ElfFile {
 		num_ph = parser.readShort();
 		sh_entry_size = parser.readShort();
 		num_sh = parser.readShort();
-		if (num_sh == 0) {
+		if (num_sh == 0 && sh_offset != 0) { // Only the segments count to run a file, and it may have nothing else
 			throw new ElfException("e_shnum is SHN_UNDEF(0), which is not supported yet"
 					+ " (the actual number of section header table entries is contained in the sh_size field of the section header at index 0)");
 		}

@@ -2549,10 +2549,4 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
         return module;
     }
-
-    @Override
-    protected long getModuleBase(Module module) {
-//        return ((MachOModule) module).machHeader;
-        return super.getModuleBase(module);
-    }
 }

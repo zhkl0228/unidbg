@@ -128,17 +128,43 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
         if ("/dev/tty".equals(pathname)) {
             return FileResult.success(new NullFileIO(pathname));
         }
-        if ("/proc/self/maps".equals(pathname) || ("/proc/" + emulator.getPid() + "/maps").equals(pathname) ||
-                ("/proc/self/task/" + emulator.getPid() + "/maps").equals(pathname)) {
-            return FileResult.success(new MapsFileIO(emulator, oflags, pathname, emulator.getMemory().getLoadedModules()));
-        }
         if ("/proc/self/auxv".equals(pathname) || ("/proc/" + emulator.getPid() + "/auxv").equals(pathname)) {
             return FileResult.success(new ByteArrayFileIO(oflags, pathname, ((AndroidElfLoader) emulator.getMemory()).getAuxv()));
         }
         String process = "/proc/" + emulator.getPid() + "/";
         String name = pathname.startsWith(process) ? "/proc/self/" + pathname.substring(process.length()) : pathname;
-        AndroidFileIO file = exists(pathname) ? null : openProcess(name, oflags, pathname);
+        AndroidFileIO file = openMaps(name, oflags, pathname);
+        if (file == null && !exists(pathname)) {
+            file = openProcess(name, oflags, pathname);
+        }
         return file == null ? super.open(pathname, oflags) : FileResult.success(file);
+    }
+
+    /**
+     * It tells of the libraries that are loaded here, so a file under the root directory does not take its place. An
+     * {@link com.github.unidbg.file.IOResolver} does.
+     *
+     * @return null when the path is none of a maps file
+     */
+    private AndroidFileIO openMaps(String name, int oflags, String pathname) {
+        if ("/proc/self/maps".equals(name)) { // older kernels tell other things in it than in that of the main thread
+            return new MapsFileIO(emulator, oflags, pathname, emulator.getMemory().getLoadedModules());
+        }
+        int tid = getThread(name, "maps");
+        return tid == -1 ? null : new MapsFileIO(emulator, oflags, pathname, emulator.getMemory().getLoadedModules(), tid);
+    }
+
+    /**
+     * @return the thread that has the file of this name in /proc/self/task, -1 for none
+     */
+    private int getThread(String path, String name) {
+        final String tasks = "/proc/self/task/";
+        final int end = path.lastIndexOf('/');
+        if (!path.startsWith(tasks) || end <= tasks.length() || !path.substring(end + 1).equals(name)) {
+            return -1;
+        }
+        int tid = Integer.parseInt(path.substring(tasks.length(), end));
+        return tid == emulator.getPid() || emulator.getThreadDispatcher().getTask(tid) != null ? tid : -1;
     }
 
     /**
@@ -147,8 +173,6 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
      * @return null when it is none of the files of the process that are known here
      */
     private AndroidFileIO openProcess(String name, int oflags, String pathname) {
-        final String tasks = "/proc/self/task/";
-        final String comm = "/comm";
         if ("/proc/self/stat".equals(name)) {
             return new ByteArrayFileIO(oflags, pathname, getProcessStat().getBytes(StandardCharsets.UTF_8));
         }
@@ -156,16 +180,8 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
             String commandLine = ((AndroidElfLoader) emulator.getMemory()).getCommandLine();
             return new ByteArrayFileIO(oflags, pathname, commandLine.getBytes(StandardCharsets.UTF_8));
         }
-        if ("/proc/self/comm".equals(name)) {
-            return new ThreadNameFileIO(oflags, pathname, emulator, emulator.getPid());
-        }
-        if (name.startsWith(tasks) && name.endsWith(comm)) {
-            int tid = Integer.parseInt(name.substring(tasks.length(), name.length() - comm.length()));
-            if (tid == emulator.getPid() || emulator.getThreadDispatcher().getTask(tid) != null) {
-                return new ThreadNameFileIO(oflags, pathname, emulator, tid);
-            }
-        }
-        return null;
+        int tid = "/proc/self/comm".equals(name) ? emulator.getPid() : getThread(name, "comm");
+        return tid == -1 ? null : new ThreadNameFileIO(oflags, pathname, emulator, tid);
     }
 
     /** What the clock of the times in it has: the USER_HZ of Linux is 100 */

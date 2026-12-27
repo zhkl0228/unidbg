@@ -9,7 +9,9 @@ public interface SymbolLocator {
     ElfSymbol getELFSymbolByName(String name) throws IOException;
 
     /**
-     * Any symbol of the name has the version when nothing tells of versions.
+     * What the linker finds. Any symbol of the name has the version when nothing tells of versions.
+     *
+     * @param version null for the default one
      */
     default ElfSymbol getELFSymbolByName(String name, String version) throws IOException {
         return getELFSymbolByName(name);

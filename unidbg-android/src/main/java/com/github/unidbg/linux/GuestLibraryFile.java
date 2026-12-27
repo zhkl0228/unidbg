@@ -39,6 +39,13 @@ final class GuestLibraryFile implements LibraryFile {
         return offset == other.offset && inode == other.inode && (inode != null || path.equals(other.path));
     }
 
+    /**
+     * @return null when the file has none
+     */
+    Inode getInode() {
+        return inode;
+    }
+
     long getOffset() {
         return offset;
     }

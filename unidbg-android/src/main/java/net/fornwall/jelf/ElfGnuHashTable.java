@@ -1,7 +1,7 @@
 package net.fornwall.jelf;
 
 import java.io.IOException;
-import java.util.function.IntPredicate;
+import java.util.function.Predicate;
 
 class ElfGnuHashTable implements HashTable {
 
@@ -50,7 +50,7 @@ class ElfGnuHashTable implements HashTable {
     }
 
     @Override
-    public ElfSymbol getSymbol(ElfSymbolStructure symbolStructure, String symbolName, IntPredicate filter) throws IOException {
+    public ElfSymbol getSymbol(ElfSymbolStructure symbolStructure, String symbolName, Predicate<ElfSymbol> filter) throws IOException {
         if (symbolName == null) {
             return null;
         }
@@ -79,7 +79,7 @@ class ElfGnuHashTable implements HashTable {
             // before parsing a symbol and allocating its name.
             if ((chainHash | 1) == ((int) hash | 1)) {
                 ElfSymbol symbol = symbolStructure.getELFSymbol(n);
-                if (symbolName.equals(symbol.getName()) && filter.test(n)) {
+                if (symbolName.equals(symbol.getName()) && filter.test(symbol)) {
                     return symbol;
                 }
             }

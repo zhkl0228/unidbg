@@ -60,7 +60,7 @@ public class LinuxModule extends Module {
             log.debug("createVirtualModule first=0x{}, last=0x{}, base=0x{}, size=0x{}", Long.toHexString(first.peer), Long.toHexString(last.peer), Long.toHexString(base), Long.toHexString(size));
         }
 
-        LinuxModule module = new LinuxModule(base, base, size, name, null,
+        LinuxModule module = new LinuxModule(0, base, base, size, name, null,
                 Collections.emptyList(), Collections.emptyList(),
                 Collections.emptyMap(), Collections.emptyList(),
                 null, null, null, null, null, null,
@@ -92,18 +92,24 @@ public class LinuxModule extends Module {
     private final ElfSection symbolTableSection;
     public final ElfFile elfFile;
     public final ElfDynamicStructure dynamicStructure;
-    public final long virtualBase;
+    private final long headersAddress;
+    private final long virtualBase;
     private final InitFunctionFilter initFunctionFilter;
     final ThreadLocals.Segment threadLocalSegment;
     private final AndroidElfLoader loader;
 
-    LinuxModule(long virtualBase, long base, long size, String name, SymbolLocator dynsym,
+    /**
+     * @param headersAddress of the program headers
+     * @param virtualBase    where its first segment starts
+     */
+    LinuxModule(long headersAddress, long virtualBase, long base, long size, String name, SymbolLocator dynsym,
                 List<ModuleSymbol> unresolvedSymbol, List<InitFunction> initFunctionList, Map<String, Module> neededLibraries, List<MemRegion> regions,
                 MemoizedObject<ArmExIdx> armExIdx, MemoizedObject<GnuEhFrameHeader> ehFrameHeader,
                 ElfSection symbolTableSection, ElfFile elfFile, ElfDynamicStructure dynamicStructure, LibraryFile libraryFile,
                 InitFunctionFilter initFunctionFilter, ThreadLocals.Segment threadLocalSegment, AndroidElfLoader loader) {
         super(name, base, size, neededLibraries, regions, libraryFile);
 
+        this.headersAddress = headersAddress;
         this.virtualBase = virtualBase;
         this.dynsym = dynsym;
         this.unresolvedSymbol = unresolvedSymbol;
@@ -116,6 +122,15 @@ public class LinuxModule extends Module {
         this.initFunctionFilter = initFunctionFilter;
         this.threadLocalSegment = threadLocalSegment;
         this.loader = loader;
+    }
+
+    public long getHeadersAddress() {
+        return headersAddress;
+    }
+
+    @Override
+    public long getBaseHeader() {
+        return virtualBase;
     }
 
     /**
@@ -311,7 +326,7 @@ public class LinuxModule extends Module {
         return unresolvedSymbol;
     }
 
-    final Map<String, ModuleSymbol> resolvedSymbols = new HashMap<>();
+    final List<ModuleSymbol> resolvedSymbols = new ArrayList<>();
     private final Map<Long, ImportedSymbol> importedSymbolsByRelocationAddress = new HashMap<>();
 
     void registerImportedSymbol(long relocationAddress, String moduleName, String symbolName, long targetAddress) {
@@ -347,11 +362,8 @@ public class LinuxModule extends Module {
      * @return null when the library itself does not have it
      */
     Symbol findSymbol(String name, String version) {
-        if (version == null) {
-            return findSymbolByName(name, false);
-        }
         try {
-            ElfSymbol elfSymbol = dynsym == null ? null : dynsym.getELFSymbolByName(name, version);
+            ElfSymbol elfSymbol = getELFSymbolByName(name, version);
             return elfSymbol != null && !elfSymbol.isUndef() ? new LinuxSymbol(this, elfSymbol) : findRegisteredSymbol(name);
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -360,6 +372,13 @@ public class LinuxModule extends Module {
 
     public ElfSymbol getELFSymbolByName(String name) throws IOException {
         return dynsym.getELFSymbolByName(name);
+    }
+
+    /**
+     * @param version null for the default one
+     */
+    final ElfSymbol getELFSymbolByName(String name, String version) throws IOException {
+        return dynsym == null ? null : dynsym.getELFSymbolByName(name, version);
     }
 
     @Override
@@ -409,11 +428,11 @@ public class LinuxModule extends Module {
             argv.add(memory.writeStackString(argument));
         }
 
-        if (argc % 2 == 0) { // alignment sp
-            memory.allocateStack(emulator.getPointerSize());
-        }
+        byte[] auxv = ((AndroidElfLoader) memory).getAuxv();
+        // argc and argv, no environment, and the NULL that each of the two lists ends with: the program starts at a multiple of 16
+        int size = (1 + argc + 1 + 1) * emulator.getPointerSize() + auxv.length;
+        memory.allocateStack((int) ((memory.allocateStack(0).peer - size) & 15));
 
-        byte[] auxv = ((AndroidElfLoader) memory).getAuxv(); // pairs
         Pointer auxvPointer = memory.allocateStack(auxv.length);
         assert auxvPointer != null;
         auxvPointer.write(0, auxv, 0, auxv.length);
@@ -435,7 +454,7 @@ public class LinuxModule extends Module {
 
         UnidbgPointer kernelArgumentBlock = memory.allocateStack(emulator.getPointerSize());
         assert kernelArgumentBlock != null;
-        kernelArgumentBlock.setInt(0, argc);
+        kernelArgumentBlock.setPointer(0, UnidbgPointer.pointer(emulator, argc));
 
         if (log.isDebugEnabled()) {
             UnidbgPointer sp = memory.allocateStack(0);

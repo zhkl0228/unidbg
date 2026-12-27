@@ -34,7 +34,7 @@ public class SigAction64 extends SigAction {
         this.sa_restorer = sa_restorer;
     }
 
-    public int sa_flags; // unsigned long
+    public long sa_flags;
     public long sa_mask;
 
     @Override
@@ -49,12 +49,12 @@ public class SigAction64 extends SigAction {
 
     @Override
     public int getFlags() {
-        return sa_flags;
+        return (int) sa_flags;
     }
 
     @Override
     public void setFlags(int flags) {
-        this.sa_flags = flags;
+        this.sa_flags = flags & 0xffffffffL;
     }
 
     @Override

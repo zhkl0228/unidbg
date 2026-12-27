@@ -125,6 +125,29 @@ public final class ElfSymbol {
         return this;
     }
 
+	private MemoizedObject<ElfSymbolVersions> versions;
+	private int index;
+
+	/**
+	 * @param versions null when the library has none
+	 */
+	ElfSymbol setVersions(MemoizedObject<ElfSymbolVersions> versions, int index) {
+		this.versions = versions;
+		this.index = index;
+		return this;
+	}
+
+	/**
+	 * @return the version that the library defines this symbol in, or needs it in, null for none
+	 */
+	public String getVersion() throws IOException {
+		return versions == null ? null : versions.getValue().getVersion(index);
+	}
+
+	int getIndex() {
+		return index;
+	}
+
     /** Returns the binding for this symbol. */
 	public int getBinding() {
 		return info >> 4;

@@ -285,6 +285,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 126:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, sigprocmask(emulator));
                     return;
+                case 174:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, rt_sigaction(emulator));
+                    return;
                 case 175:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, rt_sigprocmask(emulator));
                     return;
@@ -403,6 +406,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     syscall = "madvise";
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, madvise(emulator));
                     return;
+                case 55: // fcntl, for which the C library has fcntl64
                 case 221:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, fcntl(backend, emulator));
                     return;
@@ -889,7 +893,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
 
     private int prctl(Emulator<?> emulator) {
         Arm32RegisterContext context = emulator.getContext();
-        return prctl(emulator, context.getR0Int(), context.getR1Long(), context.getR2Pointer(), context.getR3Int(), context.getR4Pointer());
+        return prctl(emulator, context.getR0Int(), context.getR1Long(), context.getR2Pointer(), context.getR3Long(), context.getR4Pointer());
     }
 
     private int fcntl(Backend backend, Emulator<?> emulator) {

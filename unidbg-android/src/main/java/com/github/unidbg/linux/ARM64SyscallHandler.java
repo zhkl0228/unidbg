@@ -313,7 +313,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, rt_sigsuspend(emulator));
                     return;
                 case 134:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sigaction(emulator));
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, rt_sigaction(emulator));
                     return;
                 case 72:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, pselect6(emulator));
@@ -673,7 +673,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
 
     private int prctl(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        return prctl(emulator, context.getIntArg(0), context.getLongArg(1), context.getPointerArg(2), context.getIntArg(3), context.getPointerArg(4));
+        return prctl(emulator, context.getIntArg(0), context.getLongArg(1), context.getPointerArg(2), context.getLongArg(3), context.getPointerArg(4));
     }
 
     protected long ptrace(Emulator<?> emulator) {

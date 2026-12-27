@@ -1099,7 +1099,7 @@ public abstract class AbstractARMDebugger implements Debugger {
                 filterAddress = Utils.parseNumber(filter);
             }
             for (Module module : memory.getLoadedModules()) {
-                if (filter == null || module.getPath().toLowerCase().contains(filter.toLowerCase()) || (filterAddress >= module.base && filterAddress < module.base + module.size)) {
+                if (filter == null || module.getPath().toLowerCase().contains(filter.toLowerCase()) || module.contains(filterAddress)) {
                     sb.append(String.format("[%3s][", index++));
                     ARM.appendHex(sb, FilenameUtils.getName(module.name), maxLengthSoName.length(), ' ', false);
                     sb.append("] [");

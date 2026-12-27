@@ -1,2 +1,2 @@
-V_1 { global: answer; };
+V_1 { global: answer; obsolete; };
 V_2 { global: answer; } V_1;

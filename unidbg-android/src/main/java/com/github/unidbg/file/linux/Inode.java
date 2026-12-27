@@ -16,13 +16,30 @@ import java.util.Map;
  */
 public final class Inode extends BaseInode {
 
+    private static final long DISK = 0xb319; // a partition of the flash, mmcblk0p25
+    private static final long MEMORY = 1; // the file system of memfd_create, of no disk
+
+    private final long device;
+
     /**
      * The extended attributes by their names, in the order in which the guest set them.
      */
     private final Map<String, byte[]> attributes = new LinkedHashMap<>();
 
     Inode(long number, File file) {
+        this(number, file, DISK);
+    }
+
+    private Inode(long number, File file, long device) {
         super(number, file);
+        this.device = device;
+    }
+
+    /**
+     * @return the number of what the file is on, with the major number above the lowest 8 bits
+     */
+    public long getDevice() {
+        return device;
     }
 
     private int type; // S_IFSOCK or S_IFIFO, 0 for any other file
@@ -112,7 +129,7 @@ public final class Inode extends BaseInode {
      * @return that of a file in memory, which has no name in the file system
      */
     public static Inode createNameless(int mode) {
-        Inode inode = new Inode(nextAnonymous(), null);
+        Inode inode = new Inode(nextAnonymous(), null, MEMORY);
         inode.setDeleted();
         inode.setMode(mode);
         return inode;
@@ -123,7 +140,7 @@ public final class Inode extends BaseInode {
      */
     public void stat(StatStructure stat, int hostType, int links, long size) {
         int type = isSocket() ? IO.S_IFSOCK : hostType;
-        stat.st_dev = 1;
+        stat.st_dev = device;
         stat.setSt_ino(getNumber());
         stat.st_mode = getMode(type, 0777);
         stat.st_nlink = isDeleted() ? 0 : links;

@@ -202,15 +202,63 @@ public class AndroidAppTest extends AbstractJni {
 
     @Test
     public void program() throws IOException {
-        for (String abi : new String[]{ARM64, ARM}) {
-            check(binary(abi, "app_program"), ARM64.equals(abi), null, app -> {
+        checkProgram("app_program", null);
+    }
+
+    /**
+     * It is not position-independent, which the linker takes until Android 4.4.
+     */
+    @Test
+    public void fixedProgram() throws IOException {
+        checkProgram("app_fixed_program", null);
+        checkProgram("app_fixed_program", builder -> builder.setSdk(19));
+    }
+
+    private void checkProgram(String name, Function<AndroidApp.Builder, AndroidApp.Builder> options) throws IOException {
+        for (String abi : options == null ? new String[]{ARM64, ARM} : new String[]{ARM}) {
+            check(binary(abi, name), ARM64.equals(abi), options, app -> {
                 assertEquals(11, app.run("-v", "a.txt"));
                 assertEquals(5, app.run("exit"));
                 assertEquals(6, app.run("thread"));
                 assertEquals(111, app.run("auxv"));
+                assertEquals(1, app.run("init"));
+                assertEquals(11, app.run("base"));
                 IllegalStateException failure = assertThrows(IllegalStateException.class, () -> app.run("crash"));
                 assertNotNull(failure.getCause());
             });
+        }
+    }
+
+    /**
+     * It has no linker, and relocates itself. The one that is not position-independent has to be at its addresses.
+     */
+    @Test
+    public void staticProgram() throws IOException {
+        for (String abi : new String[]{ARM64, ARM}) {
+            for (String name : new String[]{"static_program", "static_pie_program"}) {
+                check(binary(abi, name), ARM64.equals(abi), null, app -> assertEquals(11, app.run("first", "second")));
+            }
+        }
+    }
+
+    /**
+     * To run a program the kernel only looks at the segments.
+     */
+    @Test
+    public void programWithoutSections() throws IOException {
+        for (String abi : new String[]{ARM64, ARM}) {
+            boolean is64Bit = ARM64.equals(abi);
+            byte[] elf = FileUtils.readFileToByteArray(binary(abi, "static_pie_program"));
+            ByteBuffer header = ByteBuffer.wrap(elf).order(ByteOrder.LITTLE_ENDIAN);
+            if (is64Bit) {
+                header.putLong(0x28, 0); // e_shoff
+            } else {
+                header.putInt(0x20, 0);
+            }
+            header.putInt(is64Bit ? 0x3c : 0x30, 0); // e_shnum and e_shstrndx
+            File program = new File(folder.newFolder(), "program");
+            FileUtils.writeByteArrayToFile(program, elf);
+            check(program, is64Bit, null, app -> assertEquals(11, app.run("first", "second")));
         }
     }
 

@@ -46,8 +46,7 @@ take out what gets done, and add what a change leaves open.
 - `mkdir`, `rename` and `open` with `O_CREAT` make the parents of the path too, where a device fails with `ENOENT`: the
   root directory does not have all the directories that a device has.
 - `fallocate` only makes a file longer. The other modes, such as `FALLOC_FL_PUNCH_HOLE`, fail with `EOPNOTSUPP`.
-- `/proc/self/maps` has segments of a library that start where their content does, not at the page, all with the offset 0
-  and the inode 0.
+- `/proc/self/maps` has neither the linker nor `[vdso]`, nor what ART maps, none of which is there.
 - The link in `/proc/self/fd` leads to one of the names of a file that has several, not always to that it was opened with.
 - On Windows a directory cannot be renamed while the guest has a file in it open, `rename` throws then.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready and `select` ignores its timeout, unless a
@@ -94,15 +93,12 @@ take out what gets done, and add what a change leaves open.
 
 ### Loading
 
-- A relocation gets the default version of a symbol, also when the library that has it asks for another one. `dlvsym` looks
-  at the version.
 - `dlopen` succeeds when a library that is needed is missing, or a symbol: the log tells, and the call of the symbol fails.
 - The namespaces of the linker since Android 7 are not there: every library sees every other, and the namespace that
   `android_dlopen_ext` gets does not count. Its flags about the memory of the relocations (`ANDROID_DLEXT_WRITE_RELRO`,
   `ANDROID_DLEXT_USE_RELRO`) have no effect, and the log warns of it.
 - The auxiliary vector does not tell where the linker is (`AT_BASE`), and for an app not where its program is (`AT_PHDR`,
   `AT_ENTRY`): neither of them is in memory.
-- A program that is linked statically does not load, as it has no dynamic section.
 - With the libraries of Android 16 (`AndroidResolver(36)`), which are for 64-bit code only: their properties are those of
   the emulator of the Android SDK, and there are no system libraries of the versions between 6.0 and 16.
 

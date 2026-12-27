@@ -105,6 +105,43 @@ long old_action() {
   return result * 10 + (old.sa_handler == SIG_IGN);
 }
 
+// What the kernel takes, which the C library fills in for sigaction. 32-bit code has an older call for that as well.
+struct kernel_action {
+  void *handler;
+  unsigned long flags;
+  void *restorer;
+  unsigned long mask[8 / sizeof(long)];
+};
+
+static uint64_t get_mask(const struct kernel_action *action) {
+  uint64_t set;
+  memcpy(&set, action->mask, sizeof(set));
+  return set;
+}
+
+long real_time_action() {
+  const int signo = 40;
+  const uint64_t set = 1ULL << (50 - 1) | 1ULL << (SIGUSR1 - 1);
+  struct kernel_action action, old;
+  memset(&action, 0, sizeof(action));
+  action.handler = info_handler;
+  action.flags = SA_SIGINFO | SA_RESTART;
+  memcpy(action.mask, &set, sizeof(set));
+  long result = syscall(__NR_rt_sigaction, signo, &action, NULL, 8) == 0;
+  memset(&old, 0xff, sizeof(old));
+  result = result * 10 + (syscall(__NR_rt_sigaction, signo, NULL, &old, 8) == 0 && old.handler == info_handler && old.flags == action.flags && get_mask(&old) == set);
+  handled = 0;
+  result = result * 10 + (queue(signo, 7) == 0 && handled == signo && received.si_value.sival_int == 7);
+  action.handler = SIG_DFL;
+  action.flags = 0;
+  memset(action.mask, 0, sizeof(action.mask));
+  syscall(__NR_rt_sigaction, signo, &action, &old, 8);
+  result = result * 10 + (old.handler == info_handler && syscall(__NR_rt_sigaction, signo, NULL, &old, 8) == 0 && old.handler == SIG_DFL && old.flags == 0 && get_mask(&old) == 0);
+  result = result * 10 + (error(syscall(__NR_rt_sigaction, signo, &action, NULL, 4)) == EINVAL);
+  result = result * 10 + (error(syscall(__NR_rt_sigaction, 65, &action, NULL, 8)) == EINVAL && error(syscall(__NR_rt_sigaction, 0, NULL, &old, 8)) == EINVAL);
+  return result * 10 + (error(syscall(__NR_rt_sigaction, SIGKILL, &action, NULL, 8)) == EINVAL && syscall(__NR_rt_sigaction, SIGKILL, NULL, &old, 8) == 0);
+}
+
 long ignored() {
   handle(SIGUSR1, SIG_IGN);
   int sent = kill(getpid(), SIGUSR1);

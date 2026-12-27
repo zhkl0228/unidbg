@@ -1,6 +1,7 @@
 package com.github.unidbg.linux.file;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -37,6 +38,14 @@ class Ashmem extends DriverFileIO {
         }
 
         return super.ioctl(emulator, request, argp);
+    }
+
+    /**
+     * The memory is a file of its own, which never has a name in the file system.
+     */
+    @Override
+    public String getMappedPath(Emulator<AndroidFileIO> emulator) {
+        return "/dev/ashmem" + (name == null ? "" : "/" + name) + " (deleted)";
     }
 
     @Override

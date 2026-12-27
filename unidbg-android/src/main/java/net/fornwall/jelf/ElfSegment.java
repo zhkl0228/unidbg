@@ -46,6 +46,8 @@ public class ElfSegment {
 	public static final int PT_LOOS = 0x60000000;
 	/** EH frame segment */
 	public static final int PT_GNU_EH_FRAME = 0x6474e550;
+	/** What is only written to by relocations. */
+	public static final int PT_GNU_RELRO = 0x6474e552;
 	/** Upper bound of the range reserved for operating system-specific semantics. */
 	public static final int PT_HIOS = 0x6fffffff;
 	/** Lower bound of the range reserved for processor-specific semantics. */
@@ -75,7 +77,6 @@ public class ElfSegment {
 	public final long alignment; // Elf32_Word
 
 	private MemoizedObject<String> ptInterpreter;
-	private MemoizedObject<PtLoadData> ptLoad;
 	private MemoizedObject<GnuEhFrameHeader> ehFrameHeader;
 	private MemoizedObject<ElfDynamicStructure> dynamicStructure;
 	private MemoizedObject<ArmExIdx> arm_exidx;
@@ -133,22 +134,6 @@ public class ElfSegment {
 					while ((b = parser.readUnsignedByte()) != 0)
 						buffer.append((char) b);
 					return buffer.toString();
-				}
-			};
-			break;
-		case PT_LOAD:
-			ptLoad = new MemoizedObject<PtLoadData>() {
-				@Override
-				protected PtLoadData computeValue() throws ElfException {
-					long segmentOffset = ElfSegment.this.offset;
-					int capacity = parser.getCapacity();
-					if (segmentOffset >= capacity) {
-						return new PtLoadData(ByteBuffer.allocate(0), 0);
-					}
-					parser.seek(segmentOffset);
-					int readSize = (int) Math.min(file_size, capacity - segmentOffset);
-					ByteBuffer buffer = parser.readBuffer(readSize);
-					return new PtLoadData(buffer, readSize);
 				}
 			};
 			break;
@@ -216,6 +201,9 @@ public class ElfSegment {
 		case PT_GNU_EH_FRAME:
 			typeString = "PT_GNU_EH_FRAME";
 			break;
+		case PT_GNU_RELRO:
+			typeString = "PT_GNU_RELRO";
+			break;
 		case PT_ARM_EXIDX:
 			typeString = "PT_ARM_EXIDX";
 			break;
@@ -251,10 +239,6 @@ public class ElfSegment {
 	/** Only for {@link #PT_INTERP} headers. */
 	public String getInterpreter() throws IOException {
 		return (ptInterpreter == null) ? null : ptInterpreter.getValue();
-	}
-
-	public PtLoadData getPtLoadData() throws IOException {
-		return ptLoad == null ? null : ptLoad.getValue();
 	}
 
 	public ElfDynamicStructure getDynamicStructure() throws IOException {

@@ -1,26 +1,48 @@
 package com.github.unidbg.linux.file;
 
+import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.FileIO;
+import com.github.unidbg.linux.AndroidElfLoader;
+import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.memory.MemRegion;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryMap;
+import com.github.unidbg.pointer.UnidbgPointer;
+import com.github.unidbg.thread.BaseTask;
+import com.github.unidbg.thread.Task;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.UnicornConst;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
 
+/**
+ * /proc/self/maps: a line for each mapping, as show_map_vma of the kernel writes them.
+ */
 public class MapsFileIO extends ByteArrayFileIO implements FileIO {
 
     private static final Logger log = LoggerFactory.getLogger(MapsFileIO.class);
 
+    /**
+     * @param modules the libraries to tell of. The memory of others is left out.
+     */
     public MapsFileIO(Emulator<?> emulator, int oflags, String path, Collection<Module> modules) {
         super(oflags, path, getMapsData(emulator, modules, null));
+    }
+
+    /**
+     * That of one thread, in /proc/self/task.
+     */
+    public MapsFileIO(Emulator<?> emulator, int oflags, String path, Collection<Module> modules, int thread) {
+        super(oflags, path, getMapsData(emulator, modules, null, thread));
     }
 
     @SuppressWarnings("unused")
@@ -32,92 +54,116 @@ public class MapsFileIO extends ByteArrayFileIO implements FileIO {
         super(oflags, path, bytes);
     }
 
-    protected static byte[] getMapsData(Emulator<?> emulator, Collection<Module> modules, String additionContent) {
-        List<MemRegion> list = new ArrayList<>(modules.size());
-        for (Module module : modules) {
-            list.addAll(module.getRegions());
-        }
-        Collections.sort(list);
-        List<MapItem> items = new ArrayList<>();
-        for (MemRegion memRegion : list) {
-            items.add(new MapItem(memRegion.virtualAddress, memRegion.end, memRegion.perms, 0, "b3:19", memRegion.getName()));
-        }
-        long stackSize = (long) Memory.STACK_SIZE_OF_PAGE * emulator.getPageSize();
-        items.add(new MapItem(Memory.STACK_BASE - stackSize, Memory.STACK_BASE, UnicornConst.UC_PROT_WRITE | UnicornConst.UC_PROT_READ, 0, "00:00", "[stack]"));
+    private static final String STACK = "[stack]", HEAP = "[heap]"; // of brk
 
-        List<MapItem> mapItems = new ArrayList<>();
-        for (MemoryMap memoryMap : emulator.getMemory().getMemoryMap()) {
-            boolean contains = false;
-            for (MapItem item : items) {
-                if (Math.max(memoryMap.base, item.start) <= Math.min(memoryMap.base + memoryMap.size, item.end)) {
-                    contains = true;
-                    break;
+    /**
+     * @param additionContent lines to add at the end, or null
+     */
+    protected static byte[] getMapsData(Emulator<?> emulator, Collection<Module> modules, String additionContent) {
+        return getMapsData(emulator, modules, additionContent, 0);
+    }
+
+    /**
+     * @param thread 0 for the process
+     */
+    private static byte[] getMapsData(Emulator<?> emulator, Collection<Module> modules, String additionContent, int thread) {
+        AndroidElfLoader loader = (AndroidElfLoader) emulator.getMemory();
+        List<MemoryMap> maps = new ArrayList<>(loader.getMemoryMap());
+        for (Module module : loader.getLoadedModules()) {
+            List<MemRegion> regions = module.getRegions();
+            if (!modules.contains(module) && !regions.isEmpty()) {
+                long begin = regions.get(0).begin, end = regions.get(regions.size() - 1).end;
+                maps.removeIf(map -> map.base >= begin && map.base < end);
+            }
+        }
+        final long stackSize = (long) Memory.STACK_SIZE_OF_PAGE * emulator.getPageSize();
+        maps.add(new MemoryMap(Memory.STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE).named(STACK));
+        final MemoryMap heap = loader.getHeap();
+        if (heap != null) {
+            maps.add(heap.named(HEAP));
+        }
+        maps.sort((a, b) -> Long.compareUnsigned(a.base, b.base));
+
+        AndroidSyscallHandler handler = (AndroidSyscallHandler) emulator.getSyscallHandler();
+        final boolean tellsThreads = handler.isKernelBefore((AndroidEmulator) emulator, 4, 5);
+        final Map<Long, Integer> stacks = tellsThreads ? getStackPointers(emulator) : new TreeMap<>();
+        int nameColumn = "armv7l".equals(handler.getMachine(emulator)) ? 49 : 73; // 25 + 6 * sizeof(void *) of the kernel
+        StringBuilder builder = new StringBuilder();
+        for (MemoryMap map : join(maps)) {
+            String name = null;
+            if (map.file != null) {
+                name = map.file.getPath();
+            } else if (HEAP.equals(map.name)) {
+                name = map.name;
+            } else if (STACK.equals(map.name)) {
+                name = !tellsThreads || thread == 0 || thread == emulator.getPid() ? map.name : null;
+            } else {
+                Integer owner = stacks.entrySet().stream().filter(entry -> entry.getKey() >= map.base && entry.getKey() <= map.base + map.size).map(Map.Entry::getValue).findFirst().orElse(null);
+                if (owner != null && thread == 0) {
+                    name = "[stack:" + owner + "]";
+                } else if (owner != null && thread == owner) {
+                    name = STACK;
+                } else if (map.name != null) {
+                    name = "[anon:" + map.name + "]";
                 }
             }
-            if (!contains) {
-                mapItems.add(new MapItem(memoryMap.base, memoryMap.base + memoryMap.size, memoryMap.prot, 0, "00:00", "anonymous"));
-            }
-        }
-        items.addAll(mapItems);
-
-        StringBuilder builder = new StringBuilder();
-        for (MapItem item : items) {
-            builder.append(item);
+            append(builder, map, name, nameColumn);
         }
         if (additionContent != null) {
             builder.append(additionContent).append('\n');
         }
-        if (log.isDebugEnabled()) {
-            log.debug("\n{}", builder);
-        }
-
-        return builder.toString().getBytes();
+        log.debug("\n{}", builder);
+        return builder.toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    private static class MapItem {
-        private final long start;
-        private final long end;
-        private final int perms;
-        private final int offset;
-        private final String device;
-        private final String label;
-        public MapItem(long start, long end, int perms, int offset, String device, String label) {
-            this.start = start;
-            this.end = end;
-            this.perms = perms;
-            this.offset = offset;
-            this.device = device;
-            this.label = label;
+    /**
+     * @return the threads by their stack pointers
+     */
+    private static Map<Long, Integer> getStackPointers(Emulator<?> emulator) {
+        Map<Long, Integer> stacks = new TreeMap<>(Long::compareUnsigned);
+        Task running = emulator.get(Task.TASK_KEY);
+        for (Task task : emulator.getThreadDispatcher().getTaskList()) {
+            UnidbgPointer pointer = task == running ? emulator.getContext().getStackPointer() : task instanceof BaseTask ? ((BaseTask) task).getStackPointer() : null;
+            if (pointer != null) {
+                stacks.put(pointer.peer, task.getId());
+            }
         }
-        @Override
-        public String toString() {
-            StringBuilder builder = new StringBuilder();
-            builder.append(String.format("%08x-%08x", start, end)).append(' ');
-            if ((perms & UnicornConst.UC_PROT_READ) != 0) {
-                builder.append('r');
+        return stacks;
+    }
+
+    /**
+     * The kernel has one mapping for what lies next to each other and does not differ.
+     */
+    private static List<MemoryMap> join(List<MemoryMap> maps) {
+        List<MemoryMap> joined = new ArrayList<>(maps.size());
+        for (MemoryMap map : maps) {
+            MemoryMap last = joined.isEmpty() ? null : joined.get(joined.size() - 1);
+            if (last != null && last.base + last.size == map.base && last.prot == map.prot && last.shared == map.shared && last.charged == map.charged && Objects.equals(last.file, map.file) &&
+                    (map.file == null || last.offset + last.size == map.offset) && Objects.equals(last.name, map.name)) {
+                joined.set(joined.size() - 1, last.move(last.base, last.size + map.size));
             } else {
-                builder.append('-');
+                joined.add(map);
             }
-            if ((perms & UnicornConst.UC_PROT_WRITE) != 0) {
-                builder.append('w');
-            } else {
-                builder.append('-');
-            }
-            if ((perms & UnicornConst.UC_PROT_EXEC) != 0) {
-                builder.append('x');
-            } else {
-                builder.append('-');
-            }
-            builder.append("p ");
-            builder.append(String.format("%08x", offset));
-            builder.append(" ").append(device).append(" 0");
-            for (int i = 0; i < 10; i++) {
+        }
+        return joined;
+    }
+
+    private static void append(StringBuilder builder, MemoryMap map, String name, int nameColumn) {
+        int start = builder.length();
+        builder.append(String.format("%08x-%08x ", map.base, map.base + map.size));
+        builder.append((map.prot & UnicornConst.UC_PROT_READ) != 0 ? 'r' : '-');
+        builder.append((map.prot & UnicornConst.UC_PROT_WRITE) != 0 ? 'w' : '-');
+        builder.append((map.prot & UnicornConst.UC_PROT_EXEC) != 0 ? 'x' : '-');
+        builder.append(map.shared ? 's' : 'p');
+        long device = map.file == null ? 0 : map.file.getDevice();
+        builder.append(String.format(" %08x %02x:%02x %d ", map.offset, device >> 8, device & 0xff, map.file == null ? 0 : map.file.getNumber()));
+        if (name != null) {
+            while (builder.length() - start < nameColumn) {
                 builder.append(' ');
             }
-            builder.append(label);
-            builder.append('\n');
-            return builder.toString();
+            builder.append(name.replace("\n", "\\012"));
         }
+        builder.append('\n');
     }
 
     @Override

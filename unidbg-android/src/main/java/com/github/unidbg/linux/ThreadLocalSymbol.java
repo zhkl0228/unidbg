@@ -1,14 +1,11 @@
 package com.github.unidbg.linux;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.hook.HookListener;
 import com.github.unidbg.memory.SvcMemory;
 import com.sun.jna.Pointer;
 import net.fornwall.jelf.ElfSymbol;
 
-import java.io.IOException;
-import java.util.Collection;
 import java.util.List;
 
 /**
@@ -32,15 +29,13 @@ class ThreadLocalSymbol extends ModuleSymbol {
     }
 
     @Override
-    ModuleSymbol resolve(Collection<Module> modules, boolean resolveWeak, List<HookListener> listeners, SvcMemory svcMemory) throws IOException {
-        for (Module m : modules) {
-            LinuxModule module = (LinuxModule) m;
-            ElfSymbol elfSymbol = module.getELFSymbolByName(symbol.getName());
-            if (elfSymbol != null && !elfSymbol.isUndef()) {
-                return resolve(module.threadLocalSegment, module.name, elfSymbol.value);
-            }
-        }
-        return resolveWeak && symbol.getBinding() == ElfSymbol.BINDING_WEAK ? resolve(ThreadLocals.Segment.NONE, "0", 0) : null;
+    ModuleSymbol resolve(LinuxModule module, ElfSymbol elfSymbol, List<HookListener> listeners, SvcMemory svcMemory) {
+        return resolve(module.threadLocalSegment, module.name, elfSymbol.value);
+    }
+
+    @Override
+    ModuleSymbol resolveMissing() {
+        return resolve(ThreadLocals.Segment.NONE, "0", 0);
     }
 
     @Override

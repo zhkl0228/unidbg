@@ -59,6 +59,16 @@ public abstract class BaseTask implements RunnableTask {
             this.context = backend.context_alloc();
         }
         backend.context_save(this.context);
+        stackPointer = emulator.getContext().getStackPointer();
+    }
+
+    private UnidbgPointer stackPointer;
+
+    /**
+     * @return that of the saved context, null when none was saved yet
+     */
+    public final UnidbgPointer getStackPointer() {
+        return stackPointer;
     }
 
     @Override

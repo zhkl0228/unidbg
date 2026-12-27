@@ -69,6 +69,11 @@ public class FileCallsTest extends NativeLibraryTest {
     }
 
     @Test
+    public void callFcntl() throws IOException {
+        check(111, "call_fcntl");
+    }
+
+    @Test
     public void wrongFiles() throws IOException {
         check(11111, "wrong_files");
     }

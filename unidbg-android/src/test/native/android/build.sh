@@ -44,7 +44,9 @@ build without_threads.mk sdk19.mk
 build stream_io.mk sdk19.mk
 build preemption.mk sdk19.mk
 build cpu_features.mk sdk19.mk
+build memory_map.mk sdk19.mk
 build app.mk sdk19.mk
+build static_program.mk sdk33_static.mk
 build installed_app.mk sdk19.mk
 build thread_locals.mk sdk29.mk
 build android16.mk sdk33.mk

@@ -25,6 +25,11 @@ public class SignalsTest extends NativeLibraryTest {
     }
 
     @Test
+    public void realTimeAction() throws IOException {
+        check(1111111, "real_time_action");
+    }
+
+    @Test
     public void ignored() throws IOException {
         check(1000, "ignored");
     }

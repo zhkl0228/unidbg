@@ -30,6 +30,17 @@ public abstract class SigAction extends UnidbgStructure implements SignalAction 
         return action;
     }
 
+    /**
+     * @param action null for the default one
+     */
+    public void set(SigAction action) {
+        setSaHandler(action == null ? SIG_DFL : action.getSaHandler());
+        setSaRestorer(action == null ? 0 : action.getSaRestorer());
+        setFlags(action == null ? 0 : action.getFlags());
+        setMask(action == null ? 0 : action.getMask());
+        pack();
+    }
+
     public abstract long getSaHandler();
     public abstract void setSaHandler(long sa_handler);
 

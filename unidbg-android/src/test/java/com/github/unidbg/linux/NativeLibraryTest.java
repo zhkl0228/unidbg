@@ -52,7 +52,7 @@ abstract class NativeLibraryTest {
         check32(expected, function, 19);
     }
 
-    private void check32(int expected, String function, int sdk) throws IOException {
+    final void check32(int expected, String function, int sdk) throws IOException {
         for (BackendFactory factory : TestBackends.of(false)) {
             check(expected, function, AndroidEmulatorBuilder.for32Bit(), factory, sdk, "armeabi-v7a");
         }
@@ -67,10 +67,22 @@ abstract class NativeLibraryTest {
     }
 
     final void check64(int expected, String function) throws IOException {
+        checkAndroid6(expected, function);
+        checkAndroid16(expected, function);
+    }
+
+    private void checkAndroid6(int expected, String function) throws IOException {
         for (BackendFactory factory : TestBackends.of(true)) {
             check(expected, function, AndroidEmulatorBuilder.for64Bit(), factory, 23, "arm64-v8a");
         }
-        checkAndroid16(expected, function);
+    }
+
+    /**
+     * For what Android 16 does otherwise.
+     */
+    final void checkBeforeAndroid16(int expected, String function) throws IOException {
+        checkAndroid6(expected, function);
+        check32(expected, function);
     }
 
     /**

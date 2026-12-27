@@ -334,7 +334,7 @@ abstract class AndroidLD extends Dlfcn {
         SvcMemory svcMemory = emulator.getSvcMemory();
         int size = emulator.getPointerSize();
         info.setPointer(0, module.createPathMemory(emulator)); // dli_fname
-        info.setPointer(size, UnidbgPointer.pointer(emulator, module.base)); // dli_fbase
+        info.setPointer(size, UnidbgPointer.pointer(emulator, module.getBaseHeader())); // dli_fbase
         info.setPointer(size * 2L, symbol == null ? null : symbol.createNameMemory(svcMemory)); // dli_sname
         info.setPointer(size * 3L, symbol == null ? null : UnidbgPointer.pointer(emulator, symbol.getAddress())); // dli_saddr
         return 1;
@@ -367,10 +367,9 @@ abstract class AndroidLD extends Dlfcn {
         UnidbgPointer info = allocateStack(emulator, (long) size * modules.size());
         log.debug("dl_iterate_phdr callback=0x{}, data=0x{}, size={}, info={}", Long.toHexString(callback), Long.toHexString(data), modules.size(), info);
         for (LinuxModule module : modules) {
-            UnidbgPointer base = UnidbgPointer.pointer(emulator, module.virtualBase);
-            info.setPointer(0, base); // dlpi_addr
+            info.setPointer(0, UnidbgPointer.pointer(emulator, module.base)); // dlpi_addr, what is added to the addresses in the file
             info.setPointer(pointerSize, module.createPathMemory(emulator)); // dlpi_name
-            info.setPointer(pointerSize * 2L, UnidbgPointer.pointer(emulator, module.virtualBase + module.elfFile.ph_offset)); // dlpi_phdr
+            info.setPointer(pointerSize * 2L, UnidbgPointer.pointer(emulator, module.getHeadersAddress())); // dlpi_phdr
             info.setShort(pointerSize * 3L, module.elfFile.num_ph); // dlpi_phnum
             if (extended) { // for 64-bit code only
                 info.setLong(32, loader.getLoads()); // dlpi_adds

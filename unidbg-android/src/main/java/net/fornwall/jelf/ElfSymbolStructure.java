@@ -26,7 +26,7 @@ public class ElfSymbolStructure implements SymbolLocator {
     /** Returns the symbol at the specified index. The ELF symbol at index 0 is the undefined symbol. */
     @Override
     public ElfSymbol getELFSymbol(int index) throws IOException {
-        return new ElfSymbol(parser, offset + (long) index * entrySize, -1).setStringTable(stringTable.getValue());
+        return new ElfSymbol(parser, offset + (long) index * entrySize, -1).setStringTable(stringTable.getValue()).setVersions(versions, index);
     }
 
     @Override
@@ -38,27 +38,15 @@ public class ElfSymbolStructure implements SymbolLocator {
     }
 
     /**
-     * @return the default version when there are more of them. One that has no such is found too: the relocations of a
-     * library that asks for another version look for the name only
+     * @return the default version when there are more of them. One that has no such is found too, which the linker does not do
      */
     @Override
     public ElfSymbol getELFSymbolByName(String name) throws IOException {
         if (hashTable == null) {
             return null;
         }
-        if (versions == null) {
-            return hashTable.getValue().getSymbol(this, name, index -> true);
-        }
-        ElfSymbolVersions versions = this.versions.getValue();
-        int[] other = {0};
-        ElfSymbol symbol = hashTable.getValue().getSymbol(this, name, index -> {
-            if (versions.isDefault(index)) {
-                return true;
-            }
-            other[0] = index;
-            return false;
-        });
-        return symbol == null && other[0] != 0 ? getELFSymbol(other[0]) : symbol;
+        ElfSymbol symbol = versions == null ? null : getELFSymbolByName(name, null);
+        return symbol == null ? hashTable.getValue().getSymbol(this, name, any -> true) : symbol;
     }
 
     @Override
@@ -67,8 +55,9 @@ public class ElfSymbolStructure implements SymbolLocator {
             return getELFSymbolByName(name);
         }
         ElfSymbolVersions versions = this.versions.getValue();
-        int versionIndex = versions.getIndex(version);
-        return hashTable.getValue().getSymbol(this, name, index -> versions.hasIndex(index, versionIndex));
+        int versionIndex = version == null ? 0 : versions.getIndex(version);
+        return hashTable.getValue().getSymbol(this, name, symbol -> !symbol.isUndef() &&
+                (version == null ? versions.isDefault(symbol.getIndex()) : versions.hasIndex(symbol.getIndex(), versionIndex)));
     }
 
 }

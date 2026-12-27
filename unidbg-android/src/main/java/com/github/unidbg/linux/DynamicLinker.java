@@ -170,12 +170,12 @@ public final class DynamicLinker {
         if (entry == null || !entry.isStored() || entry.getOffset() % emulator.getPageSize() != 0) {
             return null;
         }
-        String path = AndroidSyscallHandler.getDescriptorPath(emulator, archive);
+        String path = archive.getDescriptorPath(emulator);
         return new GuestLibraryFile(path + ARCHIVE_SEPARATOR + entryName, path, entry.read(), archive.getInode(emulator), entry.getOffset());
     }
 
     private GuestLibraryFile readLibrary(AndroidFileIO file, long offset) throws LinkerException {
-        String path = AndroidSyscallHandler.getDescriptorPath(emulator, file);
+        String path = file.getDescriptorPath(emulator);
         byte[] content = handler.readContent(emulator, file);
         if (content == null) {
             throw new LinkerException("can't read file \"" + path + "\"");

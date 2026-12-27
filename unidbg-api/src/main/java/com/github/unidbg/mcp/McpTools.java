@@ -520,7 +520,7 @@ public class McpTools {
             if (module == null) {
                 return errorResult("Module not found: " + moduleName);
             }
-            ranges.add(new long[]{module.base, module.base + module.size});
+            ranges.add(new long[]{module.getBaseHeader(), module.base + module.size});
         } else if (startStr != null && endStr != null) {
             ranges.add(new long[]{parseAddress(startStr), parseAddress(endStr)});
         } else {

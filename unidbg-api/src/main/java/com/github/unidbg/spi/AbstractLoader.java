@@ -38,6 +38,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.UnaryOperator;
 
 public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loader {
 
@@ -309,28 +310,35 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             }
         }
         protectMemory(address, protEnd, prot, affected);
-        for (MemoryMap map : affected) {
-            long mapEnd = map.base + map.size;
-            if (address <= map.base && protEnd >= mapEnd) {
-                memoryMap.put(map.base, map.part(map.base, map.size, prot));
-            } else if (address <= map.base) {
-                memoryMap.remove(map.base);
-                memoryMap.put(map.base, map.part(map.base, protEnd - map.base, prot));
-                memoryMap.put(protEnd, map.part(protEnd, mapEnd - protEnd, map.prot));
-            } else if (protEnd >= mapEnd) {
-                int oldProt = map.prot;
-                memoryMap.remove(map.base);
-                memoryMap.put(map.base, map.part(map.base, address - map.base, oldProt));
-                memoryMap.put(address, map.part(address, mapEnd - address, prot));
-            } else {
-                int oldProt = map.prot;
-                memoryMap.remove(map.base);
-                memoryMap.put(map.base, map.part(map.base, address - map.base, oldProt));
-                memoryMap.put(address, map.part(address, aligned, prot));
-                memoryMap.put(protEnd, map.part(protEnd, mapEnd - protEnd, oldProt));
-            }
-        }
+        final int protection = prot;
+        changeMaps(address, protEnd, map -> map.part(map.base, map.size, protection));
         return 0;
+    }
+
+    /**
+     * Splits the mappings at both ends of the range.
+     *
+     * @param change what becomes of each mapping, or part of one, in the range
+     * @return how much of the range is mapped
+     */
+    protected final long changeMaps(long begin, long end, UnaryOperator<MemoryMap> change) {
+        long size = 0;
+        for (MemoryMap map : new ArrayList<>(memoryMap.values())) {
+            long mapEnd = map.base + map.size;
+            long from = Math.max(begin, map.base), to = Math.min(end, mapEnd);
+            if (from >= to) {
+                continue;
+            }
+            if (map.base < from) {
+                memoryMap.put(map.base, map.part(map.base, from - map.base, map.prot));
+            }
+            memoryMap.put(from, change.apply(map.part(from, to - from, map.prot)));
+            if (to < mapEnd) {
+                memoryMap.put(to, map.part(to, mapEnd - to, map.prot));
+            }
+            size += to - from;
+        }
+        return size;
     }
 
     /**
@@ -517,16 +525,11 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     @Override
     public final Module findModuleByAddress(long address) {
         for (Module module : getLoadedModules()) {
-            long base = getModuleBase(module);
-            if (address >= base && address < base + module.size) {
+            if (module.contains(address)) {
                 return module;
             }
         }
         return null;
-    }
-
-    protected long getModuleBase(Module module) {
-        return module.base;
     }
 
     @Override

@@ -20,6 +20,27 @@ public class MemoryMap implements Serializable {
      * Whether these are only addresses, without memory in the backend, see {@link #reserve(long, long)}.
      */
     public final boolean reserved;
+    /**
+     * Null for anonymous memory, and when it is not known.
+     */
+    public final MappedFile file;
+    /**
+     * Where it starts in the file, 0 for anonymous memory.
+     */
+    public final long offset;
+    /**
+     * Whether it was mapped with MAP_SHARED.
+     */
+    public final boolean shared;
+    /**
+     * What the guest calls this anonymous memory, null when it has no name.
+     */
+    public final String name;
+    /**
+     * Whether this is private memory that was writable at some time. The kernel has counted it as used then (VM_ACCOUNT), and
+     * does not join it with what it has not counted, also when the permissions are the same again.
+     */
+    public final boolean charged;
 
     /**
      * Anonymous memory.
@@ -29,15 +50,24 @@ public class MemoryMap implements Serializable {
     }
 
     public MemoryMap(long base, long size, int prot, boolean anonymous) {
-        this(base, size, prot, anonymous, false);
+        this(base, size, prot, anonymous, false, null, 0, false, null, false);
     }
 
-    private MemoryMap(long base, long size, int prot, boolean anonymous, boolean reserved) {
+    private MemoryMap(long base, long size, int prot, boolean anonymous, boolean reserved, MappedFile file, long offset, boolean shared, String name, boolean charged) {
         this.base = base;
         this.size = size;
         this.prot = prot;
         this.anonymous = anonymous;
         this.reserved = reserved;
+        this.file = file;
+        this.offset = offset;
+        this.shared = shared;
+        this.name = name;
+        this.charged = charged || !shared && (prot & UnicornConst.UC_PROT_WRITE) != 0;
+    }
+
+    public static MemoryMap ofFile(long base, long size, int prot, MappedFile file, long offset, boolean shared) {
+        return new MemoryMap(base, size, prot, false, false, file, offset, shared, null, false);
     }
 
     /**
@@ -45,14 +75,28 @@ public class MemoryMap implements Serializable {
      * there later, or to make it accessible with mprotect: until then there is nothing to keep for it.
      */
     public static MemoryMap reserve(long base, long size) {
-        return new MemoryMap(base, size, UnicornConst.UC_PROT_NONE, true, true);
+        return new MemoryMap(base, size, UnicornConst.UC_PROT_NONE, true, true, null, 0, false, null, false);
     }
 
     /**
      * @return a part of this mapping, which was split.
      */
     public MemoryMap part(long base, long size, int prot) {
-        return new MemoryMap(base, size, prot, anonymous, reserved && prot == UnicornConst.UC_PROT_NONE);
+        return new MemoryMap(base, size, prot, anonymous, reserved && prot == UnicornConst.UC_PROT_NONE, file, file == null ? 0 : offset + (base - this.base), shared, name, charged);
+    }
+
+    /**
+     * @return this mapping at another place
+     */
+    public MemoryMap move(long base, long size) {
+        return new MemoryMap(base, size, prot, anonymous, reserved, file, offset, shared, name, charged);
+    }
+
+    /**
+     * @param name null to take it away
+     */
+    public MemoryMap named(String name) {
+        return new MemoryMap(base, size, prot, anonymous, reserved, file, offset, shared, name, charged);
     }
 
     @Override
@@ -70,6 +114,8 @@ public class MemoryMap implements Serializable {
                 ", prot=" + prot +
                 ", anonymous=" + anonymous +
                 ", reserved=" + reserved +
+                (file == null ? "" : ", file='" + file.getPath() + "', offset=0x" + Long.toHexString(offset) + ", shared=" + shared) +
+                (name == null ? "" : ", name='" + name + '\'') +
                 '}';
     }
 }

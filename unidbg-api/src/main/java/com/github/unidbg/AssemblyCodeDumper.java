@@ -52,7 +52,7 @@ public class AssemblyCodeDumper implements CodeHook, TraceHook {
         } else {
             int value = 0;
             for (Module module : memory.getLoadedModules()) {
-                long min = Math.max(begin, module.base);
+                long min = Math.max(begin, module.getBaseHeader());
                 long max = Math.min(end, module.base + module.size);
                 if (min < max) {
                     int length = module.name.length();

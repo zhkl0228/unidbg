@@ -112,8 +112,8 @@ public class ElfDynamicStructure {
 	private static final int DT_FLAGS_1 = 0x6ffffffb;
 	private static final int DT_VERDEF = 0x6ffffffc; /* Address of version definition */
 	private static final int DT_VERDEFNUM = 0x6ffffffd; /* Number of version definitions */
-	private static final int DT_VERNEEDED = 0x6ffffffe;
-	private static final int DT_VERNEEDNUM = 0x6fffffff;
+	private static final int DT_VERNEED = 0x6ffffffe; /* Address of the versions that it needs of other libraries */
+	private static final int DT_VERNEEDNUM = 0x6fffffff; /* Number of these libraries */
 	private static final int DT_AUXILIARY = 0x7ffffffd;
 
 	private static final int DT_ANDROID_REL = 0x6000000f;
@@ -157,6 +157,8 @@ public class ElfDynamicStructure {
 
 	private long versionsOffset, versionDefinitionsOffset;
 	private int numVersionDefinitions;
+	private long versionNeedsOffset;
+	private int numVersionNeeds;
 
 	private long relOffset;
 	private int relSize, relEntrySize;
@@ -256,6 +258,12 @@ public class ElfDynamicStructure {
 			case DT_VERDEFNUM:
 				numVersionDefinitions = (int) d_val_or_ptr;
 				break;
+			case DT_VERNEED:
+				versionNeedsOffset = d_val_or_ptr;
+				break;
+			case DT_VERNEEDNUM:
+				numVersionNeeds = (int) d_val_or_ptr;
+				break;
 			case DT_RELA:
             case DT_REL:
                 relOffset = d_val_or_ptr;
@@ -301,8 +309,6 @@ public class ElfDynamicStructure {
 			case DT_ANDROID_RELRENT:
 			case DT_RELACOUNT:
 			case DT_RELCOUNT:
-			case DT_VERNEEDED:
-			case DT_VERNEEDNUM:
 			case DT_AUXILIARY:
 				break;
 			default:
@@ -324,11 +330,17 @@ public class ElfDynamicStructure {
 		}
 
 		final MemoizedObject<HashTable> hashTable = hashTable(elfFile, parser);
-		final MemoizedObject<ElfSymbolVersions> versions = versionsOffset == 0 ? null : new MemoizedObject<ElfSymbolVersions>() {
+		final MemoizedObject<ElfSymbolVersions> versions = versionsOffset == 0 || !elfFile.hasSymbolVersions() ? null : new MemoizedObject<ElfSymbolVersions>() {
 			@Override
 			protected ElfSymbolVersions computeValue() throws ElfException, IOException {
-				long definitions = numVersionDefinitions == 0 ? 0 : elfFile.virtualMemoryAddrToFileOffset(versionDefinitionsOffset);
-				return new ElfSymbolVersions(parser, elfFile.virtualMemoryAddrToFileOffset(versionsOffset), definitions, numVersionDefinitions, dtStringTable.getValue());
+				ElfSymbolVersions versions = new ElfSymbolVersions(parser, elfFile.virtualMemoryAddrToFileOffset(versionsOffset), dtStringTable.getValue());
+				if (numVersionDefinitions > 0) {
+					versions.readDefinitions(elfFile.virtualMemoryAddrToFileOffset(versionDefinitionsOffset), numVersionDefinitions);
+				}
+				if (numVersionNeeds > 0) {
+					versions.readNeeds(elfFile.virtualMemoryAddrToFileOffset(versionNeedsOffset), numVersionNeeds);
+				}
+				return versions;
 			}
 		};
 

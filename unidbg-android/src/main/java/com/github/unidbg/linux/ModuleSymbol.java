@@ -7,12 +7,16 @@ import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
 import net.fornwall.jelf.ElfSymbol;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Collection;
 import java.util.List;
 
 public class ModuleSymbol {
+
+    private static final Logger log = LoggerFactory.getLogger(ModuleSymbol.class);
 
     final String soName;
     final ElfSymbol symbol;
@@ -64,13 +68,24 @@ public class ModuleSymbol {
         for (HookListener listener : listeners) {
             long hook = listener.hook(svcMemory, module.name, elfSymbol.getName(), address);
             if (hook > 0) {
+                module.hookMap.put(elfSymbol.getName(), hook);
                 return resolve(elfSymbol, module.name, hook, true);
             }
         }
         return resolve(elfSymbol, module.name, address, false);
     }
 
-    ModuleSymbol resolve(Collection<Module> modules, boolean resolveWeak, List<HookListener> listeners, SvcMemory svcMemory) throws IOException {
+    /**
+     * @return what the relocation of a weak symbol gets that no library has
+     */
+    ModuleSymbol resolveMissing() {
+        return resolve(symbol, "0", 0, true);
+    }
+
+    /**
+     * @param anyVersion whether a symbol of another version does too
+     */
+    private ModuleSymbol find(Collection<Module> modules, boolean anyVersion, List<HookListener> listeners, SvcMemory svcMemory) throws IOException {
         final String symbolName = symbol.getName();
         for (Module m : modules) {
             LinuxModule module = (LinuxModule) m;
@@ -79,22 +94,34 @@ public class ModuleSymbol {
                 return resolve(symbol, module.name, symbolHook, true);
             }
 
-            ElfSymbol elfSymbol = module.getELFSymbolByName(symbolName);
+            ElfSymbol elfSymbol = anyVersion ? module.getELFSymbolByName(symbolName) : module.getELFSymbolByName(symbolName, symbol.getVersion());
             if (elfSymbol != null && !elfSymbol.isUndef()) {
                 switch (elfSymbol.getBinding()) {
                     case ElfSymbol.BINDING_GLOBAL:
                     case ElfSymbol.BINDING_WEAK:
-                        ModuleSymbol resolved = resolve(module, elfSymbol, listeners, svcMemory);
-                        if (resolved.fixed) {
-                            module.hookMap.put(symbolName, resolved.address);
-                        }
-                        return resolved;
+                        return resolve(module, elfSymbol, listeners, svcMemory);
                 }
             }
         }
+        return null;
+    }
+
+    final ModuleSymbol resolve(Collection<Module> modules, boolean resolveWeak, List<HookListener> listeners, SvcMemory svcMemory) throws IOException {
+        final String symbolName = symbol.getName();
+        ModuleSymbol found = find(modules, false, listeners, svcMemory);
+        if (found == null) {
+            // The linker gives up here. A library that is newer than those of the system may still run
+            found = find(modules, true, listeners, svcMemory);
+            if (found != null) {
+                log.warn("[{}]{} of the version {} is in no library, takes that of {}, which has the version {}", soName, symbolName, symbol.getVersion(), found.toSoName, found.symbol.getVersion());
+            }
+        }
+        if (found != null) {
+            return found;
+        }
 
         if (resolveWeak && symbol.getBinding() == ElfSymbol.BINDING_WEAK) {
-            return resolve(symbol, "0", 0, true);
+            return resolveMissing();
         }
 
         if ("dlopen".equals(symbolName) ||
@@ -141,7 +168,7 @@ public class ModuleSymbol {
         final long value = address + offset;
         relocationAddr.setPointer(0, UnidbgPointer.pointer(emulator, value));
         if (symbol != null) {
-            owner.resolvedSymbols.put(symbol.getName(), this);
+            owner.resolvedSymbols.add(this);
             owner.registerImportedSymbol(UnidbgPointer.nativeValue(relocationAddr),
                     toSoName == null ? soName : toSoName, symbol.getName(), value);
         }

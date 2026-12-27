@@ -3,6 +3,7 @@ package com.github.unidbg.linux;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
+import com.github.unidbg.Symbol;
 import com.github.unidbg.arm.Arm64Hook;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.ArmHook;
@@ -25,6 +26,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /** What the loader writes to the slots of functions. In src/test/native/android/relocations.c. */
@@ -54,7 +56,11 @@ public class RelocationsTest {
     }
 
     private Module load(String name) {
-        return emulator.loadLibrary(new File("src/test/native/android/libs/" + (emulator.is64Bit() ? "arm64-v8a" : "armeabi-v7a") + "/lib" + name + ".so"));
+        return loadFile("lib" + name + ".so");
+    }
+
+    private Module loadFile(String name) {
+        return emulator.loadLibrary(new File("src/test/native/android/libs/" + (emulator.is64Bit() ? "arm64-v8a" : "armeabi-v7a") + "/" + name));
     }
 
     private int call(Module module, String function, Object... args) {
@@ -153,4 +159,39 @@ public class RelocationsTest {
         check(() -> assertEquals(0, call(load(), "is_weak_there")));
     }
 
+
+    /** A library gets the version of a function that it asks for, not the default one. */
+    @Test
+    public void symbolVersions() throws IOException {
+        check(() -> {
+            Module module = load("version_user");
+            assertEquals(1243, call(module, "call_versions"));
+        });
+    }
+
+    /** The linker of a device fails then. */
+    @Test
+    public void missingSymbolVersion() throws IOException {
+        check(() -> assertEquals(2, call(load("version_user"), "call_missing_version")));
+    }
+
+    /** A function without a default version is there for a library that asks for its version. */
+    @Test
+    public void obsoleteSymbol() throws IOException {
+        check(() -> {
+            Module module = load("symbol_versions");
+            assertNull(emulator.getMemory().dlsym(module.base, "obsolete"));
+            Symbol symbol = module.findSymbolByName("obsolete");
+            assertEquals(4, symbol.call(emulator).intValue());
+        });
+    }
+
+    /** The program is loaded after the library, which has three relocations for the function. */
+    @Test
+    public void interposition() throws IOException {
+        check(() -> {
+            assertEquals(1, call(load("interposition"), "call"));
+            assertEquals(222, call(loadFile("interposition_program"), "call_all"));
+        });
+    }
 }

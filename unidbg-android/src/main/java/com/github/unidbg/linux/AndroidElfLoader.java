@@ -14,6 +14,7 @@ import com.github.unidbg.hook.HookListener;
 import com.github.unidbg.linux.android.ElfLibraryFile;
 import com.github.unidbg.linux.thread.PThreadInternal;
 import com.github.unidbg.linux.thread.PThreadInternal19;
+import com.github.unidbg.memory.MappedFile;
 import com.github.unidbg.memory.MemRegion;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryAllocBlock;
@@ -39,7 +40,6 @@ import net.fornwall.jelf.ElfSegment;
 import net.fornwall.jelf.ElfSymbol;
 import net.fornwall.jelf.GnuEhFrameHeader;
 import net.fornwall.jelf.MemoizedObject;
-import net.fornwall.jelf.PtLoadData;
 import net.fornwall.jelf.SymbolLocator;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
@@ -50,6 +50,7 @@ import unicorn.UnicornConst;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -478,8 +479,12 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     }
 
     private LinuxModule loadInternal(LibraryFile libraryFile, LoadOptions options) throws IOException {
-        final ElfFile elfFile = ElfFile.fromBuffer(libraryFile.mapBuffer());
+        final ByteBuffer content = libraryFile.mapBuffer();
+        final ElfFile elfFile = ElfFile.fromBuffer(content.duplicate());
         checkFile(elfFile);
+        if (dynamicLinker.goesByName()) {
+            elfFile.ignoreSymbolVersions();
+        }
 
         long start = System.currentTimeMillis();
         long bound_high = 0;
@@ -499,25 +504,30 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         }
 
         ElfDynamicStructure dynamicStructure = null;
+        boolean interpreted = false;
 
         final long baseAlign = Math.max(emulator.getPageSize(), align);
         long size = ARM.align(0, bound_high, baseAlign).size;
-        final long load_base = findLoadBase(libraryFile, size, baseAlign, options);
+        final boolean fixed = elfFile.file_type == ElfFile.FT_EXEC; // a program that only runs at the addresses in the file
+        final long load_base = fixed ? 0 : findLoadBase(libraryFile, size, baseAlign, options);
         long load_virtual_address = 0;
 
         final List<MemRegion> regions = new ArrayList<>(5);
         MemoizedObject<ArmExIdx> armExIdx = null;
         MemoizedObject<GnuEhFrameHeader> ehFrameHeader = null;
-        Alignment lastAlignment = null;
         ElfSegment threadLocalHeader = null;
+        ElfSegment relocatedHeader = null;
+        final MappedFile file = new LibraryMapping(emulator, libraryFile);
         for (int i = 0; i < elfFile.num_ph; i++) {
             ElfSegment ph = elfFile.getProgramHeader(i);
             switch (ph.type) {
                 case ElfSegment.PT_LOAD:
                     if (load_virtual_address == 0) {
-                        load_virtual_address = load_base + ph.virtual_address;
+                        load_virtual_address = load_base + (ph.virtual_address & -emulator.getPageSize());
                     }
-                    lastAlignment = mapSegment(ph, load_base, libraryFile, regions, lastAlignment);
+                    if (ph.mem_size > 0) {
+                        mapSegment(ph, load_base, libraryFile, file, content, regions);
+                    }
                     break;
                 case ElfSegment.PT_DYNAMIC:
                     dynamicStructure = ph.getDynamicStructure();
@@ -525,7 +535,11 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 case ElfSegment.PT_TLS:
                     threadLocalHeader = ph;
                     break;
+                case ElfSegment.PT_GNU_RELRO:
+                    relocatedHeader = ph;
+                    break;
                 case ElfSegment.PT_INTERP:
+                    interpreted = true;
                     if (log.isDebugEnabled()) {
                         log.debug("[{}]interp={}", libraryFile.getName(), ph.getInterpreter());
                     }
@@ -544,12 +558,19 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             }
         }
 
+        // One that is linked statically does without the linker: it relocates itself, and calls its init functions
+        final boolean standalone = !interpreted && (fixed || dynamicStructure != null && dynamicStructure.isProgram());
+        if (standalone) {
+            dynamicStructure = elfFile.createEmptyDynamicStructure();
+            threadLocalHeader = null;
+            relocatedHeader = null;
+        }
         if (dynamicStructure == null) {
             throw new IllegalStateException("dynamicStructure is empty.");
         }
         final String soName = dynamicStructure.getSOName(libraryFile.getName());
 
-        boolean executable = elfFile.file_type == ElfFile.FT_EXEC || dynamicStructure.getPreInitArraySize() > 0 || dynamicStructure.isProgram();
+        boolean executable = fixed || standalone || dynamicStructure.getPreInitArraySize() > 0 || dynamicStructure.isProgram();
         ThreadLocals.Segment threadLocalSegment = threadLocalHeader == null ? null : threadLocals.addSegment(executable, pointer(load_base + threadLocalHeader.virtual_address),
                 (int) threadLocalHeader.file_size, (int) threadLocalHeader.mem_size, threadLocalHeader.alignment);
         if (executable) {
@@ -573,23 +594,23 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         if (executable) {
             addInitFunctions(initFunctionList, load_base, soName, dynamicStructure.getPreInitArrayOffset(), dynamicStructure.getPreInitArraySize());
         }
-        if (elfFile.file_type == ElfFile.FT_DYN) { // not executable
-            int init = dynamicStructure.getInit();
-            if (init != 0) {
-                initFunctionList.add(new LinuxInitFunction(load_base, soName, init));
-            }
-            addInitFunctions(initFunctionList, load_base, soName, dynamicStructure.getInitArrayOffset(), dynamicStructure.getInitArraySize());
+        int init = dynamicStructure.getInit();
+        if (init != 0) {
+            initFunctionList.add(new LinuxInitFunction(load_base, soName, init));
         }
+        addInitFunctions(initFunctionList, load_base, soName, dynamicStructure.getInitArrayOffset(), dynamicStructure.getInitArraySize());
 
-        SymbolLocator dynsym = dynamicStructure.getSymbolStructure();
-        if (dynsym == null) {
-            log.warn("dynsym is null for {}, SO may be packed", libraryFile.getName());
-            dynsym = new EmptySymbolLocator();
-        }
         ElfSection symbolTableSection = null;
         try {
             symbolTableSection = elfFile.getSymbolTableSection();
         } catch(Throwable ignored) {}
+        SymbolLocator dynsym = standalone ? symbolTableSection : dynamicStructure.getSymbolStructure();
+        if (dynsym == null) {
+            if (!standalone) {
+                log.warn("dynsym is null for {}, SO may be packed", libraryFile.getName());
+            }
+            dynsym = new EmptySymbolLocator();
+        }
         if (load_virtual_address == 0) {
             throw new IllegalStateException("load_virtual_address");
         }
@@ -597,12 +618,15 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         if(libraryResolver instanceof InitFunctionFilter) {
             initFunctionFilter = (InitFunctionFilter) libraryResolver;
         }
-        LinuxModule module = new LinuxModule(load_virtual_address, load_base, size, soName, dynsym, relocations.unresolvedSymbols, initFunctionList, neededLibraries, regions,
+        LinuxModule module = new LinuxModule(load_base + elfFile.getHeadersAddress(), load_virtual_address, load_base, size, soName, dynsym, relocations.unresolvedSymbols, initFunctionList, neededLibraries, regions,
                 armExIdx, ehFrameHeader, symbolTableSection, elfFile, dynamicStructure, libraryFile, initFunctionFilter, threadLocalSegment, this);
         if (dynamicStructure.isPermanent() && !getDynamicLinker().goesByName()) {
             module.setPermanent();
         }
         relocations.apply(module);
+        if (relocatedHeader != null) {
+            protectRelocated(relocatedHeader, load_base);
+        }
         if (executable) {
             interposeSymbols(module);
         }
@@ -658,70 +682,100 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     }
 
     /**
-     * @param lastAlignment what the segment before was mapped to, null for the first one
-     * @return what this one was mapped to, or the one before when it had all of it
+     * Maps the pages of a segment as the linker does: those that the file has something for, and behind them memory that
+     * is zero.
+     *
+     * @param content of the file
+     * @param regions those of the segments before, to which it adds that of this one
      */
-    private Alignment mapSegment(ElfSegment ph, long load_base, LibraryFile libraryFile, List<MemRegion> regions, Alignment lastAlignment) throws IOException {
+    private void mapSegment(ElfSegment ph, long load_base, LibraryFile libraryFile, MappedFile file, ByteBuffer content, List<MemRegion> regions) {
         int prot = get_segment_protection(ph.flags);
         if (prot == UnicornConst.UC_PROT_NONE) {
             prot = UnicornConst.UC_PROT_ALL;
         }
 
+        final int pageSize = emulator.getPageSize();
         final long begin = load_base + ph.virtual_address;
-        final long end = begin + ph.mem_size;
-
-        Alignment check = ARM.align(begin, ph.mem_size, Math.max(emulator.getPageSize(), ph.alignment));
-        final int regionSize = regions.size();
-        MemRegion last = regionSize == 0 ? null : regions.get(regionSize - 1);
-        MemRegion overall = null;
-        if (last != null && check.address >= last.begin && check.address < last.end) {
-            overall = last;
-        }
-        if (overall != null) {
-            long overallSize = overall.end - check.address;
-            int perms = overall.perms | prot;
+        final Alignment pages = ARM.align(begin, ph.mem_size, pageSize);
+        final long end = pages.address + pages.size;
+        final MemRegion last = regions.isEmpty() ? null : regions.get(regions.size() - 1);
+        final boolean overlaps = last != null && pages.address < last.end; // the segment before ends on the first page
+        final long start = overlaps ? Math.min(last.end, end) : pages.address; // of what is not mapped yet
+        if (overlaps) {
+            mprotect(pages.address, start - pages.address, last.perms | prot);
+        } else if (last != null && last.end < start) {
             if (mMapListener != null) {
-                perms = mMapListener.onProtect(check.address, overallSize, perms);
+                mMapListener.onMap(last.end, start - last.end, UnicornConst.UC_PROT_NONE);
             }
-            backend.mem_protect(check.address, overallSize, perms);
-            if (end > overall.end) {
-                Alignment alignment = this.mem_map(overall.end, end - overall.end, prot, libraryFile.getName(), Math.max(emulator.getPageSize(), ph.alignment));
-                regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, libraryFile, ph.virtual_address));
-                lastAlignment = alignment;
+            memoryMap.put(last.end, MemoryMap.reserve(last.end, start - last.end));
+        }
+        if (start < end) {
+            backend.mem_map(start, end - start, prot);
+            if (mMapListener != null) {
+                mMapListener.onMap(start, end - start, prot);
             }
-        } else {
-            Alignment alignment = this.mem_map(begin, ph.mem_size, prot, libraryFile.getName(), Math.max(emulator.getPageSize(), ph.alignment));
-            regions.add(new MemRegion(begin, alignment.address, alignment.address + alignment.size, prot, libraryFile, ph.virtual_address));
-            if (lastAlignment != null) {
-                long base = lastAlignment.address + lastAlignment.size;
-                long off = alignment.address - base;
-                if (off < 0) {
-                    throw new IllegalStateException();
-                }
-                if (off > 0) {
-                    backend.mem_map(base, off, UnicornConst.UC_PROT_NONE);
-                    if (mMapListener != null) {
-                        mMapListener.onMap(base, off, UnicornConst.UC_PROT_NONE);
-                    }
-                    if (memoryMap.put(base, new MemoryMap(base, off, UnicornConst.UC_PROT_NONE)) != null) {
-                        log.warn("mem_map replace exists memory map base={}", Long.toHexString(base));
-                    }
-                }
-            }
-            lastAlignment = alignment;
+            String name = ((AndroidSyscallHandler) syscallHandler).getSdk() > 23 ? ".bss" : null;
+            memoryMap.put(start, new MemoryMap(start, end - start, prot).named(name));
+            regions.add(new MemRegion(begin, start, end, prot, libraryFile, ph.virtual_address));
         }
 
-        PtLoadData loadData = ph.getPtLoadData();
-        loadData.writeTo(pointer(begin));
-        if (overall != null && (prot & UnicornConst.UC_PROT_WRITE) != 0) {
-            // as the linker does: what the segment before left behind the data here reads as zero
-            long dataEnd = begin + loadData.getDataSize();
-            int left = (int) (Math.min(ARM.alignSize(end, emulator.getPageSize()), overall.end) - dataEnd);
-            if (left > 0) {
-                pointer(dataEnd).write(0, new byte[left], 0, left);
-            }
+        final long dataEnd = begin + ph.file_size;
+        if (dataEnd == pages.address) {
+            return;
         }
-        return lastAlignment;
+        final long fileEnd = ARM.alignSize(dataEnd, pageSize);
+        final long contentOffset = ph.offset / pageSize * pageSize; // of the first page
+        final long fileOffset = contentOffset + (libraryFile instanceof GuestLibraryFile ? ((GuestLibraryFile) libraryFile).getOffset() : 0);
+        changeMaps(pages.address, fileEnd, map -> MemoryMap.ofFile(map.base, map.size, map.prot, file, fileOffset + (map.base - pages.address), false));
+
+        // Behind the data the last page has what comes next in the file, but zeros when the segment is writable
+        final boolean writable = (prot & UnicornConst.UC_PROT_WRITE) != 0;
+        final long from = overlaps ? begin : pages.address;
+        final long to = Math.min(writable ? dataEnd : fileEnd, pages.address + content.limit() - contentOffset);
+        if (from < to) { // A packed library may have a segment that starts behind the end of the file
+            byte[] data = new byte[(int) (to - from)];
+            ByteBuffer buffer = content.duplicate();
+            buffer.position((int) (contentOffset + (from - pages.address)));
+            buffer.get(data);
+            pointer(from).write(0, data, 0, data.length);
+        }
+        if (overlaps && writable && dataEnd < start) {
+            int left = (int) (start - dataEnd);
+            pointer(dataEnd).write(0, new byte[left], 0, left);
+        }
+    }
+
+    /**
+     * What only relocations write to is read-only after them.
+     */
+    private void protectRelocated(ElfSegment ph, long load_base) {
+        Alignment pages = ARM.align(load_base + ph.virtual_address, ph.mem_size, emulator.getPageSize());
+        mprotect(pages.address, pages.size, UnicornConst.UC_PROT_READ);
+    }
+
+    /**
+     * Call after the memory is mapped again there.
+     *
+     * @param map what was mapped elsewhere
+     */
+    final void moveMap(MemoryMap map, long address) {
+        changeMaps(address, address + map.size, mapped -> map.move(mapped.base, mapped.size));
+    }
+
+    /**
+     * What prctl does with PR_SET_VMA_ANON_NAME.
+     *
+     * @param name        null to take it away
+     * @param failsOnFile whether the memory of a file is an error, or left as it is
+     * @return 0, or a negative errno
+     */
+    final int nameMemory(long address, long length, String name, boolean failsOnFile) {
+        long aligned = ARM.alignSize(length, emulator.getPageSize());
+        if (failsOnFile && memoryMap.values().stream().anyMatch(map -> map.file != null && map.base < address + aligned && map.base + map.size > address)) {
+            return -UnixEmulator.EBADF;
+        }
+        long named = changeMaps(address, address + aligned, map -> map.file == null ? map.named(name) : map);
+        return named == aligned ? 0 : -UnixEmulator.ENOMEM;
     }
 
     private Map<String, Module> loadNeededLibraries(ElfDynamicStructure dynamicStructure, LibraryFile libraryFile, String soName) throws IOException {
@@ -782,11 +836,11 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
      */
     private void interposeSymbols(LinuxModule program) throws IOException {
         for (LinuxModule linuxModule : modules.values()) {
-            for (Map.Entry<String, ModuleSymbol> entry : linuxModule.resolvedSymbols.entrySet()) {
-                ElfSymbol symbol = program.getELFSymbolByName(entry.getKey());
+            for (ModuleSymbol resolved : linuxModule.resolvedSymbols) {
+                ElfSymbol symbol = program.getELFSymbolByName(resolved.symbol.getName(), resolved.symbol.getVersion());
                 if (symbol != null && !symbol.isUndef()) {
-                    long value = entry.getValue().relocation(emulator, program, symbol);
-                    linuxModule.registerImportedSymbol(UnidbgPointer.nativeValue(entry.getValue().getRelocationAddr()),
+                    long value = resolved.relocation(emulator, program, symbol);
+                    linuxModule.registerImportedSymbol(UnidbgPointer.nativeValue(resolved.getRelocationAddr()),
                             program.name, symbol.getName(), value);
                 }
             }
@@ -1059,34 +1113,40 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     }
 
     private static final long HEAP_BASE = 0x8048000;
-    private long brk;
+    private long brk = HEAP_BASE;
 
     @Override
     public int brk(long address) {
-        if (address == 0) {
-            this.brk = HEAP_BASE;
-            return (int) this.brk;
+        int pageSize = emulator.getPageSize();
+        long end = getHeapEnd(), newEnd = (address + pageSize - 1) & -pageSize;
+        if (address < HEAP_BASE || newEnd > end && isMapped(end, newEnd + pageSize - end)) { // a page before the next memory stays free
+            return (int) brk;
         }
-
-        if (address % emulator.getPageSize() != 0) {
-            throw new UnsupportedOperationException();
-        }
-
-        if (address > brk) {
-            backend.mem_map(brk, address - brk, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
+        if (newEnd > end) {
+            backend.mem_map(end, newEnd - end, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
             if (mMapListener != null) {
-                mMapListener.onMap(brk, address - brk, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
+                mMapListener.onMap(end, newEnd - end, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
             }
-            this.brk = address;
-        } else if(address < brk) {
-            backend.mem_unmap(address, brk - address);
+        } else if (newEnd < end) {
+            backend.mem_unmap(newEnd, end - newEnd);
             if (mMapListener != null) {
-                mMapListener.onUnmap(address, brk - address);
+                mMapListener.onUnmap(newEnd, end - newEnd);
             }
-            this.brk = address;
         }
+        brk = address;
+        return (int) brk;
+    }
 
-        return (int) this.brk;
+    private long getHeapEnd() {
+        int pageSize = emulator.getPageSize();
+        return (brk + pageSize - 1) & -pageSize;
+    }
+
+    /**
+     * @return the memory that the guest has by brk, null when it has none
+     */
+    public MemoryMap getHeap() {
+        return brk == HEAP_BASE ? null : new MemoryMap(HEAP_BASE, getHeapEnd() - HEAP_BASE, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
     }
 
     private static final int MAP_SHARED = 0x1;
@@ -1145,7 +1205,15 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         if (mMapListener != null) {
             mMapListener.onMap(addr, aligned, prot);
         }
-        MemoryMap map = reserved ? MemoryMap.reserve(addr, aligned) : new MemoryMap(addr, aligned, prot, file == null && !shared);
+        MemoryMap map;
+        if (reserved) {
+            map = MemoryMap.reserve(addr, aligned);
+        } else if (file == null && !shared) {
+            map = new MemoryMap(addr, aligned, prot);
+        } else {
+            MappedFile mapped = file == null ? new SharedMemoryMapping() : new FileMapping(emulator, (AndroidFileIO) file);
+            map = MemoryMap.ofFile(addr, aligned, prot, mapped, offset, shared);
+        }
         if (memoryMap.put(addr, map) != null) {
             log.warn("mmap2 replace exists memory map addr=0x{}", Long.toHexString(addr));
         }
