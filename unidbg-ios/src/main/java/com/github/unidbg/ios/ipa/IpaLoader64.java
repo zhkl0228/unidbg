@@ -10,7 +10,7 @@ public class IpaLoader64 extends IpaLoader {
     }
 
     /**
-     * @param rootDir null for <code>target/rootfs/BUNDLE_IDENTIFIER</code>
+     * @param rootDir null for <code>~/.unidbg/rootfs/BUNDLE_IDENTIFIER</code>
      */
     public IpaLoader64(File ipa, File rootDir) {
         super(ipa, rootDir, true);

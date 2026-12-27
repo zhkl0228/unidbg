@@ -57,8 +57,8 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
 
     /**
      * The process has the path of the executable of the IPA or the name of the Mach-O file. The root directory, in
-     * <code>target/rootfs</code>, has the bundle identifier or the name of the file. The home directory is that of the app, for a
-     * Mach-O file <code>/var/mobile</code>.
+     * <code>~/.unidbg/rootfs</code>, has the bundle identifier or the name of the file. The home directory is that of the app, for
+     * a Mach-O file <code>/var/mobile</code>.
      */
     public static final class Builder extends AppBuilder<DarwinFileIO, Builder> {
 

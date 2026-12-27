@@ -47,7 +47,7 @@ In what follows `emulator` is `app.getEmulator()`, `memory` is `emulator.getMemo
 
 **Hooks before its first code**: what the target does in its `+load` methods and initializers is over when `app.load()` returns. `app.load(executable -> { ... })` runs the code in the braces when the target is mapped and bound, and nothing of it has run yet: hook there what they call. `executable.setInitFunctionListener(...)` tells of each initializer, before it runs and after, and of any other module there or in `memory.addModuleListener(...)`, also when native code calls `dlopen`.
 
-**The defaults**: the root directory is `target/rootfs/<bundle identifier or file name>`, the environment that of an app, and the thread dispatcher is on. To have it otherwise: `DarwinApp.builder(new File("Foo.ipa")).addEnv("NAME=value").setRootDir(new File("target/rootfs/foo")).addBackendFactory(new HypervisorFactory(true)).open()`.
+**The defaults**: the root directory is `~/.unidbg/rootfs/<bundle identifier or file name>`, the environment that of an app, and the thread dispatcher is on. To have it otherwise: `DarwinApp.builder(new File("Foo.ipa")).addEnv("NAME=value").setRootDir(new File("target/rootfs/foo")).addBackendFactory(new HypervisorFactory(true)).open()`.
 
 An IPA:
 

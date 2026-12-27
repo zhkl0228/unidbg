@@ -51,7 +51,7 @@ Each factory takes `fallbackUnicorn`: `true` goes on to the next factory, and fi
 
 ## Where the harness goes and how to run it
 
-Put the harness in the platform module's test tree, so it compiles against the working copy: `unidbg-android/src/test/java/<package>/` or `unidbg-ios/src/test/java/<package>/`. Keep the target binaries beside it under `src/test/resources/<package>/`, and do not commit third-party binaries. Paths in the harness are relative to the repository root, and so is the file system of the target, by default in `target/rootfs`.
+Put the harness in the platform module's test tree, so it compiles against the working copy: `unidbg-android/src/test/java/<package>/` or `unidbg-ios/src/test/java/<package>/`. Keep the target binaries beside it under `src/test/resources/<package>/`, and do not commit third-party binaries. Paths in the harness are relative to the repository root. The file system of the target is in `~/.unidbg/rootfs` by default, where what the target has written stays for the next run: delete its directory for a fresh start, or name one with `setRootDir`.
 
 Build once, export the classpath, then run with `java` from the repository root (shown for Android; use `unidbg-ios` for iOS):
 

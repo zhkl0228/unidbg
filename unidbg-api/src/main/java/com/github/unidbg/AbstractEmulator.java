@@ -30,7 +30,6 @@ import com.github.unidbg.unix.UnixSyscallHandler;
 import com.github.unidbg.utils.Inspector;
 import com.github.unidbg.utils.LeftoverLibraries;
 import com.sun.jna.Pointer;
-import org.apache.commons.io.FileUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -85,7 +84,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         this.family = family;
 
         if (rootDir == null) {
-            rootDir = new File(getTargetDir(), FileSystem.DEFAULT_ROOT_FS);
+            rootDir = new File(UnidbgHome.getDirectory(), FileSystem.DEFAULT_ROOT_FS);
         }
         if (rootDir.isFile()) {
             throw new IllegalArgumentException("rootDir must be directory: " + rootDir);
@@ -108,16 +107,13 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         this.backend.onInitialize();
     }
 
-    private static File getTargetDir() {
-        File targetDir = new File("target");
-        return targetDir.exists() ? targetDir : FileUtils.getTempDirectory();
-    }
-
     /**
-     * A root directory of its own for the app of that name, next to the default one.
+     * Below <code>~/.unidbg/rootfs</code>, see {@link UnidbgHome}.
+     *
+     * @param name of the app, for a root directory of its own
      */
     public static File getRootDir(String name) {
-        return new File(getTargetDir(), "rootfs/" + name);
+        return new File(UnidbgHome.getDirectory(), "rootfs/" + name);
     }
 
     protected ThreadDispatcher createThreadDispatcher() {

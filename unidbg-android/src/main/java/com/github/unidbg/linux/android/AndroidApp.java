@@ -61,7 +61,7 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
 
     /**
      * The process has the package name of the APK or the name of the ELF file, and so has the root directory, in
-     * <code>target/rootfs</code>.
+     * <code>~/.unidbg/rootfs</code>.
      */
     public static final class Builder extends AppBuilder<AndroidFileIO, Builder> {
 
