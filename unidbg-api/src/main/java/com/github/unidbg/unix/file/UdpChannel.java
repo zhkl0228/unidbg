@@ -98,14 +98,16 @@ public final class UdpChannel {
         }
     }
 
+    private final StandardProtocolFamily family;
     private final DatagramChannel channel;
 
     /**
      * @throws UnsupportedOperationException for IPv6 when the host has none
      */
     public UdpChannel(boolean ipv6) {
+        this.family = ipv6 ? StandardProtocolFamily.INET6 : StandardProtocolFamily.INET;
         try {
-            this.channel = DatagramChannel.open(ipv6 ? StandardProtocolFamily.INET6 : StandardProtocolFamily.INET);
+            this.channel = DatagramChannel.open(family);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -119,14 +121,34 @@ public final class UdpChannel {
         if (channel.getLocalAddress() != null) {
             return -UnixEmulator.EINVAL;
         }
-        channel.bind(address);
+        channel.bind(address.getPort() == 0 ? new InetSocketAddress(address.getAddress(), findPort(address.getAddress())) : address);
         return 0;
+    }
+
+    /**
+     * Before Java 14 a socket that disconnects, as it does to send elsewhere, only keeps a port that it was bound to by its
+     * number, and gets another one in place of a port that the system has chosen.
+     *
+     * @param address null for all of them
+     */
+    private int findPort(InetAddress address) throws IOException {
+        try (DatagramChannel free = DatagramChannel.open(family)) {
+            free.bind(new InetSocketAddress(address, 0));
+            return ((InetSocketAddress) free.getLocalAddress()).getPort();
+        }
+    }
+
+    private void bindToAnyPort() throws IOException {
+        if (channel.getLocalAddress() == null) {
+            channel.bind(new InetSocketAddress(findPort(null)));
+        }
     }
 
     /**
      * Unlike with TCP a socket may connect again, to another peer.
      */
     public int connect(InetSocketAddress address) throws IOException {
+        bindToAnyPort();
         receiveAll(null);
         channel.disconnect();
         channel.connect(address);
@@ -179,6 +201,7 @@ public final class UdpChannel {
             return -takeError();
         }
         try {
+            bindToAnyPort();
             InetSocketAddress peer = getRemoteAddress();
             if (peer == null || peer.equals(address)) {
                 channel.send(ByteBuffer.wrap(data), address);
@@ -192,8 +215,7 @@ public final class UdpChannel {
     }
 
     /**
-     * A connected socket of Java only sends to its peer, so this one has none meanwhile. Before Java 14 that gives it another
-     * port, unless the guest has bound it to one.
+     * A connected socket of Java only sends to its peer, so this one has none meanwhile.
      */
     private void sendElsewhere(byte[] data, InetSocketAddress address, InetSocketAddress peer) throws IOException {
         receiveAll(null);
