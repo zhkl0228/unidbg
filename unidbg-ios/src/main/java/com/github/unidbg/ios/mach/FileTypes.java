@@ -31,6 +31,8 @@ final class FileTypes {
 
     private static final int ACTIVE = 1; // the one that counts of those that declare the same type
     private static final int PUBLIC = 2;
+    private static final int EXPORTED = 0x10; // these two are only in the records since iOS 14
+    private static final int OF_SYSTEM = 0x20;
     private static final int HAS_VERSION = 0x100;
     private static final int WILDCARD = 0x200;
 
@@ -100,6 +102,10 @@ final class FileTypes {
 
         int getFlags() {
             return flags;
+        }
+
+        int getRecordFlags() {
+            return flags | (exported ? EXPORTED : 0) | (bundle.equals(TypeService.SYSTEM_TYPES) ? OF_SYSTEM : 0);
         }
 
         Map<String, List<String>> getTags() {
@@ -225,10 +231,23 @@ final class FileTypes {
 
     private void addPedigree(String identifier, Set<String> pedigree) {
         if (pedigree.add(identifier)) {
-            for (String parent : isDynamic(identifier) ? getDynamicParents(identifier) : types.containsKey(identifier) ? types.get(identifier).getParents() : Collections.<String>emptyList()) {
-                addPedigree(parent, pedigree);
+            getParents(identifier).forEach(parent -> addPedigree(parent, pedigree));
+        }
+    }
+
+    List<String> getParents(String identifier) {
+        Type type = get(identifier);
+        return isDynamic(identifier) ? getDynamicParents(identifier) : type == null ? Collections.emptyList() : type.getParents();
+    }
+
+    List<String> getChildren(String identifier) {
+        List<String> children = new ArrayList<>();
+        for (Type type : types.values()) {
+            if (type.getParents().contains(identifier)) {
+                children.add(type.getIdentifier());
             }
         }
+        return children;
     }
 
     // The name of a dynamic type has what is known of it: "?0=6:1=xyz" is a type that conforms to public.data and has the

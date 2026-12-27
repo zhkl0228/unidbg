@@ -239,7 +239,10 @@ machdep.alignmenttrap 7.101 4:0
 machdep.swptrap 7.102 4:0
 machdep.wake_abstime 7.103 8:25420926817
 sysctl.proc_native 0.101 4:1
-# Of newer systems, which have them. The numbers are our own
+# Of newer systems, which have them
+hw.target 6.26 "N53AP"
+hw.product 6.27 "iPhone6,2"
+# The numbers of these are our own
 kern.osproductversion 1.1000 ""
 hw.cpusubfamily 6.1000 4:5
 machdep.cpu.brand_string 7.1000 "Apple processor"

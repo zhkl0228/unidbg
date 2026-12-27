@@ -199,6 +199,13 @@ public abstract class NsXpcService extends XpcService {
         return object;
     }
 
+    static Map<String, Object> createURL(String url) {
+        Map<String, Object> object = createObject("NSURL");
+        object.put("NS.base", null);
+        object.put("NS.relative", url);
+        return object;
+    }
+
     static Map<String, Object> createUUID(UUID uuid) {
         Map<String, Object> object = createObject("NSUUID");
         object.put("NS.uuidbytes", ByteBuffer.allocate(16).putLong(uuid.getMostSignificantBits()).putLong(uuid.getLeastSignificantBits()).array());

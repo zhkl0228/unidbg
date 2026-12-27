@@ -2056,8 +2056,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             case "kern.usrstack64":
                 return Sysctls.ofLong(emulator.getMemory().getStackBase());
             case "hw.machine":
+            case "hw.product":
                 return Sysctls.ofText(getHwMachine());
             case "hw.model":
+            case "hw.target":
                 return Sysctls.ofText(getHwModel());
             case "hw.ncpu":
             case "hw.activecpu":
@@ -2368,10 +2370,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             int count = loop.change(changelist, nchanges, eventlist, nevents);
             WorkloopKnote waiting = loop.takeWaiting();
             if (waiting != null) {
-                if (nchanges != 1 || nevents == 0 || !errorsOnly || count != 0 || !canWait(emulator)) {
+                Pointer lastChange = KEventFormat.KEVENT_QOS.getPointer(changelist, nchanges - 1); // the kernel lets no other one wait
+                if (!waiting.isFor(lastChange) || nevents == 0 || !errorsOnly || count != 0 || !canWait(emulator)) {
                     throw new UnsupportedOperationException(msg + ", count=" + count);
                 }
-                return waitFor(emulator, new PollWaiter(waiting::isWoken, () -> 0, -1, () -> interruptWait(changelist, eventlist)));
+                return waitFor(emulator, new PollWaiter(waiting::isWoken, () -> 0, -1, () -> interruptWait(lastChange, eventlist)));
             }
             if (count != 0 || nevents == 0 || errorsOnly) {
                 return count;
@@ -2390,8 +2393,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     /**
      * A signal ended the wait of a thread for its turn, which the guest gets as an event.
      */
-    private static int interruptWait(Pointer changelist, Pointer eventlist) {
-        KEventFormat.KEVENT_QOS.copyError(changelist, eventlist, UnixEmulator.EINTR);
+    private static int interruptWait(Pointer change, Pointer eventlist) {
+        KEventFormat.KEVENT_QOS.copyError(change, eventlist, UnixEmulator.EINTR);
         return 1;
     }
 
@@ -3093,6 +3096,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             timeVal.tv_sec = tv_sec;
             timeVal.tv_usec = tv_usec;
             timeVal.pack();
+        }
+        Pointer ticks = getKernelVersion(emulator) < 10 ? null : context.getPointerArg(2); // before that it had two arguments
+        if (ticks != null) {
+            ticks.setLong(0, MachTime.now());
         }
 
         if (log.isDebugEnabled()) {

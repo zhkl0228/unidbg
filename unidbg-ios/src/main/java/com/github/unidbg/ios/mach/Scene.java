@@ -30,6 +30,18 @@ final class Scene {
     }
 
     /**
+     * An object that is read with a coder since iOS 14, unlike the others.
+     */
+    Map<String, Object> createCodedObject(String className) {
+        if (systemVersion < 14) {
+            return createObject(className);
+        }
+        Map<String, Object> object = new LinkedHashMap<>();
+        object.put("bsx_class", className);
+        return object;
+    }
+
+    /**
      * How the scene is created until iOS 12.
      */
     Map<String, Object> createEvent(String sceneId) {

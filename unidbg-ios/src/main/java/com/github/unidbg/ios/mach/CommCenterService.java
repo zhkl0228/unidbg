@@ -74,6 +74,8 @@ public final class CommCenterService extends NsXpcService {
                 String technology = telephony.getRadioAccessTechnology();
                 return withoutError(technology == null ? null : TECHNOLOGIES.indexOf(technology) + 1);
             }
+            case "getCurrentRat:completion:": // since iOS 14
+                return withoutError(telephony.getRadioAccessTechnology());
             case "getPublicSignalStrength:completion:":
                 return withoutError(createSignalStrength());
             case "getUserAuthToken:completion:": // for CTSubscriber

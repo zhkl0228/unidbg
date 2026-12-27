@@ -64,7 +64,13 @@ public enum Firmware {
      * are downloaded, and 2.9 GB are kept.
      */
     IOS_13_7("13.7", "17H35", "iPhone8,4",
-            "https://updates.cdn-apple.com/2020SummerFCS/fullrestores/001-42589/5DCCFD6A-6B08-453D-9F3B-9828F687B8AC/iPhone_4.0_64bit_13.7_17H35_Restore.ipsw");
+            "https://updates.cdn-apple.com/2020SummerFCS/fullrestores/001-42589/5DCCFD6A-6B08-453D-9F3B-9828F687B8AC/iPhone_4.0_64bit_13.7_17H35_Restore.ipsw"),
+
+    /**
+     * The last one that the iPhone SE has of this version. Of its IPSW 1.6 GB are downloaded, and 3.6 GB are kept.
+     */
+    IOS_14_8("14.8", "18H17", "iPhone8,4",
+            "https://updates.cdn-apple.com/2021FallFCS/fullrestores/071-98012/0DFDF326-8C56-4C26-BFE9-EF5CF29EF8E1/iPhone_4.0_64bit_14.8_18H17_Restore.ipsw");
 
     static final String SYSTEM_VERSION = "System/Library/CoreServices/SystemVersion.plist";
 

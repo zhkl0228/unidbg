@@ -37,12 +37,18 @@ public class DyldAllImageInfos64 extends UnidbgStructure {
     public byte[] sharedCacheUUID = new byte[16];
     public long sharedCacheBaseAddress; // since version 15
     public long[] reserved = new long[15];
+    public long compactInfo; // since version 16
+    public long compactInfoSize;
+    public int platform;
+    public int aotInfoCount; // since version 17, of the translated programs of a Mac
+    public long[] aotInfo = new long[5];
 
     @Override
     protected List<String> getFieldOrder() {
         return Arrays.asList("version", "infoArrayCount", "infoArray", "notification", "processDetachedFromSharedRegion", "libSystemInitialized",
                 "dyldImageLoadAddress", "jitInfo", "dyldVersion", "errorMessage", "terminationFlags", "coreSymbolicationShmPage", "systemOrderFlag",
                 "uuidArrayCount", "uuidArray", "dyldAllImageInfosAddress", "initialImageCount", "errorKind", "errorClientOfDylibPath", "errorTargetDylibPath", "errorSymbol",
-                "sharedCacheSlide", "sharedCacheUUID", "sharedCacheBaseAddress", "reserved");
+                "sharedCacheSlide", "sharedCacheUUID", "sharedCacheBaseAddress", "reserved",
+                "compactInfo", "compactInfoSize", "platform", "aotInfoCount", "aotInfo");
     }
 }

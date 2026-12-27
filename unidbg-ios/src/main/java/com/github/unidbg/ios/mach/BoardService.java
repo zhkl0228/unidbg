@@ -23,13 +23,16 @@ public final class BoardService extends XpcService {
     private static final String CONTEXT = "bsxpc_context";
     private static final String CHANNEL = "bsxpc_CID", OPENED_BY_RECEIVER = "bsxpc_CIDr";
     private static final String METHOD = "bsxpc_SEL";
-    private static final String FIRST = "1", SECOND = "2", THIRD = "3";
+    private static final String FIRST = "1", SECOND = "2", THIRD = "3", FOURTH = "4";
 
     private static final String WORKSPACE = "com.apple.frontboard.workspace-service";
+
+    private static final String HANDSHAKE = "handshakeWithRemnants:"; // tells the scenes that the app still has
 
     private static final long LIGHT = 1;
 
     private final String app;
+    private final int systemVersion;
     private final Scene scene;
     private final Runnable launched;
     private final Map<Object, String> channels = new HashMap<>();
@@ -40,6 +43,7 @@ public final class BoardService extends XpcService {
      */
     public BoardService(String app, int systemVersion, Runnable launched) {
         this.app = app;
+        this.systemVersion = systemVersion;
         this.scene = new Scene(systemVersion);
         this.launched = launched;
     }
@@ -59,9 +63,11 @@ public final class BoardService extends XpcService {
         }
         String method = (String) request.get(METHOD);
         switch (method) {
-            case "initializeClientWithCompletion:":
+            case "initializeClientWithCompletion:": // up to iOS 13
+            case "initializeClientWithParameters:completion:":
                 return Collections.singletonMap(FIRST, createInitializationContext());
             case "sceneID:didUpdateClientSettingsWithDiff:transitionContext:": // how the app wants its scene to be shown
+            case HANDSHAKE:
                 return null;
             default:
                 log.warn("SpringBoard has no answer to {}: {}", channels.get(request.get(CHANNEL)), request);
@@ -76,16 +82,24 @@ public final class BoardService extends XpcService {
 
     @Override
     protected List<Map<String, Object>> createEvents(Map<String, Object> request) {
-        if (!CONNECT.equals(request.get(MESSAGE)) || !WORKSPACE.equals(channels.get(request.get(CHANNEL)))) {
+        boolean ready = systemVersion < 14 ? CONNECT.equals(request.get(MESSAGE)) : HANDSHAKE.equals(request.get(METHOD));
+        if (!ready || !WORKSPACE.equals(channels.get(request.get(CHANNEL)))) {
             return Collections.emptyList();
         }
         Map<String, Object> event = new LinkedHashMap<>();
         event.put(CHANNEL, new XpcDictionary.Unsigned((Long) request.get(CHANNEL)));
         event.put(OPENED_BY_RECEIVER, true);
-        event.put(METHOD, "sceneID:createWithParameters:transitionContext:completion:");
         event.put(FIRST, "sceneID:" + app + "-default");
-        event.put(SECOND, scene.createParameters());
-        event.put(THIRD, scene.createTransitionContext());
+        if (systemVersion < 14) {
+            event.put(METHOD, "sceneID:createWithParameters:transitionContext:completion:");
+            event.put(SECOND, scene.createParameters());
+            event.put(THIRD, scene.createTransitionContext());
+        } else {
+            event.put(METHOD, "createWithSceneID:groupID:parameters:transitionContext:completion:");
+            event.put(SECOND, app);
+            event.put(THIRD, scene.createParameters());
+            event.put(FOURTH, scene.createTransitionContext());
+        }
         return Collections.singletonList(event);
     }
 
@@ -106,12 +120,12 @@ public final class BoardService extends XpcService {
         display.put("DisplayConfiguration", scene.createDisplayConfiguration());
         display.put("DisplayEdgeInfo", edges);
         display.put("UserInterfaceStyle", new XpcDictionary.Unsigned(LIGHT));
-        Map<String, Object> device = scene.createObject("UISDeviceContext"), values = new LinkedHashMap<>();
-        values.put("UISDeviceContextDeviceClassKey", 1); // an iPhone
-        values.put("UISDeviceContextHomeButtonTypeKey", 1); // that has a button
+        Map<String, Object> device = scene.createCodedObject("UISDeviceContext"), values = new LinkedHashMap<>();
+        values.put("UISDeviceContextDeviceClassKey", 1L); // an iPhone
+        values.put("UISDeviceContextHomeButtonTypeKey", 1L); // that has a button
         values.put("UISDeviceContextDeviceCornerRadiusKey", 0d);
-        device.put("DeviceContextInfo", KeyedArchive.ofDictionary(values));
-        Map<String, Object> context = scene.createObject("UISApplicationInitializationContext");
+        device.put("DeviceContextInfo", systemVersion < 14 ? KeyedArchive.ofDictionary(values) : values);
+        Map<String, Object> context = scene.createCodedObject("UISApplicationInitializationContext");
         context.put("_UISDisplayContextKey", display);
         context.put("_UISDeviceContextKey", device);
         return context;

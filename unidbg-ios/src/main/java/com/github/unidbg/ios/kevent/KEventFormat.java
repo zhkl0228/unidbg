@@ -35,7 +35,11 @@ public enum KEventFormat {
     }
 
     KEvent getEvent(Pointer list, int index) {
-        return constructor.apply(list.share((long) index * size));
+        return constructor.apply(getPointer(list, index));
+    }
+
+    public Pointer getPointer(Pointer list, int index) {
+        return list.share((long) index * size);
     }
 
 }

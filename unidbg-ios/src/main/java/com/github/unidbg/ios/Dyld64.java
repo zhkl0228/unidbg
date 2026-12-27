@@ -32,7 +32,7 @@ public class Dyld64 extends Dyld {
 
     private static final Logger log = LoggerFactory.getLogger(Dyld64.class);
 
-    private static final int PLATFORM_IOS = 2;
+    static final int PLATFORM_IOS = 2;
 
     private final MachOLoader loader;
 

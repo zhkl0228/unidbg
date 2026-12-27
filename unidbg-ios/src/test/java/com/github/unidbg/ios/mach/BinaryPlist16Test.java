@@ -14,7 +14,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 
 /**
- * The property lists of NSXPC, with those that Foundation of iOS 12.5.8 has written.
+ * The property lists of NSXPC, with those that Foundation has written: of iOS 12.5.8, unless it says otherwise.
  */
 public class BinaryPlist16Test {
 
@@ -48,6 +48,23 @@ public class BinaryPlist16Test {
         assertEquals(Collections.singletonMap("inv", expected), reply);
     }
 
+    /**
+     * One of iOS 14.8, for CoreTelephony, where the class of the second object has the key of the first one.
+     */
+    @Test
+    public void reference() throws DecoderException {
+        Invocation invocation = Invocation.read(Hex.decodeHex("62706c6973743137a040010000000000007f112c636f70794d6f62696c6553756273637269626572436f756e747279436f64653a636f6d706c6574696f6e3a007f110f76333240303a38403136403f323400a04001000000000000d03f010000000000007724636c617373007f1120435458504353657276696365537562736372697074696f6e436f6e746578740078736c6f745f6964001101796c6162656c5f696400e0766c6162656c00e07d70686f6e655f6e756d62657200e07f1114757365725f646174615f70726566657272656400e07f1113757365725f64656661756c745f766f69636500e0757575696400d024010000000000008164774e5355554944007d4e532e757569646279746573004f1110000000000000000000000000000000017d697353696d50726573656e7400c07a697353696d476f6f6400b0e0"));
+        assertEquals("copyMobileSubscriberCountryCode:completion:", invocation.selector);
+        Map<?, ?> context = (Map<?, ?>) invocation.arguments.get(0);
+        assertEquals("CTXPCServiceSubscriptionContext", context.get(BinaryPlist16.CLASS));
+        Map<?, ?> uuid = (Map<?, ?>) context.get("uuid");
+        assertEquals("NSUUID", uuid.get(BinaryPlist16.CLASS));
+        assertArrayEquals(new byte[]{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}, (byte[]) uuid.get("NS.uuidbytes"));
+        byte[] reply = invocation.createReply("v@?@@", Arrays.asList("310", null));
+        assertEquals(BinaryPlist16.Format.BPLIST_17, BinaryPlist16.Format.of(reply));
+        assertEquals(Arrays.asList(null, "v@?@@", Arrays.asList("310", null)), BinaryPlist16.read(reply));
+    }
+
     @Test
     public void kinds() {
         char[] text = new char[300];
@@ -57,9 +74,9 @@ public class BinaryPlist16Test {
         dictionary.put("NSCode", 45L);
         List<Object> values = Arrays.asList(0xffL, 0x100L, 0xffffL, 0x10000L, 0xffffffffL, 0x100000000L, -1L, Long.MIN_VALUE, 0.5, false,
                 "", "fifteen letters", new String(text), dictionary, Collections.emptyList());
-        assertEquals(values, BinaryPlist16.read(BinaryPlist16.write(values)));
+        assertEquals(values, BinaryPlist16.read(BinaryPlist16.write(BinaryPlist16.Format.BPLIST_16, values)));
         byte[] data = new byte[70000];
-        assertArrayEquals(data, (byte[]) BinaryPlist16.read(BinaryPlist16.write(data)));
+        assertArrayEquals(data, (byte[]) BinaryPlist16.read(BinaryPlist16.write(BinaryPlist16.Format.BPLIST_17, data)));
     }
 
     @Test

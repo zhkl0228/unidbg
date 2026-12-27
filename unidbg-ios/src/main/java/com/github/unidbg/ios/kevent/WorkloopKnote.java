@@ -114,6 +114,13 @@ public final class WorkloopKnote extends Knote {
     }
 
     /**
+     * @param change a struct kevent_qos_s
+     */
+    public boolean isFor(Pointer change) {
+        return change.getLong(0) == ident;
+    }
+
+    /**
      * @return whether the thread that waits is to go on
      */
     public boolean isWoken() {

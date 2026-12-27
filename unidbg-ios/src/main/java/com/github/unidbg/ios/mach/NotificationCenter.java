@@ -59,6 +59,9 @@ public final class NotificationCenter implements MachService {
     private static final int LATER_SET_STATE_3 = LATER_FIRST_ID + 20;
     private static final int LATER_MONITOR_FILE_2 = LATER_FIRST_ID + 21;
     private static final int LATER_CHECK_IN = LATER_FIRST_ID + 23;
+    private static final int LATER_GENERATE_COMMON_PORT = LATER_FIRST_ID + 25; // these three came with iOS 14
+    private static final int LATER_REGISTER_COMMON_PORT = LATER_FIRST_ID + 26;
+    private static final int LATER_REGISTER_MACH_PORT_3 = LATER_FIRST_ID + 27;
 
     private static final int IPC_VERSION = 3;
 
@@ -140,11 +143,17 @@ public final class NotificationCenter implements MachService {
     private final Map<Integer, Registration> registrations = new HashMap<>();
     private int lastId;
     private long lastNameId;
+    private MachPort commonPort; // of all the registrations that want no port of their own
 
     @Override
     public MachMessage handle(MachMessage request) {
-        if (request.id == LATER_CHECK_IN) { // the only one without arguments
-            return request.createReply(Mach.KERN_SUCCESS, IPC_VERSION, PID, NOTIFY_STATUS_OK);
+        switch (request.id) { // those without arguments
+            case LATER_CHECK_IN:
+                return request.createReply(Mach.KERN_SUCCESS, IPC_VERSION, PID, NOTIFY_STATUS_OK);
+            case LATER_GENERATE_COMMON_PORT:
+                commonPort = new MachPort();
+                commonPort.makeSend(); // which stays here
+                return request.createReply(new PortRight(commonPort, Mach.MACH_MSG_TYPE_MOVE_RECEIVE), NOTIFY_STATUS_OK);
         }
         if (request.id >= FIRST_ID && request.id < LATER_ID) {
             return handleFirst(request);
@@ -210,6 +219,19 @@ public final class NotificationCenter implements MachService {
                 int token = arguments.getInt();
                 register(text, token, request.getPort(request.id < FIRST_ID ? 0 : 1), token);
                 return null;
+            }
+            case LATER_REGISTER_COMMON_PORT: {
+                String text = readName(request, arguments);
+                int token = arguments.getInt();
+                register(text, token, commonPort.makeSend().port, token);
+                return null;
+            }
+            case LATER_REGISTER_MACH_PORT_3: {
+                String text = readName(request, arguments);
+                int token = arguments.getInt();
+                MachPort port = new MachPort();
+                register(text, token, port.makeSend().port, token);
+                return request.createReply(new PortRight(port, Mach.MACH_MSG_TYPE_MOVE_RECEIVE), NOTIFY_STATUS_OK);
             }
             case LATER_CANCEL_2: {
                 int token = arguments.getInt();

@@ -26,7 +26,8 @@ public final class RenderServer implements MachService {
     private static final int REGISTER_CLIENT = 40202, REGISTER_CLIENT_WITH_OPTIONS = 40203;
     private static final int DELETE_CLIENT = 40204;
     private static final int SET_FENCE = 40207; // up to iOS 9, by a number instead of a port
-    private static final int SET_FENCE_AND_WAIT = 40211; // since iOS 12
+    private static final int SET_FENCE_AND_WAIT = 40211; // since iOS 12, and since iOS 14 the one that takes a context from its fences
+    private static final int APPLY_FENCES = 40210, GET_MAX_SURFACE_SIZE = 40263; // since iOS 14
 
     private static final int DISPLAY_OFFSET = 1; // from the request for the displays to the one for one display
     private static final int NO_ALIGNMENT = 0; // which up to iOS 8 no client asks for
@@ -39,6 +40,7 @@ public final class RenderServer implements MachService {
 
     private final int systemVersion;
     private int lastContext;
+    private int lastFence;
 
     /**
      * @param systemVersion the major version of the libraries
@@ -58,15 +60,15 @@ public final class RenderServer implements MachService {
             case 10:
             case 11:
                 return 40225;
-            case 12:
-                return 40231;
-            default:
+            case 13:
                 return 40232;
+            default:
+                return 40231;
         }
     }
 
     /**
-     * The next one is the message that sets such a fence.
+     * Up to iOS 13 the next one is the message that sets such a fence.
      */
     private int getCreateFencePortId() {
         return systemVersion == 10 ? 40207 : systemVersion < 12 ? 40208 : 40209;
@@ -85,8 +87,10 @@ public final class RenderServer implements MachService {
                 return 40234;
             case 12:
                 return 40241;
-            default:
+            case 13:
                 return 40245;
+            default:
+                return 40244;
         }
     }
 
@@ -100,14 +104,22 @@ public final class RenderServer implements MachService {
             return request.createReply(new MachPort("render context", new RenderContext(this, request)).makeSend(), ++lastContext, PID);
         }
         if (request.id == getCreateFencePortId()) { // to have what several clients draw appear at once
-            return request.createReply(new MachPort("render fence", null).makeSend());
+            PortRight fence = new MachPort("render fence", null).makeSend();
+            return systemVersion < 14 ? request.createReply(fence) : request.createReply(fence, ++lastFence, 0); // a number of 64 bits
         }
-        if (request.id == DELETE_CLIENT || request.id == getCreateFencePortId() + 1 || systemVersion < 10 && request.id == SET_FENCE) {
+        if (request.id == DELETE_CLIENT || systemVersion < 14 && request.id == getCreateFencePortId() + 1 || systemVersion < 10 && request.id == SET_FENCE) {
             request.releaseDescriptors();
             return null; // which nobody waits for: nothing is drawn, with a fence or without
         }
         if (request.id == getNeededAlignmentId()) {
             return request.createReply(Mach.KERN_SUCCESS, NEEDED_ALIGNMENT);
+        }
+        if (systemVersion >= 14 && request.id == APPLY_FENCES) {
+            request.releaseDescriptors();
+            return request.createReply(new byte[2][0], 0, 0); // none of the fences was there before, with the contexts that have it
+        }
+        if (systemVersion >= 14 && request.id == GET_MAX_SURFACE_SIZE) {
+            return request.createReply(Mach.KERN_FAILURE); // the app asks IOSurface itself then
         }
         switch (request.id - getDisplaysId()) {
             case 0: {
@@ -138,8 +150,10 @@ public final class RenderServer implements MachService {
                 return 152;
             case 12:
                 return 196;
-            default:
+            case 13:
                 return 208;
+            default:
+                return 232;
         }
     }
 

@@ -189,10 +189,13 @@ public class FirmwareTest extends AbstractNativeTest {
 
     @Test
     public void fileTypes() throws IOException {
-        libraryName = "libolder_file_types.dylib";
+        libraryName = getMajorVersion() < 14 ? "libolder_file_types.dylib" : "libfile_types.dylib";
         processName = FileTypesTest.PROCESS_NAME;
         files = FileTypesTest::resolve;
         check("type_functions", "dynamic_types", "types_of_files", "types_by_mode", "own_types");
+        if (getMajorVersion() >= 14) { // which brought UTType
+            check("type_objects");
+        }
     }
 
     @Test

@@ -16,6 +16,7 @@ import java.util.Map;
  * How Foundation writes what goes through an NSXPCConnection. A value has a byte with its kind and size before it,
  * and a container the offset of its last byte. An object is a dictionary with the name of its class as {@link #CLASS}. A value
  * may have null for its key: those are a list under {@link #WITHOUT_KEY}.
+ * <p>Since iOS 14 it has another name, and a text or an object that comes again is the offset of the first one.
  */
 final class BinaryPlist16 {
 
@@ -34,7 +35,21 @@ final class BinaryPlist16 {
         }
     }
 
-    private static final byte[] MAGIC = "bplist16".getBytes(StandardCharsets.US_ASCII);
+    enum Format {
+
+        BPLIST_16("bplist16"), BPLIST_17("bplist17");
+
+        private final byte[] magic;
+
+        Format(String magic) {
+            this.magic = magic.getBytes(StandardCharsets.US_ASCII);
+        }
+
+        static Format of(byte[] data) {
+            byte[] magic = Arrays.copyOf(data, BPLIST_16.magic.length);
+            return Arrays.stream(values()).filter(format -> Arrays.equals(magic, format.magic)).findFirst().orElseThrow(() -> new UnsupportedOperationException(Inspector.inspectString(data, "Unknown format of a property list")));
+        }
+    }
 
     /**
      * The upper half of the byte before a value.
@@ -44,11 +59,13 @@ final class BinaryPlist16 {
     private static final int DATA = 0x4; // the lower half is the length, as it is for the texts
     private static final int UTF_16 = 0x6;
     private static final int ASCII = 0x7; // the length has the zero at the end
+    private static final int REFERENCE = 0x8; // the lower half is the size of the offset
     private static final int ARRAY = 0xa;
     private static final int TRUE = 0xb;
     private static final int FALSE = 0xc;
     private static final int DICTIONARY = 0xd;
     private static final int NULL = 0xe;
+    private static final int UNSIGNED = 0xf; // integer with 8 bytes
 
     private static final int LONG_LENGTH = 0xf; // which follows as an integer
 
@@ -60,11 +77,7 @@ final class BinaryPlist16 {
      */
     static Object read(byte[] data) {
         ByteBuffer buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
-        byte[] magic = new byte[MAGIC.length];
-        buffer.get(magic);
-        if (!Arrays.equals(magic, MAGIC)) {
-            throw new UnsupportedOperationException(Inspector.inspectString(data, "Unknown format of a property list"));
-        }
+        buffer.position(Format.of(data).magic.length);
         Object value = readValue(buffer);
         if (buffer.hasRemaining()) {
             throw new IllegalStateException(Inspector.inspectString(data, "Property list has " + buffer.remaining() + " bytes more"));
@@ -86,6 +99,11 @@ final class BinaryPlist16 {
             case ASCII: {
                 byte[] text = readBytes(buffer, readLength(buffer, low));
                 return new String(text, 0, text.length - 1, StandardCharsets.US_ASCII);
+            }
+            case REFERENCE: {
+                ByteBuffer first = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+                first.position((int) readInteger(buffer, low));
+                return readValue(first);
             }
             case ARRAY: {
                 int end = (int) buffer.getLong();
@@ -119,6 +137,8 @@ final class BinaryPlist16 {
             }
             case NULL:
                 return null;
+            case UNSIGNED:
+                return readInteger(buffer, low);
             default:
                 throw new UnsupportedOperationException(Inspector.inspectString(buffer.array(), "Unknown kind 0x" + Integer.toHexString(marker) + " at " + (buffer.position() - 1)));
         }
@@ -152,9 +172,9 @@ final class BinaryPlist16 {
     /**
      * @param value Boolean, byte[], CString, Double, Integer, List, Long, Map, String or null
      */
-    static byte[] write(Object value) {
+    static byte[] write(Format format, Object value) {
         Writer writer = new Writer(0);
-        writer.write(MAGIC, 0, MAGIC.length);
+        writer.write(format.magic, 0, format.magic.length);
         writer.writeValue(value);
         return writer.toByteArray();
     }

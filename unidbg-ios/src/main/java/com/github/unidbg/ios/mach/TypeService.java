@@ -19,9 +19,10 @@ public final class TypeService extends NsXpcService {
 
     public static final String SERVICE_NAME = "com.apple.lsd.mapdb";
 
-    private static final String SYSTEM_TYPES = "/System/Library/CoreServices/MobileCoreTypes.bundle";
+    static final String SYSTEM_TYPES = "/System/Library/CoreServices/MobileCoreTypes.bundle";
 
     private final FileTypes types;
+    private final TypeRecords records;
     private final ToIntFunction<String> modes;
 
     /**
@@ -32,6 +33,7 @@ public final class TypeService extends NsXpcService {
     public TypeService(String app, Function<String, byte[]> files, ToIntFunction<String> modes) {
         types = new FileTypes(app == null ? Collections.singleton(SYSTEM_TYPES) : Arrays.asList(SYSTEM_TYPES, app), files);
         this.modes = modes;
+        records = new TypeRecords(types);
     }
 
     @Override
@@ -42,9 +44,25 @@ public final class TypeService extends NsXpcService {
                 return resolve(getElements(arguments.get(0)));
             case "getResourceValuesForKeys:URL:preferredLocalizations:completionHandler:":
                 return getValues(getElements(arguments.get(0)), (String) ((Map<?, ?>) arguments.get(1)).get("NS.relative"));
+            case "getTypeRecordWithIdentifier:completionHandler:": // these since iOS 14
+                return Collections.singletonList(records.get((String) arguments.get(0)));
+            case "getTypeRecordsWithIdentifiers:completionHandler:":
+                return Collections.singletonList(records.getAll(getElements(arguments.get(0))));
+            case "getTypeRecordWithTag:ofClass:conformingToIdentifier:completionHandler:":
+                return Collections.singletonList(findRecords(arguments).get(0));
+            case "getTypeRecordsWithTag:ofClass:conformingToIdentifier:completionHandler:":
+                return Collections.singletonList(createArray(findRecords(arguments).toArray()));
+            case "getRelatedTypesOfTypeWithIdentifier:maximumDegreeOfSeparation:completionHandler:":
+                return records.findRelated((String) arguments.get(0), (Long) arguments.get(1));
+            case "getWhetherTypeIdentifier:conformsToTypeIdentifier:completionHandler:":
+                return Collections.singletonList(types.conforms((String) arguments.get(0), (String) arguments.get(1)));
             default:
                 return null;
         }
+    }
+
+    private List<Map<String, Object>> findRecords(List<?> arguments) {
+        return records.find((String) arguments.get(0), (String) arguments.get(1), (String) arguments.get(2));
     }
 
     private static List<?> getElements(Object collection) {
@@ -88,9 +106,7 @@ public final class TypeService extends NsXpcService {
     private Map<String, Object> createType(String className, String identifier) {
         Map<String, Object> type = createObject(className);
         type.put("UTTypeIdentifier", identifier);
-        Map<String, Object> pedigree = createObject("NSSet");
-        pedigree.put("NS.objects", new ArrayList<>(types.getPedigree(identifier)));
-        type.put("pedigree", pedigree);
+        type.put("pedigree", TypeRecords.createSet(types.getPedigree(identifier)));
         return type;
     }
 
@@ -108,10 +124,7 @@ public final class TypeService extends NsXpcService {
         type.put("localizedDescriptionDictionary", declared.getDescription() == null ? null :
                 createDictionary(Collections.singletonMap("LSDefaultLocalizedValue", declared.getDescription()))); // since iOS 13 the only one that counts
         type.put("declaringBundleBookmark", null);
-        Map<String, Object> bundle = createObject("NSURL");
-        bundle.put("NS.base", null);
-        bundle.put("NS.relative", "file://" + declared.getBundle() + "/");
-        type.put("declaringBundleURL", bundle);
+        type.put("declaringBundleURL", createURL("file://" + declared.getBundle() + "/"));
         type.put("kernelExtensionName", null);
         Map<String, Object> tags = new LinkedHashMap<>();
         for (Map.Entry<String, List<String>> entry : declared.getTags().entrySet()) {
@@ -136,7 +149,8 @@ public final class TypeService extends NsXpcService {
         FileProperties properties = new FileProperties(types, URI.create(url).getPath(), modes);
         Map<Object, Object> values = new LinkedHashMap<>();
         for (Object key : keys) {
-            values.put(key, properties.get((String) key));
+            Object value = properties.get((String) key);
+            values.put(key, FileProperties.CONTENT_TYPE.equals(key) ? records.get((String) value) : value);
         }
         return Arrays.asList(createDictionary(values), null, null);
     }

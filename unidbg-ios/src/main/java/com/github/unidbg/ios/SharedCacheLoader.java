@@ -121,7 +121,8 @@ final class SharedCacheLoader extends MachOLoader {
 
     @Override
     void describeSharedCache(DyldAllImageInfos64 infos) {
-        infos.version = 15;
+        infos.version = 17;
+        infos.platform = Dyld64.PLATFORM_IOS;
         infos.sharedCacheUUID = getCacheUUID();
         infos.sharedCacheBaseAddress = getCacheAddress();
     }
