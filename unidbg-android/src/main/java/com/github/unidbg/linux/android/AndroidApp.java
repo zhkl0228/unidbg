@@ -16,6 +16,8 @@ import com.github.unidbg.linux.android.dvm.apk.Apk;
 import com.github.unidbg.linux.android.dvm.apk.ApkFactory;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.unix.UnixSyscallHandler;
+import com.github.unidbg.virtualmodule.android.AndroidModule;
+import com.github.unidbg.virtualmodule.android.JniGraphics;
 
 import java.io.File;
 import java.nio.ByteBuffer;
@@ -125,7 +127,10 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
             if (isApk) { // what the system does before the app starts
                 emulator.getFileSystem().mkdir("/data/user/0/" + name, sdk < 28 ? 0751 : 0700);
             }
-            AndroidApp app = new AndroidApp(file, emulator, emulator.createDalvikVM(isApk ? file : null));
+            VM vm = emulator.createDalvikVM(isApk ? file : null);
+            new AndroidModule(emulator, vm).register(emulator.getMemory());
+            new JniGraphics(emulator, vm).register(emulator.getMemory());
+            AndroidApp app = new AndroidApp(file, emulator, vm);
             app.setJni(new AbstractJni() {
             });
             return app;

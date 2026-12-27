@@ -110,7 +110,8 @@ public class BuiltInJniTest extends BuiltInJniTestBase {
         assertEquals(true, call(callObject(null, "java/lang/Boolean-><init>(Z)V", 1), "java/lang/Boolean->booleanValue()Z"));
         assertEquals("ff", string(callObject(null, "java/lang/Long->toHexString(J)Ljava/lang/String;", 255L)));
         assertEquals(Integer.MAX_VALUE, vm.jni.getStaticIntField(vm, vm.resolveClass("java/lang/Integer"), new DvmField(vm.resolveClass("java/lang/Integer"), "MAX_VALUE", "I", true)));
-        assertSame(vm.resolveClass("java/lang/Integer"), field("java/lang/Integer", "TYPE", "Ljava/lang/Class;"));
+        assertSame(vm.resolveClass("int"), field("java/lang/Integer", "TYPE", "Ljava/lang/Class;"));
+        assertSame(vm.resolveClass("void"), field("java/lang/Void", "TYPE", "Ljava/lang/Class;"));
 
         DvmObject<?> big = callObject(null, "java/math/BigInteger-><init>(I[B)V", 1, new byte[]{(byte) 0xff, 0, 1});
         assertEquals("ff0001", string(callObject(big, "java/math/BigInteger->toString(I)Ljava/lang/String;", 16)));

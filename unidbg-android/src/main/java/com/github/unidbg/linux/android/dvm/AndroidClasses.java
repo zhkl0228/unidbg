@@ -661,15 +661,23 @@ final class AndroidClasses {
             case "android/util/Base64->URL_SAFE:I":
                 return URL_SAFE;
             case "java/lang/Void->TYPE:Ljava/lang/Class;":
+                return vm.resolveClass("void");
             case "java/lang/Boolean->TYPE:Ljava/lang/Class;":
+                return vm.resolveClass("boolean");
             case "java/lang/Byte->TYPE:Ljava/lang/Class;":
+                return vm.resolveClass("byte");
             case "java/lang/Character->TYPE:Ljava/lang/Class;":
+                return vm.resolveClass("char");
             case "java/lang/Short->TYPE:Ljava/lang/Class;":
+                return vm.resolveClass("short");
             case "java/lang/Integer->TYPE:Ljava/lang/Class;":
+                return vm.resolveClass("int");
             case "java/lang/Long->TYPE:Ljava/lang/Class;":
+                return vm.resolveClass("long");
             case "java/lang/Float->TYPE:Ljava/lang/Class;":
+                return vm.resolveClass("float");
             case "java/lang/Double->TYPE:Ljava/lang/Class;":
-                return dvmClass;
+                return vm.resolveClass("double");
             case "java/io/File->separator:Ljava/lang/String;":
                 return new StringObject(vm, "/");
             case "java/io/File->pathSeparator:Ljava/lang/String;":

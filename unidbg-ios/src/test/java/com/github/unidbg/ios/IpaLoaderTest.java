@@ -8,13 +8,8 @@ import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.debugger.McpTool;
 import com.github.unidbg.debugger.McpToolkit;
-import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.classdump.ClassDumper;
 import com.github.unidbg.ios.classdump.IClassDumper;
-import com.github.unidbg.ios.ipa.EmulatorConfigurator;
-import com.github.unidbg.ios.ipa.IpaLoader;
-import com.github.unidbg.ios.ipa.IpaLoader64;
-import com.github.unidbg.ios.ipa.LoadedIpa;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
 
@@ -22,7 +17,7 @@ import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public class IpaLoaderTest implements EmulatorConfigurator {
+public class IpaLoaderTest {
 
     private Emulator<?> emulator;
     private Module module;
@@ -34,14 +29,14 @@ public class IpaLoaderTest implements EmulatorConfigurator {
         if (!ipa.canRead()) {
             ipa = new File("src/test/resources/app/TelegramMessenger-5.11.ipa");
         }
-        IpaLoader ipaLoader = new IpaLoader64(ipa, new File("target/rootfs/ipa"));
-        ipaLoader.addBackendFactory(new HypervisorFactory(true));
-        ipaLoader.addBackendFactory(new DynarmicFactory(true));
-        LoadedIpa loader = ipaLoader.load(this);
-        emulator = loader.getEmulator();
+        DarwinApp app = DarwinApp.builder(ipa)
+                .addBackendFactory(new HypervisorFactory(true))
+                .addBackendFactory(new DynarmicFactory(true))
+                .open();
+        emulator = app.getEmulator();
+        module = app.load();
         System.err.println("load offset=" + (System.currentTimeMillis() - start) + "ms");
-        loader.callEntry();
-        module = loader.getExecutable();
+        app.run();
 
         McpToolkit toolkit = new McpToolkit();
         toolkit.addTool(new McpTool() {
@@ -93,19 +88,11 @@ public class IpaLoaderTest implements EmulatorConfigurator {
         if (executorService != null) {
             executorService.shutdown();
         }
-        emulator.close();
+        app.close();
     }
 
     public static void main(String[] args) throws Exception {
         IpaLoaderTest test = new IpaLoaderTest();
         test.testLoader();
-    }
-
-    @Override
-    public void configure(Emulator<DarwinFileIO> emulator, String executableBundlePath, File rootDir, String bundleIdentifier) {
-    }
-
-    @Override
-    public void onExecutableLoaded(Emulator<DarwinFileIO> emulator, MachOModule executable) {
     }
 }

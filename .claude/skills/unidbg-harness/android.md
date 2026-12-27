@@ -74,7 +74,7 @@ DvmObject<?> obj = vm.resolveClass("com/example/Checker").newObject(null);
 boolean ok = obj.callJni("check(Ljava/lang/String;)Z", "abc");
 ```
 
-- The arguments go by the signature: numbers, `boolean`, `String`, an array of a primitive type, a `String[]` or an `Object[]`, and a `DvmObject` for any other object, `null` for none.
+- The arguments go by the signature: numbers, `boolean`, `String`, an array of a primitive type, a `String[]` or an `Object[]`, a `Map` or any other object of a class of Java, and a `DvmObject` for one of a class of the app or of Android, `null` for none.
 - The result is that of Java for a primitive type, a `String` and an array of a primitive type. Any other object is a `DvmObject<?>`, whose `getValue()` is what the JNI patch made it with.
 - What native code throws, or a JNI patch with `vm.throwException`, and nobody catches, is a `JniException` with the object in `getThrowable()`.
 
@@ -403,11 +403,10 @@ A timer of the target (`setitimer`, `alarm`, `timer_create`) sends its signal wh
 
 ## Virtual modules
 
-Some system libraries are provided in Java rather than loaded: `libandroid.so` (`AndroidModule`, the asset manager), `libjnigraphics.so` (`JniGraphics`, bitmaps) and `libmediandk.so` (`MediaNdkModule`, `AMediaDrm`). Register the ones the target calls before it is loaded:
+Some system libraries are provided in Java rather than loaded: `libandroid.so` (`AndroidModule`, the asset manager), `libjnigraphics.so` (`JniGraphics`, bitmaps) and `libmediandk.so` (`MediaNdkModule`, `AMediaDrm`). An `AndroidApp` has the first two. The others, or all of them in a harness that makes its emulator with `AndroidEmulatorBuilder`, are registered before the target is loaded:
 
 ```java
-new AndroidModule(emulator, vm).register(memory);
-new JniGraphics(emulator, vm).register(memory);
+new MediaNdkModule(emulator, vm).register(emulator.getMemory());
 ```
 
 ## Capturing values with Frida

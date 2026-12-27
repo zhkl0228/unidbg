@@ -29,11 +29,14 @@ import org.junit.rules.TemporaryFolder;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
@@ -342,6 +345,11 @@ public class AndroidAppTest extends AbstractJni {
         assertNull(app.callJni(APP, "same(Ljava/lang/Object;)Ljava/lang/Object;", (Object) null));
         DvmObject<?> object = app.getVM().resolveClass(APP).newObject("value");
         assertSame(object, app.callJni(APP, "same(Ljava/lang/Object;)Ljava/lang/Object;", object));
+        for (Object value : new Object[]{Collections.singletonMap("key", new byte[1]), 70000}) {
+            DvmObject<?> same = app.callJni(APP, "same(Ljava/lang/Object;)Ljava/lang/Object;", value);
+            assertSame(value, same.getValue());
+            assertEquals(value.getClass().getName(), same.getObjectType().getName());
+        }
         assertSame(object, object.callJni("itself()Lcom/github/unidbg/App;"));
         assertSame(object.getObjectType(), app.callJni(APP, "itself()Lcom/github/unidbg/App;"));
 
@@ -353,6 +361,24 @@ public class AndroidAppTest extends AbstractJni {
         assertThrows(IllegalArgumentException.class, () -> app.callJni(APP, "not(Z)Z"));
         assertThrows(IllegalArgumentException.class, () -> app.callJni(APP, "not", true));
         assertNull(app.callJni(APP, "same(Ljava/lang/Object;)Ljava/lang/Object;", (Object) null)); // what was thrown is gone
+    }
+
+    /** It needs libandroid.so and libjnigraphics.so, which unidbg has in Java. */
+    @Test
+    public void virtualLibraries() throws Exception {
+        PBEKeySpec spec = new PBEKeySpec("password".toCharArray(), "saltsalt".getBytes(StandardCharsets.UTF_8), 2, 512);
+        byte[] expected = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(spec).getEncoded();
+        for (String abi : new String[]{ARM64, ARM}) {
+            check(new File("src/test/resources/example_binaries/" + abi, "libtmessages.29.so"), ARM64.equals(abi), null, app -> {
+                Module module = app.load();
+                for (String function : new String[]{"AAssetManager_open", "AndroidBitmap_getInfo"}) {
+                    assertNotNull(function, module.findSymbolByName(function, true));
+                }
+                byte[] key = new byte[64];
+                app.callJni("org/telegram/messenger/Utilities", "pbkdf2([B[B[BI)V", "password".getBytes(StandardCharsets.UTF_8), "saltsalt".getBytes(StandardCharsets.UTF_8), key, 2);
+                assertArrayEquals(expected, key);
+            });
+        }
     }
 
     @Test

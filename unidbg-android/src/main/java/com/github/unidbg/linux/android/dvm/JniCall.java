@@ -2,6 +2,7 @@ package com.github.unidbg.linux.android.dvm;
 
 import com.github.unidbg.CallResult;
 import com.github.unidbg.linux.android.dvm.array.PrimitiveArray;
+import com.github.unidbg.linux.android.dvm.jni.ProxyDvmObject;
 
 /**
  * The call of a native method with the types of its signature.
@@ -52,8 +53,10 @@ final class JniCall {
     /**
      * The width of a number decides where it goes, so an int for a long becomes one.
      */
-    private static Object toType(char type, Object arg) {
+    private Object toType(char type, Object arg) {
         switch (type) {
+            case 'L': // an array as well
+                return ProxyDvmObject.createObject(vm, arg);
             case 'J':
                 return ((Number) arg).longValue();
             case 'F':
