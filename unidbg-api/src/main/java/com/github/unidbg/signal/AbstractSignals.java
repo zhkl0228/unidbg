@@ -86,11 +86,18 @@ public abstract class AbstractSignals<A extends SignalAction> {
     }
 
     /**
+     * @return what the thread waits with, or the handler that runs on it, null when it does not
+     */
+    public static Waiter getWaiter(Task task) {
+        List<SignalTask> handlers = task.getSignalTaskList();
+        return handlers.isEmpty() ? task.getWaiter() : handlers.get(handlers.size() - 1).getWaiter();
+    }
+
+    /**
      * @return the signals that a call of the thread waits for
      */
     protected static SigSet getAwaited(Task task) {
-        List<SignalTask> handlers = task.getSignalTaskList();
-        Waiter waiter = handlers.isEmpty() ? task.getWaiter() : handlers.get(handlers.size() - 1).getWaiter();
+        Waiter waiter = getWaiter(task);
         return waiter instanceof SignalReceiver ? ((SignalReceiver) waiter).getAwaitedSignals() : new UnixSigSet(0);
     }
 

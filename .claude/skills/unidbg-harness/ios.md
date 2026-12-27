@@ -199,15 +199,16 @@ An `IOResolver<DarwinFileIO>`, registered in `configure` (or before loading), an
 
 ### Syscalls and Mach traps
 
-An unhandled one is a WARN with `svcNumber=0x80`:
+A syscall unidbg does not implement fails with `ENOSYS`, and a Mach trap with `KERN_INVALID_ARGUMENT`, and the target goes on. A WARN has its name and number, what the target gave it, and in `LR` the code that made it:
 
 ```
-WARN [com.github.unidbg.ios.ARM64SyscallHandler] - handleInterrupt intno=2, NR=<n>, svcNumber=0x80, PC=..., syscall=null
+WARN [com.github.unidbg.unix.UnixSyscallHandler] - The system call <name> is not implemented and fails with ENOSYS: NR=<n>, arguments=[...], LR=...
+WARN [com.github.unidbg.ios.DarwinSyscallHandler] - The trap <name> is not implemented and fails with KERN_INVALID_ARGUMENT: NR=-<n>, LR=...
 ```
 
-`NR` comes from `x16`: a positive one is a BSD syscall (xnu's `syscalls.master`), a negative one a Mach trap (`-31` is `mach_msg_trap`). An unknown `sysctl` is an INFO `sysctl number=[...], ..., name=...` and fails with `ENOENT`, as on a device: the 240 of iOS 7.1.2 on an iPhone 5s are in `unidbg-ios/src/main/resources/ios/sysctls.txt`; an unknown Mach message is a WARN `mach_msg_trap header=...`.
+`NR` comes from `x16`: a positive one is a BSD syscall, a negative one a Mach trap (`-31` is `mach_msg_trap`); the names are in `unidbg-ios/src/main/resources/ios/syscalls.txt`. Other WARNs of this kind: a call that is for the whole system, such as `mount` or `reboot`, "fails with EPERM, as for an app", one that would start another program or process (`fork`, `posix_spawn`) fails as in the sandbox, and one that is given an address without memory "fails with EFAULT", which some libraries do on purpose to find out what is mapped. A WARN `handleInterrupt ...` has the exception that a call or one of unidbg's own trampolines threw: read what follows it. An unknown `sysctl` is an INFO `sysctl number=[...], ..., name=...` and fails with `ENOENT`, as on a device: the 240 of iOS 7.1.2 on an iPhone 5s are in `unidbg-ios/src/main/resources/ios/sysctls.txt`; an unknown Mach message is a WARN `mach_msg_trap header=...`.
 
-The iOS handlers never call `handleUnknownSyscall`: override `handleSyscall`, which runs before the built-in ones. Give the result with `returnResult(emulator, result)` and return `true`: 0 or more, or for an error a negative errno of `UnixEmulator`, such as `-UnixEmulator.ENOENT`, which it translates to the number of Darwin. For `EPERM`, which is 1, call `emulator.getMemory().setErrno(UnixEmulator.EPERM)` and give -1. The `sysctl` values that differ between devices have their own methods (`getHwMachine()` "iPhone6,2", `getHwModel()` "N53AP", `getKernelVersion()`, `getKernelOsRelease()`, `getBuildVersion()`, `getHwNcpu()` and more); change another, such as `hw.memsize`, by intercepting `sysctl` (NR 202):
+Handle one that is missing in a syscall handler of your own: override `handleSyscall`, which runs before the built-in ones (`handleUnknownSyscall` only for those that are not in the big switch). Give the result with `returnResult(emulator, result)` and return `true`: 0 or more, or for an error a negative errno of `UnixEmulator`, such as `-UnixEmulator.ENOENT`, which it translates to the number of Darwin. The `sysctl` values that differ between devices have their own methods (`getHwMachine()` "iPhone6,2", `getHwModel()` "N53AP", `getKernelVersion()`, `getKernelOsRelease()`, `getBuildVersion()`, `getHwNcpu()` and more); change another, such as `hw.memsize`, by intercepting `sysctl` (NR 202):
 
 ```java
 class FooSyscallHandler extends ARM64SyscallHandler {   // com.github.unidbg.ios.ARM64SyscallHandler
@@ -223,7 +224,7 @@ class FooSyscallHandler extends ARM64SyscallHandler {   // com.github.unidbg.ios
     @Override
     protected boolean handleSyscall(Emulator<?> emulator, int NR) {
         switch (NR) {
-            case 372: { // a syscall the target makes: answer as the device does
+            case 142: { // a syscall the target makes, gethostuuid: answer as the device does
                 returnResult(emulator, 0);
                 return true;
             }

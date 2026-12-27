@@ -12,9 +12,10 @@ public class SequenceWaiter extends CallWaiter {
     private final int threadPort;
 
     private Long deadline; // of System.nanoTime
-    private Runnable onTimeout;
+    private Runnable onLeave;
 
     private boolean granted;
+    private boolean interrupted;
     private int result;
 
     /**
@@ -26,11 +27,12 @@ public class SequenceWaiter extends CallWaiter {
     }
 
     /**
-     * @param onTimeout called when the thread goes on without a grant
+     * @param nanos   0 to wait without a limit
+     * @param onLeave called when the thread goes on without a grant
      */
-    public final void setTimeout(long nanos, Runnable onTimeout) {
-        this.deadline = System.nanoTime() + nanos;
-        this.onTimeout = onTimeout;
+    public final void setLimit(long nanos, Runnable onLeave) {
+        this.deadline = nanos == 0 ? null : System.nanoTime() + nanos;
+        this.onLeave = onLeave;
     }
 
     public final int getSequence() {
@@ -54,8 +56,13 @@ public class SequenceWaiter extends CallWaiter {
     }
 
     @Override
+    public final void interrupt() {
+        interrupted = !granted;
+    }
+
+    @Override
     public final boolean canDispatch() {
-        return granted || deadline != null && System.nanoTime() - deadline >= 0;
+        return granted || interrupted || deadline != null && System.nanoTime() - deadline >= 0;
     }
 
     @Override
@@ -63,8 +70,8 @@ public class SequenceWaiter extends CallWaiter {
         if (granted) {
             return result;
         }
-        onTimeout.run();
-        return -UnixEmulator.ETIMEDOUT;
+        onLeave.run();
+        return interrupted ? -UnixEmulator.EINTR : -UnixEmulator.ETIMEDOUT;
     }
 
 }

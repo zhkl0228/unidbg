@@ -37,7 +37,14 @@ public class ReadWaiter extends CallWaiter {
     public void onSignal(SignalTask task) {
         super.onSignal(task);
 
-        if (task.interruptsCall(timeoutMillis > 0) && !canRead.getAsBoolean()) {
+        if (task.interruptsCall(timeoutMillis > 0)) {
+            interrupt();
+        }
+    }
+
+    @Override
+    public void interrupt() {
+        if (!canRead.getAsBoolean()) {
             interrupted = true;
         }
     }

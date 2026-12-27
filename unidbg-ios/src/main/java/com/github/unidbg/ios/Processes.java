@@ -1,0 +1,85 @@
+package com.github.unidbg.ios;
+
+import com.github.unidbg.Emulator;
+import com.github.unidbg.file.FileResult;
+import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.syscall.Arguments;
+import com.github.unidbg.unix.syscall.ProcessIds;
+import com.github.unidbg.unix.syscall.Syscall;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.Map;
+
+/**
+ * The calls for other processes: there are none, and the process has no child either.
+ */
+final class Processes {
+
+    private static final Logger log = LoggerFactory.getLogger(Processes.class);
+
+    private final DarwinSyscallHandler handler;
+    private final Emulator<DarwinFileIO> emulator;
+
+    Processes(DarwinSyscallHandler handler, Emulator<DarwinFileIO> emulator) {
+        this.handler = handler;
+        this.emulator = emulator;
+    }
+
+    void addTo(Map<String, Syscall> calls) {
+        for (String suffix : new String[]{"", "_nocancel"}) {
+            calls.put("wait4" + suffix, (emulator, arguments) -> arguments.getInt(0) == Integer.MIN_VALUE ? -UnixEmulator.EINVAL : -UnixEmulator.ECHILD);
+            calls.put("waitid" + suffix, (emulator, arguments) -> arguments.getInt(3) == 0 ? -UnixEmulator.EINVAL : -UnixEmulator.ECHILD);
+        }
+        calls.put("vfork", (emulator, arguments) -> handler.fork(emulator));
+        calls.put("posix_spawn", (emulator, arguments) -> run(1));
+        calls.put("execve", (emulator, arguments) -> run(0));
+        calls.put("__mac_execve", (emulator, arguments) -> run(0));
+        calls.put("ptrace", this::trace);
+    }
+
+    /**
+     * @return the negative errno of a call that would run another program
+     */
+    static int refuse(DarwinSyscallHandler handler) {
+        return handler.isSandboxed() ? -UnixEmulator.EPERM : -UnixEmulator.ENOSYS;
+    }
+
+    /**
+     * @param index of the path in the arguments
+     */
+    private int run(int index) {
+        return handler.withPath(emulator, DarwinSyscallHandler.AT_FDCWD, index, path -> {
+            FileResult<DarwinFileIO> result = handler.lookup(emulator, path);
+            if (!result.isSuccess()) {
+                return -result.errno;
+            }
+            if (handler.isDirectory(result.io) || handler.access(emulator, path, DarwinFileIO.X_OK, true) != 0) {
+                return -UnixEmulator.EACCES;
+            }
+            log.warn("The guest wants to run another program, which fails: path={}, LR={}", path, emulator.getContext().getLRPointer());
+            return refuse(handler);
+        });
+    }
+
+    private static final int PT_TRACE_ME = 0;
+    private static final int PT_SIGEXC = 12;
+    private static final int PT_DENY_ATTACH = 31;
+
+    private int trace(Emulator<?> emulator, Arguments arguments) {
+        int request = arguments.getInt(0);
+        int pid = arguments.getInt(1);
+        log.debug("ptrace request={}, pid={}, LR={}", request, pid, emulator.getContext().getLRPointer());
+        switch (request) {
+            case PT_TRACE_ME:
+            case PT_DENY_ATTACH:
+                return 0;
+            case PT_SIGEXC: // for a process that is traced
+                return -UnixEmulator.EINVAL;
+            default:
+                return pid <= DarwinSyscall.LAUNCHD_PID || ProcessIds.isSelf(emulator, pid) ? -UnixEmulator.EPERM : -UnixEmulator.ESRCH;
+        }
+    }
+
+}

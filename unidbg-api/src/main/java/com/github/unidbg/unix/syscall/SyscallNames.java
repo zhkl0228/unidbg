@@ -1,4 +1,4 @@
-package com.github.unidbg.linux.syscall;
+package com.github.unidbg.unix.syscall;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -10,20 +10,19 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * The names of the system calls of Linux by their numbers, from android/syscalls.txt.
+ * The names of system calls by their numbers. The resource has a line for each call: the name, then the number, or the ones
+ * of several architectures with "-" for one that does not have the call.
  */
 public final class SyscallNames {
 
-    private static final Map<Integer, String> ARM = read(1);
-    private static final Map<Integer, String> ARM64 = read(2);
+    private final Map<Integer, String> names = new HashMap<>();
 
-    private SyscallNames() {
-    }
-
-    private static Map<Integer, String> read(int column) {
-        Map<Integer, String> names = new HashMap<>();
+    /**
+     * @param column of the number in the line, from 1 on
+     */
+    public SyscallNames(String resource, int column) {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                Objects.requireNonNull(SyscallNames.class.getResourceAsStream("/android/syscalls.txt")), StandardCharsets.UTF_8))) {
+                Objects.requireNonNull(SyscallNames.class.getResourceAsStream(resource)), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
                 String[] columns = line.split(" ");
@@ -34,14 +33,17 @@ public final class SyscallNames {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        return names;
+    }
+
+    public boolean contains(String name) {
+        return names.containsValue(name);
     }
 
     /**
-     * @return null for a number that Linux does not have
+     * @return null for a number that no call has
      */
-    public static String get(boolean is64Bit, int number) {
-        return (is64Bit ? ARM64 : ARM).get(number);
+    public String get(int number) {
+        return names.get(number);
     }
 
 }

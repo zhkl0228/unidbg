@@ -44,6 +44,11 @@ public class PollWaiter extends CallWaiter {
     public void onSignal(SignalTask task) {
         super.onSignal(task);
 
+        interrupt();
+    }
+
+    @Override
+    public void interrupt() {
         if (!ready.getAsBoolean()) {
             interrupted = true;
         }

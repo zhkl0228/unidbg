@@ -34,6 +34,10 @@ import com.github.unidbg.ios.mach.ThreadPort;
 import com.github.unidbg.ios.security.SecurityService;
 import com.github.unidbg.ios.signal.SigAction;
 import com.github.unidbg.ios.signal.Signals;
+import com.github.unidbg.ios.syscall.Credentials;
+import com.github.unidbg.ios.syscall.MemoryCalls;
+import com.github.unidbg.ios.syscall.Priorities;
+import com.github.unidbg.ios.syscall.ResourceLimits;
 import com.github.unidbg.ios.struct.VMStatistics;
 import com.github.unidbg.ios.struct.kernel.HostStatisticsReply;
 import com.github.unidbg.ios.struct.kernel.HostStatisticsRequest;
@@ -50,6 +54,7 @@ import com.github.unidbg.ios.thread.SignalWaiter;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.pointer.UnidbgStructure;
+import com.github.unidbg.signal.IntervalTimers;
 import com.github.unidbg.signal.UnixSigSet;
 import com.github.unidbg.spi.SyscallHandler;
 import com.github.unidbg.thread.Task;
@@ -59,6 +64,9 @@ import com.github.unidbg.unix.BlockingSyscallHandler;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.LimitedFileIO;
 import com.github.unidbg.unix.struct.TimeSpec;
+import com.github.unidbg.unix.syscall.Arguments;
+import com.github.unidbg.unix.syscall.ProcessIds;
+import com.github.unidbg.unix.syscall.SyscallNames;
 import com.github.unidbg.unix.thread.MaskedPollWaiter;
 import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.unix.thread.WriteWaiter;
@@ -84,6 +92,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntBinaryOperator;
+import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.IntUnaryOperator;
 import java.util.function.ToIntBiFunction;
@@ -166,15 +175,99 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         System.exit(status);
     }
 
+    private static final SyscallNames NAMES = new SyscallNames("/ios/syscalls.txt", 1);
+
+    @Override
+    protected final String getSyscallName(Emulator<?> emulator, int NR) {
+        return NAMES.get(NR);
+    }
+
+    /**
+     * A trap of Mach, whose number is negative, has no errno.
+     */
+    @Override
+    protected final void returnResult(Emulator<?> emulator, int NR, long result) {
+        if (NR < 0) {
+            emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, result);
+        } else {
+            returnAddress(emulator, result);
+        }
+    }
+
+    private Credentials credentials;
+    private ProcessIds processIds;
+    private IntervalTimers intervalTimers; // null before the first system call
+    MachTraps machTraps;
+
+    /**
+     * Fills {@link #syscalls}, with the first system call: then the emulator is there.
+     */
+    protected final void addSyscalls(Emulator<DarwinFileIO> emulator) {
+        credentials = new Credentials();
+        processIds = ProcessIds.createLeader(LAUNCHD_PID, emulator.getPid());
+        intervalTimers = new IntervalTimers(() -> emulator.getThreadDispatcher().getRunNanos());
+        machTraps = new MachTraps(this);
+        credentials.addTo(syscalls);
+        processIds.addTo(syscalls);
+        intervalTimers.addTo(syscalls);
+        machTraps.addTo(syscalls);
+        syscalls.put("__pthread_markcancel", this::pthread_markcancel);
+        syscalls.put("__pthread_canceled", (e, arguments) -> cancellation.call(getThreadId(e), arguments.getInt(0)));
+        new Priorities(credentials, processIds).addTo(syscalls);
+        new ResourceLimits(emulator, credentials).addTo(syscalls);
+        MemoryCalls.addTo(syscalls);
+        new Processes(this, emulator).addTo(syscalls);
+        new NamedSemaphores(this, fdMap).addTo(syscalls);
+        new AsynchronousFiles(this, fdMap).addTo(syscalls);
+        new FileCalls(this, emulator, fdMap).addTo(syscalls);
+    }
+
+    /**
+     * For a system call that is not there. The guest goes on as with a kernel that does not have it.
+     */
+    protected final void rejectSyscall(Emulator<?> emulator, int NR) {
+        if (NR < 0) {
+            log.warn("The trap {} is not implemented and fails with KERN_INVALID_ARGUMENT: NR={}, LR={}", getSyscallName(emulator, NR), NR, emulator.getContext().getLRPointer());
+            returnResult(emulator, NR, Mach.KERN_INVALID_ARGUMENT);
+            return;
+        }
+        returnNotImplemented(emulator, NR);
+        if (getSyscallName(emulator, NR) == null && sendToProcess(emulator, Signals.SIGSYS)) {
+            throw new ThreadContextSwitchException();
+        }
+    }
+
+    /**
+     * Sends the signals of the timers that have expired while the threads wait. One that has only been started runs
+     * first: its handler could not run before its code does.
+     */
+    @Override
+    public final void onDispatch(Emulator<?> emulator) {
+        Task main = emulator.getThreadDispatcher().getTask(0);
+        if (intervalTimers != null && (main == null || main.isContextSaved())) {
+            intervalTimers.expire(getSignals(emulator)::isHandled, signum -> {
+                sendToProcess(emulator, signum);
+                intervalTimers.goOn(signum); // at once, where Linux waits until the thread gets the signal
+            });
+        }
+    }
+
+    @Override
+    public final long getNextSignalNanos() {
+        return intervalTimers == null || !intervalTimers.isRunning() ? -1 : intervalTimers.getNextNanos(signum -> signals != null && signals.isHandled(signum));
+    }
+
     protected final int getppid() {
         log.debug("getppid");
         return LAUNCHD_PID;
     }
 
+    /**
+     * @return a negative errno: there is only one process
+     */
     protected int fork(Emulator<?> emulator) {
-        log.info("fork");
-        setCarry(emulator);
-        return DarwinSyscall.ENOSYS;
+        log.warn("The guest wants to make another process, which fails: LR={}", emulator.getContext().getLRPointer());
+        return Processes.refuse(this);
     }
 
     /**
@@ -369,6 +462,16 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             return waitToWrite(emulator, (LimitedFileIO) file, data, written -> onWritten(emulator, file, data, written));
         }
         return change(emulator, file, DarwinInode.NOTE_WRITE, () -> super.write(emulator, file, data));
+    }
+
+    /**
+     * @param onCount gets how much was written, also when it fails
+     * @return 0, or a negative errno
+     */
+    final int send(Emulator<?> emulator, SocketIO socket, byte[] data, IntConsumer onCount) {
+        WriteWaiter waiter = createWriteWaiter(emulator, socket, data, 0, socket::write);
+        waiter.setOnCount(onCount);
+        return waitToWrite(emulator, waiter);
     }
 
     @Override
@@ -883,7 +986,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     /**
      * The guest is root, who may read and write any file, but execute only one that somebody may.
      */
-    private int access(Emulator<DarwinFileIO> emulator, String path, int mode, boolean follow) {
+    final int access(Emulator<DarwinFileIO> emulator, String path, int mode, boolean follow) {
         FileResult<DarwinFileIO> result = lookup(emulator, path, follow);
         int errno = result.isSuccess() ? 0 : result.errno;
         if (errno == 0 && (mode & (DarwinFileIO.X_OK | DarwinFileIO._EXECUTE_OK)) != 0 && !(result.io instanceof DirectoryFileIO)) {
@@ -1477,6 +1580,14 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     private int threadId;
 
+    /**
+     * @return the id of the thread that runs, 0 for the main one
+     */
+    public static int getThreadId(Emulator<?> emulator) {
+        Task task = emulator.get(Task.TASK_KEY);
+        return task == null || task.isMainThread() ? 0 : task.getId();
+    }
+
     protected final int incrementThreadId(Emulator<?> emulator) {
         if (threadId == 0) {
             threadId = emulator.getPid();
@@ -1499,7 +1610,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      *
      * @return whether a handler is to run
      */
-    private boolean sendToProcess(Emulator<?> emulator, int sig) {
+    final boolean sendToProcess(Emulator<?> emulator, int sig) {
         fdMap.values().stream().filter(KQueue.class::isInstance).distinct().forEach(file -> ((KQueue) file).onSignal(sig));
         return getSignals(emulator).sendToProcess(sig);
     }
@@ -1507,6 +1618,8 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     final PortSpace ports = new PortSpace();
     final MachPort taskPort = new MachPort("task");
     private final Map<Integer, ThreadPort> threadPorts = new HashMap<>(); // by the id of the thread
+
+    static final String SYSTEM_CLOCK_NAME = "system clock"; // among the servicePorts
 
     private MachMessenger messenger;
 
@@ -1538,8 +1651,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * @return the name of the port of the thread that runs
      */
     public final int thread_self_trap(Emulator<?> emulator) {
-        Task task = emulator.get(Task.TASK_KEY);
-        int port = getThreadPort(task == null || task.isMainThread() ? 0 : task.getId());
+        int port = getThreadPort(getThreadId(emulator));
         log.debug("thread_self_trap port=0x{}", Integer.toHexString(port));
         return port;
     }
@@ -1550,8 +1662,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * @return the port of the thread that runs, which stands for it where it waits
      */
     final int getLockOwner(Emulator<?> emulator) {
-        Task task = emulator.get(Task.TASK_KEY);
-        return lockOwners.computeIfAbsent(task == null || task.isMainThread() ? 0 : task.getId(), this::getThreadPort);
+        return lockOwners.computeIfAbsent(getThreadId(emulator), this::getThreadPort);
     }
 
     protected final int pthread_kill(Emulator<?> emulator) {
@@ -1573,15 +1684,20 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return handleSignal(sig != 0 && signals.send(thread, sig));
     }
 
+    final ThreadCancellation cancellation = new ThreadCancellation(NAMES);
+
     /**
-     * What the library asks after a call that a signal ended, to end the thread when another one has cancelled it.
+     * What pthread_cancel does.
      */
-    protected final int pthread_canceled(Emulator<?> emulator) {
-        int action = emulator.getContext().getIntArg(0);
-        if (action != 0) {
-            throw new UnsupportedOperationException("pthread_canceled action=" + action);
+    private int pthread_markcancel(Emulator<?> emulator, Arguments arguments) {
+        MachPort port = ports.getPort(arguments.getInt(0));
+        int tid = port instanceof ThreadPort ? ((ThreadPort) port).getThreadId() : -1;
+        Task thread = tid == -1 ? null : getSignals(emulator).getThread(tid);
+        if (thread == null) {
+            return -UnixEmulator.ESRCH;
         }
-        return -UnixEmulator.EINVAL; // it was not: pthread_markcancel is not there
+        cancellation.mark(tid, thread);
+        return 0;
     }
 
     protected final int _semaphore_wait_trap(Emulator<?> emulator) {
@@ -1602,7 +1718,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
             createBreaker(emulator).debug("_semaphore_wait_trap port=" + port);
         }
-        return semaphore.take(Mach.KERN_SUCCESS, Mach.KERN_TERMINATED); // goes on even if it was not signaled: nobody would do it meanwhile
+        return semaphore.new Wait().finish(Mach.KERN_SUCCESS, Mach.KERN_TERMINATED); // goes on even if it was not signaled: nobody would do it meanwhile
     }
 
     protected final int semaphore_timedwait_trap(Emulator<?> emulator) {
@@ -1646,12 +1762,12 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     /**
      * @return a KERN_*, KERN_SUCCESS only for the name of a semaphore
      */
-    private int checkSemaphore(int name) {
+    final int checkSemaphore(int name) {
         int result = ports.checkSend(name);
         return result == Mach.KERN_SUCCESS && !(ports.getPort(name) instanceof SemaphorePort) ? Mach.KERN_INVALID_ARGUMENT : result;
     }
 
-    private SemaphorePort getSemaphore(int name) {
+    final SemaphorePort getSemaphore(int name) {
         return (SemaphorePort) ports.getPort(name);
     }
 
@@ -1663,22 +1779,24 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return result;
     }
 
-    private static long toMillis(long sec, int nsec) {
+    static long toMillis(long sec, long nsec) {
         return TimeUnit.SECONDS.toMillis(sec) + TimeUnit.NANOSECONDS.toMillis(nsec);
     }
 
     /**
      * @param waitMillis negative to wait without a limit
      */
-    private int waitForSemaphore(Emulator<?> emulator, SemaphorePort semaphore, long waitMillis) {
-        return waitForSemaphore(emulator, semaphore, waitMillis, () -> semaphore.take(Mach.KERN_OPERATION_TIMED_OUT, Mach.KERN_TERMINATED), Mach.KERN_ABORTED);
+    final int waitForSemaphore(Emulator<?> emulator, SemaphorePort semaphore, long waitMillis) {
+        return waitForSemaphore(emulator, semaphore, waitMillis, Mach.KERN_OPERATION_TIMED_OUT, Mach.KERN_TERMINATED, Mach.KERN_ABORTED);
     }
 
-    private int waitForSemaphore(Emulator<?> emulator, SemaphorePort semaphore, long waitMillis, IntSupplier call, int interruptedResult) {
+    private int waitForSemaphore(Emulator<?> emulator, SemaphorePort semaphore, long waitMillis, int emptyResult, int goneResult, int interruptedResult) {
+        SemaphorePort.Wait wait = semaphore.new Wait();
+        IntSupplier call = () -> wait.finish(emptyResult, goneResult);
         if (canWait(emulator)) {
-            return waitFor(emulator, new PollWaiter(semaphore::isReady, call, waitMillis, () -> interruptedResult));
+            return waitFor(emulator, new PollWaiter(wait::isOver, call, waitMillis, () -> interruptedResult));
         }
-        waitInJava("semaphore", semaphore::isReady, waitMillis);
+        waitInJava("semaphore", wait::isOver, waitMillis);
         return call.getAsInt();
     }
 
@@ -1686,15 +1804,16 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (log.isDebugEnabled()) {
             log.debug("semwait_signal cond_sem={}, mutex_sem={}, timeout={}, relative={}, tv_sec={}, tv_nsec={}", cond_sem, mutex_sem, timeout, relative, tv_sec, tv_nsec);
         }
-        if (mutex_sem != 0 || timeout != relative) {
-            throw new UnsupportedOperationException("semwait_signal cond_sem=" + cond_sem + ", mutex_sem=" + mutex_sem + ", timeout=" + timeout + ", relative=" + relative + ", tv_sec=" + tv_sec + ", tv_nsec=" + tv_nsec);
-        }
-        long waitMillis = timeout == 0 && canWait(emulator) ? -1 : toMillis(tv_sec, tv_nsec);
-        if (checkSemaphore(cond_sem) != Mach.KERN_SUCCESS) {
+        if (checkSemaphore(cond_sem) != Mach.KERN_SUCCESS || mutex_sem != 0 && signalSemaphore(mutex_sem) != Mach.KERN_SUCCESS) {
             return -UnixEmulator.EINVAL;
         }
-        SemaphorePort semaphore = getSemaphore(cond_sem);
-        return waitForSemaphore(emulator, semaphore, waitMillis, () -> semaphore.take(-UnixEmulator.ETIMEDOUT, -UnixEmulator.EINVAL), -UnixEmulator.EINTR);
+        long waitMillis = toMillis(tv_sec, tv_nsec);
+        if (timeout == 0) {
+            waitMillis = canWait(emulator) ? -1 : 0; // nobody would signal it meanwhile
+        } else if (relative == 0) {
+            waitMillis = Math.max(waitMillis - currentTimeMillis(), 0);
+        }
+        return waitForSemaphore(emulator, getSemaphore(cond_sem), waitMillis, -UnixEmulator.ETIMEDOUT, -UnixEmulator.EINVAL, -UnixEmulator.EINTR);
     }
 
     protected int disable_threadsignal(Emulator<DarwinFileIO> emulator) {
@@ -1778,8 +1897,8 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (!Signals.isValid(sig)) {
             return -UnixEmulator.EINVAL;
         }
-        if (pid != 0 && pid != emulator.getPid()) {
-            throw new UnsupportedOperationException("kill pid=" + pid + ", sig=" + sig + ", LR=" + context.getLRPointer());
+        if (!ProcessIds.isSelf(emulator, pid) && pid != -processIds.getGroup()) { // which has no other process
+            return pid == LAUNCHD_PID ? -UnixEmulator.EPERM : -UnixEmulator.ESRCH;
         }
         return handleSignal(sig != 0 && sendToProcess(emulator, sig));
     }
@@ -2029,6 +2148,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (task instanceof ThreadTask) {
             ThreadTask threadTask = (ThreadTask) task;
             threadPorts.remove(threadTask.getId()).destroy();
+            cancellation.remove(threadTask.getId());
             threadTask.setExitStatus(0);
             emulator.getMemory().munmap(freeaddr.peer, freesize);
             throw new ThreadContextSwitchException().setReturnValue(0);
@@ -2136,11 +2256,19 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * @return 0, also when a signal ends it
      */
     private int sleepThread(Emulator<?> emulator, long millis) {
+        return sleepThread(emulator, millis, interrupted -> 0);
+    }
+
+    /**
+     * @param millis negative to sleep without a limit
+     * @param onEnd  gets whether a signal ended it, and gives what the call returns
+     */
+    final int sleepThread(Emulator<?> emulator, long millis, ToIntFunction<Boolean> onEnd) {
         if (canWait(emulator)) {
-            return waitFor(emulator, new PollWaiter(() -> false, () -> 0, millis, () -> 0));
+            return waitFor(emulator, new PollWaiter(() -> false, () -> onEnd.applyAsInt(false), millis, () -> onEnd.applyAsInt(true)));
         }
-        waitInJava("thread_switch", () -> false, millis);
-        return 0;
+        waitInJava("sleep", () -> false, millis);
+        return onEnd.applyAsInt(false);
     }
 
     protected String getKernelOsType() {

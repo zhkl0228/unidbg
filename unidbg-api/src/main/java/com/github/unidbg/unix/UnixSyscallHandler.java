@@ -9,6 +9,7 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.EventMemHook;
 import com.github.unidbg.arm.backend.GuestFaultException;
+import com.github.unidbg.arm.backend.MemoryAccessException;
 import com.github.unidbg.arm.backend.UnHook;
 import com.github.unidbg.debugger.Breaker;
 import com.github.unidbg.file.FileIO;
@@ -25,6 +26,8 @@ import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.struct.TimeVal32;
 import com.github.unidbg.unix.struct.TimeVal64;
 import com.github.unidbg.unix.struct.TimeZone;
+import com.github.unidbg.unix.syscall.Arguments;
+import com.github.unidbg.unix.syscall.Syscall;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -42,6 +45,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 public abstract class UnixSyscallHandler<T extends NewFileIO> implements SyscallHandler<T> {
 
@@ -82,8 +87,11 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
      */
     protected final T removeFile(int fd) {
         T file = fdMap.remove(fd);
+        if (file == null) {
+            return null;
+        }
         closeOnExec.clear(fd);
-        if (file != null && closeUnused(file)) {
+        if (closeUnused(file)) {
             onClosed(file);
         }
         return file;
@@ -949,6 +957,59 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     @SuppressWarnings("unused")
     protected boolean handleSyscall(Emulator<?> emulator, int NR) {
         return false;
+    }
+
+    /**
+     * The system calls by their names that are not in the switch of an architecture: they take the same arguments on each.
+     */
+    protected final Map<String, Syscall> syscalls = new HashMap<>();
+
+    /**
+     * @return null for a number that the kernel does not have
+     */
+    protected abstract String getSyscallName(Emulator<?> emulator, int NR);
+
+    /**
+     * Gives the guest what one of {@link #syscalls} returns.
+     */
+    protected abstract void returnResult(Emulator<?> emulator, int NR, long result);
+
+    /**
+     * Handles a system call that is not in the switch: a subclass may, else it is one of {@link #syscalls}.
+     */
+    protected final boolean handleOtherSyscall(Emulator<?> emulator, int NR) {
+        if (handleUnknownSyscall(emulator, NR)) {
+            return true;
+        }
+        String name = getSyscallName(emulator, NR);
+        Syscall syscall = syscalls.get(name);
+        if (syscall == null) {
+            return false;
+        }
+        long result = syscall.call(emulator, new Arguments(emulator));
+        if (log.isDebugEnabled()) {
+            log.debug("{} returns {}, LR={}", name, result, emulator.getContext().getLRPointer());
+        }
+        returnResult(emulator, NR, result);
+        return true;
+    }
+
+    /**
+     * The guest gave the call a pointer to nothing, by which some find out whether there is memory at an address.
+     */
+    protected final void returnBadAddress(Emulator<?> emulator, int NR, MemoryAccessException e) {
+        log.warn("The system call {} fails with EFAULT for a pointer to no memory: NR={}, LR={}", getSyscallName(emulator, NR), NR, emulator.getContext().getLRPointer(), e);
+        returnResult(emulator, -UnixEmulator.EFAULT);
+    }
+
+    /**
+     * The guest goes on as with a kernel that does not have the call.
+     */
+    protected final void returnNotImplemented(Emulator<?> emulator, int NR) {
+        Arguments arguments = new Arguments(emulator);
+        log.warn("The system call {} is not implemented and fails with ENOSYS: NR={}, arguments=[{}], LR={}", getSyscallName(emulator, NR), NR,
+                IntStream.range(0, 6).mapToObj(i -> "0x" + Long.toHexString(arguments.getLong(i))).collect(Collectors.joining(", ")), emulator.getContext().getLRPointer());
+        returnResult(emulator, -UnixEmulator.ENOSYS);
     }
 
     /**

@@ -79,7 +79,7 @@ public final class ReceiveWaiter extends CallWaiter {
     /**
      * Ends the wait, which is an error unless some of the data was taken.
      */
-    private void interrupt(int errno) {
+    private void end(int errno) {
         if (!started) {
             error = -errno;
         }
@@ -92,7 +92,15 @@ public final class ReceiveWaiter extends CallWaiter {
 
         receive();
         if (!done && (started || task.interruptsCall(socket.getReceiveTimeout() > 0))) {
-            interrupt(UnixEmulator.EINTR);
+            end(UnixEmulator.EINTR);
+        }
+    }
+
+    @Override
+    public void interrupt() {
+        receive();
+        if (!done) {
+            end(UnixEmulator.EINTR);
         }
     }
 
@@ -108,7 +116,7 @@ public final class ReceiveWaiter extends CallWaiter {
         }
         long timeout = socket.getReceiveTimeout();
         if (timeout > 0 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos) >= timeout) {
-            interrupt(UnixEmulator.EAGAIN);
+            end(UnixEmulator.EAGAIN);
             return true;
         }
         Thread.yield();

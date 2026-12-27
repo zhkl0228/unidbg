@@ -11,6 +11,7 @@ import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.Cpsr;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
+import com.github.unidbg.arm.backend.MemoryAccessException;
 import com.github.unidbg.arm.context.Arm64RegisterContext;
 import com.github.unidbg.arm.context.EditableArm64RegisterContext;
 import com.github.unidbg.arm.context.RegisterContext;
@@ -60,7 +61,6 @@ import com.github.unidbg.ios.struct.kernel.Pthread;
 import com.github.unidbg.ios.struct.kernel.Pthread64;
 import com.github.unidbg.ios.struct.kernel.PurgableControlReply;
 import com.github.unidbg.ios.struct.kernel.PurgableControlRequest;
-import com.github.unidbg.ios.struct.kernel.RLimit;
 import com.github.unidbg.ios.struct.kernel.RUsage64;
 import com.github.unidbg.ios.struct.kernel.SemaphoreCreateReply;
 import com.github.unidbg.ios.struct.kernel.SemaphoreCreateRequest;
@@ -152,7 +152,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         checkSyscall(emulator, backend, intno, pc);
 
         int NR = backend.reg_read(Arm64Const.UC_ARM64_REG_X16).intValue();
-        String syscall = null;
         Throwable exception = null;
         long[] arguments = null; // those of syscall(number, ...), which come after the number
         try {
@@ -197,6 +196,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 ARM.showRegs64(emulator, null);
             }
             Cpsr.getArm64(backend).setCarry(false);
+            if (syscalls.isEmpty()) {
+                addSyscalls(emulator);
+            }
 
             ((MachOLoader) emulator.getMemory()).takeSyscallErrno(); // none of this call yet
             if (NR == 0) {
@@ -204,13 +206,17 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 arguments = shiftArguments(backend);
             }
 
+            if (cancellation.endsCall(getThreadId(emulator), NR)) {
+                returnResult(emulator, -UnixEmulator.EINTR);
+                return;
+            }
             if (handleSyscall(emulator, NR)) {
                 return;
             }
 
             switch (NR) {
                 case -3:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, mach_absolute_time());
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, MachTime.now());
                     return;
                 case -10:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _kernelrpc_mach_vm_allocate_trap(emulator));
@@ -344,12 +350,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 20:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getpid(emulator));
                     return;
-                case 24: // getuid
-                case 25: // geteuid
-                case 43: // getegid
-                case 47: // getgid
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, 0);
-                    return;
                 case 27:
                 case 401: // recvmsg_nocancel
                     returnResult(emulator, recvmsg(emulator));
@@ -384,9 +384,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 37:
                     returnResult(emulator, kill(emulator));
                     return;
-                case 39:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getppid());
-                    return;
                 case 41:
                     returnResult(emulator, dup(emulator));
                     return;
@@ -419,21 +416,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 60:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, umask(emulator));
                     return;
-                case 65:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, msync(emulator));
-                    return;
                 case 73:
                     returnResult(emulator, munmap(emulator));
                     return;
                 case 74:
                     returnResult(emulator, mprotect(emulator));
-                    return;
-                case 75:
-                    syscall = "posix_madvise";
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, 0);
-                    return;
-                case 89:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getdtablesize());
                     return;
                 case 90:
                     returnResult(emulator, dup2(emulator));
@@ -445,9 +432,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 93:
                 case 407: // select_nocancel
                     returnResult(emulator, select(emulator));
-                    return;
-                case 95:
-                    returnResult(emulator, fsync(emulator));
                     return;
                 case 97:
                     returnResult(emulator, socket(emulator));
@@ -535,12 +519,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 170: // csops_audittoken, which has the audit token too
                     returnResult(emulator, csops(emulator));
                     return;
-                case 194:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getrlimit(emulator));
-                    return;
-                case 195:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, setrlimit(emulator));
-                    return;
                 case 197:
                     returnAddress(emulator, mmap(emulator));
                     return;
@@ -555,6 +533,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     return;
                 case 202:
                     returnResult(emulator, sysctl(emulator));
+                    return;
+                case 274:
+                    returnResult(emulator, sysctlbyname(emulator));
                     return;
                 case 216:
                     returnResult(emulator, open_dprotected_np(emulator));
@@ -623,9 +604,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 284:
                     returnResult(emulator, accessx_np(emulator));
                     return;
-                case 286:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, pthread_getugid_np(emulator));
-                    return;
                 case 294:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, shared_region_check_np(emulator));
                     return;
@@ -653,9 +631,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 308:
                     returnResult(emulator, psynch_rw_unlock(emulator));
                     return;
-                case 327:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, issetugid());
-                    return;
                 case 328:
                     returnResult(emulator, pthread_kill(emulator));
                     return;
@@ -668,9 +643,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     return;
                 case 331:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, disable_threadsignal(emulator));
-                    return;
-                case 333:
-                    returnResult(emulator, pthread_canceled(emulator));
                     return;
                 case 334:
                     returnResult(emulator, semwait_signal(emulator));
@@ -822,7 +794,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, getattrlistat(emulator));
                     return;
                 case 482: // thread_selfusage
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, toTicks(emulator.getThreadDispatcher().getRunNanos(emulator.get(Task.TASK_KEY))));
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, MachTime.toTicks(emulator.getThreadDispatcher().getRunNanos(emulator.get(Task.TASK_KEY))));
                     return;
                 case 515:
                     returnResult(emulator, ulock_wait(emulator));
@@ -838,15 +810,28 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     if (handleMachineDependentSyscall(emulator, NR)) {
                         return;
                     }
+                    throw new UnsupportedOperationException("machine dependent call " + NR);
                 default:
                     break;
             }
+            if (!handleOtherSyscall(emulator, NR)) {
+                rejectSyscall(emulator, NR);
+            }
+            return;
         } catch (StopEmulatorException e) {
             backend.emu_stop();
             return;
         } catch (LongJumpException e) {
             backend.emu_stop();
+            cancellation.onWait(getThreadId(emulator), NR);
             throw e;
+        } catch (MemoryAccessException e) {
+            if (swi == DARWIN_SWI_SYSCALL && NR > 0) {
+                returnBadAddress(emulator, NR, e);
+                return;
+            }
+            backend.emu_stop();
+            exception = e;
         } catch (Throwable e) {
             backend.emu_stop();
             exception = e;
@@ -856,9 +841,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             }
         }
 
-        log.warn("handleInterrupt intno={}, NR={}, svcNumber=0x{}, PC={}, syscall={}", intno, NR, Integer.toHexString(swi), pc, syscall, exception);
+        log.warn("handleInterrupt intno={}, NR={}, svcNumber=0x{}, PC={}", intno, NR, Integer.toHexString(swi), pc, exception);
         if (log.isDebugEnabled() || LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
-            createBreaker(emulator).debug("Unhandled syscall NR=" + NR + " (" + syscall + ") at " + pc);
+            createBreaker(emulator).debug("Unhandled syscall NR=" + NR + " at " + pc);
         }
 
         if (exception instanceof RuntimeException) {
@@ -952,10 +937,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private int getdtablesize() {
-        return 0x1000;
-    }
-
     // see https://fergofrog.com/code/cbowser/xnu/BUILD/obj/EXPORT_HDRS/osfmk/kern/cs_blobs.h.html#_M/CS_VALID
     private static final int CS_OPS_STATUS = 0; /* return status */
     private static final int CS_GET_TASK_ALLOW = 0x00000004; /* has get-task-allow entitlement */
@@ -1024,17 +1005,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
         addr.write(0, blob.array(), 0, fits ? blob.capacity() : BLOB_HEADER_SIZE);
         return fits ? 0 : -UnixEmulator.ERANGE;
-    }
-
-    private long msync(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer addr = context.getPointerArg(0);
-        int len = context.getIntArg(1);
-        int flags = context.getIntArg(2);
-        if (log.isDebugEnabled()) {
-            log.debug("msync addr={}, len={}, flags=0x{}", addr, len, Integer.toHexString(flags));
-        }
-        return 0;
     }
 
     private boolean handleMachineDependentSyscall(Emulator<?> emulator, int NR) {
@@ -1133,7 +1103,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     }
 
     private int _mk_timer_create() {
-        int name = ports.createTimer(this::mach_absolute_time);
+        int name = ports.createTimer(MachTime::now);
         log.debug("_mk_timer_create name=0x{}", Integer.toHexString(name));
         return name;
     }
@@ -1276,8 +1246,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         RegisterContext context = emulator.getContext();
         Pointer pointer = context.getPointerArg(0);
         MachTimebaseInfo info = new MachTimebaseInfo(pointer);
-        info.denom = TIMEBASE_DENOM;
-        info.numer = TIMEBASE_NUMER;
+        info.denom = MachTime.DENOM;
+        info.numer = MachTime.NUMER;
         info.pack();
         if (log.isDebugEnabled()) {
             log.debug("_mach_timebase_info info={}, LR={}", info, context.getLRPointer());
@@ -1490,18 +1460,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return -1;
     }
 
-    private int pthread_getugid_np(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer uid = context.getPointerArg(0);
-        Pointer gid = context.getPointerArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("pthread_getugid_np uid={}, gid={}", uid, gid);
-        }
-        uid.setInt(0, 0);
-        gid.setInt(0, 0);
-        return 0;
-    }
-
     private int close(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int fd = context.getIntArg(0);
@@ -1660,58 +1618,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return file.fstat(emulator, new Stat64(stat));
     }
 
-    private static final int RLIMIT_NOFILE = 8;        /* number of open files */
-    private static final int RLIMIT_POSIX_FLAG = 0x1000;    /* Set bit for strict POSIX */
-
-    private long rlim_cur = 128;
-    private long rlim_max = 256;
-
-    private int getrlimit(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int resource = context.getIntArg(0);
-        Pointer rlp = context.getPointerArg(1);
-        boolean posix = (resource & RLIMIT_POSIX_FLAG) != 0;
-        int type = resource & (RLIMIT_POSIX_FLAG - 1);
-        String msg = "getrlimit resource=0x" + Integer.toHexString(resource) + ", rlp=" + rlp + ", posix=" + posix + ", type=" + type;
-        if (type == RLIMIT_NOFILE) {
-            RLimit rLimit = new RLimit(rlp);
-            rLimit.rlim_cur = rlim_cur;
-            rLimit.rlim_max = rlim_max;
-            rLimit.pack();
-            if (log.isDebugEnabled()) {
-                msg += (", rLimit=" + rLimit);
-                log.debug(msg);
-            }
-            return 0;
-        } else {
-            log.info(msg);
-        }
-        return 1;
-    }
-
-    private int setrlimit(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int resource = context.getIntArg(0);
-        Pointer rlp = context.getPointerArg(1);
-        boolean posix = (resource & RLIMIT_POSIX_FLAG) != 0;
-        int type = resource & (RLIMIT_POSIX_FLAG - 1);
-        String msg = "setrlimit resource=0x" + Integer.toHexString(resource) + ", rlp=" + rlp + ", posix=" + posix + ", type=" + type;
-        if (type == RLIMIT_NOFILE) {
-            RLimit rLimit = new RLimit(rlp);
-            rLimit.unpack();
-            rlim_cur = rLimit.rlim_cur;
-            rlim_max = rLimit.rlim_max;
-            if (log.isDebugEnabled()) {
-                msg += (", rLimit=" + rLimit);
-                log.debug(msg);
-            }
-            return 0;
-        } else {
-            log.info(msg);
-        }
-        return 1;
-    }
-
     private int _kernelrpc_mach_port_mod_refs_trap(Emulator<?> emulator) {
         Arm64RegisterContext context = emulator.getContext();
         int task = context.getXInt(0);
@@ -1867,11 +1773,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return 0;
     }
 
-    private int issetugid() {
-        log.debug("issetugid");
-        return 0;
-    }
-
     private long bsdthread_create(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         UnidbgPointer start_routine = context.getPointerArg(0);
@@ -1941,6 +1842,34 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         } else {
             value = getSysctl(emulator, number);
         }
+        return returnSysctl(emulator, msg, number, value, buffer, bufferSize);
+    }
+
+    private static final int MAX_SYSCTL_NAME = 1024;
+
+    /**
+     * What newer systems have in place of sysctl with a name, for a number that belonged to sem_getvalue before, which failed.
+     */
+    private int sysctlbyname(Emulator<?> emulator) {
+        Arm64RegisterContext context = emulator.getContext();
+        long length = context.getXLong(1);
+        if (length < 0 || length >= MAX_SYSCTL_NAME) {
+            return -UnixEmulator.ENOSYS; // the second argument of sem_getvalue is a pointer
+        }
+        String name = new String(context.getXPointer(0).getByteArray(0, (int) length), StandardCharsets.UTF_8);
+        String msg = "sysctlbyname name=" + name;
+        if (context.getXPointer(4) != null) {
+            log.info("{}", msg);
+            return -UnixEmulator.EPERM;
+        }
+        int[] number = getSysctlNumber(emulator, name);
+        return returnSysctl(emulator, msg, number, number == null ? null : getSysctl(emulator, number), context.getXPointer(2), context.getXPointer(3));
+    }
+
+    /**
+     * @param value null for a value that there is not
+     */
+    private int returnSysctl(Emulator<?> emulator, String msg, int[] number, byte[] value, Pointer buffer, Pointer bufferSize) {
         if (value == null) {
             log.info("{}", msg);
             if (log.isDebugEnabled()) {
@@ -3065,15 +2994,21 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 args.unpack();
                 log.debug("vm_purgable_control args={}", args);
 
+                Pointer state = request.share(args.size() - 4);
+                int result = machTraps.controlPurgable(args.address, args.control, state);
+                if (result != Mach.KERN_SUCCESS) {
+                    return replyResult(request, header, result);
+                }
+                int last = state.getInt(0);
+
                 PurgableControlReply reply = new PurgableControlReply(request);
                 reply.unpack();
 
                 header.toReply(false, reply.size());
 
-                final int VM_PURGABLE_EMPTY = 2;
                 reply.NDR = args.NDR;
-                reply.retCode = 0;
-                reply.state = VM_PURGABLE_EMPTY;
+                reply.retCode = Mach.KERN_SUCCESS;
+                reply.state = last;
                 reply.pack();
                 log.debug("vm_purgable_control reply={}, header={}", reply, header);
                 return MACH_MSG_SUCCESS;
@@ -3201,26 +3136,12 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static String getClockName(int clock_id) {
         switch (clock_id) {
             case SYSTEM_CLOCK:
-                return "system clock";
+                return SYSTEM_CLOCK_NAME;
             case CALENDAR_CLOCK:
                 return "calendar clock";
             default:
                 throw new UnsupportedOperationException("clock_id=" + clock_id);
         }
-    }
-
-    // How many nanoseconds a tick of mach_absolute_time has: the counter of a device runs at 24 MHz. Swift takes that for granted.
-    private static final int TIMEBASE_NUMER = 125;
-    private static final int TIMEBASE_DENOM = 3;
-
-    private static long toTicks(long nanos) {
-        return nanos / TIMEBASE_NUMER * TIMEBASE_DENOM + nanos % TIMEBASE_NUMER * TIMEBASE_DENOM / TIMEBASE_NUMER;
-    }
-
-    private long mach_absolute_time() {
-        long ticks = toTicks(System.nanoTime());
-        log.debug("mach_absolute_time ticks={}", ticks);
-        return ticks;
     }
 
     private int close_NOCANCEL(Emulator<?> emulator) {
@@ -3424,15 +3345,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int cmd = context.getIntArg(1);
         long arg = context.getLongArg(2);
         return fcntl(emulator, fd, cmd, arg);
-    }
-
-    private int fsync(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        if (log.isDebugEnabled()) {
-            log.debug("fsync fd={}", fd);
-        }
-        return fdMap.get(fd) == null ? -UnixEmulator.EBADF : 0;
     }
 
     private long mmap(Emulator<?> emulator) {

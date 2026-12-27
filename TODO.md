@@ -119,7 +119,7 @@ take out what gets done, and add what a change leaves open.
 - Locks of files are always granted. Between processes nothing else can happen, but `flock`, `F_OFD_SETLK` (which throws) and
   `O_EXLOCK` of `open` also keep out another descriptor of the same process when it has opened the file itself. `flock` on
   Android has the same gap.
-- `mknod` and `mkfifo` are not implemented: there are no named pipes. A symbolic link without a target fails, as Linux as
+- `mknod` and `mkfifo` fail with `ENOTSUP`: there are no named pipes. A symbolic link without a target fails, as Linux as
   the host does not make one.
 - When the guest deletes its working directory, `open(".")` fails, and a file that it makes there makes the directory again.
 - `getattrlist` and `setattrlist` fail with `EINVAL` for what is not known: the text encoding, the generation and the time when a
@@ -133,8 +133,13 @@ take out what gets done, and add what a change leaves open.
 - A fault goes to the handler of the signal only: `task_set_exception_ports` succeeds without an effect, so a crash reporter
   that waits for Mach exceptions hears of none.
 - Of the system calls since iOS 8 there are those with a path that is relative to a directory (`openat` to `setattrlistat`),
-  `ulock_wait`, `ulock_wake` and `thread_selfusage`. `renameatx_np`, `clonefile`, `getentropy` and the like are functions of
-  the guest, so a program that makes the system call itself fails.
+  `ulock_wait`, `ulock_wake`, `thread_selfusage`, `preadv`, `pwritev`, `getentropy`, `renameatx_np` and `sysctlbyname`. What
+  else a program calls without a function of the library fails with `ENOSYS`, such as `clonefileat`, `kevent_qos`,
+  `os_fault_with_payload` and `pselect`, and the log warns of it.
+- There is only one process, which can neither make another nor become one: `fork` and `posix_spawn` fail with `EPERM`, or with
+  `ENOSYS` when the process is not in a sandbox.
+- What `setrlimit`, `setpriority` and `setiopolicy_np` set is only told. `aio_read` and the like are done before they return.
+- `shm_open` always fails with `EACCES`, and the semaphores of `sem_open` last as long as the emulator.
 
 ### Pipes and sockets, 64-bit
 
@@ -151,8 +156,8 @@ take out what gets done, and add what a change leaves open.
 - A socket that is sent over itself, or two that are sent over each other, stay open when the guest closes them. The kernel
   looks for those.
 - `MSG_OOB` throws for TCP, as Java does not tell urgent data from the rest. So do the flags of `send` and `recv` that are
-  not known, and `getsockopt` for an option that is not. `setsockopt` logs that and succeeds, where a device fails with
-  `ENOPROTOOPT`.
+  not known. For an option that is not `getsockopt` fails with `ENOPROTOOPT`, and `setsockopt` succeeds, where a device fails:
+  the log warns of both.
 - When the other side has ended a TCP connection and then resets it, only the next write tells: a poll and a kqueue still
   report the end alone, as on Android.
 - `EVFILT_READ` gives the size of the next datagram for a UDP socket, where a device gives that of all, and 1 for a TCP

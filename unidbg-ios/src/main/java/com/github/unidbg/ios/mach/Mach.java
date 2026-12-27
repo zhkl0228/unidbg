@@ -9,6 +9,7 @@ public interface Mach {
     int KERN_INVALID_ADDRESS = 1; /* Specified address is not currently valid. */
     int KERN_NO_SPACE = 3; /* The address range specified is already in use, or no address range of the size specified could be found. */
     int KERN_INVALID_ARGUMENT = 4;
+    int KERN_FAILURE = 5;
     int KERN_ALREADY_IN_SET = 11; /* The receive right is already a member of the portset. */
     int KERN_NOT_IN_SET = 12; /* The receive right is not a member of a port set. */
     int KERN_NAME_EXISTS = 13; /* The name already denotes a right in the task. */

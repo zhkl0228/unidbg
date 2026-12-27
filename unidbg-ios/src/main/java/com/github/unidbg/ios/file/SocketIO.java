@@ -487,7 +487,8 @@ public abstract class SocketIO extends UnnamedFileIO implements DarwinFileIO {
             value = allocate(4).putInt(optname == TCP_NODELAY && option != 0 ? 4 : option); // TF_NODELAY
         }
         if (value == null) {
-            throw new AbstractMethodError("getsockopt " + this + ", level=0x" + Integer.toHexString(level) + ", optname=0x" + Integer.toHexString(optname) + ", optlen=" + optlen.getInt(0));
+            log.warn("getsockopt fails with ENOPROTOOPT for an unknown option: level=0x{}, optname=0x{}, optlen={}, socket={}", Integer.toHexString(level), Integer.toHexString(optname), optlen.getInt(0), this);
+            return -UnixEmulator.ENOPROTOOPT;
         }
         return writeOption(value, optval, optlen);
     }

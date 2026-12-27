@@ -784,7 +784,7 @@ public final class LocalSocket extends SocketIO {
                 return peer == null ? -UnixEmulator.ENOTCONN : writeOption(allocate(4).putInt(emulator.getPid()), optval, optlen);
             case LOCAL_PEERUUID:
             case LOCAL_PEEREUUID:
-                return super.getsockopt(level, optname, optval, optlen); // throws
+                return super.getsockopt(level, optname, optval, optlen); // which fails
             default:
                 return -UnixEmulator.EOPNOTSUPP;
         }

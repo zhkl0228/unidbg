@@ -30,6 +30,7 @@ public class Signals extends AbstractSignals<SigAction> {
     private static final int SIGKILL = 9;
     private static final int SIGBUS = 10;
     private static final int SIGSEGV = 11;
+    public static final int SIGSYS = 12;
     public static final int SIGPIPE = 13;
     private static final int SIGURG = 16;
     private static final int SIGSTOP = 17;
@@ -65,6 +66,13 @@ public class Signals extends AbstractSignals<SigAction> {
      */
     public static boolean isValid(int signum) {
         return signum >= 0 && signum <= LAST_SIGNAL;
+    }
+
+    /**
+     * @return whether a process may choose the signal, to send it or to handle it
+     */
+    public static boolean isForHandler(int signum) {
+        return signum > 0 && isValid(signum) && (NEVER_BLOCKED & bit(signum)) == 0;
     }
 
     @Override

@@ -72,7 +72,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     /**
      * Has the thread wait, and makes its call go on once that is over.
      */
-    protected static int waitFor(Emulator<?> emulator, Waiter waiter) {
+    public static int waitFor(Emulator<?> emulator, Waiter waiter) {
         emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, waiter);
         throw new ThreadContextSwitchException();
     }
@@ -89,7 +89,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     /**
      * @param handled whether a handler is to run, which it does before the call returns
      */
-    protected static int handleSignal(boolean handled) {
+    public static int handleSignal(boolean handled) {
         if (handled) {
             throw new ThreadContextSwitchException().setReturnValue(0);
         }

@@ -229,7 +229,8 @@ int wrong_files() {
   int result = failed(read(epoll, buffer, 10), EINVAL) && failed(write(epoll, buffer, 10), EINVAL) && failed(read(pipes[1], buffer, 10), EBADF) && failed(write(pipes[0], buffer, 10), EBADF);
   result = result * 10 + (failed(ftruncate(pipes[1], 0), EINVAL) && failed(ftruncate(epoll, 0), EINVAL) && failed(ftruncate(dir, 0), EINVAL));
   result = result * 10 + (failed(pread(dir, buffer, 10, 0), EISDIR) && failed(write(dir, buffer, 10), EBADF) && failed(pread(pipes[0], buffer, 10, 0), ESPIPE));
-  return result * 10 + (failed(fcntl(file, 9999, 0), EINVAL) && failed(ioctl(file, 0x5413, buffer), ENOTTY) && failed(ioctl(pipes[0], 0x1234, buffer), ENOTTY));
+  result = result * 10 + (failed(fcntl(file, 9999, 0), EINVAL) && failed(ioctl(file, 0x5413, buffer), ENOTTY) && failed(ioctl(pipes[0], 0x1234, buffer), ENOTTY));
+  return result * 10 + (failed(close(-1), EBADF) && failed(dup(-1), EBADF) && failed(fcntl(-1, F_SETFD, FD_CLOEXEC), EBADF));
 }
 
 int memory_file() {

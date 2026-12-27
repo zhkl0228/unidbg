@@ -3,7 +3,6 @@ package com.github.unidbg.linux;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.linux.thread.FutexLockWaiter;
 import com.github.unidbg.linux.thread.FutexWaiter;
-import com.github.unidbg.thread.RunnableTask;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.thread.Waiter;
@@ -127,18 +126,12 @@ final class Futexes {
             return 0;
         }
         if (emulator.getThreadDispatcher().getRunningTask() != null) {
-            return waitFor(emulator, new FutexWaiter(uaddr, val, bits, nanos));
+            return AndroidSyscallHandler.waitFor(emulator, new FutexWaiter(uaddr, val, bits, nanos));
         }
         if (emulator.getThreadDispatcher().getTaskCount() > 1) {
             throw new ThreadContextSwitchException().setReturnValue(-UnixEmulator.ETIMEDOUT);
         }
         return 0;
-    }
-
-    private static int waitFor(Emulator<?> emulator, Waiter waiter) {
-        RunnableTask task = emulator.getThreadDispatcher().getRunningTask();
-        task.setWaiter(emulator, waiter);
-        throw new ThreadContextSwitchException();
     }
 
     /**
@@ -282,7 +275,7 @@ final class Futexes {
             return -UnixEmulator.ESRCH;
         }
         uaddr.setInt(0, old | FUTEX_WAITERS);
-        return waitFor(emulator, new FutexLockWaiter(uaddr, limit.get()));
+        return AndroidSyscallHandler.waitFor(emulator, new FutexLockWaiter(uaddr, limit.get()));
     }
 
     /**

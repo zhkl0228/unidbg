@@ -7,8 +7,6 @@ import com.github.unidbg.StopEmulatorException;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.arm.backend.BackendException;
-import com.github.unidbg.arm.backend.MemoryAccessException;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.AbstractFileIO;
 import com.github.unidbg.file.FileIO;
@@ -56,7 +54,6 @@ import com.github.unidbg.linux.syscall.ProcessOptions;
 import com.github.unidbg.linux.syscall.ResourceLimits;
 import com.github.unidbg.linux.syscall.ResourceUsage;
 import com.github.unidbg.linux.syscall.Scheduling;
-import com.github.unidbg.linux.syscall.SyscallNames;
 import com.github.unidbg.linux.struct.Stat32;
 import com.github.unidbg.linux.struct.Stat64;
 import com.github.unidbg.linux.struct.StatFS32;
@@ -74,7 +71,6 @@ import com.github.unidbg.linux.thread.SignalWaiter;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.github.unidbg.pointer.UnidbgStructure;
 import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
@@ -85,7 +81,6 @@ import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.thread.ThreadTask;
-import com.github.unidbg.thread.Waiter;
 import com.github.unidbg.unix.MappedMemory;
 import com.github.unidbg.unix.BlockingSyscallHandler;
 import com.github.unidbg.unix.IO;
@@ -95,7 +90,7 @@ import com.github.unidbg.unix.file.StreamSocket;
 import com.github.unidbg.unix.struct.TimeSpec;
 import com.github.unidbg.unix.syscall.Arguments;
 import com.github.unidbg.unix.syscall.ProcessIds;
-import com.github.unidbg.unix.syscall.Syscall;
+import com.github.unidbg.unix.syscall.SyscallNames;
 import com.github.unidbg.unix.thread.MaskedPollWaiter;
 import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.utils.Inspector;
@@ -132,7 +127,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
-import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<AndroidFileIO> implements SyscallHandler<AndroidFileIO> {
@@ -448,10 +442,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return fd;
     }
 
-    /**
-     * The calls that take the same arguments on arm and on arm64, by their names: those that are not in the switch of each.
-     */
-    private final Map<String, Syscall> syscalls = new HashMap<>();
     final FileWatches watches = new FileWatches(this, fdMap);
     private final Credentials credentials = new Credentials();
     private final ProcessOptions processOptions = new ProcessOptions(credentials);
@@ -478,42 +468,17 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         syscalls.put("rt_tgsigqueueinfo", this::rt_tgsigqueueinfo);
     }
 
-    /**
-     * Handles a system call that is not in the switch: a subclass may, else it is one of those by name.
-     */
-    final boolean handleOtherSyscall(Emulator<?> emulator, int NR) {
-        if (handleUnknownSyscall(emulator, NR)) {
-            return true;
-        }
-        String name = SyscallNames.get(emulator.is64Bit(), NR);
-        Syscall syscall = syscalls.get(name);
-        if (syscall == null) {
-            return false;
-        }
-        long result = syscall.call(emulator, new Arguments(emulator));
-        if (log.isDebugEnabled()) {
-            log.debug("{} returns {}, LR={}", name, result, emulator.getContext().getLRPointer());
-        }
+    private static final SyscallNames ARM_NAMES = new SyscallNames("/android/syscalls.txt", 1);
+    private static final SyscallNames ARM64_NAMES = new SyscallNames("/android/syscalls.txt", 2);
+
+    @Override
+    protected final String getSyscallName(Emulator<?> emulator, int NR) {
+        return (emulator.is64Bit() ? ARM64_NAMES : ARM_NAMES).get(NR);
+    }
+
+    @Override
+    protected final void returnResult(Emulator<?> emulator, int NR, long result) {
         emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, result);
-        return true;
-    }
-
-    /**
-     * The guest gave the call a pointer to nothing, by which some find out whether there is memory at an address.
-     */
-    final void returnBadAddress(Emulator<?> emulator, int NR, MemoryAccessException e) {
-        log.warn("The system call {} fails with EFAULT for a pointer to no memory: NR={}, LR={}", SyscallNames.get(emulator.is64Bit(), NR), NR, emulator.getContext().getLRPointer(), e);
-        returnResult(emulator, -UnixEmulator.EFAULT);
-    }
-
-    /**
-     * The guest goes on as with a kernel that does not have the call.
-     */
-    final void returnNotImplemented(Emulator<?> emulator, int NR) {
-        Arguments arguments = new Arguments(emulator);
-        log.warn("The system call {} is not implemented and fails with ENOSYS: NR={}, arguments=[{}], LR={}", SyscallNames.get(emulator.is64Bit(), NR), NR,
-                IntStream.range(0, 6).mapToObj(i -> "0x" + Long.toHexString(arguments.getLong(i))).collect(Collectors.joining(", ")), emulator.getContext().getLRPointer());
-        returnResult(emulator, -UnixEmulator.ENOSYS);
     }
 
     /**

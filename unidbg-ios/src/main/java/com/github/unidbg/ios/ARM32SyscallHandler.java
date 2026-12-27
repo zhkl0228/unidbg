@@ -189,6 +189,9 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
             }
 
             Cpsr.getArm(backend).setCarry(false);
+            if (syscalls.isEmpty()) {
+                addSyscalls(emulator);
+            }
             if (handleSyscall(emulator, NR)) {
                 return;
             }

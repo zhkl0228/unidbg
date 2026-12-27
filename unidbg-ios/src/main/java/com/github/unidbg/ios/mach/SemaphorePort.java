@@ -16,27 +16,47 @@ public final class SemaphorePort extends MachPort {
         value++;
     }
 
+    private int calls; // of signalAll
+
     /**
-     * @return whether a wait for it is over: it was signaled, or it is gone
+     * Wakes all who wait, and leaves nothing for anybody who comes later.
      */
-    public boolean isReady() {
-        return value > 0 || !isActive();
+    public void signalAll() {
+        calls++;
     }
 
     /**
-     * @param emptyResult what to give when it was not signaled
-     * @param goneResult  and when it is not there any more
-     * @return KERN_SUCCESS when it was
+     * The wait of one thread, from now on.
      */
-    public int take(int emptyResult, int goneResult) {
-        if (!isActive()) {
-            return goneResult;
+    public final class Wait {
+
+        private final int firstCall = calls;
+
+        /**
+         * @return whether it is over: the semaphore was signaled, or it is gone
+         */
+        public boolean isOver() {
+            return value > 0 || !isActive() || calls != firstCall;
         }
-        if (value > 0) {
-            value--;
-            return KERN_SUCCESS;
+
+        /**
+         * @param emptyResult what to give when it was not signaled
+         * @param goneResult  and when it is not there any more
+         * @return KERN_SUCCESS when it was
+         */
+        public int finish(int emptyResult, int goneResult) {
+            if (!isActive()) {
+                return goneResult;
+            }
+            if (calls != firstCall) {
+                return KERN_SUCCESS;
+            }
+            if (value > 0) {
+                value--;
+                return KERN_SUCCESS;
+            }
+            return emptyResult;
         }
-        return emptyResult;
     }
 
 }

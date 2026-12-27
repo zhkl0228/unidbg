@@ -472,7 +472,7 @@ public final class PortSpace implements Mach {
      *
      * @return 0 without such a name
      */
-    int getType(int name) {
+    public int getType(int name) {
         if (name == MACH_PORT_DEAD) {
             return MACH_PORT_TYPE_DEAD_NAME;
         }

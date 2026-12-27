@@ -149,12 +149,10 @@ final class ThreadLocks {
             return granted(sequence, threadPort, INC);
         }
         SequenceWaiter waiter = new SequenceWaiter(sequence, threadPort);
-        if (nanos != 0) {
-            waiter.setTimeout(nanos, () -> {
-                condition.waiters.remove(waiter);
-                finish(cond, condition, 1);
-            });
-        }
+        waiter.setLimit(nanos, () -> {
+            condition.waiters.remove(waiter);
+            finish(cond, condition, 1);
+        });
         condition.waiters.add(waiter);
         return waiter;
     }
@@ -274,12 +272,10 @@ final class ThreadLocks {
     SequenceWaiter waitForWord(long address, int operation, int threadPort, long nanos) {
         List<SequenceWaiter> waiters = words.computeIfAbsent(address, key -> new ArrayList<>());
         SequenceWaiter waiter = new SequenceWaiter(operation, threadPort);
-        if (nanos != 0) {
-            waiter.setTimeout(nanos, () -> {
-                waiters.remove(waiter);
-                removeWord(address, waiters);
-            });
-        }
+        waiter.setLimit(nanos, () -> {
+            waiters.remove(waiter);
+            removeWord(address, waiters);
+        });
         waiters.add(waiter);
         return waiter;
     }

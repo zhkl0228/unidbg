@@ -76,6 +76,17 @@ public class WriteWaiter extends CallWaiter {
         this.onEnd = onEnd;
     }
 
+    private IntConsumer onCount;
+
+    /**
+     * Has the call return only whether it failed.
+     *
+     * @param onCount gets how much was written, also when the call fails
+     */
+    public void setOnCount(IntConsumer onCount) {
+        this.onCount = onCount;
+    }
+
     private int count;
     private int error;
     private boolean noSpace;
@@ -88,6 +99,9 @@ public class WriteWaiter extends CallWaiter {
         this.closed = error == -UnixEmulator.EPIPE;
         if (onEnd != null) {
             onEnd.accept(getResult());
+        }
+        if (onCount != null) {
+            onCount.accept(count);
         }
     }
 
@@ -126,6 +140,14 @@ public class WriteWaiter extends CallWaiter {
         }
     }
 
+    @Override
+    public void interrupt() {
+        write();
+        if (!done) {
+            end(-UnixEmulator.EINTR);
+        }
+    }
+
     /**
      * @return false also when the handler of a SIGPIPE is to run, which it does before the call returns
      */
@@ -151,6 +173,9 @@ public class WriteWaiter extends CallWaiter {
      */
     @Override
     public int getResult() {
+        if (onCount != null) {
+            return error;
+        }
         boolean ended = error == 0 || error == -UnixEmulator.EINTR || error == -UnixEmulator.EAGAIN;
         return count > 0 && (ended || !errorFirst) ? count : error;
     }

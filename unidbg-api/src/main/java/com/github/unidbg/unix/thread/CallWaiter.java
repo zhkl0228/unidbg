@@ -14,6 +14,12 @@ public abstract class CallWaiter extends AbstractWaiter {
      */
     protected abstract int getResult();
 
+    /**
+     * Ends the wait as a signal does, for a thread that is cancelled. Not one that nothing but its end is for.
+     */
+    public void interrupt() {
+    }
+
     @Override
     public void onContinueRun(Emulator<?> emulator) {
         ((UnixSyscallHandler<?>) emulator.getSyscallHandler()).returnResult(emulator, getResult());

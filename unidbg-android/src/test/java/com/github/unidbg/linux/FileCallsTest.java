@@ -66,7 +66,7 @@ public class FileCallsTest extends NativeLibraryTest {
 
     @Test
     public void wrongFiles() throws IOException {
-        check(1111, "wrong_files");
+        check(11111, "wrong_files");
     }
 
     @Test

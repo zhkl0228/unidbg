@@ -1,0 +1,169 @@
+package com.github.unidbg.ios;
+
+import com.github.unidbg.Emulator;
+import com.github.unidbg.ios.mach.Mach;
+import com.github.unidbg.ios.mach.MachPort;
+import com.github.unidbg.unix.syscall.Arguments;
+import com.github.unidbg.unix.syscall.Syscall;
+import com.sun.jna.Pointer;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Further traps of Mach, which return a KERN_*.
+ */
+final class MachTraps implements Mach {
+
+    private final DarwinSyscallHandler handler;
+    private final MachPort taskName = new MachPort("name of the task");
+
+    MachTraps(DarwinSyscallHandler handler) {
+        this.handler = handler;
+    }
+
+    void addTo(Map<String, Syscall> calls) {
+        calls.put("_kernelrpc_mach_vm_purgable_control_trap", (emulator, arguments) ->
+                controlPurgable(arguments.getLong(1), arguments.getInt(2), arguments.getPointer(3)));
+        calls.put("semaphore_signal_all_trap", (emulator, arguments) -> {
+            int result = handler.checkSemaphore(arguments.getInt(0));
+            if (result == KERN_SUCCESS) {
+                handler.getSemaphore(arguments.getInt(0)).signalAll();
+            }
+            return result;
+        });
+        calls.put("semaphore_wait_signal_trap", (emulator, arguments) -> waitAndSignal(emulator, arguments, -1));
+        calls.put("semaphore_timedwait_signal_trap", (emulator, arguments) ->
+                waitAndSignal(emulator, arguments, DarwinSyscallHandler.toMillis(arguments.getInt(2) & 0xffffffffL, arguments.getInt(3))));
+        calls.put("task_for_pid", (emulator, arguments) -> getTask(emulator, arguments, handler.taskPort));
+        calls.put("task_name_for_pid", (emulator, arguments) -> getTask(emulator, arguments, taskName));
+        calls.put("pid_for_task", this::getPid);
+        calls.put("swtch", (emulator, arguments) -> {
+            handler.yieldThread(emulator, 0);
+            return 0;
+        });
+        calls.put("clock_sleep_trap", this::sleep);
+        calls.put("mach_wait_until_trap", this::waitUntil);
+        calls.put("_kernelrpc_mach_port_type_trap", this::getPortType);
+    }
+
+    private static final int VM_PURGABLE_SET_STATE = 0;
+    private static final int VM_PURGABLE_GET_STATE = 1;
+    private static final int VM_PURGABLE_NONVOLATILE = 0;
+    private static final int VM_PURGABLE_VOLATILE = 1;
+    private static final int VM_PURGABLE_EMPTY = 2;
+    private static final int VM_PURGABLE_STATE_MASK = 3;
+
+    private final Map<Long, Integer> purgableStates = new HashMap<>(); // by the address of memory that is not VM_PURGABLE_NONVOLATILE
+
+    /**
+     * Whether the kernel may take memory away that the guest can do without for now. It never does here, except when the
+     * guest wants it to.
+     *
+     * @param state has the new one, and gets the last one
+     */
+    int controlPurgable(long address, int control, Pointer state) {
+        int last = purgableStates.getOrDefault(address, VM_PURGABLE_NONVOLATILE);
+        switch (control) {
+            case VM_PURGABLE_SET_STATE: {
+                int next = state.getInt(0) & VM_PURGABLE_STATE_MASK;
+                if (next == VM_PURGABLE_NONVOLATILE) {
+                    purgableStates.remove(address);
+                } else if (next == VM_PURGABLE_VOLATILE || next == VM_PURGABLE_EMPTY) {
+                    purgableStates.put(address, next);
+                } else {
+                    return KERN_INVALID_ARGUMENT;
+                }
+                break;
+            }
+            case VM_PURGABLE_GET_STATE:
+                break;
+            default:
+                return KERN_INVALID_ARGUMENT;
+        }
+        state.setInt(0, last);
+        return KERN_SUCCESS;
+    }
+
+    /**
+     * Signals the second semaphore, and waits for the first one.
+     */
+    private int waitAndSignal(Emulator<?> emulator, Arguments arguments, long waitMillis) {
+        int name = arguments.getInt(0);
+        int result = handler.checkSemaphore(name);
+        if (result == KERN_SUCCESS) {
+            result = handler.signalSemaphore(arguments.getInt(1));
+        }
+        if (result != KERN_SUCCESS) {
+            return result;
+        }
+        long millis = waitMillis < 0 && !handler.canWait(emulator) ? 0 : waitMillis; // nobody would signal it meanwhile
+        return handler.waitForSemaphore(emulator, handler.getSemaphore(name), millis);
+    }
+
+    /**
+     * There is no other process whose port the guest could get.
+     */
+    private int getTask(Emulator<?> emulator, Arguments arguments, MachPort port) {
+        boolean known = arguments.getInt(1) == emulator.getPid() && handler.ports.getPort(arguments.getInt(0)) == handler.taskPort;
+        arguments.getPointer(2).setInt(0, known ? handler.ports.copyOut(port.makeSend()) : MACH_PORT_NULL);
+        return known ? KERN_SUCCESS : KERN_FAILURE;
+    }
+
+    private int getPid(Emulator<?> emulator, Arguments arguments) {
+        MachPort port = handler.ports.getPort(arguments.getInt(0));
+        boolean known = port != null && (port == handler.taskPort || port == taskName);
+        arguments.getPointer(1).setInt(0, known ? emulator.getPid() : -1);
+        return known ? KERN_SUCCESS : KERN_FAILURE;
+    }
+
+    private static final int TIME_ABSOLUTE = 0;
+    private static final int TIME_RELATIVE = 1;
+
+    /**
+     * Sleeps by the clock of the system, and tells when it is over.
+     */
+    private int sleep(Emulator<?> emulator, Arguments arguments) {
+        int name = arguments.getInt(0);
+        int type = arguments.getInt(1);
+        long seconds = arguments.getInt(2) & 0xffffffffL;
+        int nanos = arguments.getInt(3);
+        Pointer wakeTime = arguments.getPointer(4);
+        if (name != MACH_PORT_NULL && handler.ports.getPort(name) != handler.servicePorts.get(DarwinSyscallHandler.SYSTEM_CLOCK_NAME)) {
+            return KERN_FAILURE; // no other clock can do that
+        }
+        if (type != TIME_ABSOLUTE && type != TIME_RELATIVE || nanos < 0 || nanos >= TimeUnit.SECONDS.toNanos(1)) {
+            return KERN_INVALID_VALUE;
+        }
+        long millis = DarwinSyscallHandler.toMillis(seconds, nanos);
+        if (type == TIME_ABSOLUTE) {
+            millis = Math.max(millis - TimeUnit.NANOSECONDS.toMillis(System.nanoTime()), 0);
+        }
+        return handler.sleepThread(emulator, millis, interrupted -> {
+            long now = System.nanoTime();
+            wakeTime.setInt(0, (int) TimeUnit.NANOSECONDS.toSeconds(now));
+            wakeTime.setInt(4, (int) (now % TimeUnit.SECONDS.toNanos(1)));
+            return interrupted ? KERN_ABORTED : KERN_SUCCESS;
+        });
+    }
+
+    /**
+     * @see MachTime
+     */
+    private int waitUntil(Emulator<?> emulator, Arguments arguments) {
+        long deadline = arguments.getLong(0);
+        long millis = -1; // a kernel takes the time 0 for none
+        if (deadline != 0) {
+            millis = Math.max(TimeUnit.NANOSECONDS.toMillis(MachTime.toNanos(deadline - MachTime.now()) + TimeUnit.MILLISECONDS.toNanos(1) - 1), 0);
+        }
+        return handler.sleepThread(emulator, millis, interrupted -> interrupted ? KERN_ABORTED : KERN_SUCCESS);
+    }
+
+    private int getPortType(Emulator<?> emulator, Arguments arguments) {
+        int type = handler.ports.getType(arguments.getInt(1));
+        arguments.getPointer(2).setInt(0, type);
+        return type == 0 ? KERN_INVALID_NAME : KERN_SUCCESS;
+    }
+
+}

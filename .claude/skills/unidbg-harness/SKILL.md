@@ -75,7 +75,7 @@ After changing only the harness, rerun the `mvn` line (it recompiles what change
 | `UnsupportedOperationException: com/x/Y->m(...)` | a Java method, field or constructor the native code calls through JNI | the `AbstractJni` subclass (Android) |
 | `handleInterrupt ...` with a non-zero `svcNumber` (not `0x80` on iOS), then an exception | Java code called from the emulation threw: a JNI patch, a hook callback | read that exception |
 | `File opened '<path>' ... errno is 2`, or a file read and then the target takes another path | a file (`/proc/...`, the APK, app data, preferences) | an `IOResolver` |
-| `The system call <name> is not implemented and fails with ENOSYS: NR=<n>, ...` (Android), `handleInterrupt ... NR=<n>, svcNumber=0x80, ... syscall=null` (iOS) | an unimplemented syscall (on iOS a negative `NR` is a Mach trap) | a custom syscall handler |
+| `The system call <name> is not implemented and fails with ENOSYS: NR=<n>, ...`, on iOS also `The trap <name> is not implemented ...` | an unimplemented syscall or Mach trap | a custom syscall handler |
 | a property read that returns empty or the bundled image's value | an Android system property | `SystemPropertyHook` |
 | an ObjC message answered by a stub framework (`UIDevice`, `NSUserDefaults`) | a system value on iOS | a Substrate message hook, or a file |
 | `load dependency libX.so failed` (INFO), then `libfoo.so calls bar, which no loaded library has` | a system library unidbg does not ship, or a function newer than the one it ships | a virtual module, or the app's own copy (Android) |
@@ -99,7 +99,7 @@ Rules that keep the patching honest:
 - **Traces**: `emulator.traceCode(begin, end)`, `emulator.traceRead(begin, end)`, `emulator.traceWrite(begin, end)` with absolute addresses (`module.base + offset`), on every backend (see "Choose the backend" for the limits). `emulator.traceKtr(module, file)` records every instruction of a module to a KernelTrace `.ktr` file, much faster than `traceCode` prints them; call `stopTrace()` on the returned hook to finish the file.
 - **Breakpoints**: `emulator.attach().addBreakPoint(module.base + offset)` stops in the console debugger (`bt` call stack, `mx0` / `mr0` memory at a register, `s` step, `c` continue, `help` for the rest). On 32-bit, add 1 to the offset of a Thumb function.
 - **Other debuggers**: `emulator.attach(DebuggerType.GDB_SERVER)` or `LLDB_SERVER` (port 1234), `ANDROID_SERVER_V9_5` or `ANDROID_SERVER_V9_1` for IDA (port 23946). The target stops at its next instruction until the client connects, so use them only when somebody is there to connect.
-- **Who called**: the WARN line of an unhandled syscall or a failed access carries `PC=` (and on Android `LR=`) with `module+offset`; verbose file lines end with `from <module+offset>`. Open that offset in IDA or another disassembler to see what the target was doing.
+- **Who called**: the WARN line of an unhandled syscall or a failed access carries `LR=` or `PC=` with `module+offset`; verbose file lines end with `from <module+offset>`. Open that offset in IDA or another disassembler to see what the target was doing.
 - **Memory**: `UnidbgPointer.pointer(emulator, address)`, then `getByteArray`, `getString`; `Inspector.inspect(bytes, label)` prints a hex dump.
 
 ## Keep one run alive: MCP
