@@ -1,12 +1,12 @@
 package com.github.unidbg.ios.firmware;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -25,8 +25,8 @@ final class ZipArchive {
     private static final int LOCAL_SIGNATURE = 0x04034b50;
     private static final int LOCAL_SIZE = 30;
 
-    static final int STORED = 0;
-    static final int DEFLATED = 8;
+    private static final int STORED = 0;
+    private static final int DEFLATED = 8;
 
     private static final int BLOCK_SIZE = 1 << 20;
 
@@ -102,6 +102,7 @@ final class ZipArchive {
     /**
      * @return the unpacked content of a small file
      */
+    @SuppressWarnings("resource")
     byte[] read(String name) throws IOException {
         Entry entry = entries.get(name);
         byte[] packed = open(entry).read(0, (int) entry.packedSize).array();
@@ -128,26 +129,18 @@ final class ZipArchive {
         if (storage instanceof FileStorage) {
             return packed;
         }
-        try (FileChannel channel = FileChannel.open(download.toPath(), StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
-            long start = channel.size(), size = packed.getLength();
-            if (start < size) {
-                Progress progress = new Progress("Downloading", size - start);
-                for (long position = start; position < size; position = channel.size()) {
-                    ByteBuffer block = packed.read(position, (int) Math.min(BLOCK_SIZE, size - position));
-                    while (block.hasRemaining()) {
-                        channel.write(block);
-                    }
+        long start = download.length(), size = packed.getLength();
+        if (start < size) {
+            Progress progress = new Progress("Downloading", size - start);
+            try (OutputStream out = new FileOutputStream(download, true)) {
+                for (long position = start; position < size; position += BLOCK_SIZE) {
+                    out.write(packed.read(position, (int) Math.min(BLOCK_SIZE, size - position)).array());
                     progress.show(position - start);
                 }
-                progress.finish(entry.name + " with " + Progress.toMegabytes(size) + " is downloaded");
             }
+            progress.finish(entry.name + " with " + Progress.toMegabytes(size) + " is downloaded");
         }
         return new FileStorage(download);
-    }
-
-    @Override
-    public String toString() {
-        return storage.toString();
     }
 
 }

@@ -15,7 +15,7 @@ Use it at your own risk !
 - Emulation of syscalls instruction.
 - Support ARM32 and ARM64.
 - The system libraries of Android 4.4 (32-bit), 6.0 (32-bit and 64-bit) and 16 (64-bit).
-- The system libraries of iOS 7.1.2 with a newer Objective-C runtime and Swift, or the real ones of iOS 8.4.1, 9.3.5, 10.3.3, 11.4.1 or 12.5.8, which `setFirmware(Firmware.IOS_12_5_8)` downloads from Apple once ([more](.claude/skills/unidbg-harness/ios.md)).
+- The system libraries of iOS 7.1.2 with a newer Objective-C runtime and Swift, or the real ones of iOS 7.1.2, 8.4.1, 9.3.5, 10.3.3, 11.4.1 or 12.5.8, which `setFirmware(Firmware.IOS_12_5_8)` downloads from Apple once ([more](.claude/skills/unidbg-harness/ios.md)).
 - Inline hook, thanks to [Dobby](https://github.com/jmpews/Dobby).
 - Android import hook, thanks to [xHook](https://github.com/iqiyi/xHook).
 - iOS [fishhook](https://github.com/facebook/fishhook) and substrate and [whale](https://github.com/asLody/whale) hook.

@@ -359,8 +359,8 @@ loads as it is, so far of `CFNetwork`, `Security` and `SystemConfiguration`.
 
 ### The libraries of a firmware
 
-`setFirmware` of `DarwinApp.Builder` and `DarwinEmulatorBuilder` runs a target on the dyld shared cache of iOS 8.4.1, 9.3.5,
-10.3.3, 11.4.1 or 12.5.8 for the iPhone 5s in place of the libraries of iOS 7.1 and the stand-ins. `SharedCacheLoader` maps the
+`setFirmware` of `DarwinApp.Builder` and `DarwinEmulatorBuilder` runs a target on the dyld shared cache of iOS 7.1.2, 8.4.1,
+9.3.5, 10.3.3, 11.4.1 or 12.5.8 for the iPhone 5s in place of the libraries of iOS 7.1 and the stand-ins. `SharedCacheLoader` maps the
 cache at its own address and initializes the images that the target needs, and the daemons that its libraries ask are played in
 Java. Of the tests for the libraries of iOS 7.1 two thirds pass with it. The others are built for a newer system, or expect what
 iOS 7.1 has.

@@ -21,8 +21,14 @@ import java.util.Arrays;
 public enum Firmware {
 
     /**
-     * Of the package that a device takes for an update 1.3 GB are downloaded, which need that much on the disk until they are
-     * unpacked, and 0.9 GB are kept.
+     * The system whose libraries unidbg has a part of, here with all of them, and with its own Objective-C runtime. Of the package
+     * that a device takes for an update 0.3 GB are downloaded, and 0.7 GB are kept.
+     */
+    IOS_7_1_2("7.1.2", "11D257", "iPhone6,2",
+            "https://secure-appldnld.apple.com/iOS7.1/031-5044.20140630.FhwIU/com_apple_MobileAsset_SoftwareUpdate/38e8a0a16a35012113e75081634542b51e8e61db.zip"),
+
+    /**
+     * Of its package 1.3 GB are downloaded, which need that much on the disk until they are unpacked, and 0.9 GB are kept.
      */
     IOS_8_4_1("8.4.1", "12H321", "iPhone6,2",
             "https://secure-appldnld.apple.com/ios8.4.1/031-31060-20150812-907F8D84-3D00-11E5-871A-012E3A53DB92/com_apple_MobileAsset_SoftwareUpdate/aa22c984dfe66e24bfdafc6ac3a058f5591bf3af.zip"),
