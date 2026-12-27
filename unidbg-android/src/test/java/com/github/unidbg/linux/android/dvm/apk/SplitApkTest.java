@@ -99,9 +99,12 @@ public class SplitApkTest {
         return createApk(name, sample, files);
     }
 
-    /** The manifest and the resource table of one of the samples, with more files. */
     private File createApk(String name, String sample, Map<String, byte[]> files) throws IOException {
-        File file = folder.newFile(name);
+        return create(folder.newFile(name), sample, files);
+    }
+
+    /** The manifest and the resource table of one of the samples, with more files. */
+    public static File create(File file, String sample, Map<String, byte[]> files) throws IOException {
         try (ZipFile zip = new ZipFile(ApkManifestTest.getApk(sample)); ZipOutputStream out = new ZipOutputStream(FileUtils.openOutputStream(file))) {
             for (Enumeration<? extends ZipEntry> entries = zip.entries(); entries.hasMoreElements(); ) {
                 ZipEntry entry = entries.nextElement();

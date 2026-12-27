@@ -12,6 +12,7 @@ import java.nio.ByteOrder;
 import java.security.cert.CertificateException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.zip.ZipFile;
 
 class ApkFile implements Apk {
 
@@ -128,6 +129,15 @@ class ApkFile implements Apk {
     public byte[] getFileData(String path) {
         try (net.dongliu.apk.parser.ApkFile apkFile = new net.dongliu.apk.parser.ApkFile(this.apkFile)) {
             return apkFile.getFileData(path);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public boolean hasDirectory(String path) {
+        try (ZipFile zip = new ZipFile(apkFile)) {
+            return zip.stream().anyMatch(entry -> entry.getName().startsWith(path + "/"));
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

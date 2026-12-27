@@ -33,6 +33,11 @@ public abstract class ObjC {
 
     public abstract Number msgSend(Emulator<?> emulator, Object... args);
 
+    /**
+     * Calls a method with the types that it is declared with, see {@link ObjcObject#invoke}.
+     */
+    public abstract Object invoke(ObjcObject object, String selectorName, Object... args);
+
     public abstract void setInstanceVariable(Emulator<?> emulator, ObjcObject obj, String name, Object value);
 
     public abstract UnidbgPointer getInstanceVariable(Emulator<?> emulator, ObjcObject obj, String name);

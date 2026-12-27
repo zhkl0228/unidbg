@@ -948,6 +948,9 @@ public class Dyld64 extends Dyld {
                     _abort = svcMemory.registerSvc(new Arm64Svc("abort") {
                         @Override
                         public long handle(Emulator<?> emulator) {
+                            if (((DarwinSyscallHandler) emulator.getSyscallHandler()).isExitEndsCall()) {
+                                throw new IllegalStateException("The guest called abort(), and may have written the reason to its standard error or its log");
+                            }
                             System.err.println("abort");
                             emulator.attach().debug("abort() called");
                             // ends the call, with what one gives that ended with an invalid memory access

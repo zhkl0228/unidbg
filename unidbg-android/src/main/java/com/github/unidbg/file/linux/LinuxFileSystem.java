@@ -152,6 +152,10 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
         if ("/proc/self/stat".equals(name)) {
             return new ByteArrayFileIO(oflags, pathname, getProcessStat().getBytes(StandardCharsets.UTF_8));
         }
+        if ("/proc/self/cmdline".equals(name)) {
+            String commandLine = ((AndroidElfLoader) emulator.getMemory()).getCommandLine();
+            return new ByteArrayFileIO(oflags, pathname, commandLine.getBytes(StandardCharsets.UTF_8));
+        }
         if ("/proc/self/comm".equals(name)) {
             return new ThreadNameFileIO(oflags, pathname, emulator, emulator.getPid());
         }

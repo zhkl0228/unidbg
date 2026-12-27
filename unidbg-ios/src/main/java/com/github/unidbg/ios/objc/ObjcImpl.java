@@ -198,6 +198,11 @@ class ObjcImpl extends ObjC {
         return _objc_msgSend.call(emulator, args);
     }
 
+    @Override
+    public Object invoke(ObjcObject object, String selectorName, Object... args) {
+        return new MethodCall(emulator, this, object, selectorName).call(args);
+    }
+
     private ObjcClass cNSString;
     private ObjcClass cNSData;
 

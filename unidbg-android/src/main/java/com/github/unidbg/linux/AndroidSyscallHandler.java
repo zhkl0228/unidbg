@@ -2192,7 +2192,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
             createBreaker(emulator).debug("exit_group status=" + status);
         }
-        emulator.getBackend().emu_stop();
+        emulator.getThreadDispatcher().exitProcess(status);
     }
 
     private static final int MADV_NORMAL = 0;

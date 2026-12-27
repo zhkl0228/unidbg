@@ -6,7 +6,7 @@ import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
 import org.apache.commons.codec.binary.Hex;
 
-public class ByteArray extends BaseArray<byte[]> implements PrimitiveArray<byte[]> {
+public class ByteArray extends BasePrimitiveArray<byte[]> {
 
     public ByteArray(VM vm, byte[] value) {
         super(vm.resolveClass("[B"), value);
@@ -44,20 +44,6 @@ public class ByteArray extends BaseArray<byte[]> implements PrimitiveArray<byte[
         UnidbgPointer pointer = this.allocateCopy(emulator, value.length);
         pointer.write(0, value, 0, value.length);
         return pointer;
-    }
-
-    @Override
-    public void _ReleaseArrayCritical(Pointer elems, int mode) {
-        switch (mode) {
-            case VM.JNI_COMMIT:
-                this.setValue(elems.getByteArray(0, this.value.length));
-                break;
-            case 0:
-                this.setValue(elems.getByteArray(0, this.value.length));
-            case VM.JNI_ABORT:
-                this.freeCopy(elems);
-                break;
-        }
     }
 
     @Override

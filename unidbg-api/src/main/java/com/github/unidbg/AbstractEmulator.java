@@ -84,12 +84,8 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         super();
         this.family = family;
 
-        File targetDir = new File("target");
-        if (!targetDir.exists()) {
-            targetDir = FileUtils.getTempDirectory();
-        }
         if (rootDir == null) {
-            rootDir = new File(targetDir, FileSystem.DEFAULT_ROOT_FS);
+            rootDir = new File(getTargetDir(), FileSystem.DEFAULT_ROOT_FS);
         }
         if (rootDir.isFile()) {
             throw new IllegalArgumentException("rootDir must be directory: " + rootDir);
@@ -110,6 +106,18 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         this.threadDispatcher = createThreadDispatcher();
 
         this.backend.onInitialize();
+    }
+
+    private static File getTargetDir() {
+        File targetDir = new File("target");
+        return targetDir.exists() ? targetDir : FileUtils.getTempDirectory();
+    }
+
+    /**
+     * A root directory of its own for the app of that name, next to the default one.
+     */
+    public static File getRootDir(String name) {
+        return new File(getTargetDir(), "rootfs/" + name);
     }
 
     protected ThreadDispatcher createThreadDispatcher() {
@@ -544,11 +552,11 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
      *
      * @return the result of the call
      */
-    public final int fail(RuntimeException e) {
+    public final Number fail(RuntimeException e) {
         return handleEmuException(e, getContext().getPCPointer(), System.currentTimeMillis());
     }
 
-    private int handleEmuException(RuntimeException e, Pointer pointer, long start) {
+    private Number handleEmuException(RuntimeException e, Pointer pointer, long start) {
         if (failure == null) {
             failure = e;
         }
@@ -568,7 +576,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
             log.warn("emulate {} exception sp={}, msg={}, offset={}ms{}", pointer, getStackPointer(), msg, System.currentTimeMillis() - start,
                     runningTask == null ? "" : (" @ " + runningTask));
         }
-        return -1;
+        return EndedCall.failed(e);
     }
 
     public abstract Pointer getStackPointer();

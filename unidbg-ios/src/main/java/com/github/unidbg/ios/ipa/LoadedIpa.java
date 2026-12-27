@@ -41,7 +41,12 @@ public class LoadedIpa {
     private String advertisingIdentifier;
     private String carrierName;
 
-    public void callEntry() {
+    /**
+     * Calls the main function of the app.
+     *
+     * @return its result
+     */
+    public int callEntry() {
         ArgsRequest args = new ArgsRequest();
         args.setCallFinishLaunchingWithOptions(callFinishLaunchingWithOptions);
         args.setSystemName(systemName);
@@ -50,7 +55,7 @@ public class LoadedIpa {
         args.setIdentifierForVendor(identifierForVendor);
         args.setAdvertisingIdentifier(advertisingIdentifier);
         args.setCarrierName(carrierName);
-        executable.callEntry(emulator, "-args", JSON.toJSONString(args));
+        return executable.callEntry(emulator, "-args", JSON.toJSONString(args));
     }
 
     public Module getExecutable() {

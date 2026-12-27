@@ -519,7 +519,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
     @Override
     public LibraryFile findLibrary(String soName) {
         if (apk == null) {
-            throw new UnsupportedOperationException();
+            throw new UnsupportedOperationException("There is no APK to find " + soName + " in");
         }
 
         LibraryFile libraryFile = findLibrary(apk, soName);

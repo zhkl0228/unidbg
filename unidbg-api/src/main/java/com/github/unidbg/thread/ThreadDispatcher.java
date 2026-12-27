@@ -25,6 +25,11 @@ public interface ThreadDispatcher extends SignalOps {
 
     void runThreads(long timeout, TimeUnit unit);
 
+    /**
+     * Ends the process, whose threads are gone then. What runs does not go on, and the call into the guest returns the status.
+     */
+    void exitProcess(int status);
+
     int getTaskCount();
 
     /**

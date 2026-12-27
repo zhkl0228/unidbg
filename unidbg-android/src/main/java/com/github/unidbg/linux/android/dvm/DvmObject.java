@@ -65,6 +65,30 @@ public class DvmObject<T> {
         return objectType != null && objectType.isInstance(dvmClass);
     }
 
+    /**
+     * Calls a native method of this object, or a static one of this class, with the types of its signature.
+     *
+     * @param method such as <code>sign([BLjava/lang/String;)[B</code>
+     * @param args   as Java passes them, or any {@link DvmObject}. An array has afterwards what native code stored to it.
+     * @return the boxed value of a primitive type, a <code>String</code> or an array of a primitive type as in Java, any other
+     * object as a {@link DvmObject}
+     * @throws JniException          with what native code threw
+     * @throws IllegalStateException when the method does not return, with the reason as its cause
+     */
+    @SuppressWarnings("unchecked")
+    public final <V> V callJni(String method, Object... args) {
+        DvmClass dvmClass = getNativeClass();
+        return (V) new JniCall(dvmClass.vm, method).call(dvmClass, this, args == null ? new Object[1] : args);
+    }
+
+    /**
+     * @return the class that has the native methods to call on this
+     */
+    DvmClass getNativeClass() {
+        checkObjectType();
+        return objectType;
+    }
+
     @SuppressWarnings("unused")
     public void callJniMethod(Emulator<?> emulator, String method, Object...args) {
         callNative(emulator, method, args);
@@ -113,6 +137,7 @@ public class DvmObject<T> {
                     list.add((Boolean) arg ? VM.JNI_TRUE : VM.JNI_FALSE);
                 } else if (arg instanceof DvmAwareObject ||
                         arg instanceof String ||
+                        arg instanceof boolean[] ||
                         arg instanceof byte[] ||
                         arg instanceof char[] ||
                         arg instanceof short[] ||

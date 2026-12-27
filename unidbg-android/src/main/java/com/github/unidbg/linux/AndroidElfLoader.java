@@ -224,6 +224,19 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         return auxv;
     }
 
+    private String commandLine;
+
+    final void setArguments(String... arguments) {
+        commandLine = String.join("\0", arguments) + "\0";
+    }
+
+    /**
+     * @return the name of the process and the arguments of the program that runs, each with a NUL: /proc/self/cmdline
+     */
+    public String getCommandLine() {
+        return commandLine == null ? emulator.getProcessName() + "\0" : commandLine;
+    }
+
     /**
      * @return where the stack of a program starts, which the kernel puts the arguments and the environment above
      */

@@ -9,63 +9,46 @@ A harness that extends `AbstractJni`, so the JNI patches live in the same class:
 ```java
 package com.example;
 
-import com.github.unidbg.AndroidEmulator;
-import com.github.unidbg.Module;
-import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.linux.android.dvm.*;
-import com.github.unidbg.memory.Memory;
-
-import java.io.File;
 
 public class FooHarness extends AbstractJni {
 
-    private final AndroidEmulator emulator;
-    private final VM vm;
-    private final Module module;
+    private final AndroidApp app;
 
     FooHarness() {
-        emulator = AndroidEmulatorBuilder.for64Bit()            // for32Bit() when the APK only has armeabi-v7a
-                .setProcessName("com.example.app")             // the package name: /proc/self/cmdline reports it
-                .setRootDir(new File("target/rootfs/foo"))     // the emulated file system, see "Files"
-                .build();
-        Memory memory = emulator.getMemory();
-        memory.setLibraryResolver(new AndroidResolver(23));    // system libraries of Android 6.0
+        app = AndroidApp.open("unidbg-android/src/test/resources/com/example/app.apk");
+        app.setJni(this);
+        app.setVerbose(true);      // logs every JNI call the target makes, and its file opens, reads and closes
 
-        // File resolvers and property hooks go here.
+        // File resolvers, the property provider and virtual modules go here, before the target is loaded.
 
-        vm = emulator.createDalvikVM(new File("unidbg-android/src/test/resources/com/example/app.apk"));
-        vm.setJni(this);
-        vm.setVerbose(true);                                   // logs every JNI call the target makes
-        emulator.getSyscallHandler().setVerbose(true);         // logs file opens, reads and closes
-
-        // Virtual modules go here: they need the VM, and must come before loadLibrary.
-
-        DalvikModule dm = vm.loadLibrary(new File("unidbg-android/src/test/resources/com/example/libfoo.so"), true);
-        module = dm.getModule();
-        dm.callJNI_OnLoad(emulator);
+        app.loadLibrary("foo");    // libfoo.so of the APK or of a split of it, and its JNI_OnLoad
     }
 
     String sign(String input) {
-        DvmClass cls = vm.resolveClass("com/example/Native");
-        StringObject out = cls.callStaticJniMethodObject(emulator, "sign(Ljava/lang/String;)Ljava/lang/String;", input);
-        return out.getValue();
+        return app.callJni("com/example/Native", "sign(Ljava/lang/String;)Ljava/lang/String;", input);
     }
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
         FooHarness harness = new FooHarness();
         System.out.println(harness.sign("reference input"));
-        harness.emulator.close();
+        harness.app.close();
     }
 }
 ```
 
-- **APK or not.** `createDalvikVM(apkFile)` lets the built-in JNI answer package name, version and signature queries from the real APK, and serves its assets. Without the APK use `createDalvikVM()`; then those queries become patches of their own.
-- **`loadLibrary(file, true)`** runs the library's init functions (`.init_array`) even when some of its imports did not resolve; with `false` such a library skips them, with an INFO line `symbol is missing before init`. `callJNI_OnLoad` is separate, so it can be skipped or delayed.
-- **The app's other libraries.** With the APK given, `vm.loadLibrary("bar", true)` loads `libbar.so` from it, or from a split of it: any APK in the same directory with the same package and version, whatever its name. Load a library the target depends on before the target.
+In what follows `emulator` is `app.getEmulator()`, `memory` is `emulator.getMemory()`, `vm` is `app.getVM()`, and `module` what `app.loadLibrary` returns.
+
+- **What to open.** An APK, a directory with what was in one, a `.so` file or a program. With the APK the built-in JNI answers queries for the package name, the version and the signature from the real one, and serves its assets, so prefer it; with a `.so` file alone those queries become patches of their own. `app.load()` loads the `.so` file that was opened, and `app.run("arg", ...)` runs the program and gives its exit status. A library that is not in the APK is loaded with `app.loadLibrary(new File(...))`.
+- **What is found out.** The process gets the package name (`/proc/self/cmdline` has it), the root directory is `target/rootfs/<package name>`, and the emulator is a 64-bit one when the APK has 64-bit libraries. To have it otherwise: `AndroidApp.builder(new File("app.apk")).set64Bit(false).setProcessName("com.example.app:push").setRootDir(new File("target/rootfs/foo")).addBackendFactory(new DynarmicFactory(true)).open()`.
+- **The app's other libraries.** A split of the APK is any APK in the same directory with the same package and version, whatever its name. Load a library the target depends on before the target.
+- **`JNI_OnLoad` apart.** `app.loadLibrary` runs the init functions (`.init_array`), even when some imports of the library did not resolve, and then `JNI_OnLoad`. To skip or delay the latter: `DalvikModule dm = vm.loadLibrary("foo", true)`, and `dm.callJNI_OnLoad(emulator)`; with `false` a library with unresolved imports skips its init functions, with an INFO line `symbol is missing before init`.
 - **Libraries that native code loads.** `dlopen` and `android_dlopen_ext` of the target load what a device would: a library of the APK or of the system by its name, and any file that the target can open by its path, also one it has just written, `/proc/self/fd/<n>` or a descriptor. `dlerror` has the words of a device. `memory.addModuleListener(...)` tells of each library that arrives.
-- **The SDK level.** `AndroidResolver(23)`, Android 6.0, is the one with both 32-bit and 64-bit system libraries, and the one most targets are tried with. Take `AndroidResolver(36)`, Android 16 and 64-bit only, when the target needs a function that Android 6.0 does not have (`UnsupportedOperationException: libfoo.so calls <name>, which no loaded library has`), or when it checks for a newer system. On a device its `malloc` gives pointers with `0xb4` in the top byte, here it does not, as for an app with `android:allowNativeHeapPointerTagging="false"`.
-- **Dependencies.** A missing dependency is only an INFO line and the library still loads: `libfoo.so load dependency libandroid.so failed`. It matters once the target calls into it: the call fails with `UnsupportedOperationException: libfoo.so calls AAssetManager_open, which no loaded library has`. Then register the virtual module (see "Virtual modules") or load the app's own library first with `vm.loadLibrary`.
+- **The SDK level.** 23, Android 6.0, is the default: the one with both 32-bit and 64-bit system libraries, and the one most targets are tried with. Take 36, Android 16 and 64-bit only, with `setSdk(36)` of the builder when the target needs a function that Android 6.0 does not have (`UnsupportedOperationException: libfoo.so calls <name>, which no loaded library has`), or when it checks for a newer system. On a device its `malloc` gives pointers with `0xb4` in the top byte, here it does not, as for an app with `android:allowNativeHeapPointerTagging="false"`.
+- **Dependencies.** A missing dependency is only an INFO line and the library still loads: `libfoo.so load dependency libandroid.so failed`. It matters once the target calls into it: the call fails with `UnsupportedOperationException: libfoo.so calls AAssetManager_open, which no loaded library has`. Then register the virtual module (see "Virtual modules") or load the app's own library first with `app.loadLibrary`.
+
+`AndroidApp` only puts together what can be used by itself as well: `AndroidEmulatorBuilder`, `memory.setLibraryResolver(new AndroidResolver(23))`, `emulator.createDalvikVM(apk)`, `vm.loadLibrary`, `emulator.getSyscallHandler().setEnableThreadDispatcher(true)`. An older harness that does it step by step needs no change.
 
 ## Find and call the entry
 
@@ -79,43 +62,44 @@ Find native function Java_org_telegram_messenger_Utilities_pbkdf2 => RX@0x121f9c
 The first is a method registered in `JNI_OnLoad`, the second a static `Java_` export. Both are called the same way, by class and Java signature:
 
 ```java
-DvmClass cls = vm.resolveClass("org/telegram/messenger/Utilities");
-// static native method; arguments: String, byte[], int, long, boolean, DvmObject
-cls.callStaticJniMethod(emulator, "pbkdf2([B[B[BI)V", password, salt, dst, iterations);
-// instance native method
-DvmObject<?> obj = cls.newObject(null);
-boolean ok = obj.callJniMethodBoolean(emulator, "check(Ljava/lang/String;)Z", "abc");
+// a static native method, as Java calls it
+String out = app.callJni("com/example/Native", "sign([BLjava/lang/String;I)Ljava/lang/String;", data, "key", 1);
+// it stores the result to one of its arguments, which has it afterwards
+byte[] key = new byte[64];
+app.callJni("org/telegram/messenger/Utilities", "pbkdf2([B[B[BI)V", password, salt, key, iterations);
+// an instance method, of an object with any value of Java that the JNI patches need
+DvmObject<?> obj = vm.resolveClass("com/example/Checker").newObject(null);
+boolean ok = obj.callJni("check(Ljava/lang/String;)Z", "abc");
 ```
 
-The families are `callStaticJniMethod` / `callJniMethod` (void), `...Int`, `...Long`, `...Boolean`, `...Object`. A `String`, an array of a primitive type, a `String[]` or an `Object[]` is wrapped for you; when the native code writes into an array and you need what it wrote, pass a `ByteArray` and read `getValue()` afterwards:
-
-```java
-ByteArray dst = new ByteArray(vm, new byte[64]);
-cls.callStaticJniMethod(emulator, "pbkdf2([B[B[BI)V", password, salt, dst, iterations);
-byte[] key = dst.getValue();
-```
+- The arguments go by the signature: numbers, `boolean`, `String`, an array of a primitive type, a `String[]` or an `Object[]`, and a `DvmObject` for any other object, `null` for none.
+- The result is that of Java for a primitive type, a `String` and an array of a primitive type. Any other object is a `DvmObject<?>`, whose `getValue()` is what the JNI patch made it with.
+- What native code throws, or a JNI patch with `vm.throwException`, and nobody catches, is a `JniException` with the object in `getThrowable()`.
 
 For a direct `ByteBuffer` pass a `DirectByteBuffer` (package `dvm.api`), whose value is a pointer to its memory in the emulator. A buffer that native code makes and returns is one too:
 
 ```java
 DirectByteBuffer buffer = DirectByteBuffer.allocate(vm, data.length);
 buffer.getValue().write(data);
-cls.callStaticJniMethod(emulator, "encrypt(Ljava/nio/ByteBuffer;I)V", buffer, data.length);
+app.callJni("com/example/Native", "encrypt(Ljava/nio/ByteBuffer;I)V", buffer, data.length);
 byte[] result = buffer.getValue().getByteArray(0, buffer.capacity());
 ```
-
-**A failed run does not throw at the call.** When the emulation fails (a JNI method nobody handles, an invalid memory access), unidbg logs a WARN and the call returns -1: `callStaticJniMethodObject` returns `null`. `emulator.getFailure()` then has the exception, and is null when the call succeeded: throw it where a wrong result must not go on. `callJNI_OnLoad` does throw, `Illegal JNI version: 0xffffffff, because JNI_OnLoad of libfoo.so failed: ...` with the exception as its cause. Always read the log for the first WARN, rather than the exception the harness ends with.
-
-On every backend but KVM these calls also work inside a JNI patch or a hook callback, while native code runs: when the Java method the target calls is itself backed by a native method, call that one from the patch and return its result. The function that called keeps its registers and stack.
 
 Not a JNI method:
 
 ```java
-Number ret = module.findSymbolByName("foo_encrypt").call(emulator, "input", 5);   // exported C function
-Number ret2 = module.callFunction(emulator, 0x1f9ca8, arg0, arg1);                // by offset; +1 for a Thumb function on 32-bit
+CallResult ret = app.call("foo_encrypt", "input", 5);       // exported by the library loaded last, or by one it needs
+byte[] out = new byte[32];
+int length = app.call(0x1f9ca8, data, data.length, out).intValue(); // by its offset; +1 for a Thumb function on 32-bit
+String text = app.call(module, "foo_version").getString();  // of another library
 ```
 
-`call` writes a `String` argument to memory as a C string and passes its address. For a buffer, allocate it: `MemoryBlock block = emulator.getMemory().malloc(size, true)`, write with `block.getPointer().write(...)`, pass `block.getPointer()`, and `block.free()` afterwards.
+- Arguments: numbers with the type they have in C (a `long` is 64 bits wide, a `double` goes where one goes), a `String` as a C string, a `byte[]` as a buffer that has afterwards what the function stored to it, a pointer, `null`. Strings and arrays are gone when the call returns: for memory that the target keeps, `MemoryBlock block = memory.malloc(size, true)`, and pass `block.getPointer()`.
+- The result is asked for by its type: `intValue()`, `longValue()`, `doubleValue()`, `getPointer()`, `getString()` for a C string, `getBytes(length)`.
+
+**A failed run throws at the call.** When a JNI method nobody handles or an invalid memory access ends it, `callJni` and `call` throw an `IllegalStateException` with the reason as its cause, and so does one in which the target calls `exit`. `app.loadLibrary` throws `Illegal JNI version: 0xffffffff, because JNI_OnLoad of libfoo.so failed: ...`, with a cause as well. The older calls, `callStaticJniMethodObject` and the others with the emulator as an argument, `module.callFunction` and `symbol.call`, only log a WARN and return -1 or `null`; `emulator.getFailure()` then has the exception, and is null when the call succeeded.
+
+On every backend but KVM these calls also work inside a JNI patch or a hook callback, while native code runs: when the Java method the target calls is itself backed by a native method, call that one from the patch and return its result. The function that called keeps its registers and stack.
 
 ## JNI
 
@@ -211,19 +195,20 @@ A target that gets here works on the runtime itself: it hooks Java methods, or c
 The object arguments of a native method are, with `AndroidResolver(23)` and `AndroidResolver(36)`, addresses on the stack, valid until the method returns, as on a device. To pass an object to a function called by address, use `vm.addLocalObject(obj)`:
 
 ```java
-module.callFunction(emulator, 0x1f9ca8, vm.getJNIEnv(), vm.addLocalObject(obj), vm.addLocalObject(new StringObject(vm, "input")));
+app.call(0x1f9ca8, vm.getJNIEnv(), vm.addLocalObject(obj), vm.addLocalObject(new StringObject(vm, "input")));
 ```
 
-When that function is a JNI method, one that the library registers elsewhere or later, bind it to a class instead: the arguments are wrapped, the result is an object, and the references end with the call.
+When that function is a JNI method, one that the library registers elsewhere or later, bind it to a class instead: the arguments and the result go by the signature, and the references end with the call.
 
 ```java
+DvmClass cls = vm.resolveClass("com/example/Native");
 cls.registerNative("sign", "(Ljava/lang/String;)Ljava/lang/String;", UnidbgPointer.pointer(emulator, module.base + 0x1f9ca8)); // +1 for Thumb
-StringObject out = cls.callStaticJniMethodObject(emulator, "sign(Ljava/lang/String;)Ljava/lang/String;", "input");
+String out = cls.callJni("sign(Ljava/lang/String;)Ljava/lang/String;", "input");
 ```
 
 ## Files
 
-With `emulator.getSyscallHandler().setVerbose(true)` every open is printed:
+With `app.setVerbose(true)` every open is printed:
 
 ```
 File opened '/proc/stat' with oflags=0x80000 from RX@0x12a42854[libc.so]0x22854
@@ -232,17 +217,17 @@ File opened '/proc/self/status' with oflags=0x0 errno is 2 from RX@0x12a42854[li
 
 `from` is where the syscall was made: inside libc for an ordinary `open`, the target's own offset when it makes the syscall itself. To find which code of the target opened a file, set a breakpoint on that libc address and look at the call stack (`bt`). `errno is 2` is a file the target looked for and did not get. Whether it matters depends on what the target does next: a root check that expects `/system/xbin/su` to be missing is satisfied by errno 2.
 
-Answer files with an `IOResolver`, registered before `loadLibrary`:
+Answer files with an `IOResolver`, registered before the target is loaded:
 
 ```java
 public class FooHarness extends AbstractJni implements IOResolver<AndroidFileIO> {
-    // in the constructor: emulator.getSyscallHandler().addIOResolver(this);
+    // in the constructor: app.addIOResolver(this);
 
     @Override
     public FileResult<AndroidFileIO> resolve(Emulator<AndroidFileIO> emulator, String pathname, int oflags) {
         switch (pathname) {
-            case "/proc/self/cmdline": // the package name, NUL-terminated, as the device has it
-                return FileResult.success(new ByteArrayFileIO(oflags, pathname, "com.example.app\0".getBytes(StandardCharsets.UTF_8)));
+            case "/proc/sys/kernel/random/boot_id": // cat of it on the device
+                return FileResult.success(new ByteArrayFileIO(oflags, pathname, "8c4e1f0a-5d2b-4b8e-9a43-0c6b7f1d2e35\n".getBytes(StandardCharsets.UTF_8)));
             case "/data/app/com.example.app-1/base.apk": // the path the target opened, the real APK
                 return FileResult.success(new SimpleFileIO(oflags, new File("unidbg-android/src/test/resources/com/example/app.apk"), pathname));
             case "/data": // the target probes whether /data is readable: an app gets EACCES
@@ -262,7 +247,7 @@ Common files and how to answer them:
 
 | Path | Read for | Answer |
 |---|---|---|
-| `/proc/self/cmdline` | the process name | the package name with a trailing NUL |
+| `/proc/self/cmdline` | the process name | answered with the name of the process, which is the package name unless `setProcessName` gives another |
 | `/proc/self/status` | `TracerPid` (debugger check) | the device's file, `TracerPid: 0`, `Pid`/`Tgid` = `emulator.getPid()` |
 | `/proc/self/maps` | loaded libraries (Frida, Xposed), the APK path | by default unidbg lists the emulated modules. When the target looks for one line (its APK, a library), answer with only the lines it reads; a real `maps` file names addresses that do not exist here, and a target that reads them crashes |
 | `/data/app/<package>-<n>/base.apk` | signature and integrity checks | the real APK, at the exact path from the log |
@@ -272,22 +257,20 @@ Common files and how to answer them:
 
 ## System properties
 
-`__system_property_get` reads the properties of the bundled Android image, which with `AndroidResolver(36)` is that of the emulator in the Android SDK (`ro.product.model` is `Android SDK built for arm64`). Answer the target's properties with the device's:
+`__system_property_get` reads the properties of the bundled Android image, which with SDK level 36 is that of the emulator in the Android SDK (`ro.product.model` is `Android SDK built for arm64`). Answer the target's properties with the device's:
 
 ```java
-SystemPropertyHook propertyHook = new SystemPropertyHook(emulator);
-propertyHook.setPropertyProvider(key -> {
-    System.out.println("property " + key);    // every property the target asks for
+app.setPropertyProvider(key -> {                // before the target is loaded
+    System.out.println("property " + key);      // every property the target asks for
     switch (key) {
-        case "ro.build.version.sdk": return "33"; // adb shell getprop ro.build.version.sdk
+        case "ro.build.version.sdk": return "33";   // adb shell getprop ro.build.version.sdk
         case "ro.product.model": return "Pixel 7";  // adb shell getprop ro.product.model
     }
     return null; // not handled: the bundled value
 });
-memory.addHookListener(propertyHook);           // before loadLibrary
 ```
 
-The other ways to read a property (`__system_property_find` with `__system_property_read` or `__system_property_read_callback`) give these values too. Values longer than 91 bytes are refused, except with `AndroidResolver(36)`, where `__system_property_read_callback` gives them, as on a device. `adb shell getprop` lists all of the device's.
+The other ways to read a property (`__system_property_find` with `__system_property_read` or `__system_property_read_callback`) give these values too. Values longer than 91 bytes are refused, except with SDK level 36, where `__system_property_read_callback` gives them, as on a device. `adb shell getprop` lists all of the device's.
 
 ## Library functions
 
@@ -340,7 +323,7 @@ Other WARNs of this kind: a call that is for the whole system, such as `mount` o
 
 A WARN `handleInterrupt ...` with a non-zero `svcNumber` is not a syscall but one of unidbg's own trampolines, such as a JNI call: read the exception that follows it.
 
-Handle a syscall that is missing in a syscall handler of your own, plugged in through subclasses of the builder and the emulator:
+Handle a syscall that is missing in a syscall handler of your own, and give it to the builder:
 
 ```java
 class FooSyscallHandler extends ARM64SyscallHandler {          // ARM32SyscallHandler for 32-bit
@@ -360,17 +343,7 @@ class FooSyscallHandler extends ARM64SyscallHandler {          // ARM32SyscallHa
     }
 }
 
-AndroidEmulator emulator = new AndroidEmulatorBuilder(true) {
-    @Override
-    public AndroidEmulator build() {
-        return new AndroidARM64Emulator(processName, rootDir, backendFactories) {
-            @Override
-            protected UnixSyscallHandler<AndroidFileIO> createSyscallHandler(SvcMemory svcMemory) {
-                return new FooSyscallHandler(svcMemory);
-            }
-        };
-    }
-}.setProcessName("com.example.app").build();
+AndroidApp app = AndroidApp.builder(new File("app.apk")).setSyscallHandler(FooSyscallHandler::new).open();
 ```
 
 A syscall that is implemented but answers wrongly (a clock it does not know, a `fstat` that gives zeros) is fixed by overriding its method in the same handler. When that method is `final`, or the syscall sits in the big switch, override `handleSyscall(emulator, NR)` instead: it runs before the built-in ones, and `true` means handled.
@@ -410,7 +383,7 @@ public List<NetworkIF> getNetworkIFs() throws IOException {    // com.github.uni
 
 ## Threads
 
-A thread the target starts (`pthread_create`) never runs unless the thread dispatcher is on: `emulator.getSyscallHandler().setEnableThreadDispatcher(true)`, before `loadLibrary`. Turn it on when the target waits for a thread it started, or the result is computed in one: a run that hangs after the warning `The guest waits for another thread, which never runs because the thread dispatcher is off` is such a one. A `read`, `recv`, `accept`, `poll`, `select` or `epoll_wait` that waits then lets the other threads run; without it, one that waits for another thread never returns.
+`AndroidApp` turns the thread dispatcher on, so that the threads the target starts (`pthread_create`) run, and a `read`, `recv`, `accept`, `poll`, `select` or `epoll_wait` that waits lets the others run. A harness that makes its emulator with `AndroidEmulatorBuilder` has to do it itself, `emulator.getSyscallHandler().setEnableThreadDispatcher(true)` before the target is loaded: a run that hangs after the warning `The guest waits for another thread, which never runs because the thread dispatcher is off` lacks it.
 
 Threads run one at a time: until the one that runs waits, or has run for 100 ms while others want to. A target that spins until another thread has done something thus goes on, but slowly: `emulator.getThreadDispatcher().setTimeSlice(5, TimeUnit.MILLISECONDS)` makes the turns shorter. `setTimeSlice(0, TimeUnit.MILLISECONDS)` has threads and the signals of timers wait for a system call, for a run to be the same each time.
 
@@ -418,7 +391,7 @@ A timer of the target (`setitimer`, `alarm`, `timer_create`) sends its signal wh
 
 ## Virtual modules
 
-Some system libraries are provided in Java rather than loaded: `libandroid.so` (`AndroidModule`, the asset manager), `libjnigraphics.so` (`JniGraphics`, bitmaps) and `libmediandk.so` (`MediaNdkModule`, `AMediaDrm`). Register the ones the target calls, after `createDalvikVM` and before `loadLibrary`:
+Some system libraries are provided in Java rather than loaded: `libandroid.so` (`AndroidModule`, the asset manager), `libjnigraphics.so` (`JniGraphics`, bitmaps) and `libmediandk.so` (`MediaNdkModule`, `AMediaDrm`). Register the ones the target calls before it is loaded:
 
 ```java
 new AndroidModule(emulator, vm).register(memory);

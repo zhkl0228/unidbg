@@ -7,6 +7,7 @@ This is an educational project to learn more about the ELF/MachO file format and
 Use it at your own risk !
 
 ## Features
+- [One line](#quick-start) to open an APK, an IPA, a library or a program, and one to call a JNI method, a C function or an Objective-C method.
 - Support [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) for [AI-assisted debugging](#mcp-debugger-ai-integration) with Cursor and other AI tools.
 - An [agent skill](#harness-skill-ai-integration) that scaffolds a harness and patches the emulated environment.
 - Emulation of the JNI Invocation API so JNI_OnLoad can be called.
@@ -24,6 +25,77 @@ Use it at your own risk !
 - Support Linux KVM backend on arm64 Linux, such as Raspberry Pi 4, without a kernel module or a patched kernel; 32-bit code needs a CPU that runs AArch32 at EL0.
 - Memory leak detection for emulated native code with guest backtrace and host stack trace.
 - Export ARM64 instruction traces as [KernelTrace](https://github.com/SoyBeanMilkx/KernelTrace) `.ktr` files for its Cortex analyzer.
+
+## Quick Start
+
+`AndroidApp` and `DarwinApp` open a file and find out what it needs: 32-bit or 64-bit, the system libraries, the name of the process, its file system below `target/rootfs`, threads.
+
+### Android
+
+```java
+AndroidApp app = AndroidApp.open("app.apk"); // or a .so file, a program, a directory with what was in an APK
+app.setJni(new AbstractJni() {});            // answers what the native code asks of Java, override what is missing
+app.setVerbose(true);                        // logs JNI calls and file opens
+app.loadLibrary("sign");                     // libsign.so of the APK, and its JNI_OnLoad
+
+// a native method, by the class and the signature that Java has for it
+String sign = app.callJni("com/example/Sign", "sign(Ljava/lang/String;I)Ljava/lang/String;", "hello", 1);
+
+// a C function by its name, or by its offset in the library; it stores its result to a buffer
+int version = app.call("sign_version").intValue();
+byte[] out = new byte[32];
+app.call(0x1234, "hello", 5, out);
+
+app.close();
+```
+
+A `.so` file is loaded with `app.load()`. A program is run with `app.run("arg", ...)`, which returns its exit status.
+
+### iOS
+
+```java
+DarwinApp app = DarwinApp.open("Example.ipa"); // or a dylib, the binary of a framework, a program
+app.setSystemVersion("16.6");                  // what the system says it is, 7.1.2 by default
+app.load();                                    // with its +load methods and initializers
+app.run();                                     // main(), which creates the app delegate
+
+// a class method, then a method of the object that it returns
+ObjcObject signer = app.callObjc("Signer", "sharedInstance");
+String sign = signer.invoke("sign:times:", "hello", 1);
+
+// a C function by its name, or by its offset in the binary
+int version = app.call("sign_version").intValue();
+byte[] out = new byte[32];
+app.call(0x1234, "hello", 5, out);
+
+app.close();
+```
+
+`DarwinApp` runs 64-bit code only.
+
+### Calls
+
+- Arguments are values of Java: numbers with the type that they have in C or Java, `String`, `byte[]`, `null`, pointers and the objects of unidbg. JNI and Objective-C methods declare what a `String` or a `byte[]` is for them; for a C function it is a C string and a buffer. What the native code stores to an array is in the array afterwards.
+- `callJni`, `callObjc` and `invoke` return what the method declares: a number, a `boolean`, a `String`, a `byte[]`, or an object of unidbg. A C function declares nothing here, so `call` returns a `CallResult`, to be asked for `intValue()`, `longValue()`, `doubleValue()`, `getString()`, `getBytes(length)` or `getPointer()`.
+- A call that fails throws, with the reason as the cause. An exception of Java that the native code throws is a `JniException`.
+- C functions with a variable number of arguments, such as `printf`, and structures that are passed by value are not supported.
+
+### Options
+
+What is found out can be given as well, and a faster [backend](#trace-limits-by-backend) added:
+
+```java
+AndroidApp app = AndroidApp.builder(new File("app.apk"))
+        .setSdk(36)                                 // the system libraries of Android 16, 23 by default
+        .set64Bit(true)
+        .setProcessName("com.example.app:remote")
+        .setRootDir(new File("target/rootfs/example"))
+        .setSyscallHandler(MySyscallHandler::new)   // a subclass of ARM64SyscallHandler
+        .addBackendFactory(new DynarmicFactory(true))
+        .open();
+```
+
+`app.getEmulator()` has all the rest: hooks, traces, the debugger, memory. The classes that `AndroidApp` and `DarwinApp` put together, `AndroidEmulatorBuilder`, `DarwinEmulatorBuilder` and `IpaLoader64` among them, can be used by themselves, as before.
 
 ## Harness Skill (AI Integration)
 
@@ -48,7 +120,7 @@ Track guest-side memory allocations (mmap/munmap/brk) to detect leaks in emulate
 
 ```java
 try (MemoryTracker tracker = emulator.traceMemoryLeaks()) {
-    module.callFunction(emulator, "targetFunction", arg1, arg2);
+    app.call("targetFunction", arg1, arg2);
 }
 ```
 
@@ -76,7 +148,7 @@ You can also access the report programmatically before close:
 
 ```java
 try (MemoryTracker tracker = emulator.traceMemoryLeaks()) {
-    module.callFunction(emulator, "targetFunction", arg1, arg2);
+    app.call("targetFunction", arg1, arg2);
     List<AllocationRecord> leaks = tracker.getLeaks();
     assert leaks.isEmpty() : "Memory leak detected!";
 }
@@ -118,7 +190,7 @@ An instruction the backend cannot run ends the emulation with an exception that 
 
 ```java
 emulator.attach(DebuggerType.LLDB_SERVER);
-module.callFunction(emulator, "sign", arg1, arg2); // stops at its first instruction for the client
+app.call("sign", arg1, arg2); // stops at its first instruction for the client
 ```
 
 - lldb reads the symbols of a module only from a file: the server writes each module to a directory of the system's temporary directory and lists it there.
@@ -130,11 +202,11 @@ module.callFunction(emulator, "sign", arg1, arg2); // stops at its first instruc
 
 ```java
 TraceHook trace = emulator.traceKtr(module, new File("target/sign.ktr"));
-module.callFunction(emulator, "sign", arg1, arg2);
+app.call("sign", arg1, arg2);
 trace.stopTrace(); // writes the trailer and closes the file
 ```
 
-Each `callFunction` / JNI call is one invocation, and each emulated thread keeps its own tid. Callbacks that code outside the module makes into it are recorded too, where ktrace skips them. Q/V registers and memory snapshots are not recorded yet.
+Each call is one invocation, and each emulated thread keeps its own tid. Callbacks that code outside the module makes into it are recorded too, where ktrace skips them. Q/V registers and memory snapshots are not recorded yet.
 
 ## Worker Pool
 
@@ -149,20 +221,21 @@ A thread-safe object pool for reusing emulator instances across multiple threads
 
 ```java
 public class MyWorker implements Worker {
-    private final AndroidEmulator emulator;
+    private final AndroidApp app;
 
     public MyWorker() {
-        emulator = AndroidEmulatorBuilder.for64Bit().build();
-        // load .so, call JNI_OnLoad, etc.
+        app = AndroidApp.open("app.apk");
+        app.setJni(new AbstractJni() {});
+        app.loadLibrary("encrypt");
     }
 
     @Override
     public void destroy() {
-        emulator.close();
+        app.close();
     }
 
     public byte[] doWork(byte[] input) {
-        // call native methods and return the result
+        return app.callJni("com/example/Encrypt", "encrypt([B)[B", input);
     }
 }
 ```
@@ -325,9 +398,10 @@ Use `McpToolkit` to register custom tools, each implementing the `McpTool` inter
 **Android Example** — See [Utilities64.java](https://github.com/zhkl0228/unidbg/blob/master/unidbg-android/src/test/java/org/telegram/messenger/Utilities64.java) for an Android JNI example with custom MCP tools:
 
 ```java
-DalvikModule dm = vm.loadLibrary(new File("libtmessages.29.so"), true);
-dm.callJNI_OnLoad(emulator);
-cUtilities = vm.resolveClass("org/telegram/messenger/Utilities");
+AndroidApp app = AndroidApp.open("libtmessages.29.so");
+app.setJni(new AbstractJni() {});
+app.load();
+String utilities = "org/telegram/messenger/Utilities";
 
 McpToolkit toolkit = new McpToolkit();
 toolkit.addTool(new McpTool() {
@@ -335,17 +409,9 @@ toolkit.addTool(new McpTool() {
     @Override public String description() { return "Run AES-CBC encryption on input data"; }
     @Override public String[] paramNames() { return new String[]{"input"}; }
     @Override public void execute(String[] params) {
-        byte[] input = params.length > 0 ? params[0].getBytes() : new byte[16];
-        aesCbcEncryptionByteArray(input);
-    }
-});
-toolkit.addTool(new McpTool() {
-    @Override public String name() { return "aesCtr"; }
-    @Override public String description() { return "Run AES-CTR decryption on input data"; }
-    @Override public String[] paramNames() { return new String[]{"input"}; }
-    @Override public void execute(String[] params) {
-        byte[] input = params.length > 0 ? params[0].getBytes() : new byte[16];
-        aesCtrDecryptionByteArray(input);
+        byte[] data = Arrays.copyOf(params.length > 0 ? params[0].getBytes() : new byte[0], 16);
+        app.callJni(utilities, "aesCbcEncryptionByteArray([B[B[BIIII)V", data, new byte[32], new byte[16], 0, data.length, 0, 1);
+        System.out.println(Hex.encodeHexString(data));
     }
 });
 toolkit.addTool(new McpTool() {
@@ -355,20 +421,21 @@ toolkit.addTool(new McpTool() {
     @Override public void execute(String[] params) {
         String password = params.length > 0 ? params[0] : "123456";
         int iterations = params.length > 1 ? Integer.parseInt(params[1]) : 100000;
-        pbkdf2(password.getBytes(), iterations);
+        byte[] key = new byte[64];
+        app.callJni(utilities, "pbkdf2([B[B[BI)V", password.getBytes(), new byte[8], key, iterations);
+        System.out.println(Hex.encodeHexString(key));
     }
 });
-toolkit.run(emulator.attach());
+toolkit.run(app.getEmulator().attach());
 ```
 
 **iOS Example** — See [IpaLoaderTest.java](https://github.com/zhkl0228/unidbg/blob/master/unidbg-ios/src/test/java/com/github/unidbg/ios/IpaLoaderTest.java) for an iOS IPA loading example with custom MCP tools:
 
 ```java
-IpaLoader ipaLoader = new IpaLoader64(ipa, new File("target/rootfs/ipa"));
-LoadedIpa loader = ipaLoader.load(this);
-emulator = loader.getEmulator();
-loader.callEntry();
-module = loader.getExecutable();
+DarwinApp app = DarwinApp.open("TelegramMessenger-5.11.ipa");
+Module module = app.load();
+app.run();
+Emulator<?> emulator = app.getEmulator();
 
 McpToolkit toolkit = new McpToolkit();
 toolkit.addTool(new McpTool() {

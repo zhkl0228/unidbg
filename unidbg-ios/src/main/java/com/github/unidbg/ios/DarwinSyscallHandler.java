@@ -167,9 +167,27 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return TimeUnit.MILLISECONDS.toMicros(millis) + Math.min(999, TimeUnit.NANOSECONDS.toMicros(nanos - clockNanos));
     }
 
+    private boolean exitEndsCall;
+
+    /**
+     * Whether exit and abort only end the threads of the guest: the call into it gives the status, or fails. By default exit ends the
+     * process of Java, and abort attaches the debugger.
+     */
+    public final void setExitEndsCall(boolean exitEndsCall) {
+        this.exitEndsCall = exitEndsCall;
+    }
+
+    final boolean isExitEndsCall() {
+        return exitEndsCall;
+    }
+
     protected final void exit(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int status = context.getIntArg(0);
+        if (exitEndsCall) {
+            emulator.getThreadDispatcher().exitProcess(status);
+            return;
+        }
         if (status != 0 || LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
             emulator.attach().debug("exit status=" + status);
         }

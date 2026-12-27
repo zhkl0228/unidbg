@@ -316,6 +316,11 @@ public class DvmClass extends DvmObject<Class<?>> {
         return builder.toString();
     }
 
+    @Override
+    final DvmClass getNativeClass() {
+        return this;
+    }
+
     public void callStaticJniMethod(Emulator<?> emulator, String method, Object...args) {
         callNative(emulator, method, args);
     }

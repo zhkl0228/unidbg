@@ -62,6 +62,11 @@ class ApkDir implements Apk {
         }
     }
 
+    @Override
+    public boolean hasDirectory(String path) {
+        return new File(dir, path).isDirectory();
+    }
+
     private CertificateMeta[] signatures;
 
     @Override

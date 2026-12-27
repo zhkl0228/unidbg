@@ -1,6 +1,7 @@
 package com.github.unidbg.ios.struct.objc;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.PointerArg;
 import com.github.unidbg.ios.objc.NSArray;
 import com.github.unidbg.ios.objc.NSData;
 import com.github.unidbg.ios.objc.NSString;
@@ -68,6 +69,23 @@ public abstract class ObjcObject extends UnidbgStructure {
     public UnidbgPointer getInstanceVariable(String name) {
         ObjC objc = ObjC.getInstance(emulator);
         return objc.getInstanceVariable(emulator, this, name);
+    }
+
+    /**
+     * Calls a method of this object, or one of this class, with the types that it is declared with.
+     *
+     * @param args a <code>String</code> is an <code>NSString</code>, a selector or a C string and a <code>byte[]</code> an
+     *             <code>NSData</code> or a buffer, by the type of the argument. Any other object is given by its {@link PointerArg}.
+     * @return the boxed value of a number or a <code>BOOL</code>: an <code>Integer</code>, and a <code>Long</code> for
+     * <code>unsigned int</code> and what is wider. The <code>String</code> of an <code>NSString</code> or a C string, the
+     * <code>byte[]</code> of an <code>NSData</code>, any other object as an {@link ObjcObject}.
+     * @throws IllegalArgumentException when there is no such method. One that is only forwarded, or that has a variable number of
+     *                                  arguments, needs {@link #call}.
+     * @throws IllegalStateException    when the method does not return, with the reason as its cause
+     */
+    @SuppressWarnings("unchecked")
+    public <V> V invoke(String selectorName, Object... args) {
+        return (V) ObjC.getInstance(emulator).invoke(this, selectorName, args == null ? new Object[1] : args);
     }
 
     public UnidbgPointer call(String selectorName, Object... args) {

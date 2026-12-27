@@ -5,7 +5,7 @@ import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
 
-public class CharArray extends BaseArray<char[]> implements PrimitiveArray<char[]> {
+public class CharArray extends BasePrimitiveArray<char[]> {
 
     public CharArray(VM vm, char[] value) {
         super(vm.resolveClass("[C"), value);
@@ -43,20 +43,6 @@ public class CharArray extends BaseArray<char[]> implements PrimitiveArray<char[
         UnidbgPointer pointer = this.allocateCopy(emulator, value.length * 2);
         pointer.write(0, value, 0, value.length);
         return pointer;
-    }
-
-    @Override
-    public void _ReleaseArrayCritical(Pointer elems, int mode) {
-        switch (mode) {
-            case VM.JNI_COMMIT:
-                elems.read(0, value, 0, value.length);
-                break;
-            case 0:
-                elems.read(0, value, 0, value.length);
-            case VM.JNI_ABORT:
-                this.freeCopy(elems);
-                break;
-        }
     }
 
     @Override

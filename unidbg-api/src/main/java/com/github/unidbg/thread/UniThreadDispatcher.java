@@ -1,6 +1,7 @@
 package com.github.unidbg.thread;
 
 import com.github.unidbg.AbstractEmulator;
+import com.github.unidbg.EndedCall;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.signal.AlternateStack;
 import com.github.unidbg.signal.SigSet;
@@ -305,6 +306,9 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 this.runningTask = signalTask;
                 Number ret = signalTask.callHandler(emulator);
                 countRunTime(null);
+                if (exit != null) {
+                    return false;
+                }
                 log.debug("End run signalTask={}, ret={}", signalTask, ret);
                 RunnableTask left = getInterruptedTask(task, signalTask, interrupted);
                 if (left != null) {
@@ -414,12 +418,34 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         }
     }
 
+    private EndedCall exit;
+
+    @Override
+    public void exitProcess(int status) {
+        exit = EndedCall.exited(status);
+        emulator.getBackend().emu_stop();
+    }
+
+    /**
+     * Only the code that called Java, if this runs what that calls, goes on once Java returns.
+     */
+    private void removeTasks() {
+        taskList.addAll(threadTaskList);
+        threadTaskList.clear();
+        for (Task task : new ArrayList<>(taskList)) {
+            if (!waitingTasks.contains(task)) {
+                remove(task);
+            }
+        }
+    }
+
     /**
      * @param main the task to return the result of, null to run until the timeout.
      */
     private Number run(MainTask main, long timeout, TimeUnit unit) {
         Task caller = dispatchedTask;
         RunnableTask callerRunning = runningTask;
+        exit = null;
         try {
             long start = System.currentTimeMillis();
             long lastRuns = runs;
@@ -437,7 +463,12 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                         remove(task);
                         continue;
                     }
-                    if (!runSignalHandlers(task)) {
+                    boolean interrupted = !runSignalHandlers(task);
+                    if (exit != null) {
+                        removeTasks();
+                        return exit;
+                    }
+                    if (interrupted) {
                         if (results.containsKey(main)) { // a handler left for the rest of its code
                             return results.remove(main);
                         }
@@ -458,6 +489,10 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                             }
                         } catch(PopContextException e) {
                             this.runningTask.popContext(emulator);
+                        }
+                        if (exit != null) {
+                            removeTasks();
+                            return exit;
                         }
                         if (results.containsKey(main)) {
                             return results.remove(main);

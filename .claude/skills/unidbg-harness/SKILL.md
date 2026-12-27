@@ -12,8 +12,10 @@ Two jobs, in order:
 
 Platform details live in separate files. Read the one for the target before writing code:
 
-- Android `.so` (ELF), from an APK or alone: [android.md](android.md)
+- Android `.so` or program (ELF), from an APK or alone: [android.md](android.md)
 - iOS Mach-O executable, dylib, framework or IPA: [ios.md](ios.md)
+
+Both start with one line, `AndroidApp.open(file)` or `DarwinApp.open(file)`, which finds out from the file what to set up, and have the same `app.call("symbol", args...)` and `app.call(0x1234, args...)` for C functions.
 
 ## Before writing code: collect the facts
 
@@ -26,7 +28,7 @@ Ask for, or find, each of these. Do not guess them.
 
 ## Choose the backend
 
-Unicorn2 is the default when no backend factory is added. Backends trade hook support for speed:
+Unicorn2 is the default. Another one is added to the builder, `AndroidApp.builder(file).addBackendFactory(new DynarmicFactory(true)).open()`. Backends trade hook support for speed:
 
 | Backend | Factory | Host | Notes |
 |---|---|---|---|
@@ -49,7 +51,7 @@ Each factory takes `fallbackUnicorn`: `true` goes on to the next factory, and fi
 
 ## Where the harness goes and how to run it
 
-Put the harness in the platform module's test tree, so it compiles against the working copy: `unidbg-android/src/test/java/<package>/` or `unidbg-ios/src/test/java/<package>/`. Keep the target binaries beside it under `src/test/resources/<package>/`, and do not commit third-party binaries. Paths in the harness are relative to the repository root.
+Put the harness in the platform module's test tree, so it compiles against the working copy: `unidbg-android/src/test/java/<package>/` or `unidbg-ios/src/test/java/<package>/`. Keep the target binaries beside it under `src/test/resources/<package>/`, and do not commit third-party binaries. Paths in the harness are relative to the repository root, and so is the file system of the target, by default in `target/rootfs`.
 
 Build once, export the classpath, then run with `java` from the repository root (shown for Android; use `unidbg-ios` for iOS):
 
@@ -65,7 +67,7 @@ After changing only the harness, rerun the `mvn` line (it recompiles what change
 ## The patching loop
 
 1. Run the harness with every log on (verbose JNI, verbose syscalls, file-open logging: see the platform file).
-2. Read the **first** failure or the first suspicious line, not the last stack trace. Later errors are usually consequences. A failed emulation does not throw at the call: unidbg logs a WARN and the call returns -1 (or a `null` object), and the harness fails later on that.
+2. Read the **first** failure or the first suspicious line, not the last stack trace. Later errors are usually consequences. A call through `AndroidApp` or `DarwinApp` throws what failed first as the cause of its exception. The calls that take the emulator as an argument do not throw: unidbg logs a WARN and they return -1 (or a `null` object), and the harness fails later on that.
 3. Classify it with the table below and patch that one thing.
 4. Take the value from the device, and note where it came from in a comment next to it. The usual way is Frida: hook on the phone the same thing unidbg could not answer (the Java or ObjC method, the file open, the property, the libc function) and log what the device returns. Each platform file ends with the Frida snippets. `adb shell`, a file pulled from the phone, or the output of `getprop` / `sysctl` also count.
 5. Run again. When it runs to the end, compare the output with the reference sample.
@@ -76,7 +78,7 @@ After changing only the harness, rerun the `mvn` line (it recompiles what change
 | `handleInterrupt ...` with a non-zero `svcNumber` (not `0x80` on iOS), then an exception | Java code called from the emulation threw: a JNI patch, a hook callback | read that exception |
 | `File opened '<path>' ... errno is 2`, or a file read and then the target takes another path | a file (`/proc/...`, the APK, app data, preferences) | an `IOResolver` |
 | `The system call <name> is not implemented and fails with ENOSYS: NR=<n>, ...`, on iOS also `The trap <name> is not implemented ...` | an unimplemented syscall or Mach trap | a custom syscall handler |
-| a property read that returns empty or the bundled image's value | an Android system property | `SystemPropertyHook` |
+| a property read that returns empty or the bundled image's value | an Android system property | `app.setPropertyProvider` |
 | an ObjC message answered by a stub framework (`UIDevice`, `NSUserDefaults`) | a system value on iOS | a Substrate message hook, or a file |
 | `load dependency libX.so failed` (INFO), then `libfoo.so calls bar, which no loaded library has` | a system library unidbg does not ship, or a function newer than the one it ships | a virtual module, or the app's own copy (Android) |
 | a libc or framework call that returns the wrong thing | a library function | a hook that replaces it (Dobby, xHook, Substrate, FishHook) |

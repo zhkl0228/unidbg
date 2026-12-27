@@ -121,7 +121,9 @@ public abstract class AbstractFileIO implements NewFileIO {
         Backend backend = emulator.getBackend();
         byte[] data = getMmapData(addr, offset, length);
         if (data == null) {
-            return getMmapError();
+            int error = getMmapError();
+            log.warn("mmap fails with errno {} for what has no content to map: offset={}, length={}, file={} of {}, LR={}", -error, offset, length, this, getClass().getName(), emulator.getContext().getLRPointer());
+            return error;
         }
         backend.mem_map(addr, aligned, prot);
         emulator.getMemory().pointer(addr).write(data);

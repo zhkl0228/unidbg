@@ -222,11 +222,11 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     }
 
     /**
-     * What the main function of a program gets. An app does not see the arguments elsewhere, as they are for UIApplicationMain here.
+     * What the main function of a program gets. An app does not see the arguments elsewhere.
      */
     final ProgramArguments createMainArguments(Module executable, String... args) {
         ProgramArguments arguments = createArguments(args);
-        if (!isPayloadModule(executable)) {
+        if (!(isPayloadModule(executable) && loader.isApp())) {
             vars.getPointer(emulator.getPointerSize()).setInt(0, arguments.argc);
             vars.getPointer(2L * emulator.getPointerSize()).setPointer(0, arguments.argv);
         }

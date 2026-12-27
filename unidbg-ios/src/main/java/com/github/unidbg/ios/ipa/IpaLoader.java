@@ -3,6 +3,7 @@ package com.github.unidbg.ios.ipa;
 import com.dd.plist.NSDictionary;
 import com.dd.plist.PropertyListFormatException;
 import com.dd.plist.PropertyListParser;
+import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.ios.DarwinFileIO;
@@ -12,7 +13,6 @@ import com.github.unidbg.ios.DarwinARMEmulator;
 import com.github.unidbg.ios.DarwinSyscallHandler;
 import com.github.unidbg.ios.MachOLoader;
 import com.github.unidbg.ios.MachOModule;
-import com.github.unidbg.memory.Memory;
 import com.github.unidbg.spi.SyscallHandler;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.IOUtils;
@@ -30,10 +30,9 @@ import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public abstract class IpaLoader extends BaseLoader {
 
@@ -44,10 +43,21 @@ public abstract class IpaLoader extends BaseLoader {
         return load(null, loads);
     }
 
-    public abstract LoadedIpa load(EmulatorConfigurator configurator, String... loads);
+    public LoadedIpa load(EmulatorConfigurator configurator, String... loads) {
+        Emulator<DarwinFileIO> emulator = prepareEmulator(configurator);
+        return loadInto(emulator, configurator == null ? null : executable -> configurator.onExecutableLoaded(emulator, executable), loads);
+    }
+
+    /**
+     * Makes the emulator for the app, which {@link #loadInto} then loads: the two steps of {@link #load}.
+     */
+    public final Emulator<DarwinFileIO> createEmulator() {
+        return prepareEmulator(null);
+    }
 
     protected final File ipa;
     protected final File rootDir;
+    private final boolean is64Bit;
 
     private final String appDir;
     private final String executable;
@@ -56,13 +66,16 @@ public abstract class IpaLoader extends BaseLoader {
 
     protected final String executableBundlePath;
 
-    IpaLoader(Class<?> callingClass, File rootDir) {
-        this(new File(callingClass.getProtectionDomain().getCodeSource().getLocation().getPath()), rootDir);
+    IpaLoader(Class<?> callingClass, File rootDir, boolean is64Bit) {
+        this(new File(callingClass.getProtectionDomain().getCodeSource().getLocation().getPath()), rootDir, is64Bit);
     }
 
-    IpaLoader(File ipa, File rootDir) {
+    /**
+     * @param rootDir null for the one that belongs to the bundle identifier
+     */
+    IpaLoader(File ipa, File rootDir, boolean is64Bit) {
         this.ipa = ipa;
-        this.rootDir = rootDir;
+        this.is64Bit = is64Bit;
 
         try {
             this.appDir = parseApp(ipa);
@@ -79,6 +92,7 @@ public abstract class IpaLoader extends BaseLoader {
                  SAXException e) {
             throw new IllegalStateException("load " + ipa.getAbsolutePath() + " failed", e);
         }
+        this.rootDir = rootDir == null ? AbstractEmulator.getRootDir(bundleIdentifier) : rootDir;
         this.executableBundlePath = generateExecutableBundlePath();
     }
 
@@ -114,32 +128,20 @@ public abstract class IpaLoader extends BaseLoader {
         }
     }
 
-    LoadedIpa load32(EmulatorConfigurator configurator, String... loads) throws IOException {
-        String bundleAppDir = new File(executableBundlePath).getParentFile().getParentFile().getPath();
+    private Emulator<DarwinFileIO> prepareEmulator(EmulatorConfigurator configurator) {
         File rootDir = new File(this.rootDir, bundleVersion);
-        Emulator<DarwinFileIO> emulator = createEmulator(rootDir, false);
-        emulator.getSyscallHandler().setVerbose(log.isDebugEnabled());
-        if (configurator != null) {
-            configurator.configure(emulator, executableBundlePath, rootDir, bundleIdentifier);
+        try {
+            Emulator<DarwinFileIO> emulator = createEmulator(rootDir, is64Bit);
+            emulator.getSyscallHandler().setVerbose(log.isDebugEnabled());
+            if (configurator != null) {
+                configurator.configure(emulator, executableBundlePath, rootDir, bundleIdentifier);
+            }
+            config(emulator, ipa, executableBundlePath, rootDir);
+            emulator.getMemory().setLibraryResolver(createLibraryResolver());
+            return emulator;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
         }
-        config(emulator, ipa, executableBundlePath, rootDir);
-        Memory memory = emulator.getMemory();
-        memory.setLibraryResolver(createLibraryResolver());
-        return load(emulator, ipa, bundleAppDir, configurator, loads);
-    }
-
-    LoadedIpa load64(EmulatorConfigurator configurator, String... loads) throws IOException {
-        String bundleAppDir = new File(executableBundlePath).getParentFile().getParentFile().getPath();
-        File rootDir = new File(this.rootDir, bundleVersion);
-        Emulator<DarwinFileIO> emulator = createEmulator(rootDir, true);
-        emulator.getSyscallHandler().setVerbose(log.isDebugEnabled());
-        if (configurator != null) {
-            configurator.configure(emulator, executableBundlePath, rootDir, bundleIdentifier);
-        }
-        config(emulator, ipa, executableBundlePath, rootDir);
-        Memory memory = emulator.getMemory();
-        memory.setLibraryResolver(createLibraryResolver());
-        return load(emulator, ipa, bundleAppDir, configurator, loads);
     }
 
     protected String[] getEnvs(File rootDir) throws IOException {
@@ -153,34 +155,41 @@ public abstract class IpaLoader extends BaseLoader {
         return list.toArray(new String[0]);
     }
 
-    private LoadedIpa load(Emulator<DarwinFileIO> emulator, File ipa, String bundleAppDir, EmulatorConfigurator configurator, String... loads) throws IOException {
+    /**
+     * @param emulator that of {@link #createEmulator()}
+     * @param mapped   gets the executable when it is mapped and bound, and none of its +load methods and initializers has run yet;
+     *                 can be null
+     * @param loads    the names of the libraries of the app to load, all that it needs when there are none
+     */
+    public final LoadedIpa loadInto(Emulator<DarwinFileIO> emulator, Consumer<MachOModule> mapped, String... loads) {
+        String bundleAppDir = new File(executableBundlePath).getParentFile().getParentFile().getPath();
         MachOLoader loader = (MachOLoader) emulator.getMemory();
         loader.setLoader(this);
-        Module module = loader.load(new IpaLibraryFile(appDir, ipa, executable, bundleAppDir, loads), forceCallInit);
-        if (configurator != null) {
-            configurator.onExecutableLoaded(emulator, (MachOModule) module);
+        Module module;
+        try {
+            module = loader.load(new IpaLibraryFile(appDir, ipa, executable, bundleAppDir, loads), forceCallInit);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        if (mapped != null) {
+            mapped.accept((MachOModule) module);
         }
         loader.onExecutableLoaded(executable);
         return new LoadedIpa(emulator, module, bundleIdentifier, bundleVersion);
     }
 
-    private static final Pattern PATTERN = Pattern.compile("^(Payload/[\\w一-龥]+\\.app/)"); // 支持中文
-
     private static String parseApp(File ipa) throws IOException {
         try (JarFile file = new JarFile(ipa)) {
             Enumeration<JarEntry> enumeration = file.entries();
             while (enumeration.hasMoreElements()) {
-                JarEntry entry = enumeration.nextElement();
-                if (!entry.getName().startsWith(PAYLOAD_PREFIX)) {
-                    continue;
-                }
-                Matcher matcher = PATTERN.matcher(entry.getName());
-                if (matcher.find()) {
-                    return matcher.group(1);
+                String name = enumeration.nextElement().getName();
+                int end = name.indexOf(".app/");
+                if (name.startsWith(PAYLOAD_PREFIX + "/") && end != -1) {
+                    return name.substring(0, end + ".app/".length());
                 }
             }
         }
-        throw new IllegalStateException("NOT app ipa");
+        throw new IllegalStateException("There is no app in " + ipa);
     }
 
     static byte[] loadZip(File file, String path) throws IOException {

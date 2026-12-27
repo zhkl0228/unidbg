@@ -4,110 +4,92 @@ Read [SKILL.md](SKILL.md) first: the patching loop and its rules apply here.
 
 unidbg emulates arm64 iOS on the system libraries of iOS 7.1.2, among them Foundation, `CFNetwork` and `Security`, with stub `UIKit` and other frameworks, and implements the BSD syscalls and Mach traps itself. The Objective-C runtime (`libobjc` of iOS 15.4) and the Swift libraries are newer, so binaries linked for iOS 13 and later load too, in Swift as well as in Objective-C, with async functions, actors, `Logger`, regular expressions, `Combine`, `CryptoKit` and most of what Foundation has got for Swift since; the rest of the system stays 7.1, and a method or function added since then is there only if a stub provides it. What the cryptographic libraries of 7.1.2 calculate wrong on the device too, such as the wrapping of a key with an own IV, is corrected. An offset to hook inside `libobjc` has to come from the one that is loaded, not from that of 7.1.2. 32-bit iOS is barely usable: the ObjC bootstrap, the hook library and the class dumper exist only for arm64. Use 64-bit.
 
-## Choose how to load
-
-- **The IPA** (`IpaLoader64`): the app executable with its frameworks, Info.plist, bundle and home directory, and its initializers run as on launch. Use it when the target is in the app executable or needs the app's own frameworks and bundle.
-- **One binary** (`DarwinEmulatorBuilder`): a dylib, a framework binary or a command-line executable on its own. Faster to set up; the target sees no app bundle.
-
-## Scaffold: an IPA
+## Scaffold
 
 ```java
 package com.example;
 
-import com.github.unidbg.Emulator;
-import com.github.unidbg.file.ios.DarwinFileIO;
-import com.github.unidbg.ios.MachOModule;
-import com.github.unidbg.ios.ipa.*;
-import com.github.unidbg.ios.objc.ObjC;
-import com.github.unidbg.ios.struct.objc.ObjcClass;
+import com.github.unidbg.ios.DarwinApp;
 
-import java.io.File;
+public class FooHarness {
 
-public class FooHarness implements EmulatorConfigurator {
-
-    private final Emulator<DarwinFileIO> emulator;
-    private final ObjC objc;
+    private final DarwinApp app;
 
     FooHarness() {
-        IpaLoader loader = new IpaLoader64(new File("unidbg-ios/src/test/resources/com/example/Foo.ipa"), new File("target/rootfs/foo"));
-        LoadedIpa ipa = loader.load(this);
-        emulator = ipa.getEmulator();
-        ipa.callEntry();                  // main(): the stub UIApplicationMain; see below
-        objc = ObjC.getInstance(emulator);
-    }
+        app = DarwinApp.open("unidbg-ios/src/test/resources/com/example/Foo.ipa");
+        app.setSystemVersion("16.6");   // of the device the sample is from
+        app.setVerbose(true);           // logs file opens and stats, Mach port operations
 
-    @Override
-    public void configure(Emulator<DarwinFileIO> emulator, String executableBundlePath, File rootDir, String bundleIdentifier) {
-        // Before any library loads: file resolvers, hook listeners, switches.
-        emulator.getSyscallHandler().setEnableThreadDispatcher(true);
-        emulator.getSyscallHandler().setVerbose(true);  // logs file opens and stats, Mach port operations
-    }
+        // File resolvers and hook listeners go here, before the target is loaded.
 
-    @Override
-    public void onExecutableLoaded(Emulator<DarwinFileIO> emulator, MachOModule executable) {
-        // The app is mapped and bound; its +load methods and initializers have not run yet: hook here what they call.
+        app.load();
+        app.run();                      // main(): the stub UIApplicationMain; see below
     }
 
     String sign(String input) {
-        ObjcClass signer = objc.getClass("FooSigner");
-        return signer.callObjc("signWithString:", objc.newString(input)).toNSString().getString();
+        return app.callObjc("FooSigner", "signWithString:", input);
     }
 
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) {
         FooHarness harness = new FooHarness();
         System.out.println(harness.sign("reference input"));
-        harness.emulator.close();
+        harness.app.close();
     }
 }
 ```
 
-- The app is found as the first `Payload/<name>.app/` in the IPA. The root directory is `rootDir/<CFBundleVersion>`; the bundle lives at `/var/containers/Bundle/Application/<UUID>/<name>.app` and the home directory at `/var/mobile/Containers/Data/Application/<UUID>`, with UUIDs derived from the bundle, so they stay the same from run to run.
-- `callEntry()` runs `main()`. The stub `UIApplicationMain` creates the app delegate, and calls `application:didFinishLaunchingWithOptions:` only after `ipa.setCallFinishLaunchingWithOptions(true)`. Skip `callEntry()` when the target does not depend on what launching sets up.
-- Device values the stub `UIDevice` reports reach the app through `callEntry`: `ipa.setSystemVersion("16.6")`, `setModel`, `setName`, `setIdentifierForVendor`, `setAdvertisingIdentifier`, `setCarrierName`, called before `callEntry()`.
-- The iOS version is 7.1.2 unless you set the device's: `((MachOLoader) emulator.getMemory()).setSystemVersion("16.6")` before the target is loaded, for an IPA in `EmulatorConfigurator.configure`, since initializers ask too (`ipa.setSystemVersion` is the same, but comes after them). `UIDevice`, `NSProcessInfo`, `SystemVersion.plist`, `sysctlbyname("kern.osproductversion")` and `@available` / `#available` all answer with it, and what newer systems do differently is done from that version on, such as the `description` of `NSData`. The libraries stay those of iOS 7.1, except for `libobjc` (iOS 15.4), `libc++` (LLVM 23), `zlib` (1.2.12), and what was added of the C functions that came until iOS 18, such as `clock_gettime`, `openat`, `os_sync_wait_on_address` and `dispatch_block_create`, and of CoreFoundation, Foundation and Security: a target that is told a newer version takes the way that may call what they do not have.
-- A custom syscall handler needs a subclass of `IpaLoader64` overriding `createEmulator` (see "Syscalls and Mach traps").
+In what follows `emulator` is `app.getEmulator()`, `memory` is `emulator.getMemory()`, `module` is what `app.load()` returns, and `objc` is `app.getObjC()`, which is there once the target is loaded. `DarwinApp` is for 64-bit code only.
 
-## Scaffold: one binary
+**What to open:**
 
-```java
-Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit()
-        .addEnv("CFFIXED_USER_HOME=/var/mobile")      // addEnv first: the setters below return the base builder
-        .setProcessName("Foo")
-        .setRootDir(new File("target/rootfs/foo"))
-        .build();
-Memory memory = emulator.getMemory();
-memory.setLibraryResolver(new DarwinResolver());     // before anything loads
-emulator.getSyscallHandler().setEnableThreadDispatcher(true);
-emulator.getSyscallHandler().setVerbose(true);
-memory.addHookListener(new SymbolResolver(emulator)); // only without the thread dispatcher: runs the blocks of dispatch_group_async at once
-Module module = emulator.loadLibrary(new File("unidbg-ios/src/test/resources/com/example/libfoo.dylib"));
-```
+- **The IPA**: the app executable with its frameworks, Info.plist, bundle and home directory, and its initializers run as on launch. Take it when the target is in the app executable or needs the app's own frameworks and bundle.
+- **One binary**: a dylib, a framework binary or a command-line executable on its own, whose `main` is called by `app.run("arg", ...)`, which gives the exit status. Faster; the target sees no app bundle.
 
-A dylib is loaded behind a small bootstrap executable. If the dylib links `libobjc` or a framework, Foundation, UIKit, CoreFoundation, Security and the other common frameworks are loaded with it. For a plain C or C++ dylib they are not, which is faster: call `((MachOLoader) memory).setObjcRuntime(true)` before loading it if the harness needs classes such as `NSString` all the same. An executable (`MH_EXECUTE`) loads as itself. For a `.framework` directory there is also `BundleLoader`.
+**Hooks before its first code**: what the target does in its `+load` methods and initializers is over when `app.load()` returns. `app.load(executable -> { ... })` runs the code in the braces when the target is mapped and bound, and nothing of it has run yet: hook there what they call.
 
-Like dyld, the loader keeps one image per install path: a file whose `LC_ID_DYLIB` is that of a loaded library, such as your own copy of CydiaSubstrate or libobjc, gives the loaded one (INFO `... is not loaded from ...`).
+**The defaults**: the root directory is `target/rootfs/<bundle identifier or file name>`, the environment that of an app, and the thread dispatcher is on. To have it otherwise: `DarwinApp.builder(new File("Foo.ipa")).addEnv("NAME=value").setRootDir(new File("target/rootfs/foo")).addBackendFactory(new HypervisorFactory(true)).open()`.
 
-Libraries that the target needs besides those of the system are looked for where its run paths (`@rpath`, `@loader_path`, `@executable_path`) say, so keep the folders as they are in the app. One that is not found is an INFO line (`load dependency ... failed`), and WARN `The initializers of ... are not called` names the symbols that are missing for it: supply the library, or a `HookListener` for the symbols; `memory.load(file, true)` runs the initializers all the same.
+An IPA:
+
+- The app is found as the first `Payload/<name>.app/` in the IPA. Its files are in a directory of the root directory that has the name of its `CFBundleVersion`; the bundle lives at `/var/containers/Bundle/Application/<UUID>/<name>.app` and the home directory at `/var/mobile/Containers/Data/Application/<UUID>`, with UUIDs derived from the bundle, so they stay the same from run to run.
+- `app.run()` runs `main()`. The stub `UIApplicationMain` creates the app delegate, calls `application:didFinishLaunchingWithOptions:` only after `app.getIpa().setCallFinishLaunchingWithOptions(true)`, and returns. Skip `app.run()` when the target does not depend on what launching sets up.
+- Device values the stub `UIDevice` reports: `app.getIpa()` has `setModel`, `setName`, `setIdentifierForVendor`, `setAdvertisingIdentifier`, `setCarrierName`, called between `app.load()` and `app.run()`.
+
+One binary:
+
+- If a dylib links `libobjc` or a framework, Foundation, UIKit, CoreFoundation, Security and the other common frameworks are loaded with it. For a plain C or C++ dylib they are not, which is faster: call `((MachOLoader) memory).setObjcRuntime(true)` before loading it if the harness needs classes such as `NSString` all the same.
+- The process has the name of the file, or that of `setProcessName`, and the home directory `/var/mobile`.
+- Like dyld, the loader keeps one image per install path: a file whose `LC_ID_DYLIB` is that of a loaded library, such as your own copy of CydiaSubstrate or libobjc, gives the loaded one (INFO `... is not loaded from ...`).
+- Libraries that the target needs besides those of the system are looked for where its run paths (`@rpath`, `@loader_path`, `@executable_path`) say, so keep the folders as they are in the app. One that is not found is an INFO line (`load dependency ... failed`), and WARN `The initializers of ... are not called` names the symbols that are missing for it: supply the library, or a `HookListener` for the symbols.
+
+**The iOS version** is 7.1.2 unless `app.setSystemVersion` sets the device's, before the target is loaded, since initializers ask too. `UIDevice`, `NSProcessInfo`, `SystemVersion.plist`, `sysctlbyname("kern.osproductversion")` and `@available` / `#available` all answer with it, and what newer systems do differently is done from that version on, such as the `description` of `NSData`. The libraries stay those of iOS 7.1, except for `libobjc` (iOS 15.4), `libc++` (LLVM 23), `zlib` (1.2.12), `sqlite` (3.54.0), and what was added of the C functions that came until iOS 18, such as `clock_gettime`, `openat`, `os_sync_wait_on_address` and `dispatch_block_create`, and of CoreFoundation, Foundation and Security: a target that is told a newer version takes the way that may call what they do not have.
+
+`DarwinApp` only puts together what can be used by itself as well: `IpaLoader64` with an `EmulatorConfigurator`, `DarwinEmulatorBuilder` with `memory.setLibraryResolver(new DarwinResolver())`, `emulator.loadLibrary(file)`, `BundleLoader` for a `.framework` directory. An older harness that does it step by step needs no change. In one without the thread dispatcher `memory.addHookListener(new SymbolResolver(emulator))` runs the blocks of `dispatch_group_async` at once. With `DarwinApp` the `exit` of the target ends the call that is running, and its `abort` fails it; with the older ones `exit` ends the process of Java and `abort` opens the debugger.
 
 ## Call
 
 ```java
-Number ret = module.findSymbolByName("_foo_encrypt").call(emulator, "input", 5); // C: Mach-O names start with "_"
+// a class method, or the method of an object, by the types that it is declared with
+String out = app.callObjc("FooSigner", "signWithString:", "input");
+ObjcObject signer = app.callObjc("FooSigner", "signerWithKey:", "k");         // or "sharedInstance"
+byte[] raw = signer.invoke("signData:options:", data, 1);
+long count = signer.invoke("count");
 
-ObjC objc = ObjC.getInstance(emulator);
-ObjcClass cls = objc.getClass("FooSigner");                    // throws when missing; objc.lookUpClass returns null
-ObjcObject signer = cls.callObjc("alloc").callObjc("initWithKey:", objc.newString("k"));  // or cls.callObjc("sharedInstance")
-String out = signer.callObjc("signWithString:", objc.newString("input")).toNSString().getString();
-byte[] raw = signer.callObjc("signData:", objc.newData(bytes)).toNSData().getBytes();
-long count = signer.callObjcLong("count");                     // integers and BOOL: callObjcInt / callObjcLong
+// a function: without the "_" that its symbol begins with, or by its offset from the first byte of the image
+CallResult ret = app.call("foo_encrypt", "input", 5);
+byte[] buffer = new byte[32];
+int length = app.call(0x1f9ca8, data, data.length, buffer).intValue();
 ```
 
-- A Java `String` argument is a C string (`char *`), not an `NSString`: wrap it with `objc.newString`. `objc.newData(bytes)` makes an `NSData`.
-- `objc.newString` / `objc.newData` return argument wrappers. To send one of them a message, wrap its pointer: `ObjcObject.create(emulator, string.getPointer()).callObjc("uppercaseString")`.
-- There is no `NSDictionary` wrapper: build one with `objc.getClass("NSMutableDictionary").callObjc("dictionary")` and `call("setObject:forKey:", value, key)`, read it with `callObjc("objectForKey:", key)`.
+- Arguments of a method: a `String` is an `NSString`, a selector or a C string and a `byte[]` an `NSData` or a buffer, as the method declares it. Numbers and `BOOL` are converted. Any other object is an `ObjcObject`, `null` is `nil`.
+- The result of a method: an `NSString` or a C string is a `String`, an `NSData` a `byte[]`, any other object an `ObjcObject`, and a number that of its type: `Boolean` for `BOOL`, `Float`, `Double`, `Integer` up to 32 bits, `Long` for `NSInteger`, `NSUInteger` and `unsigned int`. A method that takes or returns a structure, such as a `CGRect`, throws.
+- Arguments of a function: numbers with the type they have in C, a `String` as a C string, a `byte[]` as a buffer that has afterwards what the function stored to it, a pointer, `null`. For an `NSString` give `objc.newString(input)`, for an `NSData` `objc.newData(bytes)`. The result is asked for by its type: `intValue()`, `longValue()`, `doubleValue()`, `getPointer()`, `getString()` for a C string, `getBytes(length)`; an object is `ObjcObject.create(emulator, ret.getPointer())`.
+- **A failed run throws at the call**, an `IllegalStateException` with the reason as its cause. An uncaught exception of the target is one that calls `abort()`: the line `*** Terminating app due to uncaught exception` in front of it has its name and reason. The older calls, `callObjc`, `callObjcInt` and `callObjcLong` of an `ObjcObject`, `module.callFunction` and `symbol.call`, only log a WARN and return -1 or an object at that address; `emulator.getFailure()` then has the exception.
+- What `invoke` cannot call, because the class does not declare the method and forwards it, `signer.callObjc("name:", ...)` can: it gives the arguments as they are, so wrap a `String` with `objc.newString`, and the result is an `ObjcObject` with `toNSString()` and `toNSData()`.
+- There is no `NSDictionary` wrapper: build one with `ObjcObject dictionary = app.callObjc("NSMutableDictionary", "dictionary")` and `dictionary.invoke("setObject:forKey:", "value", "key")`, read it with `dictionary.invoke("objectForKey:", "key")`.
 - A block argument, such as a completion handler, is a `NSBlock` that Java implements: `objc.newBlock((emu, args) -> { ObjcObject data = ObjcObject.create(emu, args.getPointerArg(1)); ...; return 0; })`. Argument 0 is the block itself, its own start at 1. The block may be called after the method returned, on another thread of the guest.
-- Results come from the integer register: methods returning `float`, `double` or a struct are not read correctly this way.
 - **Variadic functions and methods** (`stringWithFormat:`, `NSLog`, `printf`) cannot be called from the harness: on arm64 Apple platforms variadic arguments go on the stack, and the harness passes them in registers. `[NSString stringWithFormat:@"%@-%@", a, b]` called this way gives `(null)-(null)`.
+- `objc.getClass("FooSigner")` gives the class and throws when it is missing, `objc.lookUpClass` returns `null`.
 - Selectors and ivars of a class: `ClassDumper.getInstance(emulator).dumpClass("FooSigner")` prints its definition.
 
 ## The environment
@@ -152,7 +134,7 @@ ioreg -a -l -i -w0 -p IODeviceTree > IODeviceTree.plist
 ```
 
 ```java
-emulator.getSyscallHandler().addIOResolver((emu, path, oflags) -> {
+app.addIOResolver((emu, path, oflags) -> {
     String folder = "/System/Library/Frameworks/IOKit.framework/";
     if (path.equals(folder + "IOService.plist") || path.equals(folder + "IODeviceTree.plist")) {
         return FileResult.<DarwinFileIO>success(new SimpleFileIO(oflags, new File("dump", path.substring(folder.length())), path));
@@ -183,16 +165,16 @@ fishHook.rebindSymbolImage(module, "_sysctlbyname", new ReplaceCallback() { ... 
 
 ### Files
 
-`emulator.getSyscallHandler().setVerbose(true)` prints opens and stats:
+`app.setVerbose(true)` prints opens and stats:
 
 ```
 File opened '/etc/master.passwd' with oflags=0x0 from RX@0x100481230[libsystem_kernel.dylib]0x19230
 File stat '/Library/Managed Preferences' errno is 2 from RX@0x1009ee488[CoreFoundation]0x46488
 ```
 
-An `IOResolver<DarwinFileIO>`, registered in `configure` (or before loading), answers them; it works as on Android (see [android.md](android.md), "Files"), with the classes of `com.github.unidbg.ios.file`: `ByteArrayFileIO(oflags, path, bytes)`, `SimpleFileIO(oflags, file, path)`, `DirectoryFileIO(oflags, path, dir)`. Files placed under the root directory at the same path are served too.
+An `IOResolver<DarwinFileIO>`, given to `app.addIOResolver` before the target is loaded, answers them; it works as on Android (see [android.md](android.md), "Files"), with the classes of `com.github.unidbg.ios.file`: `ByteArrayFileIO(oflags, path, bytes)`, `SimpleFileIO(oflags, file, path)`, `DirectoryFileIO(oflags, path, dir)`. Files placed under the root directory at the same path are served too.
 
-- **`NSUserDefaults`** of the app: `emulator.getSyscallHandler().addIOResolver(new NSUserDefaultsResolver(bundleIdentifier, map))` serves `Library/Preferences/<bundle id>.plist` from a `Map<String, Object>` (dump the device's with Frida, below).
+- **`NSUserDefaults`** of the app: `app.addIOResolver(new NSUserDefaultsResolver(bundleIdentifier, map))` serves `Library/Preferences/<bundle id>.plist` from a `Map<String, Object>` (dump the device's with Frida, below).
 - **The iOS version** follows `setSystemVersion` (see above), and with it go the number of the build (`SystemVersion.plist`, `kern.osversion`), the release of the kernel (`kern.osrelease`, `uname`) and the version of `CFNetwork`, so the User-Agent of `NSURLSession` (and the form of `Accept-Language`, which is another one since iOS 15): they are in `unidbg-ios/src/main/resources/ios/releases.txt`. Override `getBuildVersion` of the syscall handler for another build of the same version, and `getKernelVersion` when the target reads `kern.version`: its date and the number of xnu stay those of 7.1.2. `Foundation` goes by the version as well: `[NSURL URLWithString:@"https://a.b/c d"]` is nil below 17.0, and `https://a.b/c%20d` from there on if the target was built with the SDK of iOS 17, which its load commands tell.
 - **Language and region** are those of Java: `Locale.getDefault()` gives `AppleLanguages` ("zh-Hans-CN"; "zh-Hans" before iOS 9) and `AppleLocale` ("zh_CN"), and with them `Accept-Language` of requests, the localization that the bundle of an app takes, the texts of errors (`localizedDescription`) and all formats. Call `Locale.setDefault(Locale.SIMPLIFIED_CHINESE)` before the emulator is made to have what a device in China sends. The frameworks have English and Chinese texts only, and use Chinese ones, as on a device, only for an app that has a Chinese localization itself: a library in a harness gets English.
 - **The keychain** is the file `private/var/Keychains/keychain-2.plist` under the root directory, one array of items for each class with the attributes by the names that `Security` has for them (`acct`, `svce`, `agrp`, `v_Data`). It stays from run to run, and is read when the target first asks for an item: let it save one, and edit the file to give it the items of the device. A process sees the items of its access groups only, those of `keychain-access-groups` and `application-identifier` in its entitlements; without entitlements the group is `unidbg`. The user, whom `LAContext` asks as well, agrees to everything, so that an item with an access control is found at once. A key of the Secure Enclave is there too, and is as little exported as on a device.
@@ -234,18 +216,11 @@ class FooSyscallHandler extends ARM64SyscallHandler {   // com.github.unidbg.ios
 }
 ```
 
-Plug it in through the emulator, which the builder cannot do:
+Give it to the builder, which calls the constructor before anything of the harness is there:
 
 ```java
-Emulator<DarwinFileIO> emulator = new DarwinARM64Emulator("Foo", new File("target/rootfs/foo"), Collections.emptyList(), "CFFIXED_USER_HOME=/var/mobile") {
-    @Override
-    protected UnixSyscallHandler<DarwinFileIO> createSyscallHandler(SvcMemory svcMemory) {
-        return new FooSyscallHandler(svcMemory); // runs in the super constructor: no fields of the harness yet
-    }
-};
+DarwinApp app = DarwinApp.builder(new File("Foo.ipa")).setSyscallHandler(FooSyscallHandler::new).open();
 ```
-
-For an IPA, override `createEmulator` in a subclass of `IpaLoader64` and return such an emulator, passing `executableBundlePath` as the process name and `getEnvs(rootDir)` as the environment.
 
 ### The network
 
@@ -286,7 +261,7 @@ A Swift target that jumps to the address 0, or reads from a low one inside of `l
 
 ### Threads and dispatch queues
 
-Keep `setEnableThreadDispatcher(true)`: without it neither a thread the target starts nor a block it sends to a global queue ever runs. With it both run while the function that is called waits, as for a semaphore, or in turns with it once it has run for 100 ms, and go on with the next call. `dispatch_sync` waits for what is on the queue before it, but runs its block at once when the queue is the main one, or without the dispatcher. Blocks sent to dispatch queues can also be steered:
+Keep the thread dispatcher on, as `DarwinApp` has it (`emulator.getSyscallHandler().setEnableThreadDispatcher(true)` for an emulator made otherwise): without it neither a thread the target starts nor a block it sends to a global queue ever runs. With it both run while the function that is called waits, as for a semaphore, or in turns with it once it has run for 100 ms, and go on with the next call. `dispatch_sync` waits for what is on the queue before it, but runs its block at once when the queue is the main one, or without the dispatcher. Blocks sent to dispatch queues can also be steered:
 
 ```java
 HookLoader.load(emulator).hookDispatchAsync((emu, dq, fun, isBarrierAsync) -> DispatchAsyncCallback.Result.direct_run);

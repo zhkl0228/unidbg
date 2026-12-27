@@ -5,7 +5,7 @@ import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
 
-public class BooleanArray extends BaseArray<boolean[]> implements PrimitiveArray<boolean[]> {
+public class BooleanArray extends BasePrimitiveArray<boolean[]> {
 
     public BooleanArray(VM vm, boolean[] value) {
         super(vm.resolveClass("[Z"), value);
@@ -47,19 +47,5 @@ public class BooleanArray extends BaseArray<boolean[]> implements PrimitiveArray
         UnidbgPointer pointer = this.allocateCopy(emulator, value.length);
         _GetArrayRegion(0, value.length, pointer);
         return pointer;
-    }
-
-    @Override
-    public void _ReleaseArrayCritical(Pointer elems, int mode) {
-        switch (mode) {
-            case VM.JNI_COMMIT:
-                _SetArrayRegion(0, value.length, elems);
-                break;
-            case 0:
-                _SetArrayRegion(0, value.length, elems);
-            case VM.JNI_ABORT:
-                this.freeCopy(elems);
-                break;
-        }
     }
 }

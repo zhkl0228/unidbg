@@ -23,8 +23,7 @@ public class NSData implements PointerArg {
 
     public byte[] getBytes() {
         int length = object.callObjcInt("length");
-        Pointer bytes = getBytesPointer();
-        return bytes.getByteArray(0, length);
+        return length == 0 ? new byte[0] : getBytesPointer().getByteArray(0, length); // without bytes it may have no pointer
     }
 
     public Pointer getBytesPointer() {

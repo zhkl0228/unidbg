@@ -400,16 +400,17 @@ public class LinuxModule extends Module {
         Memory memory = emulator.getMemory();
         final UnidbgPointer stack = memory.allocateStack(0);
 
-        int argc = 0;
+        List<String> arguments = new ArrayList<>();
+        arguments.add(emulator.getProcessName());
+        if (args != null) {
+            Collections.addAll(arguments, args);
+        }
+        ((AndroidElfLoader) memory).setArguments(arguments.toArray(new String[0]));
+
+        int argc = arguments.size();
         List<Pointer> argv = new ArrayList<>();
-
-        argv.add(memory.writeStackString(emulator.getProcessName()));
-        argc++;
-
-        for (int i = 0; args != null && i < args.length; i++) {
-            String arg = args[i];
-            argv.add(memory.writeStackString(arg));
-            argc++;
+        for (String argument : arguments) {
+            argv.add(memory.writeStackString(argument));
         }
 
         if (argc % 2 == 0) { // alignment sp

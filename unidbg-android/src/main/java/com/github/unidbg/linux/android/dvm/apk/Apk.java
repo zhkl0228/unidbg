@@ -22,4 +22,9 @@ public interface Apk {
 
     byte[] getFileData(String path);
 
+    /**
+     * @param path such as <code>lib/arm64-v8a</code>
+     */
+    boolean hasDirectory(String path);
+
 }
