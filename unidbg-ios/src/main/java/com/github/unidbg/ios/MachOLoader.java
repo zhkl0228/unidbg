@@ -97,9 +97,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
         super.setLibraryResolver(libraryResolver);
 
-        /*
-         * 注意打开顺序很重要
-         */
+        // In this order, as each gets the next file descriptor
         syscallHandler.open(emulator, IO.STDIN, IOConstants.O_RDONLY);
         syscallHandler.open(emulator, IO.STDOUT, IOConstants.O_WRONLY);
         syscallHandler.open(emulator, IO.STDERR, IOConstants.O_WRONLY);
@@ -190,7 +188,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         pthread.setThreadId(emulator.getPid()); // as thread_selfid gives it, and a recursive mutex tells its thread by it
         pthread.pack();
 
-        /* 0xa4必须固定，否则初始化objc会失败 */
+        // Its offset in the struct is fixed, 0xa4 in 32-bit code: with another objc does not initialize
         final UnidbgPointer tsd = pthread.getTSD(); // tsd size
         assert tsd != null;
         tsd.setPointer(__TSD_THREAD_SELF, thread);
@@ -1411,7 +1409,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     }
 
     /**
-     * <a href="http://localhost:8080/source/xref/dyld/common/MachOLoaded.cpp#1308">参考实现</a>
+     * See <a href="https://github.com/apple-oss-distributions/dyld/blob/main/common/MachOLoaded.cpp">walkChain of dyld</a>
      */
     private void walkChain(MachOModule mm, Pointer chain, final int pointer_format, List<FixupChains.BindTarget> bindTargets, ByteBufferKaitaiStream symbolsPool) {
         Logger log = LoggerFactory.getLogger("com.github.unidbg.ios." + mm.name);

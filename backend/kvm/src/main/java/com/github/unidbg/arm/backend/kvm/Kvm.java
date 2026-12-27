@@ -36,6 +36,8 @@ public class Kvm implements Closeable {
     private static native long reg_read_tpidr_el0(long handle);
     private static native int reg_set_tpidrro_el0(long handle, long value);
     private static native long reg_read_tpidrro_el0(long handle);
+    private static native void reg_set_fp_status(long handle, boolean control, long value);
+    private static native long reg_read_fp_status(long handle, boolean control);
     private static native int reg_set_nzcv(long handle, long value);
     private static native long reg_read_pc64(long handle);
     private static native void reg_set_pc64(long handle, long value);
@@ -244,6 +246,17 @@ public class Kvm implements Closeable {
      */
     public void reg_set_pc64(long value) {
         reg_set_pc64(nativeHandle, value);
+    }
+
+    /**
+     * @param control FPCR, otherwise FPSR
+     */
+    public void reg_set_fp_status(boolean control, long value) {
+        reg_set_fp_status(nativeHandle, control, value);
+    }
+
+    public long reg_read_fp_status(boolean control) {
+        return reg_read_fp_status(nativeHandle, control);
     }
 
     public long reg_read_nzcv() {

@@ -1,9 +1,12 @@
 package com.github.unidbg.signal;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.backend.GuestFaultException;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.thread.Waiter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Collection;
 import java.util.HashMap;
@@ -18,16 +21,21 @@ import java.util.Map;
  */
 public abstract class AbstractSignals<A extends SignalAction> {
 
+    private static final Logger log = LoggerFactory.getLogger(AbstractSignals.class);
+
     protected final Emulator<?> emulator;
     private final long ignoredByDefault;
+    private final long accessSignals;
     private final Map<Integer, A> actions = new HashMap<>();
 
     /**
      * @param ignoredByDefault the signals that do nothing without a handler
+     * @param accessSignals    the signals of an access that faults
      */
-    protected AbstractSignals(Emulator<?> emulator, long ignoredByDefault) {
+    protected AbstractSignals(Emulator<?> emulator, long ignoredByDefault, long accessSignals) {
         this.emulator = emulator;
         this.ignoredByDefault = ignoredByDefault;
+        this.accessSignals = accessSignals;
     }
 
     public static long bit(int signum) {
@@ -43,6 +51,9 @@ public abstract class AbstractSignals<A extends SignalAction> {
      */
     public final void setAction(int signum, A action) {
         actions.put(signum, action);
+        if (action.hasHandler() && (accessSignals & bit(signum)) != 0) {
+            emulator.getBackend().enableExactFaults();
+        }
 
         if (isIgnored(signum)) {
             for (Task thread : getThreads()) {
@@ -99,6 +110,47 @@ public abstract class AbstractSignals<A extends SignalAction> {
         task.addSignalTask(handler); // a call that waits can have the handler return to another mask
         emulator.getThreadDispatcher().getSignalOps(task).setSigMaskSet(new UnixSigSet(getMask(task) | handler.getHandlerMask()));
     }
+
+    /**
+     * @return the signal that the kernel sends a thread for the fault
+     */
+    protected abstract int getSignum(GuestFaultException fault);
+
+    /**
+     * @return a task that runs the handler for the signal of a fault
+     */
+    protected abstract AbstractSignalTask createHandler(int signum, A action, GuestFaultException fault);
+
+    /**
+     * @return whether the thread has a handler for the signal of the fault. Without one, and also when the thread blocks the
+     * signal, that ends the process.
+     */
+    public final boolean handles(Task thread, GuestFaultException fault) {
+        int signum = getSignum(fault);
+        A action = getAction(signum);
+        return action != null && action.hasHandler() && (getMask(thread) & bit(signum)) == 0;
+    }
+
+    /**
+     * Has the thread run its handler for the fault, before the instruction runs again.
+     *
+     * @return false without a handler
+     */
+    public final boolean raise(Task thread, GuestFaultException fault) {
+        if (!handles(thread, fault)) {
+            return false;
+        }
+        int signum = getSignum(fault);
+        AbstractSignalTask handler = createHandler(signum, getAction(signum), fault);
+        log.info("The guest handles signal {} with {}: {}", signum, handler.getHandler(emulator), fault.getMessage());
+        addHandler(thread, handler);
+        return true;
+    }
+
+    /**
+     * @return what a handler gets of the code that it interrupts
+     */
+    protected abstract SignalContext createContext();
 
     /**
      * @param tid 0 for the main thread

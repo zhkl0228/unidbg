@@ -724,6 +724,28 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1tp
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    reg_set_fp_status
+ * Signature: (JZJ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1fp_1status
+  (JNIEnv *env, jclass clazz, jlong handle, jboolean control, jlong value) {
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(((t_kvm) handle)->cpu, control ? HV_REG_FPCR : HV_REG_FPSR, value));
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    reg_read_fp_status
+ * Signature: (JZ)J
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1fp_1status
+  (JNIEnv *env, jclass clazz, jlong handle, jboolean control) {
+  uint64_t value = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(((t_kvm) handle)->cpu, control ? HV_REG_FPCR : HV_REG_FPSR, &value));
+  return value;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
  * Method:    reg_set_nzcv
  * Signature: (JJ)I
  */

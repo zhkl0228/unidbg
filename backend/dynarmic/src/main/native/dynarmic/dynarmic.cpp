@@ -587,14 +587,15 @@ public:
             cachedJVM->DetachCurrentThread();
             return;
         }
-        if (env->ExceptionCheck()) {
+        bool thrown = env->ExceptionCheck();
+        if(thrown) {
             cpu->HaltExecution();
         }
         cachedJVM->DetachCurrentThread();
         if(breakpoint) { // The PC is at the instruction under the breakpoint, which run_loop steps
             steps.step_over = true;
             cpu->HaltExecution(STEP_OVER);
-        } else if(cpu->Regs()[15] == pc) { // A BKPT of the guest's own: on after it, unless the hooks moved the PC
+        } else if(!thrown && cpu->Regs()[15] == pc) { // A BKPT of the guest's own: on after it, unless the hooks moved the PC
             cpu->Regs()[15] = next;
             cpu->SetCpsr(advance_it(cpu->Cpsr()));
         }

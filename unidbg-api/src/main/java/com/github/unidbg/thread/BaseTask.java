@@ -131,17 +131,6 @@ public abstract class BaseTask implements RunnableTask {
         return emulator.getMemory().allocateThreadStack(stackSpaceAllocIndex);
     }
 
-    /**
-     * @return whether the address is on the stack that {@link #allocateStack} made for the task
-     */
-    protected final boolean isOnStack(Emulator<?> emulator, long address) {
-        if (stackSpaceAllocIndex == -1) {
-            return false;
-        }
-        long top = allocateStack(emulator).peer;
-        return address <= top && address > top - (long) THREAD_STACK_PAGE * emulator.getPageSize();
-    }
-
     @Override
     public void setResult(Emulator<?> emulator, Number ret) {
     }

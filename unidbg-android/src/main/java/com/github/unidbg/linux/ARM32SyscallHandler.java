@@ -75,16 +75,13 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
     protected void handleInterrupt(Emulator<AndroidFileIO> emulator, Backend backend, int intno, int swi) {
         UnidbgPointer pc = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_PC);
         if (intno == ARMEmulator.EXCP_BKPT) { // bkpt
-            final int bkpt;
-            if (pc == null) {
-                bkpt = swi;
-            } else if (ARM.isThumb(backend)) {
-                bkpt = pc.getShort(0) & 0xff;
+            if (ARM.isThumb(backend)) {
+                int instruction = pc.getShort(0) & 0xffff;
+                handleBreakpoint(emulator, backend, pc, instruction & 0xff, instruction >> 8 == 0xbe);
             } else {
                 int instruction = pc.getInt(0);
-                bkpt = (instruction & 0xf) | ((instruction >> 8) & 0xfff) << 4;
+                handleBreakpoint(emulator, backend, pc, (instruction & 0xf) | ((instruction >> 8) & 0xfff) << 4, (instruction & 0x0ff000f0) == 0x01200070);
             }
-            createBreaker(emulator).brk(pc, bkpt);
             return;
         }
         checkSyscall(emulator, backend, intno, pc);

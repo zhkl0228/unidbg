@@ -7,7 +7,9 @@ take out what gets done, and add what a change leaves open.
 
 - Without the thread dispatcher a thread of the guest never runs, so a call that waits for one waits for good. This
   includes `pthread_join`. On Android the log warns of it.
-- The handler of a signal runs on a stack of its own, neither on that of the thread nor on the one that `sigaltstack` sets.
+- A handler that `emulateSignal` runs gets no context and has a stack of its own.
+- A handler of a signal that goes on with a stack of its own above the one that it interrupted, and is preempted there, is
+  taken for one that has left by `siglongjmp`.
 - A file of the guest has the same name on the host. One that is not ASCII ends the call of the function with an exception of
   Java on a Linux host whose locale is not UTF-8, as in many containers. `LC_ALL` with a UTF-8 locale that the host has avoids
   that.
@@ -39,6 +41,10 @@ take out what gets done, and add what a change leaves open.
 - Without the thread dispatcher `poll` and `ppoll` report every file as ready and `select` ignores its timeout, unless a
   TCP or UDP socket, a `timerfd` or a `signalfd` is among the files.
 - Without the thread dispatcher a signal that `tgkill` sends, which is what `raise` does, is lost.
+- The stack of a signal handler has no frame record and no trampoline with `rt_sigreturn`, so an unwinder ends at the handler.
+  `sigaltstack` fails with `EINVAL` for `SS_AUTODISARM`, and the log warns of it.
+- In 32-bit code the undefined instructions that Linux takes for breakpoints (`e7f001f0`, `de01`, `f7f0a000`) send `SIGILL`
+  instead of `SIGTRAP`.
 - `fork` fails with `ENOSYS`, or with a `ProgramRunner` works like `vfork`: the child runs on the memory of its parent, which
   goes on when the child calls `execve` or `_exit`. `getpid` gives the child the pid of its parent.
 - A program that a `ProgramRunner` runs has ended before the parent goes on, so it gets no input that the parent writes
@@ -114,6 +120,8 @@ take out what gets done, and add what a change leaves open.
 - `/var` and `/tmp` are directories of their own, where a device has links to those in `/private`: a file in one of them is
   not in the other, unlike what `NSURL` and `realpath` give on a device.
 - A signal without a handler does not end or stop the process, `SIGPIPE` neither: the log warns of it.
+- A fault goes to the handler of the signal only: `task_set_exception_ports` succeeds without an effect, so a crash reporter
+  that waits for Mach exceptions hears of none.
 - Of the system calls since iOS 8 there are those with a path that is relative to a directory (`openat` to `setattrlistat`),
   `ulock_wait`, `ulock_wake` and `thread_selfusage`. `renameatx_np`, `clonefile`, `getentropy` and the like are functions of
   the guest, so a program that makes the system call itself fails.

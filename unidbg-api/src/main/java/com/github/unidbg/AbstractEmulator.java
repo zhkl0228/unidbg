@@ -4,6 +4,7 @@ import capstone.api.Instruction;
 import com.github.unidbg.arm.ARMSvcMemory;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendFactory;
+import com.github.unidbg.arm.backend.GuestFaultException;
 import com.github.unidbg.arm.backend.ReadHook;
 import com.github.unidbg.arm.backend.WriteHook;
 import com.github.unidbg.arm.context.RegisterContext;
@@ -524,6 +525,8 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
             return null;
         } catch (PopContextException e) {
             throw e;
+        } catch (GuestFaultException e) {
+            return getSyscallHandler().raiseFault(this, e) ? null : handleEmuException(e, pointer, start);
         } catch (RuntimeException e) {
             return handleEmuException(e, pointer, start);
         } finally {

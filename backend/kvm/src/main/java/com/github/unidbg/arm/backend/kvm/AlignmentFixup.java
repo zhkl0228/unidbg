@@ -1,6 +1,7 @@
 package com.github.unidbg.arm.backend.kvm;
 
 import com.github.unidbg.arm.backend.EventMemHook;
+import com.github.unidbg.arm.backend.GuestFaultException;
 import com.github.unidbg.arm.backend.Stage1PageTables;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,8 +27,6 @@ class AlignmentFixup {
      */
     interface Faults {
         void notifyUnmapped(EventMemHook.UnmappedType type, long address, int size, long value);
-        KvmException invalidAccess(EventMemHook.UnmappedType type, long address, int size, long pc);
-        KvmException deniedAccess(EventMemHook.UnmappedType type, long address, long pc);
     }
 
     private static final Logger log = LoggerFactory.getLogger(AlignmentFixup.class);
@@ -107,10 +106,10 @@ class AlignmentFixup {
                         kvm.reg_write64(access.registers[j], values[j]);
                     }
                     if (tables.isMapped(blocked)) {
-                        throw faults.deniedAccess(EventMemHook.UnmappedType.Read, blocked, pc);
+                        throw GuestFaultException.denied(EventMemHook.UnmappedType.Read, blocked, pc);
                     }
                     faults.notifyUnmapped(EventMemHook.UnmappedType.Read, blocked, 4, 0);
-                    throw faults.invalidAccess(EventMemHook.UnmappedType.Read, blocked, 4, pc);
+                    throw GuestFaultException.unmapped(EventMemHook.UnmappedType.Read, blocked, 4, pc);
                 }
                 values[i] = word(address) & MASK;
             }
@@ -145,20 +144,20 @@ class AlignmentFixup {
                 }
                 if (blocked == address) {
                     if (tables.isMapped(address)) {
-                        throw faults.deniedAccess(EventMemHook.UnmappedType.Write, address, pc);
+                        throw GuestFaultException.denied(EventMemHook.UnmappedType.Write, address, pc);
                     }
                     faults.notifyUnmapped(EventMemHook.UnmappedType.Write, address, 4, value);
-                    throw faults.invalidAccess(EventMemHook.UnmappedType.Write, address, 4, pc);
+                    throw GuestFaultException.unmapped(EventMemHook.UnmappedType.Write, address, 4, pc);
                 }
                 int before = (int) (blocked - address); // the bytes in the page of the address, which go in
                 kvm.mem_write(address, Arrays.copyOf(bytes, before));
                 if (tables.isMapped(blocked)) {
-                    throw faults.deniedAccess(EventMemHook.UnmappedType.Write, blocked, pc);
+                    throw GuestFaultException.denied(EventMemHook.UnmappedType.Write, blocked, pc);
                 }
                 for (int j = before; j < 4; j++) {
                     faults.notifyUnmapped(EventMemHook.UnmappedType.Write, blocked + j - before, 1, bytes[j] & 0xff);
                 }
-                throw faults.invalidAccess(EventMemHook.UnmappedType.Write, blocked, 1, pc);
+                throw GuestFaultException.unmapped(EventMemHook.UnmappedType.Write, blocked, 1, pc);
             }
         }
         if (access.base >= 0) {

@@ -7,6 +7,8 @@ import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
+import com.github.unidbg.arm.backend.EventMemHook;
+import com.github.unidbg.arm.backend.GuestFaultException;
 import com.github.unidbg.arm.backend.UnHook;
 import com.github.unidbg.debugger.Breaker;
 import com.github.unidbg.file.FileIO;
@@ -14,9 +16,12 @@ import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.memory.MemRegion;
+import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
+import com.github.unidbg.signal.AbstractSignals;
 import com.github.unidbg.spi.SyscallHandler;
 import com.github.unidbg.thread.MainTask;
+import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.struct.TimeVal32;
 import com.github.unidbg.unix.struct.TimeVal64;
 import com.github.unidbg.unix.struct.TimeZone;
@@ -121,15 +126,65 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return breaker != null ? breaker : emulator.attach();
     }
 
+    protected abstract AbstractSignals<?> getSignals(Emulator<?> emulator);
+
+    /**
+     * @return the one of {@link com.github.unidbg.thread.ThreadDispatcher#getTask(int)}
+     */
+    protected final Task getCurrentThread(Emulator<?> emulator) {
+        Task task = emulator.get(Task.TASK_KEY);
+        return getSignals(emulator).getThread(task.getId());
+    }
+
+    @Override
+    public final boolean raiseFault(Emulator<?> emulator, GuestFaultException fault) {
+        boolean denied = fault.getKind() == GuestFaultException.Kind.UNMAPPED && isReserved(emulator, fault.getAddress());
+        return getSignals(emulator).raise(getCurrentThread(emulator), denied ? fault.toDenied() : fault);
+    }
+
+    /**
+     * @return whether the guest has mapped the address without any memory in the backend, see {@link MemoryMap#reserved}
+     */
+    private static boolean isReserved(Emulator<?> emulator, long address) {
+        for (MemoryMap map : emulator.getMemory().getMemoryMap()) {
+            if (map.reserved && address >= map.base && address < map.base + map.size) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The program runs a breakpoint instruction, or one that has a breakpoint of the debugger. For its own the handler of
+     * the guest runs, if it has one for the signal, else the debugger opens.
+     *
+     * @param instruction whether the program has a breakpoint instruction there
+     */
+    protected final void handleBreakpoint(Emulator<?> emulator, Backend backend, UnidbgPointer pc, int number, boolean instruction) {
+        if (instruction) {
+            GuestFaultException fault = new GuestFaultException("Breakpoint at " + pc + ": " + instruction(emulator, backend, pc),
+                    null, GuestFaultException.Kind.BREAKPOINT, null, pc.peer);
+            if (getSignals(emulator).handles(getCurrentThread(emulator), fault)) {
+                backend.emu_stop();
+                throw fault;
+            }
+        }
+        createBreaker(emulator).brk(pc, number);
+    }
+
     /**
      * Throws for an interrupt other than a system call: EXCP_UDEF, EXCP_DATA_ABORT, and any other that is not EXCP_SWI.
      */
     protected final void checkSyscall(Emulator<?> emulator, Backend backend, int intno, UnidbgPointer pc) {
         if (intno == ARMEmulator.EXCP_UDEF) {
-            throw undefinedInstruction(emulator, backend, pc);
+            throw stopAt(emulator, backend, new GuestFaultException("Undefined instruction at " + pc + ": " + instruction(emulator, backend, pc),
+                    null, GuestFaultException.Kind.UNDEFINED, null, pc.peer));
         }
         if (intno == ARMEmulator.EXCP_DATA_ABORT) {
-            throw dataAbort(emulator, backend, pc);
+            // The kernel reports an atomic instruction, which also writes, as a read too
+            long address = emulator.is64Bit() ? UnalignedExclusive.getAddress64(backend, pc) : UnalignedExclusive.getAddress32(backend, pc);
+            throw stopAt(emulator, backend, new GuestFaultException("Data abort at " + pc + ": " + instruction(emulator, backend, pc),
+                    null, GuestFaultException.Kind.UNALIGNED, EventMemHook.UnmappedType.Read, address));
         }
         if (intno != ARMEmulator.EXCP_SWI) {
             throw new BackendException("intno=" + intno);
@@ -137,24 +192,16 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     }
 
     /**
-     * Unicorn reports an instruction it does not decode, or one that traps, as EXCP_UDEF with the pc at the instruction,
-     * and resuming would raise it again: after the debugger the run stops, with the pc and the instruction in the
-     * exception to throw.
+     * Unicorn reports an instruction it does not decode, or one that traps, as EXCP_UDEF, and an exclusive access that is
+     * not aligned as EXCP_DATA_ABORT, where it runs others that are not. The pc is at the instruction, and resuming would
+     * raise it again: the run stops, for a handler of the guest or after the debugger.
      */
-    private BackendException undefinedInstruction(Emulator<?> emulator, Backend backend, UnidbgPointer pc) {
-        createBreaker(emulator).debug("Undefined instruction (EXCP_UDEF) at " + pc);
+    private GuestFaultException stopAt(Emulator<?> emulator, Backend backend, GuestFaultException fault) {
+        if (!getSignals(emulator).handles(getCurrentThread(emulator), fault)) {
+            createBreaker(emulator).debug(fault.getMessage());
+        }
         backend.emu_stop();
-        return new BackendException("Undefined instruction at " + pc + ": " + instruction(emulator, backend, pc));
-    }
-
-    /**
-     * Unicorn raises EXCP_DATA_ABORT for an LDXR or an LDREX of an address that is not aligned, with the pc at the
-     * instruction, where it runs other loads that are not: as for EXCP_UDEF, the run stops after the debugger.
-     */
-    private BackendException dataAbort(Emulator<?> emulator, Backend backend, UnidbgPointer pc) {
-        createBreaker(emulator).debug("Data abort (EXCP_DATA_ABORT) at " + pc);
-        backend.emu_stop();
-        return new BackendException("Data abort at " + pc + ": " + instruction(emulator, backend, pc));
+        return fault;
     }
 
     private static String instruction(Emulator<?> emulator, Backend backend, UnidbgPointer pc) {

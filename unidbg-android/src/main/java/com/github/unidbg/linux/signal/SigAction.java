@@ -8,6 +8,7 @@ import com.sun.jna.Pointer;
 public abstract class SigAction extends UnidbgStructure implements SignalAction {
 
     private static final int SA_SIGINFO = 0x00000004;
+    private static final int SA_ONSTACK = 0x08000000;
     private static final int SA_RESTART = 0x10000000;
     private static final int SA_NODEFER = 0x40000000;
     private static final int SA_RESETHAND = 0x80000000;
@@ -72,6 +73,10 @@ public abstract class SigAction extends UnidbgStructure implements SignalAction 
      */
     public boolean interruptsCall() {
         return (getFlags() & SA_RESTART) == 0;
+    }
+
+    boolean runsOnAlternateStack() {
+        return (getFlags() & SA_ONSTACK) != 0;
     }
 
     public abstract long getMask();

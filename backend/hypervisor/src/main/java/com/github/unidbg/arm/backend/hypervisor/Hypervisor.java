@@ -48,6 +48,8 @@ public class Hypervisor implements Closeable {
     private static native int reg_set_tpidrro_el0(long handle, long value);
     private static native long reg_read_tpidrro_el0(long handle);
     private static native int reg_set_nzcv(long handle, long value);
+    private static native int reg_set_fp_status(long handle, boolean control, long value);
+    private static native long reg_read_fp_status(long handle, boolean control);
     private static native int reg_set_cpacr_el1(long handle, long value);
     private static native byte[] reg_read_vector(long handle, int index);
     private static native int reg_set_vector(long handle, int index, byte[] vector);
@@ -297,6 +299,18 @@ public class Hypervisor implements Closeable {
         }
         int ret = reg_set_nzcv(nativeHandle, value);
         checkReturnCode(ret);
+    }
+
+    /**
+     * @param control FPCR, otherwise FPSR
+     */
+    public void reg_set_fp_status(boolean control, long value) {
+        int ret = reg_set_fp_status(nativeHandle, control, value);
+        checkReturnCode(ret);
+    }
+
+    public long reg_read_fp_status(boolean control) {
+        return reg_read_fp_status(nativeHandle, control);
     }
 
     public void reg_set_cpacr_el1(long value) {

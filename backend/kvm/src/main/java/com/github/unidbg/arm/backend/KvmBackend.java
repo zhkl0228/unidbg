@@ -18,7 +18,6 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -507,16 +506,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
      * to no such hook, or an alignment fault, which unicorn raises as EXCP_DATA_ABORT for an exclusive. Gives the exception
      * to throw, the run stopped at the instruction.
      */
-    protected final KvmException handleAbort(int ec, long esr, long far) {
-        if (ec == EC_DATAABORT && (esr & 0x3f) == FSC_ALIGNMENT) {
-            return new KvmException("Unaligned memory access: address=0x" + Long.toHexString(far) + ", pc=0x" + Long.toHexString(kvm.reg_read_pc64()));
-        }
-        int fsc = (int) (esr & 0x3c); // the fault status code, without the level
-        boolean mapped = tables.isMapped(far); // a permission fault at a page EL1 alone reaches is one of unmapped memory
-        if (fsc != FSC_TRANSLATION && fsc != FSC_PERMISSION || mapped && fsc == FSC_TRANSLATION) {
-            throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +
-                    ", far=0x" + Long.toHexString(far) + ", mapped=" + mapped + ", pc=0x" + Long.toHexString(kvm.reg_read_pc64()));
-        }
+    protected final GuestFaultException handleAbort(int ec, long esr, long far) {
         long pc = kvm.reg_read_pc64();
         EventMemHook.UnmappedType type;
         if (ec == EC_INSNABORT) {
@@ -524,8 +514,17 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         } else {
             type = ((esr >> 6) & 1) != 0 ? EventMemHook.UnmappedType.Write : EventMemHook.UnmappedType.Read; // ISS.WnR
         }
+        if (ec == EC_DATAABORT && (esr & 0x3f) == FSC_ALIGNMENT) {
+            return GuestFaultException.unaligned(type, far, pc);
+        }
+        int fsc = (int) (esr & 0x3c); // the fault status code, without the level
+        boolean mapped = tables.isMapped(far); // a permission fault at a page EL1 alone reaches is one of unmapped memory
+        if (fsc != FSC_TRANSLATION && fsc != FSC_PERMISSION || mapped && fsc == FSC_TRANSLATION) {
+            throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +
+                    ", far=0x" + Long.toHexString(far) + ", mapped=" + mapped + ", pc=0x" + Long.toHexString(pc));
+        }
         if (mapped) {
-            return deniedAccess(type, far, pc);
+            return GuestFaultException.denied(type, far, pc);
         }
         int size = 4;
         long value = 0;
@@ -535,22 +534,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             value = access.value;
         }
         notifyUnmapped(type, far, size, value);
-        return invalidAccess(type, far, size, pc);
-    }
-
-    /**
-     * The exception to throw for an access the permissions of its page do not allow, which unicorn reports to no hook.
-     */
-    protected static KvmException deniedAccess(EventMemHook.UnmappedType type, long address, long pc) {
-        String where = ": address=0x" + Long.toHexString(address) + ", pc=0x" + Long.toHexString(pc);
-        switch (type) {
-            case Read:
-                return new KvmException("Read from non-readable memory" + where);
-            case Write:
-                return new KvmException("Write to write-protected memory" + where);
-            default:
-                return new KvmException("Fetch from non-executable memory" + where);
-        }
+        return GuestFaultException.unmapped(type, far, size, pc);
     }
 
     /**
@@ -572,14 +556,6 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         if (eventMemHook != null && (eventMemHookType & hookType) != 0) {
             eventMemHook.hook(this, address, size, value, eventMemHookUser, type);
         }
-    }
-
-    /**
-     * The exception to throw for an access to unmapped memory, the run stopped at the instruction.
-     */
-    protected static KvmException invalidAccess(EventMemHook.UnmappedType type, long address, int size, long pc) {
-        return new KvmException("Invalid memory " + type.name().toLowerCase(Locale.ROOT) + ": address=0x" + Long.toHexString(address) +
-                ", size=" + size + ", pc=0x" + Long.toHexString(pc));
     }
 
     /**

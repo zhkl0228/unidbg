@@ -4,6 +4,8 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.DynarmicFactory;
+import com.github.unidbg.arm.backend.HypervisorFactory;
+import com.github.unidbg.arm.backend.KvmFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.ios.DarwinFileIO;
@@ -11,6 +13,9 @@ import com.github.unidbg.memory.Memory;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 
 import static org.junit.Assert.assertEquals;
@@ -32,13 +37,25 @@ abstract class AbstractNativeTest {
     DarwinResolver libraryResolver = new DarwinResolver();
     Object[] arguments = {}; // of each function
     IOResolver<DarwinFileIO> files; // that only the harness has
+    Class<? extends BackendFactory> skipped; // the backend that cannot do what the functions take
 
     AbstractNativeTest(String libraryName) {
         this.libraryName = libraryName;
     }
 
+    /**
+     * As TestBackends of unidbg-android: -Dtest.hypervisor=true and -Dtest.kvm=true also test on what the machine has to
+     * have for it.
+     */
     static BackendFactory[] backendFactories() {
-        return new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)};
+        List<BackendFactory> factories = new ArrayList<>(Arrays.asList(new Unicorn2Factory(false), new DynarmicFactory(false)));
+        if (Boolean.getBoolean("test.hypervisor")) {
+            factories.add(new HypervisorFactory(false));
+        }
+        if (Boolean.getBoolean("test.kvm")) {
+            factories.add(new KvmFactory(false));
+        }
+        return factories.toArray(new BackendFactory[0]);
     }
 
     Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
@@ -47,6 +64,9 @@ abstract class AbstractNativeTest {
 
     final void check(String... symbolNames) throws IOException {
         for (BackendFactory factory : backendFactories()) {
+            if (factory.getClass() == skipped) {
+                continue;
+            }
             try (Emulator<DarwinFileIO> emulator = createEmulator(factory)) {
                 Memory memory = emulator.getMemory();
                 memory.setLibraryResolver(libraryResolver);

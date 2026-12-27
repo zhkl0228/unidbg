@@ -16,6 +16,7 @@ import java.nio.ByteOrder;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
+import java.util.function.Function;
 
 class Unicorn2Backend extends AbstractBackend implements Backend {
 
@@ -37,22 +38,30 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
                 unicorn.reg_write(ArmConst.UC_ARM_REG_CPSR, unicorn.reg_read(ArmConst.UC_ARM_REG_CPSR) & ~0xf8000000L); // NZCVQ
                 enableCounters();
             }
-            unicorn.hook_add_new(this::onInvalidAccess, UnicornConst.UC_HOOK_MEM_READ_UNMAPPED | UnicornConst.UC_HOOK_MEM_WRITE_UNMAPPED | UnicornConst.UC_HOOK_MEM_FETCH_UNMAPPED |
-                    UnicornConst.UC_HOOK_MEM_READ_PROT | UnicornConst.UC_HOOK_MEM_WRITE_PROT | UnicornConst.UC_HOOK_MEM_FETCH_PROT, null);
+            hookInvalidAccess(UnicornConst.UC_HOOK_MEM_READ_UNMAPPED, GuestFaultException.Kind.UNMAPPED, EventMemHook.UnmappedType.Read);
+            hookInvalidAccess(UnicornConst.UC_HOOK_MEM_WRITE_UNMAPPED, GuestFaultException.Kind.UNMAPPED, EventMemHook.UnmappedType.Write);
+            hookInvalidAccess(UnicornConst.UC_HOOK_MEM_FETCH_UNMAPPED, GuestFaultException.Kind.UNMAPPED, EventMemHook.UnmappedType.Fetch);
+            hookInvalidAccess(UnicornConst.UC_HOOK_MEM_READ_PROT, GuestFaultException.Kind.DENIED, EventMemHook.UnmappedType.Read);
+            hookInvalidAccess(UnicornConst.UC_HOOK_MEM_WRITE_PROT, GuestFaultException.Kind.DENIED, EventMemHook.UnmappedType.Write);
+            hookInvalidAccess(UnicornConst.UC_HOOK_MEM_FETCH_PROT, GuestFaultException.Kind.DENIED, EventMemHook.UnmappedType.Fetch);
         } catch (UnicornException e) {
             throw new BackendException(e);
         }
     }
 
     /**
-     * The access that ends the run, to unmapped memory or not allowed by the permissions, which the error does not name.
+     * Makes the exception for the access that ends the run, to unmapped memory or not allowed by the permissions, of the
+     * error, which does not name it.
      */
-    private String invalidAccess;
+    private Function<UnicornException, GuestFaultException> invalidAccess;
 
-    private boolean onInvalidAccess(Unicorn u, long address, int size, long value, Object user) {
-        long pc = u.reg_read(is64Bit ? Arm64Const.UC_ARM64_REG_PC : ArmConst.UC_ARM_REG_PC);
-        invalidAccess = "address=0x" + Long.toHexString(address) + ", size=" + size + ", pc=" + UnidbgPointer.pointer(emulator, pc);
-        return false;
+    private void hookInvalidAccess(int type, GuestFaultException.Kind kind, EventMemHook.UnmappedType access) {
+        unicorn.hook_add_new((u, address, size, value, user) -> {
+            long pc = u.reg_read(is64Bit ? Arm64Const.UC_ARM64_REG_PC : ArmConst.UC_ARM_REG_PC);
+            String where = ": address=0x" + Long.toHexString(address) + ", size=" + size + ", pc=" + UnidbgPointer.pointer(emulator, pc);
+            invalidAccess = e -> new GuestFaultException(e.getMessage() + where, e, kind, access, address);
+            return false;
+        }, type, null);
     }
 
     private static final int UC_ARM_REG_CP_REG = 139;
@@ -470,13 +479,21 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
             interrupted = unicorn.emu_start(begin, until, timeout, count);
         } catch (UnicornException e) {
             if (invalidAccess != null) {
-                String msg = e.getMessage() + ": " + invalidAccess;
+                GuestFaultException fault = invalidAccess.apply(e);
                 invalidAccess = null;
-                throw new BackendException(msg, e);
+                throw fault;
+            }
+            if (INVALID_INSTRUCTION.equals(e.getMessage())) {
+                throw GuestFaultException.undefined(e, reg_read(is64Bit ? Arm64Const.UC_ARM64_REG_PC : ArmConst.UC_ARM_REG_PC).longValue());
             }
             throw new BackendException(e);
         }
     }
+
+    /**
+     * How 32-bit code ends at an instruction that is undefined; 64-bit code calls the interrupt hooks for it.
+     */
+    private static final String INVALID_INSTRUCTION = "Invalid instruction (UC_ERR_INSN_INVALID)";
 
     @Override
     public boolean isReentrant() {

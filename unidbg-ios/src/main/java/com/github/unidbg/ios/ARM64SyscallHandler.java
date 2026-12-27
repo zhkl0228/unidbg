@@ -145,7 +145,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         UnidbgPointer pc = UnidbgPointer.register(emulator, Arm64Const.UC_ARM64_REG_PC);
 
         if (intno == ARMEmulator.EXCP_BKPT) { // brk
-            createBreaker(emulator).brk(pc, pc == null ? swi : (pc.getInt(0) >> 5) & 0xffff);
+            int instruction = pc.getInt(0);
+            handleBreakpoint(emulator, backend, pc, instruction >> 5 & 0xffff, Arm64Svc.isBrk(instruction));
             return;
         }
         checkSyscall(emulator, backend, intno, pc);
@@ -404,7 +405,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, sigpending(emulator));
                     return;
                 case 53:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sigaltstack(emulator));
+                    returnResult(emulator, sigaltstack(emulator));
                     return;
                 case 54:
                     returnResult(emulator, ioctl(emulator));
@@ -3153,7 +3154,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("sigaltstack nstack={}, ostack={}", nstack, ostack);
         }
-        return 0;
+        return getSignals(emulator).changeAlternateStack(getCurrentThread(emulator), nstack, ostack);
     }
 
     protected long gettimeofday(Emulator<?> emulator) {

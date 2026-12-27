@@ -29,6 +29,7 @@ public class GoTest {
                 Module module = memory.load(new File("src/test/resources/example_binaries/libgo_library.dylib"));
                 assertEquals("ios", string(emulator, module.callFunction(emulator, "_go_started")));
                 assertEquals(4950, module.callFunction(emulator, "_go_routines", 100).longValue());
+                assertEquals("runtime error: invalid memory address or nil pointer dereference", string(emulator, module.callFunction(emulator, "_go_panic", 0)));
             }
         }
     }

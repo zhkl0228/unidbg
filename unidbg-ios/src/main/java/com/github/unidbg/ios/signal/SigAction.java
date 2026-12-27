@@ -9,6 +9,7 @@ import com.sun.jna.Pointer;
  */
 public final class SigAction implements SignalAction {
 
+    private static final int SA_ONSTACK = 0x0001; /* take signal on signal stack */
     private static final int SA_RESTART = 0x0002; /* restart system on signal return */
     private static final int SA_RESETHAND = 0x0004; /* reset to SIG_DFL when taking signal */
     private static final int SA_NODEFER = 0x0010; /* don't mask the signal we're delivering */
@@ -88,6 +89,10 @@ public final class SigAction implements SignalAction {
      */
     public boolean interruptsCall() {
         return (flags & SA_RESTART) == 0;
+    }
+
+    boolean runsOnAlternateStack() {
+        return (flags & SA_ONSTACK) != 0;
     }
 
     public boolean needSigInfo() {

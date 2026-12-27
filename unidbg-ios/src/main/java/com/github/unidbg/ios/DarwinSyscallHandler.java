@@ -1488,7 +1488,8 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     private Signals signals;
 
-    private Signals getSignals(Emulator<?> emulator) {
+    @Override
+    protected final Signals getSignals(Emulator<?> emulator) {
         if (signals == null) {
             signals = new Signals(emulator);
         }
@@ -1721,11 +1722,6 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
         set.setInt(0, (int) pending);
         return 0;
-    }
-
-    private Task getCurrentThread(Emulator<?> emulator) {
-        Task task = emulator.get(Task.TASK_KEY);
-        return getSignals(emulator).getThread(task.getId());
     }
 
     protected final int sigwait(Emulator<?> emulator) {

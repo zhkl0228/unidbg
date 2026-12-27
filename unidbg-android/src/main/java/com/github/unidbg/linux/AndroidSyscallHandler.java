@@ -1384,9 +1384,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return ret;
     }
 
-    /**
-     * The fds are bitmaps, read and written an int of 32 of them at a time.
-     */
     protected int sigaltstack(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         Pointer ss = context.getPointerArg(0);
@@ -1394,7 +1391,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("sigaltstack ss={}, old_ss={}", ss, old_ss);
         }
-        return 0;
+        Signals signals = getSignals(emulator);
+        return signals.changeAlternateStack(signals.getThread(getCurrentThreadId(emulator)), ss, old_ss);
     }
 
     private static final int RENAME_NOREPLACE = 1;
@@ -1506,7 +1504,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     private Signals signals;
 
-    private Signals getSignals(Emulator<?> emulator) {
+    @Override
+    protected final Signals getSignals(Emulator<?> emulator) {
         if (signals == null) {
             signals = new Signals(emulator);
         }

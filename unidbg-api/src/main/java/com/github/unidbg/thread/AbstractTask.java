@@ -1,6 +1,7 @@
 package com.github.unidbg.thread;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.signal.AlternateStack;
 import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalTask;
 
@@ -37,6 +38,18 @@ abstract class AbstractTask extends BaseTask implements Task {
     @Override
     public void setSigPendingSet(SigSet sigPendingSet) {
         this.sigPendingSet = sigPendingSet;
+    }
+
+    private AlternateStack alternateStack;
+
+    @Override
+    public AlternateStack getAlternateStack() {
+        return alternateStack;
+    }
+
+    @Override
+    public void setAlternateStack(AlternateStack alternateStack) {
+        this.alternateStack = alternateStack;
     }
 
     @Override

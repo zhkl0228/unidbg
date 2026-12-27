@@ -449,4 +449,11 @@ public interface Backend {
         };
     }
 
+    /**
+     * From now on all registers are those of the instruction when an access faults: the guest has a handler, after which
+     * its code goes on there. Those that are so anyway have nothing to do.
+     */
+    default void enableExactFaults() {
+    }
+
 }

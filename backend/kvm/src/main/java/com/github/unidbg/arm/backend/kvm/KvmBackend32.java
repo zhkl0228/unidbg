@@ -3,7 +3,6 @@ package com.github.unidbg.arm.backend.kvm;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.BackendException;
-import com.github.unidbg.arm.backend.EventMemHook;
 import com.github.unidbg.arm.backend.KvmBackend;
 import com.github.unidbg.arm.backend.ReadHook;
 import com.github.unidbg.arm.backend.WriteHook;
@@ -95,20 +94,7 @@ public class KvmBackend32 extends KvmBackend {
         super(emulator, kvm);
         // The guest records the accesses while every hook only looks
         this.watchpoints = new KvmWatchpoints(kvm, tables, this, (watching, replayable) -> setWatchRing(watching && replayable));
-        this.alignmentFixup = new AlignmentFixup(kvm, tables, new AlignmentFixup.Faults() {
-            @Override
-            public void notifyUnmapped(EventMemHook.UnmappedType type, long address, int size, long value) {
-                KvmBackend32.this.notifyUnmapped(type, address, size, value);
-            }
-            @Override
-            public KvmException invalidAccess(EventMemHook.UnmappedType type, long address, int size, long pc) {
-                return KvmBackend.invalidAccess(type, address, size, pc);
-            }
-            @Override
-            public KvmException deniedAccess(EventMemHook.UnmappedType type, long address, long pc) {
-                return KvmBackend.deniedAccess(type, address, pc);
-            }
-        });
+        this.alignmentFixup = new AlignmentFixup(kvm, tables, this::notifyUnmapped);
     }
 
     @Override
@@ -565,6 +551,10 @@ public class KvmBackend32 extends KvmBackend {
         enableVFP(false);
     }
 
+    /** The bits of FPSCR that the CPU has in FPSR and in FPCR: the flags, and the modes of the arithmetic. */
+    private static final long FPSCR_STATUS = 0xf800009fL;
+    private static final long FPSCR_CONTROL = 0x07f79f00L;
+
     @Override
     public Number reg_read(int regId) throws BackendException {
         if (replaying()) {
@@ -594,6 +584,8 @@ public class KvmBackend32 extends KvmBackend {
                     return kvm.reg_read_pc64() & 0xffffffffL;
                 case ArmConst.UC_ARM_REG_CPSR:
                     return kvm.reg_read_nzcv() & 0xffffffffL;
+                case ArmConst.UC_ARM_REG_FPSCR:
+                    return kvm.reg_read_fp_status(false) & FPSCR_STATUS | kvm.reg_read_fp_status(true) & FPSCR_CONTROL;
                 case ArmConst.UC_ARM_REG_C1_C0_2:
                     return kvm.reg_read_cpacr_el1();
                 case ArmConst.UC_ARM_REG_C13_C0_3:
@@ -679,6 +671,10 @@ public class KvmBackend32 extends KvmBackend {
                     }
                     break;
                 }
+                case ArmConst.UC_ARM_REG_FPSCR:
+                    kvm.reg_set_fp_status(false, value.longValue() & FPSCR_STATUS);
+                    kvm.reg_set_fp_status(true, value.longValue() & FPSCR_CONTROL);
+                    break;
                 case ArmConst.UC_ARM_REG_FPEXC:
                     kvm.reg_set_fpexc(value.longValue() & 0xffffffffL);
                     break;

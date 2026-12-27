@@ -31,8 +31,8 @@ Thumb EL0.
   the 64-byte loads and stores and the 128-bit atomics.
 - The guest leaves the atomic memory operations to the host, as it does the exclusive, SIMD and FP loads and stores:
   each one a watchpoint stops takes a VM exit, a `ReplayableReadHook` or `ReplayableWriteHook` too.
-- An atomic memory operation or an exclusive not aligned throws where the core cannot do it, one with FEAT_LSE2 only
-  across a 16-byte boundary. unicorn2 raises a data abort for any not aligned.
+- An atomic memory operation or an exclusive not aligned faults, with `SIGBUS` for a guest that handles it, where the core
+  cannot do it: one with FEAT_LSE2 only across a 16-byte boundary. unicorn2 raises a data abort for any not aligned.
 - A load or store that runs into memory EL0 may not use faults with nothing done, where unicorn2 has written the bytes
   before the fault, or loaded them into a SIMD register. The hooks hear of the same accesses.
 - Without a code hook, a store-exclusive to an address watched for writes but not for reads cannot see the

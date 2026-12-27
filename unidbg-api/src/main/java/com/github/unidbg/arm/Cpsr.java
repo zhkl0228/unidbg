@@ -139,7 +139,7 @@ public class Cpsr {
     /**
      * The code goes on elsewhere, out of any IT block.
      */
-    void leaveIt() {
+    public void leaveIt() {
         setItState(0);
     }
 

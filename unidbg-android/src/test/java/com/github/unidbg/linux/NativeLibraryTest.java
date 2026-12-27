@@ -33,6 +33,15 @@ abstract class NativeLibraryTest {
     @Rule
     public final Timeout timeout = new Timeout(2, TimeUnit.MINUTES);
 
+    private Class<? extends BackendFactory> skipped;
+
+    /**
+     * The test does without this backend, which cannot do what it takes.
+     */
+    final void skip(Class<? extends BackendFactory> skipped) {
+        this.skipped = skipped;
+    }
+
     final void check(int expected, String function) throws IOException {
         check64(expected, function);
         check32(expected, function);
@@ -81,6 +90,9 @@ abstract class NativeLibraryTest {
     }
 
     private void check(int expected, String function, AndroidEmulatorBuilder builder, BackendFactory factory, int sdk, String abi) throws IOException {
+        if (factory.getClass() == skipped) {
+            return;
+        }
         try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
             Memory memory = emulator.getMemory();
             memory.setLibraryResolver(new AndroidResolver(sdk));

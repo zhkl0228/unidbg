@@ -14,9 +14,15 @@ public interface SignalTask extends RunnableTask {
     boolean interruptsCall(boolean limited);
 
     /**
-     * The handler has returned, after one that interrupted it jumped back to it: {@link #callHandler} does not see that.
+     * The handler has returned.
+     *
+     * @param interrupted the code that it interrupted, which goes on
      */
-    default void onReturn(AbstractEmulator<?> emulator) {
-    }
+    void onReturn(AbstractEmulator<?> emulator, RunnableTask interrupted);
+
+    /**
+     * @return whether the stack pointer is one of the handler, which has not jumped out of it then
+     */
+    boolean isOnStack(long sp);
 
 }

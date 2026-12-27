@@ -1863,6 +1863,33 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
 
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    reg_set_fp_status
+ * Signature: (JZJ)I
+ */
+JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_reg_1set_1fp_1status
+  (JNIEnv *env, jclass clazz, jlong handle, jboolean control, jlong value) {
+  t_hypervisor_cpu cpu = get_hypervisor_cpu(env, (t_hypervisor) handle);
+  if (!cpu) return -1;
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu->vcpu, control ? HV_REG_FPCR : HV_REG_FPSR, value));
+  return 0;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    reg_read_fp_status
+ * Signature: (JZ)J
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_reg_1read_1fp_1status
+  (JNIEnv *env, jclass clazz, jlong handle, jboolean control) {
+  t_hypervisor_cpu cpu = get_hypervisor_cpu(env, (t_hypervisor) handle);
+  if (!cpu) return 0;
+  uint64_t value = 0;
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu->vcpu, control ? HV_REG_FPCR : HV_REG_FPSR, &value));
+  return (jlong) value;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    reg_set_cpacr_el1
  * Signature: (JJ)I
  */

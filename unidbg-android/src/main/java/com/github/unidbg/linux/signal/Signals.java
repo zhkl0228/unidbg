@@ -1,11 +1,17 @@
 package com.github.unidbg.linux.signal;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.backend.GuestFaultException;
+import com.github.unidbg.signal.AbstractSignalTask;
 import com.github.unidbg.signal.AbstractSignals;
+import com.github.unidbg.signal.AlternateStack;
 import com.github.unidbg.signal.SigSet;
+import com.github.unidbg.signal.SignalContext;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
 import com.github.unidbg.thread.Task;
+import com.github.unidbg.unix.UnixEmulator;
+import com.sun.jna.Pointer;
 import org.apache.commons.codec.binary.Hex;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,7 +26,11 @@ public class Signals extends AbstractSignals<SigAction> {
 
     private static final Logger log = LoggerFactory.getLogger(Signals.class);
 
+    private static final int SIGILL = 4;
+    private static final int SIGTRAP = 5;
+    private static final int SIGBUS = 7;
     public static final int SIGKILL = 9;
+    private static final int SIGSEGV = 11;
     public static final int SIGPIPE = 13;
     public static final int SIGALRM = 14;
     public static final int SIGCHLD = 17;
@@ -45,13 +55,20 @@ public class Signals extends AbstractSignals<SigAction> {
     /** The si_code of the SIGCHLD of a child that called _exit. */
     private static final int CLD_EXITED = 1;
 
+    /** The si_code of the signals of a fault. */
+    private static final int SEGV_MAPERR = 1;
+    private static final int SEGV_ACCERR = 2;
+    private static final int BUS_ADRALN = 1;
+    private static final int TRAP_BRKPT = 1;
+    private static final int ILL_ILLOPC = 1;
+
     public static final int SIGINFO_SIZE = 128;
 
     private final PendingSignals processPending = new PendingSignals();
     private final SignalTimers timers;
 
     public Signals(Emulator<?> emulator) {
-        super(emulator, IGNORED_BY_DEFAULT);
+        super(emulator, IGNORED_BY_DEFAULT, bit(SIGSEGV) | bit(SIGBUS));
         this.timers = new SignalTimers(this, () -> emulator.getThreadDispatcher().getRunNanos());
     }
 
@@ -165,7 +182,7 @@ public class Signals extends AbstractSignals<SigAction> {
         }
         SigAction action = getAction(signum);
         if (action != null && action.hasHandler()) {
-            addHandler(task, new SignalTask(signum, action, take(info), this));
+            addHandler(task, new SignalTask(signum, action, take(info), null, this));
             return true;
         }
         if (isIgnored(signum) || signum == SIGPIPE) { // which the VM blocks in the threads of an app
@@ -174,6 +191,123 @@ public class Signals extends AbstractSignals<SigAction> {
             log.warn("Signal {} has no handler, on a device it ends or stops the process. It goes on, LR={}", signum, emulator.getContext().getLRPointer());
         }
         return false;
+    }
+
+    @Override
+    protected int getSignum(GuestFaultException fault) {
+        switch (fault.getKind()) {
+            case UNMAPPED:
+            case DENIED:
+                return SIGSEGV;
+            case UNALIGNED:
+                return SIGBUS;
+            case BREAKPOINT:
+                return SIGTRAP;
+            case UNDEFINED:
+                return SIGILL;
+            default:
+                throw new IllegalArgumentException(fault.getKind().name(), fault);
+        }
+    }
+
+    private static int getCode(GuestFaultException fault) {
+        switch (fault.getKind()) {
+            case UNMAPPED:
+                return SEGV_MAPERR;
+            case DENIED:
+                return SEGV_ACCERR;
+            case UNALIGNED:
+                return BUS_ADRALN;
+            case BREAKPOINT:
+                return TRAP_BRKPT;
+            case UNDEFINED:
+                return ILL_ILLOPC;
+            default:
+                throw new IllegalArgumentException(fault.getKind().name(), fault);
+        }
+    }
+
+    @Override
+    protected AbstractSignalTask createHandler(int signum, SigAction action, GuestFaultException fault) {
+        ByteBuffer buffer = createBuffer(signum, getCode(fault));
+        if (emulator.is64Bit()) {
+            buffer.putLong(fault.getAddress()); // si_addr
+        } else {
+            buffer.putInt((int) fault.getAddress());
+        }
+        return new SignalTask(signum, action, buffer.array(), fault, this);
+    }
+
+    @Override
+    protected SignalContext createContext() {
+        return emulator.is64Bit() ? new LinuxSignalContext64(emulator, this) : new LinuxSignalContext32(emulator, this);
+    }
+
+    private static final int SS_ONSTACK = 1;
+    private static final int SS_DISABLE = 2;
+
+    private static final int MINSIGSTKSZ_64 = 5120;
+    private static final int MINSIGSTKSZ_32 = 2048;
+
+    /**
+     * @param ss    struct sigaltstack
+     * @param flags those of a thread that has the stack
+     */
+    void writeStack(Pointer ss, AlternateStack stack, int flags) {
+        int pointerSize = emulator.getPointerSize();
+        ss.setInt(pointerSize, stack == null ? SS_DISABLE : flags);
+        if (emulator.is64Bit()) {
+            ss.setLong(0, stack == null ? 0 : stack.getAddress());
+            ss.setLong(pointerSize * 2L, stack == null ? 0 : stack.getSize());
+        } else {
+            ss.setInt(0, stack == null ? 0 : (int) stack.getAddress());
+            ss.setInt(pointerSize * 2L, stack == null ? 0 : (int) stack.getSize());
+        }
+    }
+
+    /**
+     * @return null when the struct has the thread do without
+     */
+    AlternateStack readStack(Pointer ss) {
+        int pointerSize = emulator.getPointerSize();
+        int flags = ss.getInt(pointerSize);
+        if (flags == SS_DISABLE) {
+            return null;
+        }
+        if (emulator.is64Bit()) {
+            return new AlternateStack(ss.getLong(0), ss.getLong(pointerSize * 2L));
+        }
+        return new AlternateStack(ss.getInt(0) & 0xffffffffL, ss.getInt(pointerSize * 2L) & 0xffffffffL);
+    }
+
+    /**
+     * @param ss  struct sigaltstack, null to only ask
+     * @param old null when the caller does not ask
+     * @return 0 or the negative errno
+     */
+    public int changeAlternateStack(Task thread, Pointer ss, Pointer old) {
+        SignalOps signalOps = emulator.getThreadDispatcher().getSignalOps(thread);
+        AlternateStack last = signalOps.getAlternateStack();
+        boolean onStack = last != null && last.contains(emulator.getContext().getStackPointer().peer);
+        if (ss != null) {
+            if (onStack) {
+                return -UnixEmulator.EPERM;
+            }
+            int flags = ss.getInt(emulator.getPointerSize());
+            if (flags != 0 && flags != SS_ONSTACK && flags != SS_DISABLE) {
+                log.warn("sigaltstack flags=0x{}, LR={}", Integer.toHexString(flags), emulator.getContext().getLRPointer());
+                return -UnixEmulator.EINVAL;
+            }
+            AlternateStack stack = readStack(ss);
+            if (stack != null && stack.getSize() < (emulator.is64Bit() ? MINSIGSTKSZ_64 : MINSIGSTKSZ_32)) {
+                return -UnixEmulator.ENOMEM;
+            }
+            signalOps.setAlternateStack(stack);
+        }
+        if (old != null) {
+            writeStack(old, last, onStack ? SS_ONSTACK : 0);
+        }
+        return 0;
     }
 
     private void onIgnored(SignalInfo info) {

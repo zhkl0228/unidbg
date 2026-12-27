@@ -1,6 +1,7 @@
 package com.github.unidbg.thread;
 
 import com.github.unidbg.AbstractEmulator;
+import com.github.unidbg.signal.AlternateStack;
 import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.SignalTask;
@@ -288,6 +289,10 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             setRunning(task, task);
             task.restoreContext(emulator);
             long interrupted = emulator.getContext().getStackPointer().peer;
+            RunnableTask code = getInterruptedCode(task, signalTask);
+            if (code != task) {
+                code.restoreContext(emulator);
+            }
             log.debug("Start run signalTask={}", signalTask);
             try {
                 this.runningTask = signalTask;
@@ -303,7 +308,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                         finish(task, ret);
                         return false;
                     } else {
-                        ((SignalTask) left).onReturn(emulator);
+                        ((SignalTask) left).onReturn(emulator, getInterruptedCode(task, (SignalTask) left));
                         finish(task, (SignalTask) left, ret);
                     }
                     if (task.isFinish()) {
@@ -315,6 +320,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                     signalTask.saveContext(emulator);
                     return false;
                 }
+                signalTask.onReturn(emulator, code);
                 finish(task, signalTask, ret);
             } catch (PopContextException e) {
                 this.runningTask.popContext(emulator);
@@ -325,6 +331,22 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     }
 
     /**
+     * @return the task whose code goes on after the handler: of the handler that ran when the signal came, if any
+     */
+    private static RunnableTask getInterruptedCode(Task task, SignalTask signalTask) {
+        RunnableTask code = task;
+        for (SignalTask former : task.getSignalTaskList()) {
+            if (former == signalTask) {
+                break;
+            }
+            if (former.isContextSaved()) { // else it has yet to run, after this one
+                code = former;
+            }
+        }
+        return code;
+    }
+
+    /**
      * A handler may jump to the code it interrupted, with siglongjmp, and never return.
      *
      * @param interrupted the stack pointer of the task when the signal came: the code that is left to jump to is above
@@ -332,11 +354,13 @@ public class UniThreadDispatcher implements ThreadDispatcher {
      */
     private RunnableTask getInterruptedTask(Task task, SignalTask signalTask, long interrupted) {
         long sp = emulator.getContext().getStackPointer().peer;
-        if (((BaseTask) signalTask).isOnStack(emulator, sp)) {
+        if (signalTask.isOnStack(sp)) {
             return null;
         }
-        for (SignalTask former : task.getSignalTaskList()) {
-            if (((BaseTask) former).isOnStack(emulator, sp)) {
+        List<SignalTask> signalTasks = task.getSignalTaskList();
+        Collections.reverse(signalTasks); // the last on a stack is the lowest
+        for (SignalTask former : signalTasks) {
+            if (former.isOnStack(sp)) {
                 return former;
             }
         }
@@ -490,6 +514,18 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     @Override
     public SigSet getSigPendingSet() {
         return mainThreadSigPendingSet;
+    }
+
+    private AlternateStack mainThreadAlternateStack;
+
+    @Override
+    public AlternateStack getAlternateStack() {
+        return mainThreadAlternateStack;
+    }
+
+    @Override
+    public void setAlternateStack(AlternateStack alternateStack) {
+        this.mainThreadAlternateStack = alternateStack;
     }
 
     @Override

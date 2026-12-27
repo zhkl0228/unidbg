@@ -8,4 +8,10 @@ public interface SignalOps {
     SigSet getSigPendingSet();
     void setSigPendingSet(SigSet sigPendingSet);
 
+    /**
+     * @return null without one
+     */
+    AlternateStack getAlternateStack();
+    void setAlternateStack(AlternateStack alternateStack);
+
 }

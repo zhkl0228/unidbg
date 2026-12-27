@@ -30,6 +30,8 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
         }
     }
 
+    /** The exceptions of dynarmic up to this one are for instructions that are undefined, reserved or unpredictable. */
+    private static final int LAST_EXCEPTION_UNDEFINED = 2;
     private static final int EXCEPTION_BREAKPOINT = 8;
 
     @Override
@@ -46,6 +48,10 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
                     rearmBreakPoint();
                 }
             }
+        }
+        if (exception <= LAST_EXCEPTION_UNDEFINED) {
+            undefinedInstruction();
+            return false;
         }
         try {
             emulator.attach().debug("Dynarmic exception=" + exception);
@@ -107,8 +113,41 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
         try {
             interrupted = dynarmic.emu_start(begin);
         } catch (DynarmicException e) {
-            throw new BackendException(e);
+            throw toBackendException(e);
         }
+    }
+
+    private static final String UNDECODED = "Dynarmic cannot decode the instruction at pc=0x";
+
+    /**
+     * The native code tells in words what faults, see abort_access and fail_at in dynarmic.cpp.
+     */
+    private static BackendException toBackendException(DynarmicException e) {
+        if (String.valueOf(e.getMessage()).startsWith(UNDECODED)) { // the guest runs on a CPU that does not know it either
+            String pc = e.getMessage().substring(UNDECODED.length()).split("[ :]")[0];
+            return GuestFaultException.undefined(e, Long.parseUnsignedLong(pc, 16));
+        }
+        String[] words = String.valueOf(e.getMessage()).split(": address=0x|, size=");
+        switch (words[0]) {
+            case "Invalid memory read":
+                return toFault(e, GuestFaultException.Kind.UNMAPPED, EventMemHook.UnmappedType.Read, words[1]);
+            case "Invalid memory write":
+                return toFault(e, GuestFaultException.Kind.UNMAPPED, EventMemHook.UnmappedType.Write, words[1]);
+            case "Invalid memory fetch":
+                return toFault(e, GuestFaultException.Kind.UNMAPPED, EventMemHook.UnmappedType.Fetch, words[1]);
+            case "Read from non-readable memory":
+                return toFault(e, GuestFaultException.Kind.DENIED, EventMemHook.UnmappedType.Read, words[1]);
+            case "Write to write-protected memory":
+                return toFault(e, GuestFaultException.Kind.DENIED, EventMemHook.UnmappedType.Write, words[1]);
+            case "Fetch from non-executable memory":
+                return toFault(e, GuestFaultException.Kind.DENIED, EventMemHook.UnmappedType.Fetch, words[1]);
+            default:
+                return new BackendException(e);
+        }
+    }
+
+    private static GuestFaultException toFault(DynarmicException e, GuestFaultException.Kind kind, EventMemHook.UnmappedType access, String address) {
+        return new GuestFaultException(e.getMessage(), e, kind, access, Long.parseUnsignedLong(address, 16));
     }
 
     private boolean interrupted;
@@ -632,8 +671,8 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
      * after, a ring of records at a time: see {@link #onSteps(int)}.
      */
     private void updateMemoryHooks() {
-        int reads = 0;
-        boolean replayable = memoryHooks.length > 0;
+        int reads = exactFaults ? 1 : 0;
+        boolean replayable = exactFaults || memoryHooks.length > 0;
         for (HookedMemory hooked : memoryHooks) {
             if (hooked.readHook != null) {
                 reads++;
@@ -641,8 +680,12 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
             replayable &= hooked.replayable;
         }
         long[] readRanges = new long[reads * 2];
-        long[] writeRanges = new long[(memoryHooks.length - reads) * 2];
+        long[] writeRanges = new long[(memoryHooks.length + (exactFaults ? 1 : 0) - reads) * 2];
         int r = 0, w = 0;
+        if (exactFaults) {
+            readRanges[r++] = NO_MEMORY;
+            readRanges[r++] = NO_MEMORY;
+        }
         for (HookedMemory hooked : memoryHooks) {
             if (hooked.readHook != null) {
                 readRanges[r++] = hooked.begin;
@@ -656,6 +699,26 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
             installStepRing();
         }
         dynarmic.set_memory_hooks(readRanges, writeRanges, replayable);
+    }
+
+    /**
+     * An address that has no memory in 32-bit or in 64-bit code.
+     */
+    private static final long NO_MEMORY = -1L;
+
+    private boolean exactFaults;
+
+    /**
+     * While there are read or write hooks, whichever memory they cover, the JIT stores each register before each access,
+     * see set_memory_hooks in dynarmic.cpp: otherwise it leaves out those that the same block writes again later. That
+     * takes about a third more time.
+     */
+    @Override
+    public void enableExactFaults() {
+        if (!exactFaults) {
+            exactFaults = true;
+            updateMemoryHooks();
+        }
     }
 
     /**

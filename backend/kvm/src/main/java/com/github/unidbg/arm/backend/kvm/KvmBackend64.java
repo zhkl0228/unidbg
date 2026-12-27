@@ -535,6 +535,9 @@ public class KvmBackend64 extends KvmBackend {
                     return kvm.reg_read64(30);
                 case Arm64Const.UC_ARM64_REG_NZCV:
                     return kvm.reg_read_nzcv() & NZCV_MASK;
+                case Arm64Const.UC_ARM64_REG_FPSR:
+                case Arm64Const.UC_ARM64_REG_FPCR:
+                    return kvm.reg_read_fp_status(regId == Arm64Const.UC_ARM64_REG_FPCR);
                 case Arm64Const.UC_ARM64_REG_TPIDR_EL0:
                     return kvm.reg_read_tpidr_el0();
                 case Arm64Const.UC_ARM64_REG_TPIDRRO_EL0:
@@ -670,6 +673,10 @@ public class KvmBackend64 extends KvmBackend {
                     break;
                 case Arm64Const.UC_ARM64_REG_NZCV:
                     kvm.reg_set_nzcv(kvm.reg_read_nzcv() & ~NZCV_MASK | value.longValue() & NZCV_MASK);
+                    break;
+                case Arm64Const.UC_ARM64_REG_FPSR:
+                case Arm64Const.UC_ARM64_REG_FPCR:
+                    kvm.reg_set_fp_status(regId == Arm64Const.UC_ARM64_REG_FPCR, value.longValue() & 0xffffffffL);
                     break;
                 default:
                     throw new KvmException("regId=" + regId);

@@ -35,6 +35,10 @@ public abstract class Arm64Svc implements Svc {
         return new byte[]{(byte) brk, (byte) (brk >>> 8), (byte) (brk >>> 16), (byte) (brk >>> 24)};
     }
 
+    public static boolean isBrk(int instruction) {
+        return (instruction & 0xffe0001f) == 0xd4200000;
+    }
+
     private final String name;
 
     public Arm64Svc() {

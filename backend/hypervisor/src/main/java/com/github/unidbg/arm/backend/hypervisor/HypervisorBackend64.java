@@ -517,37 +517,34 @@ public class HypervisorBackend64 extends HypervisorBackend {
         return true;
     }
 
+    private static final int FSC_ALIGNMENT = 0x21;
     private static final int FSC_TRANSLATION = 0x04;
     private static final int FSC_PERMISSION = 0x0c;
 
     /**
      * An abort of an access EL0 made at far, to memory no page maps, which is reported as unicorn reports an access to
      * unmapped memory, to the {@link EventMemHook}, or to a page whose permissions do not allow it, which unicorn reports
-     * to no such hook. Gives the exception to throw, the run stopped at the instruction.
+     * to no such hook, or an alignment fault, which unicorn raises as EXCP_DATA_ABORT for an exclusive. Gives the exception
+     * to throw, the run stopped at the instruction.
      */
-    private HypervisorException handleAbort(int ec, long esr, long far, long pc) {
-        int fsc = (int) (esr & 0x3c); // the fault status code, without the level
-        boolean mapped = tables.isMapped(far); // a permission fault at a page EL1 alone reaches is one of unmapped memory
-        if (fsc != FSC_TRANSLATION && fsc != FSC_PERMISSION || mapped && fsc == FSC_TRANSLATION) {
-            throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +
-                    ", far=0x" + Long.toHexString(far) + ", mapped=" + mapped + ", pc=0x" + Long.toHexString(pc));
-        }
+    private GuestFaultException handleAbort(int ec, long esr, long far, long pc) {
         EventMemHook.UnmappedType type;
         if (ec == EC_INSNABORT) {
             type = EventMemHook.UnmappedType.Fetch;
         } else {
             type = ((esr >> 6) & 1) != 0 ? EventMemHook.UnmappedType.Write : EventMemHook.UnmappedType.Read; // ISS.WnR
         }
+        if (ec != EC_INSNABORT && (esr & 0x3f) == FSC_ALIGNMENT) {
+            return GuestFaultException.unaligned(type, far, pc);
+        }
+        int fsc = (int) (esr & 0x3c); // the fault status code, without the level
+        boolean mapped = tables.isMapped(far); // a permission fault at a page EL1 alone reaches is one of unmapped memory
+        if (fsc != FSC_TRANSLATION && fsc != FSC_PERMISSION || mapped && fsc == FSC_TRANSLATION) {
+            throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +
+                    ", far=0x" + Long.toHexString(far) + ", mapped=" + mapped + ", pc=0x" + Long.toHexString(pc));
+        }
         if (mapped) {
-            String where = ": address=0x" + Long.toHexString(far) + ", pc=0x" + Long.toHexString(pc);
-            switch (type) {
-                case Read:
-                    return new HypervisorException("Read from non-readable memory" + where);
-                case Write:
-                    return new HypervisorException("Write to write-protected memory" + where);
-                default:
-                    return new HypervisorException("Fetch from non-executable memory" + where);
-            }
+            return GuestFaultException.denied(type, far, pc);
         }
         int size = 4;
         long value = 0;
@@ -559,8 +556,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
         if (eventMemHookNotifier != null) {
             eventMemHookNotifier.notify(type, far, size, value);
         }
-        return new HypervisorException("Invalid memory " + type.name().toLowerCase(Locale.ROOT) + ": address=0x" + Long.toHexString(far) +
-                ", size=" + size + ", pc=0x" + Long.toHexString(pc));
+        return GuestFaultException.unmapped(type, far, size, pc);
     }
 
     /**
@@ -1118,6 +1114,10 @@ public class HypervisorBackend64 extends HypervisorBackend {
                     case Arm64Const.UC_ARM64_REG_NZCV:
                         hypervisor.reg_set_nzcv(hypervisor.reg_read_nzcv() & ~NZCV_MASK | value.longValue() & NZCV_MASK);
                         break;
+                    case Arm64Const.UC_ARM64_REG_FPSR:
+                    case Arm64Const.UC_ARM64_REG_FPCR:
+                        hypervisor.reg_set_fp_status(regId == Arm64Const.UC_ARM64_REG_FPCR, value.longValue() & 0xffffffffL);
+                        break;
                     case Arm64Const.UC_ARM64_REG_CPACR_EL1:
                         hypervisor.reg_set_cpacr_el1(value.longValue());
                         break;
@@ -1156,6 +1156,9 @@ public class HypervisorBackend64 extends HypervisorBackend {
                         return hypervisor.reg_read_tpidr_el0();
                     case Arm64Const.UC_ARM64_REG_TPIDRRO_EL0:
                         return hypervisor.reg_read_tpidrro_el0();
+                    case Arm64Const.UC_ARM64_REG_FPSR:
+                    case Arm64Const.UC_ARM64_REG_FPCR:
+                        return hypervisor.reg_read_fp_status(regId == Arm64Const.UC_ARM64_REG_FPCR);
                     case Arm64Const.UC_ARM64_REG_CPACR_EL1:
                         return hypervisor.reg_read_cpacr_el1();
                     default:

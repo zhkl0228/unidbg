@@ -117,7 +117,8 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         UnidbgPointer pc = UnidbgPointer.register(emulator, Arm64Const.UC_ARM64_REG_PC);
 
         if (intno == ARMEmulator.EXCP_BKPT) { // brk
-            createBreaker(emulator).brk(pc, pc == null ? swi : (pc.getInt(0) >> 5) & 0xffff);
+            int instruction = pc.getInt(0);
+            handleBreakpoint(emulator, backend, pc, instruction >> 5 & 0xffff, Arm64Svc.isBrk(instruction));
             return;
         }
         if (intno == ARMEmulator.EXCP_UDEF && emulateIdRegister(backend, pc)) {

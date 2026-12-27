@@ -1,11 +1,17 @@
 package com.github.unidbg.ios.signal;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.backend.GuestFaultException;
+import com.github.unidbg.signal.AbstractSignalTask;
 import com.github.unidbg.signal.AbstractSignals;
+import com.github.unidbg.signal.AlternateStack;
 import com.github.unidbg.signal.SigSet;
+import com.github.unidbg.signal.SignalContext;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
 import com.github.unidbg.thread.Task;
+import com.github.unidbg.unix.UnixEmulator;
+import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -22,6 +28,8 @@ public class Signals extends AbstractSignals<SigAction> {
     private static final int SIGILL = 4;
     private static final int SIGTRAP = 5;
     private static final int SIGKILL = 9;
+    private static final int SIGBUS = 10;
+    private static final int SIGSEGV = 11;
     public static final int SIGPIPE = 13;
     private static final int SIGURG = 16;
     private static final int SIGSTOP = 17;
@@ -40,10 +48,16 @@ public class Signals extends AbstractSignals<SigAction> {
      */
     public static final long WORKER_MASK = 0xffffffffL & ~(bit(SIGPIPE + 1) - bit(SIGILL) | NEVER_BLOCKED);
 
-    private static final int SIGINFO_SIZE = 104;
+    static final int SIGINFO_SIZE = 104;
+    private static final int ADDRESS_OFFSET = 24;
+
+    /** The si_code of the signals of a fault. */
+    private static final int SEGV_ACCERR = 2;
+    private static final int BUS_ADRALN = 1;
+    private static final int ILL_ILLTRP = 2;
 
     public Signals(Emulator<?> emulator) {
-        super(emulator, IGNORED_BY_DEFAULT);
+        super(emulator, IGNORED_BY_DEFAULT, bit(SIGSEGV) | bit(SIGBUS));
     }
 
     /**
@@ -107,11 +121,106 @@ public class Signals extends AbstractSignals<SigAction> {
             }
             return false;
         }
+        ByteBuffer info = createInfo(signum, 0);
+        info.putInt(emulator.getPid()).putInt(0).putInt(signum); // si_pid, si_uid and si_status, getuid gives 0 too
+        addHandler(thread, createHandler(signum, action, info, null));
+        return true;
+    }
+
+    private SignalTask createHandler(int signum, SigAction action, ByteBuffer info, GuestFaultException fault) {
         if (action.isForOnce() && signum != SIGILL && signum != SIGTRAP) {
             setAction(signum, action.toDefault());
         }
-        addHandler(thread, new SignalTask(signum, action, createInfo(signum), this));
-        return true;
+        return new SignalTask(signum, action, info.array(), fault, this);
+    }
+
+    @Override
+    protected int getSignum(GuestFaultException fault) {
+        switch (fault.getKind()) {
+            case UNMAPPED:
+                return SIGSEGV;
+            case DENIED:
+            case UNALIGNED:
+                return SIGBUS;
+            case BREAKPOINT:
+                return SIGTRAP;
+            case UNDEFINED:
+                return SIGILL;
+            default:
+                throw new IllegalArgumentException(fault.getKind().name(), fault);
+        }
+    }
+
+    /**
+     * @return the si_code, which for a breakpoint is none
+     */
+    private static int getCode(GuestFaultException fault) {
+        switch (fault.getKind()) {
+            case UNMAPPED:
+                return SEGV_ACCERR;
+            case DENIED:
+            case UNALIGNED:
+                return BUS_ADRALN;
+            case BREAKPOINT:
+                return 0;
+            case UNDEFINED:
+                return ILL_ILLTRP;
+            default:
+                throw new IllegalArgumentException(fault.getKind().name(), fault);
+        }
+    }
+
+    @Override
+    protected AbstractSignalTask createHandler(int signum, SigAction action, GuestFaultException fault) {
+        ByteBuffer info = createInfo(signum, getCode(fault));
+        info.putLong(ADDRESS_OFFSET, fault.getAddress());
+        return createHandler(signum, action, info, fault);
+    }
+
+    @Override
+    protected SignalContext createContext() {
+        return new DarwinSignalContext(emulator, this);
+    }
+
+    static final int SS_ONSTACK = 1;
+    private static final int SS_DISABLE = 4;
+
+    private static final int MINSIGSTKSZ = 32768;
+
+    /**
+     * @param ss  struct sigaltstack, null to only ask
+     * @param old null when the caller does not ask
+     * @return 0 or the negative errno
+     */
+    public int changeAlternateStack(Task thread, Pointer ss, Pointer old) {
+        SignalOps signalOps = emulator.getThreadDispatcher().getSignalOps(thread);
+        AlternateStack last = signalOps.getAlternateStack();
+        boolean onStack = last != null && last.contains(emulator.getContext().getStackPointer().peer);
+        if (old != null) { // also when the change fails
+            old.setLong(0, last == null ? 0 : last.getAddress());
+            old.setLong(8, last == null ? 0 : last.getSize());
+            old.setInt(16, last == null ? SS_DISABLE : onStack ? SS_ONSTACK : 0);
+        }
+        if (ss == null) {
+            return 0;
+        }
+        int flags = ss.getInt(16);
+        if (flags != 0 && flags != SS_DISABLE || flags == SS_DISABLE && onStack) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (flags == SS_DISABLE) {
+            signalOps.setAlternateStack(null);
+            return 0;
+        }
+        if (onStack) {
+            return -UnixEmulator.EPERM;
+        }
+        AlternateStack stack = new AlternateStack(ss.getLong(0), ss.getLong(8));
+        if (stack.getSize() < MINSIGSTKSZ) {
+            return -UnixEmulator.ENOMEM;
+        }
+        signalOps.setAlternateStack(stack);
+        return 0;
     }
 
     /**
@@ -124,11 +233,13 @@ public class Signals extends AbstractSignals<SigAction> {
         return send(receiver == null ? getThreads().iterator().next() : receiver, signum);
     }
 
-    private byte[] createInfo(int signum) {
+    /**
+     * @return a siginfo, at the position of si_pid
+     */
+    private static ByteBuffer createInfo(int signum, int code) {
         ByteBuffer buffer = ByteBuffer.allocate(SIGINFO_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-        buffer.putInt(signum).putInt(0).putInt(0); // si_signo, si_errno and si_code
-        buffer.putInt(emulator.getPid()).putInt(0).putInt(signum); // si_pid, si_uid and si_status, getuid gives 0 too
-        return buffer.array();
+        buffer.putInt(signum).putInt(0).putInt(code); // si_signo, si_errno and si_code
+        return buffer;
     }
 
     @Override
