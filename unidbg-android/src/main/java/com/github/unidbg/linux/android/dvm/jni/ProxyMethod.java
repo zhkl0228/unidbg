@@ -56,7 +56,7 @@ class ProxyMethod implements ProxyCall {
     /**
      * @return what a method that threw returns to native code: 0 or null.
      */
-    private static Object getDefaultValue(Class<?> type) {
+    static Object getDefaultValue(Class<?> type) {
         return type.isPrimitive() && type != void.class ? Array.get(Array.newInstance(type, 1), 0) : null;
     }
 

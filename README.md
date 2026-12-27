@@ -34,7 +34,6 @@ Use it at your own risk !
 
 ```java
 AndroidApp app = AndroidApp.open("app.apk"); // or a .so file, a program, a directory with what was in an APK
-app.setJni(new AbstractJni() {});            // answers what the native code asks of Java, override what is missing
 app.setVerbose(true);                        // logs JNI calls and file opens
 app.loadLibrary("sign");                     // libsign.so of the APK, and its JNI_OnLoad
 
@@ -50,6 +49,20 @@ app.close();
 ```
 
 A `.so` file is loaded with `app.load()`. A program is run with `app.run("arg", ...)`, which returns its exit status.
+
+What the native code asks of Java is answered as far as it follows from the APK and the system libraries: strings, collections, digests, ciphers and other classes of Java, the `Context` of the app, its signature and directories, `Build`. A call that only the app or a phone has the answer for throws an `UnsupportedOperationException` with its signature. Give the answer in an `AbstractJni` of your own:
+
+```java
+app.setJni(new AbstractJni() {
+    @Override
+    public DvmObject<?> callStaticObjectMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
+        if ("com/example/Config->getKey()Ljava/lang/String;".equals(signature)) {
+            return new StringObject(vm, "key");
+        }
+        return super.callStaticObjectMethodV(vm, dvmClass, signature, vaList);
+    }
+});
+```
 
 ### iOS
 
@@ -225,7 +238,6 @@ public class MyWorker implements Worker {
 
     public MyWorker() {
         app = AndroidApp.open("app.apk");
-        app.setJni(new AbstractJni() {});
         app.loadLibrary("encrypt");
     }
 
@@ -399,7 +411,6 @@ Use `McpToolkit` to register custom tools, each implementing the `McpTool` inter
 
 ```java
 AndroidApp app = AndroidApp.open("libtmessages.29.so");
-app.setJni(new AbstractJni() {});
 app.load();
 String utilities = "org/telegram/messenger/Utilities";
 

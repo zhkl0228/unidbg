@@ -26,12 +26,34 @@ import org.apache.commons.io.FileUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.stream.IntStream;
 
 public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implements FileSystem<AndroidFileIO>, IOConstants {
 
     public LinuxFileSystem(Emulator<AndroidFileIO> emulator, File rootDir) {
         super(emulator, rootDir);
+    }
+
+    private final Map<String, String> otherNames = new HashMap<>();
+
+    {
+        addOtherName("/data/user/0", "/data/data");
+    }
+
+    /**
+     * For what is a link or is mounted twice on a device.
+     *
+     * @param path which leads to the directory unless the root directory has it
+     */
+    public final void addOtherName(String path, String directory) {
+        otherNames.put(path, directory);
+    }
+
+    @Override
+    protected String getOtherName(String path) {
+        return otherNames.get(path);
     }
 
     private final FileEvents events = new FileEvents(this::findInode);

@@ -9,8 +9,12 @@ import com.github.unidbg.arm.backend.UnHook;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.android.dvm.AbstractJni;
+import com.github.unidbg.linux.android.dvm.BaseVM;
 import com.github.unidbg.linux.android.dvm.DalvikModule;
+import com.github.unidbg.linux.android.dvm.DvmClass;
+import com.github.unidbg.linux.android.dvm.DvmObject;
 import com.github.unidbg.linux.android.dvm.VM;
+import com.github.unidbg.linux.android.dvm.VarArg;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import org.junit.Test;
@@ -199,6 +203,10 @@ public class FailureTest {
             emulator.getMemory().setLibraryResolver(new AndroidResolver(23));
             VM vm = emulator.createDalvikVM();
             vm.setJni(new AbstractJni() {
+                @Override
+                public DvmObject<?> callStaticObjectMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
+                    throw new UnsupportedOperationException(signature);
+                }
             });
             DalvikModule module = vm.loadLibrary(new File("src/test/resources/example_binaries/arm64-v8a/libjnidispatch.so"), false);
             try {

@@ -33,9 +33,13 @@ public class ProxyDvmObject extends DvmObject<Object> {
      * mapping java object to dvm object
      */
     public static DvmObject<?> createObject(VM vm, Object value) {
-        if (value == null) {
-            return null;
-        }
+        return value == null ? null : createObject(vm, value, value.getClass());
+    }
+
+    /**
+     * @param type the class that native code sees, unless it is a string, an array or a class
+     */
+    static DvmObject<?> createObject(VM vm, Object value, Class<?> type) {
         if (value instanceof Class<?>) {
             return getObjectType(vm, (Class<?>) value);
         }
@@ -80,11 +84,11 @@ public class ProxyDvmObject extends DvmObject<Object> {
             return ArrayObject.newObjectArray(getObjectType(vm, clazz.getComponentType()), dvmArray);
         }
 
-        return new ProxyDvmObject(vm, value);
+        return new ProxyDvmObject(getObjectType(vm, type), value);
     }
 
-    private ProxyDvmObject(VM vm, Object value) {
-        super(getObjectType(vm, value.getClass()), value);
+    private ProxyDvmObject(DvmClass objectType, Object value) {
+        super(objectType, value);
     }
 
 }

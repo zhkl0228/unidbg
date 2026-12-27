@@ -86,12 +86,16 @@ take out what gets done, and add what a change leaves open.
 ### JNI
 
 - `DestroyJavaVM` is not implemented.
-- With `ProxyClassFactory` native code gets another object each time for the same object of the host, so `IsSameObject`
-  tells them apart.
+- With `ProxyClassFactory`, and from the classes of Java that `AbstractJni` calls, native code gets another object each time
+  for the same object of the host, so `IsSameObject` tells them apart.
 - The memory of `ByteBuffer.allocateDirect` stays allocated until the emulator is closed, also when no reference to the
   buffer is left.
 - With `ProxyClassFactory`, `ByteBuffer.allocateDirect` gives a buffer of the host, whose memory native code cannot reach:
   `GetDirectBufferAddress` logs a warning and returns `NULL`.
+- The classes of Java that `AbstractJni` calls are those of the host. Where they differ from a phone: `HashMap` and `HashSet`
+  of Android before 7.0 have another order, `Deflater` compresses with the zlib of the host, whose output can have other bytes,
+  and a cipher of `RSA` without padding keeps the zeros in front of what it decrypts.
+- `org.json` and `Resources` have no built-in answers, though the APK has what the latter need.
 
 ### Loading
 

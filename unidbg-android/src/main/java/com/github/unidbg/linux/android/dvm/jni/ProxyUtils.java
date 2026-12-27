@@ -36,56 +36,48 @@ class ProxyUtils {
         List<Object> args = new ArrayList<>(shorties.length);
         for (int i = 0; i < shorties.length; i++) {
             Shorty shorty = shorties[i];
-            switch (shorty.getType()) {
-                case 'B':
-                    types.add(byte.class);
-                    args.add((byte) varArg.getIntArg(i));
-                    break;
-                case 'C':
-                    types.add(char.class);
-                    args.add((char) varArg.getIntArg(i));
-                    break;
-                case 'I':
-                    types.add(int.class);
-                    args.add(varArg.getIntArg(i));
-                    break;
-                case 'S':
-                    types.add(short.class);
-                    args.add((short) varArg.getIntArg(i));
-                    break;
-                case 'Z':
-                    types.add(boolean.class);
-                    int value = varArg.getIntArg(i);
-                    args.add(BaseVM.valueOf(value));
-                    break;
-                case 'F':
-                    types.add(float.class);
-                    args.add(varArg.getFloatArg(i));
-                    break;
-                case 'L':
-                    DvmObject<?> dvmObject = varArg.getObjectArg(i);
-                    if (dvmObject == null) {
-                        types.add(shorty.decodeType(classLoader));
-                        args.add(null);
-                    } else {
-                        Object obj = unpack(dvmObject);
-                        types.add(obj.getClass());
-                        args.add(obj);
-                    }
-                    break;
-                case 'D':
-                    types.add(double.class);
-                    args.add(varArg.getDoubleArg(i));
-                    break;
-                case 'J':
-                    types.add(long.class);
-                    args.add(varArg.getLongArg(i));
-                    break;
-                default:
-                    throw new IllegalStateException("c=" + shorty.getType());
+            if (shorty.getType() != 'L') {
+                types.add(shorty.decodeType(classLoader));
+                args.add(getPrimitive(varArg, i, shorty.getType()));
+                continue;
+            }
+            DvmObject<?> dvmObject = varArg.getObjectArg(i);
+            if (dvmObject == null) {
+                types.add(shorty.decodeType(classLoader));
+                args.add(null);
+            } else {
+                Object obj = unpack(dvmObject);
+                types.add(obj.getClass());
+                args.add(obj);
             }
         }
         return new MethodArgs(types, args);
+    }
+
+    /**
+     * @return the boxed value of an argument of a primitive type
+     */
+    static Object getPrimitive(VarArg varArg, int index, char type) {
+        switch (type) {
+            case 'B':
+                return (byte) varArg.getIntArg(index);
+            case 'C':
+                return (char) varArg.getIntArg(index);
+            case 'S':
+                return (short) varArg.getIntArg(index);
+            case 'I':
+                return varArg.getIntArg(index);
+            case 'Z':
+                return BaseVM.valueOf(varArg.getIntArg(index));
+            case 'J':
+                return varArg.getLongArg(index);
+            case 'F':
+                return varArg.getFloatArg(index);
+            case 'D':
+                return varArg.getDoubleArg(index);
+            default:
+                throw new IllegalStateException("type=" + type);
+        }
     }
 
     private static Object unpack(DvmObject<?> dvmObject) {

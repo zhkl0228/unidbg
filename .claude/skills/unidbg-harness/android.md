@@ -41,7 +41,7 @@ public class FooHarness extends AbstractJni {
 In what follows `emulator` is `app.getEmulator()`, `memory` is `emulator.getMemory()`, `vm` is `app.getVM()`, and `module` what `app.loadLibrary` returns.
 
 - **What to open.** An APK, a directory with what was in one, a `.so` file or a program. With the APK the built-in JNI answers queries for the package name, the version and the signature from the real one, and serves its assets, so prefer it; with a `.so` file alone those queries become patches of their own. `app.load()` loads the `.so` file that was opened, and `app.run("arg", ...)` runs the program and gives its exit status. The program may be linked statically, as those written in Go are. A library that is not in the APK is loaded with `app.loadLibrary(new File(...))`.
-- **The app as installed.** The target finds its own files in `/data/app/<package name>-1` without a harness of its own: `base.apk` is the APK that was opened, `split_<name>.apk` are its splits, and `lib/arm64/` or `lib/arm/` has the libraries. `Context.getPackageCodePath()` and `getPackageResourcePath()`, and the `sourceDir`, `publicSourceDir` and `nativeLibraryDir` of its `ApplicationInfo` give the same paths. An `IOResolver` or a file under the root directory that has one of the paths comes first.
+- **The app as installed.** The target finds its own files in `/data/app/<package name>-1` without a harness of its own: `base.apk` is the APK that was opened, `split_<name>.apk` are its splits, and `lib/arm64/` or `lib/arm/` has the libraries. `Context.getPackageCodePath()` and `getPackageResourcePath()`, and the `sourceDir`, `publicSourceDir` and `nativeLibraryDir` of its `ApplicationInfo` give the same paths. An `IOResolver` or a file under the root directory that has one of the paths comes first. Its data directory `/data/data/<package name>` is there from the start, and `/data/user/0/<package name>` is another name of it, so a file that a harness puts below `data/data` of the root directory is found by both.
 - **What is found out.** The process gets the package name (`/proc/self/cmdline` has it), the root directory is `target/rootfs/<package name>`, and the emulator is a 64-bit one when the APK has 64-bit libraries. To have it otherwise: `AndroidApp.builder(new File("app.apk")).set64Bit(false).setProcessName("com.example.app:push").setRootDir(new File("target/rootfs/foo")).addBackendFactory(new DynarmicFactory(true)).open()`.
 - **Its user.** The process of an APK is that of an app, u0_a100 with the user id 10100: `getuid`, `Process.myUid()` and `ApplicationInfo.uid` have it, the groups are those that zygote gives an app, it has no capabilities (`setuid` and `chown` fail with `EPERM`), and since SDK level 26 a filter for its system calls (`PR_GET_SECCOMP` gives 2), which lets all of them pass. What the target makes belongs to it, as do `/data/data` and `/data/user`; `/data/app` belongs to `system`. An app of another number: `AndroidApp.builder(...).setUid(10234)`, as root: `setUid(0)`, which is what an ELF file is opened as. A harness without `AndroidApp` runs as root unless it calls `((AndroidSyscallHandler) emulator.getSyscallHandler()).setUser(emulator, 10100)` after it has set the library resolver.
 - **The app's other libraries.** A split of the APK is any APK in the same directory with the same package and version, whatever its name. Load a library the target depends on before the target.
@@ -105,32 +105,40 @@ On every backend but KVM these calls also work inside a JNI patch or a hook call
 
 ## JNI
 
-When the native code calls a Java method, reads a field or creates an object that nobody handles, the run fails like this (a real run over JNA's `libjnidispatch.so`):
+**What is answered already.** An `AndroidApp` has an `AbstractJni` by default, so set one of your own only when a signature is missing. It answers:
+
+- The **classes of Java** that do the same on a phone as on the PC, by calling them: `String`, `StringBuilder`, the wrappers of numbers, collections, `Pattern`, `UUID`, streams in memory, `MessageDigest`, `Mac`, `Cipher`, `Signature`, `KeyFactory`, `CertificateFactory`, `java.util.zip`, `java.nio` buffers. A method that throws leaves its exception pending, with a WARN. What the PC would answer in its own way is not among them.
+- The **app**: `Context` with its package name, class loader, `ApplicationInfo`, `getFilesDir()` and the other directories, `PackageManager->getPackageInfo` with the APK's signatures and version, `ActivityThread->currentApplication`, `Class.forName` and `loadClass`, `File` paths and `File.exists()` in the root directory. Its `SharedPreferences` are the files of the phone: put them in `data/data/<package name>/shared_prefs/<name>.xml` of the root directory, and what the target asks for comes from there.
+- The **phone**, from its system properties: `Build`, `Build$VERSION`, `android.os.SystemProperties`, `http.agent` and the other properties of Java. A property that `setPropertyProvider` changes is changed for them as well, so give the model of a phone there and not in a JNI patch.
+- `System.currentTimeMillis`, `SystemClock`, `Process.myPid`, `Thread.currentThread`, `android.util.Base64`, `TextUtils.isEmpty`.
+
+When the native code calls a method, reads a field or creates an object that nobody handles, the run fails like this:
 
 ```
-WARN [com.github.unidbg.linux.ARM64SyscallHandler] ... handleInterrupt intno=2, NR=2139062143, svcNumber=0x16e, PC=unidbg@0xfffe0774, LR=RX@0x120097c4[libjnidispatch.so]...
-java.lang.UnsupportedOperationException: java/lang/System->getProperty(Ljava/lang/String;)Ljava/lang/String;
-	at com.github.unidbg.linux.android.dvm.AbstractJni.callStaticObjectMethod(AbstractJni.java:567)
+WARN [com.github.unidbg.linux.ARM64SyscallHandler] ... handleInterrupt intno=2, NR=0, svcNumber=0x17a, PC=unidbg@0xfffe1134, LR=unidbg@0x7ffff0000, syscall=CallStaticObjectMethod
+java.lang.UnsupportedOperationException: android/provider/Settings$Secure->getString(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;
 	...
-Exception in thread "main" java.lang.IllegalStateException: Illegal JNI version: 0xffffffff, because JNI_OnLoad of libjnidispatch.so failed: java.lang.UnsupportedOperationException: java/lang/System->getProperty(Ljava/lang/String;)Ljava/lang/String;
+	at com.github.unidbg.linux.android.dvm.AbstractJni.callStaticObjectMethod(AbstractJni.java:157)
+	...
+Exception in thread "main" java.lang.IllegalStateException: com.example.Sign->sign(Landroid/content/Context;)Ljava/lang/String; failed: java.lang.UnsupportedOperationException: android/provider/Settings$Secure->getString(...)
 ```
 
-- The **message** is the signature to handle: `class->method(args)return` for a method, `class->field:type` for a field.
-- The **top `AbstractJni` frame** is the method to override. The JNI function the native code used decides it: `CallStaticObjectMethod` arrives at `callStaticObjectMethod(..., VarArg)`, `CallStaticObjectMethodV` and `CallStaticObjectMethodA` at `callStaticObjectMethodV(..., VaList)`. Override the one in the trace, with the `String signature` parameter (the `DvmMethod` overloads delegate to it).
-- `syscall=` in the WARN names the JNI function the native code called (`syscall=CallStaticObjectMethodV`).
+- The **message** is the signature to handle: `class->method(args)return` for a method, `class->field:type` for a field. After it there may be more: the argument that is not known, or the exception of the PC for an algorithm that it does not have.
+- The **first `AbstractJni` frame** is the method to override. The JNI function the native code used decides it: `CallStaticObjectMethod` arrives at `callStaticObjectMethod(..., VarArg)`, `CallStaticObjectMethodV` and `CallStaticObjectMethodA` at `callStaticObjectMethodV(..., VaList)`. Override the one in the trace, with the `String signature` parameter (the `DvmMethod` overloads delegate to it).
+- `syscall=` in the WARN names the JNI function the native code called (`syscall=CallStaticObjectMethod`).
 - `vm.setVerbose(true)` prints a JNI call after it succeeded, so the failing call is in the exception, not in the verbose log.
-- The **last exception** (`Illegal JNI version`) is only the consequence, with the first one as its cause: `JNI_OnLoad` failed and returned -1. Without a cause the library itself returned -1.
+- In `JNI_OnLoad` the **last exception** is `Illegal JNI version: 0xffffffff, because JNI_OnLoad of libfoo.so failed: ...`, only the consequence, with the first one as its cause. Without a cause the library itself returned -1.
 
-The patch, with the value Android gives:
+The patch, with the value the phone gives:
 
 ```java
 @Override
 public DvmObject<?> callStaticObjectMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
     switch (signature) {
-        case "java/lang/System->getProperty(Ljava/lang/String;)Ljava/lang/String;": {
-            String key = (String) varArg.getObjectArg(0).getValue();
-            if ("file.encoding".equals(key)) {
-                return new StringObject(vm, "UTF-8"); // System.getProperty("file.encoding") on the device
+        case "android/provider/Settings$Secure->getString(Landroid/content/ContentResolver;Ljava/lang/String;)Ljava/lang/String;": {
+            String name = (String) varArg.getObjectArg(1).getValue();
+            if ("android_id".equals(name)) {
+                return new StringObject(vm, "3f1c8b0a9d7e2456"); // adb shell settings get secure android_id
             }
             break;
         }
@@ -139,7 +147,7 @@ public DvmObject<?> callStaticObjectMethod(BaseVM vm, DvmClass dvmClass, String 
 }
 ```
 
-Each case handles exactly the arguments seen, and everything else falls through to `super`, which throws with the signature: an unseen key is a new question for the device, not a default.
+Each case handles exactly the arguments seen, and everything else falls through to `super`, which throws with the signature: an unseen name is a new question for the device, not a default. An answer of your own also comes before a built-in one.
 
 What to override, by what the native code does:
 
@@ -159,7 +167,7 @@ Values to return:
 
 - `new StringObject(vm, "...")`, `new ByteArray(vm, bytes)`, `new ArrayObject(obj1, obj2)` for `Object[]`.
 - An object of an app or Android class: `vm.resolveClass("android/content/Context").newObject(value)`. `value` is any Java object kept with it: later calls on this object get it back from `dvmObject.getValue()`, so state (fields, a backing `Map`) lives there.
-- A real JDK object: `ProxyDvmObject.createObject(vm, new HashMap<>())`.
+- An object of a class of Java: `ProxyDvmObject.createObject(vm, new HashMap<>())`. What native code then calls on it, and on what is in it, is answered already.
 - A `java.lang.reflect.Method`, `Constructor` or `Field` of an app or Android class, which native code turns into an id with `FromReflectedMethod` / `FromReflectedField`: `vm.resolveClass("android/content/Context").newReflectedMethod("getSharedPreferencesPath", "(Ljava/lang/String;)Ljava/io/File;", false)` (`"<init>"` for a constructor, `true` for a static one), `newReflectedField("sCache", "Ljava/util/Map;", true)`. The call through that id then arrives with the signature of the class. The object that `ToReflectedMethod` or `ToReflectedField` gives native code is such a one: its value is the `DvmMethod` or `DvmField`, whose `getSignature()` tells the member when a call on the object (`java/lang/reflect/Method->invoke(...)`) arrives.
 - Primitives are returned as they are; `boolean` as `true` / `false`.
 
@@ -167,9 +175,9 @@ Class hierarchy: a method or field is found by its id, so a call through an inte
 
 A class the device does not have (an Xposed or Frida class the target probes for with `FindClass`): `vm.addNotFoundClass("de/robv/android/xposed/XposedBridge")` makes `FindClass` fail with `NoClassDefFoundError`, as on a clean phone. For a method or field that the class does not have on the device, override `acceptMethod` or `acceptField` and return `false` for its signature: the id is `NULL`, with a `NoSuchMethodError` or `NoSuchFieldError` pending.
 
-The built-in `AbstractJni` already answers common framework calls: `Context` service names, `PackageManager->getPackageInfo` with the APK's signatures and version, `ActivityThread->currentApplication`, `MessageDigest`, `Cipher`, `String(byte[])` and more. Do not use `FallbackJni`: it answers every call nobody handles with `0`, `false` or `null`, which is the placeholder the rules forbid.
+Do not use `FallbackJni`: it answers every call nobody handles with `0`, `false` or `null`, which is the placeholder the rules forbid.
 
-**JDK classes for real.** `ProxyClassFactory` runs calls into classes on the harness classpath (the JDK, or Java classes you write under the same names) with real Java code, and hands what it cannot find to the fallback JNI:
+**Classes of the app in Java.** `ProxyClassFactory` runs calls into classes on the harness classpath, which you write under the names that the app has, and hands what it cannot find to the fallback JNI:
 
 ```java
 ProxyClassFactory factory = new ProxyClassFactory();
@@ -177,7 +185,7 @@ factory.setFallbackJni(this);
 vm.setDvmClassFactory(factory);
 ```
 
-With a factory, `vm.setJni` is not asked for the classes it creates, so pass your JNI as the fallback. It answers with the **host** JVM: `System.getProperty`, `Locale`, `TimeZone` and the like return the PC's values, not the phone's. Patch device-specific ones in the fallback JNI anyway.
+With a factory, `vm.setJni` is not asked for the classes it creates, so pass your JNI as the fallback. For the classes of Java it asks the **PC**, also for what a phone has values of its own for: `System.getProperty`, `Locale`, `TimeZone`. Without one of your classes in it, the built-in answers are the better ones.
 
 ### Structures of the Java runtime
 

@@ -35,14 +35,14 @@ public class SystemPropertyHook implements HookListener {
     /**
      * prop_info: the serial, which has the length of the value in the top byte, the value, and the name.
      */
-    private static final int INFO_VALUE = 4;
-    private static final int INFO_NAME = INFO_VALUE + PROP_VALUE_MAX;
+    static final int INFO_VALUE = 4;
+    static final int INFO_NAME = INFO_VALUE + PROP_VALUE_MAX;
 
     /**
      * Since Android 8 the value can be longer. Then there is a message in its place, and where it is, counted from the prop_info.
      */
-    private static final int LONG_FLAG = 1 << 16;
-    private static final int INFO_LONG_VALUE = INFO_VALUE + 56;
+    static final int LONG_FLAG = 1 << 16;
+    static final int INFO_LONG_VALUE = INFO_VALUE + 56;
     private static final String LONG_MESSAGE = "Must use __system_property_read_callback() to read";
 
     private final Emulator<?> emulator;
@@ -211,6 +211,7 @@ public class SystemPropertyHook implements HookListener {
 
     public void setPropertyProvider(SystemPropertyProvider propertyProvider) {
         this.propertyProvider = propertyProvider;
+        SystemProperties.of(emulator).setProvider(propertyProvider);
     }
 
 }

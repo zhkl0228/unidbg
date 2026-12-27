@@ -7,6 +7,7 @@ import com.github.unidbg.AppBuilder;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.linux.AndroidSyscallHandler;
+import com.github.unidbg.linux.android.dvm.AbstractJni;
 import com.github.unidbg.linux.android.dvm.DalvikModule;
 import com.github.unidbg.linux.android.dvm.DvmObject;
 import com.github.unidbg.linux.android.dvm.Jni;
@@ -121,7 +122,13 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
                 uid = isApk ? APP_UID : 0;
             }
             ((AndroidSyscallHandler) emulator.getSyscallHandler()).setUser(emulator, uid);
-            return new AndroidApp(file, emulator, emulator.createDalvikVM(isApk ? file : null));
+            if (isApk) { // what the system does before the app starts
+                emulator.getFileSystem().mkdir("/data/user/0/" + name, sdk < 28 ? 0751 : 0700);
+            }
+            AndroidApp app = new AndroidApp(file, emulator, emulator.createDalvikVM(isApk ? file : null));
+            app.setJni(new AbstractJni() {
+            });
+            return app;
         }
 
         private boolean isZip(ByteBuffer header) {
@@ -184,7 +191,8 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
     }
 
     /**
-     * What answers the calls of the target to Java.
+     * What answers the calls of the target to Java, an {@link AbstractJni} by default. It needs one of its own only for the
+     * classes of the app, and for what tells of the phone.
      */
     public void setJni(Jni jni) {
         vm.setJni(jni);

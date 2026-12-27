@@ -1352,6 +1352,31 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return read < 0 ? null : content.toByteArray();
     }
 
+    /**
+     * @return what is in a file of the guest, null when it cannot be read
+     */
+    public final byte[] readFile(AndroidEmulator emulator, String path) {
+        FileResult<AndroidFileIO> result = lookup(emulator, path);
+        return result.isSuccess() ? readContent(emulator, result.io) : null;
+    }
+
+    /**
+     * Makes a file of the guest, or replaces what is in it.
+     *
+     * @param mode its permission bits
+     * @return 0 or the negative errno
+     */
+    public final int writeFile(AndroidEmulator emulator, String path, byte[] data, int mode) {
+        int fd = open(emulator, path, IOConstants.O_WRONLY | IOConstants.O_CREAT | IOConstants.O_TRUNC, mode);
+        if (fd < 0) {
+            return fd;
+        }
+        AndroidFileIO file = fdMap.get(fd);
+        file.write(data);
+        file.getInode(emulator).setMode(mode); // whatever the mask of the process is
+        return close(emulator, fd);
+    }
+
     protected int mkdirat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int dirfd = context.getIntArg(0);
@@ -3313,8 +3338,18 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     private final long nanoTime = System.nanoTime();
 
-    private long getUptimeNanos() {
+    /**
+     * @return the time since the system started, as CLOCK_MONOTONIC and CLOCK_BOOTTIME tell it
+     */
+    public final long getUptimeNanos() {
         return System.nanoTime() - nanoTime;
+    }
+
+    /**
+     * @return the time of day
+     */
+    public final long getTimeMillis() {
+        return currentTimeMillis();
     }
 
     private long getClockNanos(Emulator<?> emulator, int clk_id) {
@@ -3524,6 +3559,13 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
     }
 
+    /**
+     * @return the version of the kernel, such as 3.10.73-gea58e70
+     */
+    public final String getKernelRelease(AndroidEmulator emulator) {
+        return getKernelVersion(emulator).split(" ")[2]; // Linux version 3.10.73-gea58e70 (android-build@...) ...
+    }
+
     private String[] kernelRelease;
 
     /**
@@ -3531,7 +3573,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      */
     public final boolean isKernelBefore(AndroidEmulator emulator, int major, int minor) {
         if (kernelRelease == null) {
-            kernelRelease = getKernelVersion(emulator).split(" ")[2].split("\\.");
+            kernelRelease = getKernelRelease(emulator).split("\\.");
         }
         int kernelMajor = Integer.parseInt(kernelRelease[0]);
         return kernelMajor < major || kernelMajor == major && Integer.parseInt(kernelRelease[1]) < minor;

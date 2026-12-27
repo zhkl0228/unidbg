@@ -220,24 +220,34 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
             parents.push(file);
             file = new File(file, name);
             BasicFileAttributes attributes = missing ? null : readAttributes(file);
-            if (attributes == null) {
-                missing = true;
-            } else if (attributes.isSymbolicLink() && (follow || !names.isEmpty())) {
+            String target = attributes == null ? getOtherName(getGuestPath(rootDir.toPath(), file)) :
+                    attributes.isSymbolicLink() && (follow || !names.isEmpty()) ? readLink(file) : null;
+            if (target != null) {
                 if (++links > MAX_LINKS) {
                     throw new FileSystemLoopException(path);
                 }
-                String target = readLink(file);
+                missing = false;
                 file = parents.pop();
                 if (target.startsWith("/")) {
                     parents.clear();
                     file = rootDir;
                 }
                 pushNames(names, target);
+            } else if (attributes == null) {
+                missing = true;
             } else if (attributes.isRegularFile() && !names.isEmpty()) {
                 throw new NotDirectoryException(path);
             }
         }
         return new Location(file, links > 0);
+    }
+
+    /**
+     * @param path of the guest, which the root directory does not have
+     * @return that of a directory which the system also has there, null for none
+     */
+    protected String getOtherName(String path) {
+        return null;
     }
 
     private static void pushNames(Deque<String> names, String path) {

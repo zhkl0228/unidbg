@@ -5,6 +5,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.RegisterContext;
+import com.github.unidbg.file.linux.LinuxFileSystem;
 import com.github.unidbg.linux.android.ElfLibraryFile;
 import com.github.unidbg.linux.android.ElfLibraryRawFile;
 import com.github.unidbg.linux.android.dvm.api.DirectByteBuffer;
@@ -94,6 +95,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
     private final AndroidEmulator emulator;
     private final Apk apk;
     final InstalledApp installedApp;
+    final RunningApp runningApp = new RunningApp(this);
 
     final Set<String> notFoundClassSet = new HashSet<>();
 
@@ -109,6 +111,9 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         this.installedApp = new InstalledApp(this, emulator.is64Bit());
         if (apk != null) {
             emulator.getSyscallHandler().addIOResolver(installedApp);
+            if (!emulator.is64Bit()) { // the system makes this link for 32-bit libraries only
+                ((LinuxFileSystem) emulator.getFileSystem()).addOtherName("/data/data/" + getPackageName() + "/lib", installedApp.getLibraryDirectory());
+            }
         }
     }
 
@@ -742,7 +747,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
     }
 
     @Override
-    public Emulator<?> getEmulator() {
+    public AndroidEmulator getEmulator() {
         return emulator;
     }
 }
