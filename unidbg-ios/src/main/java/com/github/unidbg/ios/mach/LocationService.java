@@ -13,6 +13,31 @@ public final class LocationService extends NsXpcService {
 
     private static final int NOT_DETERMINED = 0; // a CLAuthorizationStatus
 
+    // of iOS 11, which has routines of mig in place of the methods; in iOS 10 the numbers are one higher
+    private static final int GET_LOCATION_SERVICES_ENABLED = 1846894;
+    private static final int GET_AUTHORIZATION_STATUS = 1846897;
+
+    private final int offset;
+
+    /**
+     * @param systemVersion the major version of the libraries
+     */
+    public LocationService(int systemVersion) {
+        this.offset = systemVersion < 11 ? 1 : 0;
+    }
+
+    @Override
+    public MachMessage handle(MachMessage request) {
+        switch (request.id - offset) {
+            case GET_LOCATION_SERVICES_ENABLED:
+                return request.createReply(Mach.KERN_SUCCESS, 1);
+            case GET_AUTHORIZATION_STATUS:
+                return request.createReply(Mach.KERN_SUCCESS, NOT_DETERMINED);
+            default:
+                return super.handle(request);
+        }
+    }
+
     /**
      * Both replies have an error first.
      */

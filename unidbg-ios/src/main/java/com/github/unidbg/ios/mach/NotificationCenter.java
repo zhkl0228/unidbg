@@ -15,8 +15,9 @@ import java.util.function.ToLongFunction;
  * notifyd, for the one process that there is: it tells whoever has registered for a name that this was posted, and keeps a
  * number for each name. The requests are those of notify_ipc.defs. The library of iOS 7 asks in the first place for the version
  * of them, as the state of com.apple.system.notify.ipc_version. That is 0 here as for any other name, so that it sends none of
- * the later ones. That of iOS 12 knows only the later ones, which have other numbers: it makes the ids of the registrations
- * itself, and most of the requests have no reply.
+ * the later ones: with those the library makes the ids of the registrations itself, and most of them have no reply. The library
+ * of iOS 11 gets the version that it wants, and sends both. That of iOS 12 knows only the later ones, which have other numbers,
+ * with the names among the arguments and not in memory of their own.
  */
 public final class NotificationCenter implements MachService {
 
@@ -38,7 +39,9 @@ public final class NotificationCenter implements MachService {
     private static final int SUSPEND = FIRST_ID + 18;
     private static final int RESUME = FIRST_ID + 19;
 
-    private static final int LATER_FIRST_ID = 78945000;
+    private static final int LATER_FIRST_ID = 78945000; // of iOS 12
+    private static final int LATER_ID_OFFSET = 683; // from there to the same one of iOS 11
+    private static final int LATER_ID = FIRST_ID + 23; // the first of them in iOS 11
 
     private static final int LATER_CHECK = LATER_FIRST_ID + 2;
     private static final int LATER_SUSPEND = LATER_FIRST_ID + 4;
@@ -63,6 +66,11 @@ public final class NotificationCenter implements MachService {
      * Of notifyd, which the library wants to know when it exits.
      */
     public static final int PID = 40;
+
+    /**
+     * The state of com.apple.system.notify.ipc_version for a library that is to send the later requests as well.
+     */
+    public static final long VERSION_STATE = (long) PID << 32 | IPC_VERSION;
 
     private static final int NOTIFY_STATUS_OK = 0;
     private static final int NOTIFY_STATUS_INVALID_NAME = 1;
@@ -138,11 +146,25 @@ public final class NotificationCenter implements MachService {
         if (request.id == LATER_CHECK_IN) { // the only one without arguments
             return request.createReply(Mach.KERN_SUCCESS, IPC_VERSION, PID, NOTIFY_STATUS_OK);
         }
-        return request.id < FIRST_ID ? handleLater(request, request.getArguments()) : handleFirst(request);
+        if (request.id >= FIRST_ID && request.id < LATER_ID) {
+            return handleFirst(request);
+        }
+        return handleLater(request, request.id < FIRST_ID ? request.id : request.id - LATER_ID_OFFSET, request.getArguments());
     }
 
-    private MachMessage handleLater(MachMessage request, ByteBuffer arguments) {
-        switch (request.id) {
+    private static String readName(MachMessage request, ByteBuffer arguments) {
+        if (request.id < FIRST_ID) {
+            return MachMessage.readString(arguments);
+        }
+        arguments.getInt(); // the length
+        return request.getString(0);
+    }
+
+    /**
+     * @param id that it has in iOS 12
+     */
+    private MachMessage handleLater(MachMessage request, int id, ByteBuffer arguments) {
+        switch (id) {
             case LATER_CHECK: {
                 Registration registration = registrations.get(arguments.getInt());
                 return request.createReply(Mach.KERN_SUCCESS, registration != null && registration.check() ? 1 : 0, getStatus(registration));
@@ -162,7 +184,7 @@ public final class NotificationCenter implements MachService {
                 return request.createReply(Mach.KERN_SUCCESS, getStatus(registration));
             }
             case LATER_POST_2: {
-                Name name = post(MachMessage.readString(arguments));
+                Name name = post(readName(request, arguments));
                 return createNameReply(request, name, name == null ? NOTIFY_STATUS_INVALID_NAME : NOTIFY_STATUS_OK);
             }
             case LATER_POST_3: {
@@ -173,20 +195,20 @@ public final class NotificationCenter implements MachService {
                 return null;
             }
             case LATER_POST_4:
-                post(MachMessage.readString(arguments));
+                post(readName(request, arguments));
                 return null;
             case LATER_REGISTER_PLAIN_2:
-                register(MachMessage.readString(arguments), arguments.getInt(), null, 0);
+                register(readName(request, arguments), arguments.getInt(), null, 0);
                 return null;
             case LATER_REGISTER_CHECK_2: {
-                String text = MachMessage.readString(arguments);
+                String text = readName(request, arguments);
                 register(text, arguments.getInt(), null, 0);
                 return createNameReply(request, names.get(text), NOTIFY_STATUS_OK, NO_SHARED_MEMORY, NO_SHARED_MEMORY);
             }
             case LATER_REGISTER_MACH_PORT_2: {
-                String text = MachMessage.readString(arguments);
+                String text = readName(request, arguments);
                 int token = arguments.getInt();
-                register(text, token, request.getPort(0), token);
+                register(text, token, request.getPort(request.id < FIRST_ID ? 0 : 1), token);
                 return null;
             }
             case LATER_CANCEL_2: {

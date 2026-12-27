@@ -23,6 +23,7 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
      * The pages of the guest. Those of Hypervisor.framework, 16 KB on a Mac, only give them their memory.
      */
     protected final Stage1PageTables tables;
+    private KernelPages kernelPages = KernelPages.NONE;
 
     protected HypervisorBackend(Emulator<?> emulator, Hypervisor hypervisor) throws BackendException {
         super(emulator);
@@ -127,6 +128,9 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
 
     @Override
     public byte[] mem_read(long address, long size) throws BackendException {
+        if (KernelPages.contain(address)) {
+            return kernelPages.read(address, size);
+        }
         if (size < 0 || size > Integer.MAX_VALUE) {
             throw new IllegalArgumentException("invalid size: " + size);
         }
@@ -142,6 +146,9 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
         if (size != 1 && size != 2 && size != 4 && size != 8) {
             throw new IllegalArgumentException("Invalid scalar size: " + size);
         }
+        if (KernelPages.contain(address)) {
+            return super.mem_read_value(address, size);
+        }
         try {
             return hypervisor.mem_read_value(address, size);
         } catch (HypervisorException e) {
@@ -151,6 +158,10 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
 
     @Override
     protected void writeMemory(long address, byte[] bytes) throws BackendException {
+        if (KernelPages.contain(address)) {
+            kernelPages.write(address, bytes);
+            return;
+        }
         try {
             hypervisor.mem_write(address, bytes);
         } catch (HypervisorException e) {
@@ -165,6 +176,14 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
 
     @Override
     public void mem_map(long address, long size, int perms) throws BackendException {
+        if (KernelPages.contain(address)) {
+            if (kernelPages != KernelPages.NONE) {
+                throw new BackendException("Pages of the kernel mapped already: address=0x" + Long.toHexString(address));
+            }
+            kernelPages = new KernelPages(address, size);
+            hypervisor.set_kernel_pages(address, kernelPages.getMemory());
+            return;
+        }
         try {
             tables.map(address, size, perms);
             hypervisor.set_page_perms(address, size, perms);

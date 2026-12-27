@@ -25,6 +25,19 @@ import java.util.List;
 public enum Firmware {
 
     /**
+     * Of its IPSW 2.4 GB are downloaded, as the image of the system is compressed in it. That takes 4.8 GB on the disk until it is
+     * unpacked, and 1.1 GB are kept.
+     */
+    IOS_10_3_3("10.3.3", "14G60", "iPhone6,2",
+            "https://secure-appldnld.apple.com/ios10.3.3/091-23133-20170719-CA8E78E6-6977-11E7-968B-2B9100BA0AE3/iPhone_4.0_64bit_10.3.3_14G60_Restore.ipsw"),
+
+    /**
+     * Of its IPSW 0.7 GB are downloaded, and 1.5 GB are kept.
+     */
+    IOS_11_4_1("11.4.1", "15G77", "iPhone6,2",
+            "https://updates.cdn-apple.com/2018/ios/091-74856-20180709-813FF9AE-7C1C-11E8-8A6E-A95B544C24EB/iPhone_4.0_64bit_11.4.1_15G77_Restore.ipsw"),
+
+    /**
      * The last system of the iPhone 5s. Of its IPSW 0.8 GB are downloaded, and 1.7 GB are kept.
      */
     IOS_12_5_8("12.5.8", "16H88", "iPhone6,2",
@@ -146,11 +159,13 @@ public enum Firmware {
                 }
                 Progress.print(action + " " + this + " to " + directory + ", which is only done once");
                 Path part = new File(directory.getPath() + ".part").toPath();
-                try (Storage storage = source.open()) {
+                File image = new File(directory.getPath() + ".dmg");
+                try (Storage storage = source.open(); Storage system = new Ipsw(storage).openSystem(image)) {
                     Progress.print("Read the list of files of " + storage);
-                    copy(new ApfsVolume(new Ipsw(storage).openSystem()), part, action);
+                    copy(new ApfsVolume(new DiskImage(system)), part, image.exists() ? "Unpacking" : action);
                 }
                 Files.move(part, directory.toPath());
+                Files.deleteIfExists(image.toPath());
             }
         } catch (IOException e) {
             throw new UncheckedIOException(action + " " + this + " to " + directory + " failed: the next attempt goes on from there", e);

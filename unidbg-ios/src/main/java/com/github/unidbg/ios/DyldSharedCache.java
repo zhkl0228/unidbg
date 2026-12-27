@@ -15,7 +15,7 @@ import java.util.Map;
 
 /**
  * The dyld shared cache of a device: the libraries of its system in one file, each at its own address and bound to the others
- * already. This reads the one of iOS 12, a single file for arm64 whose pointers are described by slide info of version 2.
+ * already. This reads those of iOS 10 to 12, a single file for arm64 whose pointers are described by slide info of version 2.
  */
 final class DyldSharedCache {
 

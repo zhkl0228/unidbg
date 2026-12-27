@@ -45,7 +45,7 @@ final class Workqueue implements WorkqueueThread.WorkSource, StartFlags {
     /**
      * @param files the open files of the process
      * @param start start_wqthread of libsystem_pthread
-     * @param later whether the kernel is of iOS 12, not of iOS 7
+     * @param later whether the kernel is newer than that of iOS 7
      */
     Workqueue(Emulator<DarwinFileIO> emulator, DarwinSyscallHandler syscallHandler, Map<Integer, DarwinFileIO> files, MachMessenger messenger, UnidbgPointer start, boolean later) {
         this.emulator = emulator;
@@ -65,7 +65,7 @@ final class Workqueue implements WorkqueueThread.WorkSource, StartFlags {
     int requestThreads(int count, int priority) {
         int flags = priority;
         if (later) {
-            int qos = Priority.getQos(priority);
+            int qos = Priority.getRequestedQos(priority);
             if (qos == 0) {
                 return -UnixEmulator.EINVAL;
             }

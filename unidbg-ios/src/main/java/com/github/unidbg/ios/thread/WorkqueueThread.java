@@ -52,6 +52,7 @@ public class WorkqueueThread extends ThreadTask implements StartFlags {
     private final UnidbgPointer start;
     private final int pthreadSize;
     private final long tsdOffset;
+    private final boolean olderFlags;
 
     private UnidbgPointer stack;
     private UnidbgPointer thread;
@@ -65,8 +66,9 @@ public class WorkqueueThread extends ThreadTask implements StartFlags {
      * @param threadPort the name of its port, of which it gets the reference
      * @param start      start_wqthread of libsystem_pthread
      * @param tsdOffset  that of its data in the struct pthread
+     * @param olderFlags whether the library is of a system before iOS 12
      */
-    public WorkqueueThread(Emulator<?> emulator, int tid, WorkSource source, ThreadPort port, int threadPort, UnidbgPointer start, int pthreadSize, long tsdOffset) {
+    public WorkqueueThread(Emulator<?> emulator, int tid, WorkSource source, ThreadPort port, int threadPort, UnidbgPointer start, int pthreadSize, long tsdOffset, boolean olderFlags) {
         super(tid, emulator.getReturnAddress());
         this.source = source;
         this.port = port;
@@ -74,6 +76,7 @@ public class WorkqueueThread extends ThreadTask implements StartFlags {
         this.start = start;
         this.pthreadSize = pthreadSize;
         this.tsdOffset = tsdOffset;
+        this.olderFlags = olderFlags;
         park(emulator);
     }
 
@@ -138,6 +141,7 @@ public class WorkqueueThread extends ThreadTask implements StartFlags {
      */
     public boolean continueWithEvents(Emulator<?> emulator, Pointer changelist, int nchanges) {
         int errors = events.change(changelist, nchanges, getEventList(), MAX_EVENTS);
+        flags = events.getStartFlags() | WQ_FLAG_THREAD_REUSE; // by the events that it is about to get
         if (errors == 0) {
             fetchEvents();
         } else {
@@ -147,7 +151,6 @@ public class WorkqueueThread extends ThreadTask implements StartFlags {
             releaseEvents();
             return false;
         }
-        flags = events.getStartFlags() | WQ_FLAG_THREAD_REUSE;
         setWaiter(emulator, new StartWaiter());
         return true;
     }
@@ -158,7 +161,7 @@ public class WorkqueueThread extends ThreadTask implements StartFlags {
         backend.reg_write(Arm64Const.UC_ARM64_REG_X1, threadPort);
         backend.reg_write(Arm64Const.UC_ARM64_REG_X2, stack.peer);
         backend.reg_write(Arm64Const.UC_ARM64_REG_X3, events == null ? 0 : getEventList().peer);
-        backend.reg_write(Arm64Const.UC_ARM64_REG_X4, flags);
+        backend.reg_write(Arm64Const.UC_ARM64_REG_X4, olderFlags ? StartFlags.toOlder(flags) : flags);
         backend.reg_write(Arm64Const.UC_ARM64_REG_X5, eventCount);
         backend.reg_write(Arm64Const.UC_ARM64_REG_X29, 0); // the first frame
         backend.reg_write(Arm64Const.UC_ARM64_REG_SP, stackTop);

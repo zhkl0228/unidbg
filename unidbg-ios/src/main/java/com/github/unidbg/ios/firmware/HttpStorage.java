@@ -8,6 +8,12 @@ import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -17,15 +23,27 @@ final class HttpStorage implements Storage {
 
     private static final Logger log = LoggerFactory.getLogger(HttpStorage.class);
 
-    private static final int READ_AHEAD = 8 << 20;
+    private static final int BLOCK_SIZE = 2 << 20;
+    private static final int PARALLEL = 8; // a server needs seconds to begin with what nobody has asked for lately
+    private static final int CACHED_BLOCKS = 2 * PARALLEL;
     private static final int TIMEOUT_MILLIS = 30_000;
     private static final int ATTEMPTS = 5;
 
     private final URL url;
     private final long length;
 
-    private ByteBuffer window = ByteBuffer.allocate(0); // what was read last
-    private long windowPosition;
+    private final ExecutorService executor = Executors.newFixedThreadPool(PARALLEL, task -> {
+        Thread thread = new Thread(task, "download");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final Map<Long, Future<byte[]>> blocks = new LinkedHashMap<Long, Future<byte[]>>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Long, Future<byte[]>> eldest) {
+            return size() > CACHED_BLOCKS;
+        }
+    };
+    private long lastBlock;
 
     HttpStorage(URL url) throws IOException {
         this.url = url;
@@ -55,16 +73,40 @@ final class HttpStorage implements Storage {
 
     @Override
     public ByteBuffer read(long position, int length) throws IOException {
-        long end = windowPosition + window.capacity();
-        if (position < windowPosition || position + length > end) {
-            boolean ahead = position >= windowPosition && position <= end; // it goes on where the last one was
-            window = ByteBuffer.wrap(fetch(position, ahead ? (int) Math.min(Math.max(length, READ_AHEAD), this.length - position) : length));
-            windowPosition = position;
+        ByteBuffer buffer = ByteBuffer.allocate(length);
+        while (buffer.hasRemaining()) {
+            long next = position + buffer.position();
+            byte[] block = getBlock(next / BLOCK_SIZE);
+            int start = (int) (next % BLOCK_SIZE);
+            buffer.put(block, start, Math.min(buffer.remaining(), block.length - start));
         }
-        byte[] data = new byte[length];
-        window.position((int) (position - windowPosition));
-        window.get(data);
-        return ByteBuffer.wrap(data);
+        buffer.flip();
+        return buffer;
+    }
+
+    private byte[] getBlock(long index) throws IOException {
+        Future<byte[]> block = request(index);
+        if (index == lastBlock + 1) {
+            for (int i = 1; i < PARALLEL && (index + i) * BLOCK_SIZE < length; i++) {
+                request(index + i);
+            }
+        }
+        lastBlock = index;
+        try {
+            return block.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted", e);
+        } catch (ExecutionException e) {
+            throw new IOException("Read block " + index + " of " + url, e.getCause());
+        }
+    }
+
+    private Future<byte[]> request(long index) {
+        return blocks.computeIfAbsent(index, key -> {
+            long position = index * BLOCK_SIZE;
+            return executor.submit(() -> fetch(position, (int) Math.min(BLOCK_SIZE, length - position)));
+        });
     }
 
     private byte[] fetch(long position, int length) throws IOException {
@@ -99,6 +141,7 @@ final class HttpStorage implements Storage {
 
     @Override
     public void close() {
+        executor.shutdownNow();
     }
 
     @Override

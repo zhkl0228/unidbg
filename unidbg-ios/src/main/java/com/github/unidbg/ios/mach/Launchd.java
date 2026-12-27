@@ -64,7 +64,7 @@ public final class Launchd implements MachService {
         // Who has asked, so that libxpc can tell that it is the reply to its own request
         reply.put("req_pid", new Unsigned(request.sender[7]));
         reply.put("rec_execcnt", new Unsigned(request.sender[9]));
-        return XpcDictionary.createMessage(XpcDictionary.Format.IOS_8, REPLY, request.reply, reply, SENDER);
+        return XpcDictionary.createMessage(XpcDictionary.Format.of(request.body), REPLY, request.reply, reply, SENDER);
     }
 
     private void answer(Map<String, Object> arguments, Map<String, Object> reply) {

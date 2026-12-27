@@ -49,7 +49,7 @@ final class CompressedFile {
     void write(byte[] resourceFork, OutputStream out) throws IOException {
         switch (type) {
             case ZLIB_ATTRIBUTE:
-                out.write(Packed.inflate(packed, 0, packed.length, (int) size, false));
+                writeBlock(packed, 0, packed.length, (int) size, out);
                 break;
             case ZLIB_RESOURCE_FORK:
                 writeBlocks(resourceFork, out);
@@ -69,14 +69,15 @@ final class CompressedFile {
         }
         for (int i = 0; i < count; i++) {
             int entry = start + 4 + i * 8;
-            int offset = start + fork.getInt(entry);
-            int length = fork.getInt(entry + 4);
-            int blockSize = (int) Math.min(BLOCK_SIZE, size - (long) i * BLOCK_SIZE);
-            if (resourceFork[offset] == NOT_PACKED && length == blockSize + 1) {
-                out.write(resourceFork, offset + 1, blockSize);
-            } else {
-                out.write(Packed.inflate(resourceFork, offset, length, blockSize, false));
-            }
+            writeBlock(resourceFork, start + fork.getInt(entry), fork.getInt(entry + 4), (int) Math.min(BLOCK_SIZE, size - (long) i * BLOCK_SIZE), out);
+        }
+    }
+
+    private static void writeBlock(byte[] data, int offset, int length, int size, OutputStream out) throws IOException {
+        if (data[offset] == NOT_PACKED && length == size + 1) {
+            out.write(data, offset + 1, size);
+        } else {
+            out.write(Packed.inflate(data, offset, length, size, false));
         }
     }
 

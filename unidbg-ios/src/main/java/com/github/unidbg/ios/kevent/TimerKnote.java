@@ -24,7 +24,7 @@ class TimerKnote extends Knote {
     private static final int KNOWN_FFLAGS = NOTE_SECONDS | NOTE_USECONDS | NOTE_NSECONDS | NOTE_ABSOLUTE | NOTE_LEEWAY | NOTE_CRITICAL | NOTE_BACKGROUND | NOTE_MACH_CONTINUOUS_TIME | NOTE_MACHTIME;
 
     private long startNanos;
-    private long delay; // nanoseconds until it runs out, and then again unless it does so once
+    private long delay; // nanoseconds until it runs out, and then again unless it does so once; less than 0 is more than 292 years, so never
     private long told; // how often it ran out, as far as the guest knows
 
     TimerKnote(KEvent kev) {
@@ -62,10 +62,11 @@ class TimerKnote extends Knote {
             return -UnixEmulator.EINVAL;
         }
         startNanos = System.nanoTime();
-        delay = Math.max(unit.applyAsLong(kev.data), 0);
+        delay = unit.applyAsLong(kev.data);
         told = 0;
         if ((kev.fflags & NOTE_ABSOLUTE) != 0) {
-            delay = Math.max(delay - ((kev.fflags & NOTE_MACHTIME) != 0 ? startNanos : getCalendarNanos()), 0);
+            long now = (kev.fflags & NOTE_MACHTIME) != 0 ? startNanos : getCalendarNanos();
+            delay = Long.compareUnsigned(delay, now) > 0 ? delay - now : 0; // libdispatch of iOS 10 adds INT64_MAX to the time
             flags |= EventQueue.EV_ONESHOT;
         }
         return 0;

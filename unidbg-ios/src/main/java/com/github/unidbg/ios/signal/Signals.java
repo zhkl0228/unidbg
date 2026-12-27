@@ -27,7 +27,7 @@ public class Signals extends AbstractSignals<SigAction> {
 
     private static final int SIGILL = 4;
     private static final int SIGTRAP = 5;
-    private static final int SIGABRT = 6;
+    public static final int SIGABRT = 6;
     private static final int SIGKILL = 9;
     private static final int SIGBUS = 10;
     private static final int SIGSEGV = 11;

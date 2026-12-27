@@ -7,6 +7,8 @@ import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.syscall.Arguments;
 import com.github.unidbg.unix.syscall.ProcessIds;
 import com.github.unidbg.unix.syscall.Syscall;
+import com.sun.jna.Pointer;
+import org.apache.commons.codec.binary.Hex;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -37,6 +39,31 @@ final class Processes {
         calls.put("execve", (emulator, arguments) -> run(0));
         calls.put("__mac_execve", (emulator, arguments) -> run(0));
         calls.put("ptrace", this::trace);
+        calls.put("abort_with_payload", (emulator, arguments) -> handler.abort(emulator, describeReason(arguments, 0)));
+        calls.put("terminate_with_payload", this::terminate);
+    }
+
+    /**
+     * What is in the crash report on a device.
+     *
+     * @param index of the namespace in the arguments
+     */
+    private static String describeReason(Arguments arguments, int index) {
+        Pointer payload = arguments.getOptionalPointer(index + 2);
+        Pointer text = arguments.getOptionalPointer(index + 4);
+        return (text == null ? "none" : text.getString(0)) + ", namespace=" + arguments.getInt(index) + ", code=0x" + Long.toHexString(arguments.getLong(index + 1)) +
+                ", payload=" + (payload == null ? "none" : Hex.encodeHexString(payload.getByteArray(0, arguments.getInt(index + 3))));
+    }
+
+    /**
+     * What a library does when a handler has returned from SIGABRT: no signal is handled then.
+     */
+    private int terminate(Emulator<?> emulator, Arguments arguments) {
+        if (arguments.getInt(0) != emulator.getPid()) {
+            return -UnixEmulator.ESRCH;
+        }
+        handler.end(emulator, "The guest ended itself with a reason: " + describeReason(arguments, 1));
+        return 0;
     }
 
     /**

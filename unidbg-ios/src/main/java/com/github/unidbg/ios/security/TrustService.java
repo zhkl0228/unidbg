@@ -14,18 +14,27 @@ public final class TrustService extends XpcService {
 
     static final int EVALUATE = 8;
     private static final int REPORT_ANALYTICS = 134; // how a connection with TLS went
+    private static final int REPORT_ANALYTICS_11 = 125; // before iOS 12
+
+    private final int reportAnalytics;
+
+    /**
+     * @param systemVersion the major version of the libraries
+     */
+    public TrustService(int systemVersion) {
+        this.reportAnalytics = systemVersion < 12 ? REPORT_ANALYTICS_11 : REPORT_ANALYTICS;
+    }
 
     @Override
     protected Map<String, Object> answer(Map<String, Object> request) {
         int operation = ((Long) request.get("operation")).intValue();
-        switch (operation) {
-            case EVALUATE:
-                return new TrustEvaluation(request).evaluate("MissingIntermediate");
-            case REPORT_ANALYTICS:
-                return Collections.singletonMap("status", true);
-            default:
-                throw new UnsupportedOperationException("Unknown request for trustd: " + request);
+        if (operation == EVALUATE) {
+            return new TrustEvaluation(request).evaluate("MissingIntermediate");
         }
+        if (operation == reportAnalytics) {
+            return Collections.singletonMap("status", true);
+        }
+        throw new UnsupportedOperationException("Unknown request for trustd: " + request);
     }
 
 }

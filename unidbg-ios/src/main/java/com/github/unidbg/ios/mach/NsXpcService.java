@@ -21,11 +21,11 @@ public abstract class NsXpcService extends XpcService {
 
     private static final Logger log = LoggerFactory.getLogger(NsXpcService.class);
 
-    private static final String ROOT = "root"; // the selector, the types and the arguments
+    private static final String ROOT = "root"; // the invocation
     private static final String PROXY_NUMBER = "proxynum";
     private static final String REPLY_TYPES = "replysig";
 
-    private static final Set<String> KEYS = new HashSet<>(Arrays.asList("f", ROOT, PROXY_NUMBER, REPLY_TYPES, "sequence"));
+    private static final Set<String> KEYS = new HashSet<>(Arrays.asList("expectsReply", "f", ROOT, PROXY_NUMBER, REPLY_TYPES, "sequence"));
 
     private static final long EXPORTED_OBJECT = 1;
 
@@ -61,19 +61,19 @@ public abstract class NsXpcService extends XpcService {
 
     @Override
     protected final Map<String, Object> answer(Map<String, Object> request) {
-        List<?> invocation = (List<?>) BinaryPlist16.read((byte[]) request.get(ROOT));
+        Invocation invocation = Invocation.read((byte[]) request.get(ROOT));
         Long number = (Long) request.get(PROXY_NUMBER);
         Methods object = number == EXPORTED_OBJECT ? this::invoke : objects.get(number);
         if (!KEYS.containsAll(request.keySet()) || object == null) {
             throw new UnsupportedOperationException("Unknown invocation " + invocation + ": " + request);
         }
-        String selector = (String) invocation.get(0), types = (String) request.get(REPLY_TYPES);
-        List<?> arguments = (List<?>) invocation.get(2), reply = object.invoke(selector, arguments);
+        String types = (String) request.get(REPLY_TYPES);
+        List<?> reply = object.invoke(invocation.selector, invocation.arguments);
         if (reply == null) {
-            log.warn("{} fails for an unknown method: {}{}, reply={}", getClass().getSimpleName(), selector, arguments, types);
+            log.warn("{} fails for an unknown method: {}, reply={}", getClass().getSimpleName(), invocation, types);
             reply = types == null ? Collections.emptyList() : createFailure(withoutOffsets(types));
         }
-        return types == null ? null : Collections.singletonMap(ROOT, BinaryPlist16.writeReply(withoutOffsets(types), reply));
+        return types == null ? null : Collections.singletonMap(ROOT, invocation.createReply(withoutOffsets(types), reply));
     }
 
     /**

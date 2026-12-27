@@ -1765,26 +1765,36 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     }
 
     private static final int SANDBOX_CHECK = 2;
+    private static final int SANDBOX_CONTAINER_PATH = 4;
     private static final int SANDBOX_FILTER_PATH = 1;
 
     private int sandbox_ms(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        Pointer policyName = context.getPointerArg(0);
+        String policyName = context.getPointerArg(0).getString(0);
         int call = context.getIntArg(1);
-        Pointer args = context.getPointerArg(2);
+        UnidbgPointer args = context.getPointerArg(2);
         if (log.isDebugEnabled()) {
-            log.debug("sandbox_ms policyName={}, call={}, args={}", policyName.getString(0), call, args);
+            log.debug("sandbox_ms policyName={}, call={}, args={}", policyName, call, args);
         }
-        if (call == SANDBOX_CHECK) { // the result, the process, the operation, the type of the filter, the filter
-            Pointer operation = args.getPointer(0x10); // null to ask whether there is a sandbox
-            Pointer path = args.getInt(0x18) == SANDBOX_FILTER_PATH ? args.getPointer(0x20) : null;
-            if (verbose) {
-                System.out.printf("sandbox_check operation=%s, filter=%d, path=%s from %s%n", operation == null ? null : operation.getString(0), args.getInt(0x18), path == null ? null : path.getString(0), context.getLRPointer());
+        String homeDirectory = ((MachOLoader) emulator.getMemory()).homeDirectory;
+        switch (call) {
+            case SANDBOX_CHECK: { // the result, the process, the operation, the type of the filter, the filter
+                Pointer operation = args.getPointer(0x10); // null to ask whether there is a sandbox
+                Pointer path = args.getInt(0x18) == SANDBOX_FILTER_PATH ? args.getPointer(0x20) : null;
+                if (verbose) {
+                    System.out.printf("sandbox_check operation=%s, filter=%d, path=%s from %s%n", operation == null ? null : operation.getString(0), args.getInt(0x18), path == null ? null : path.getString(0), context.getLRPointer());
+                }
+                boolean allowed = path != null && operation.getString(0).startsWith("file-") && DarwinFileSystem.isIn(path.getString(0), homeDirectory);
+                args.getPointer(0).setLong(0, isSandboxed() && !allowed ? 1 : 0);
+                return 0;
             }
-            boolean allowed = path != null && operation.getString(0).startsWith("file-") && DarwinFileSystem.isIn(path.getString(0), ((MachOLoader) emulator.getMemory()).homeDirectory);
-            args.getPointer(0).setLong(0, isSandboxed() && !allowed ? 1 : 0);
+            case SANDBOX_CONTAINER_PATH: // the process, the buffer, its size
+                args.getPointer(8).setString(0, isSandboxed() ? homeDirectory : "");
+                return 0;
+            default:
+                log.warn("sandbox_ms policyName={}, call={} is unknown: args={}, LR={}", policyName, call, Hex.encodeHexString(args.getByteArray(0, 0x40)), context.getLRPointer());
+                return 0;
         }
-        return 0;
     }
 
     private long bsdthread_create(Emulator<?> emulator) {
@@ -1798,7 +1808,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return bsdthread_create(emulator, start_routine, arg, stack, thread, flags);
     }
 
-    // what the kernel of iOS 12 can do for libsystem_pthread
+    // what a kernel newer than that of iOS 7 can do for libsystem_pthread
     private static final int PTHREAD_FEATURE_DISPATCHFUNC = 0x01; /* same as WQOPS_QUEUE_NEWSPISUPP, checks for dispatch function support */
     private static final int PTHREAD_FEATURE_FINEPRIO = 0x02; /* are fine grained prioirities available */
     private static final int PTHREAD_FEATURE_BSDTHREADCTL = 0x04; /* is the bsdthread_ctl syscall available */
@@ -1830,17 +1840,14 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (!later) {
             return result;
         }
-        registration = new PthreadRegistrationData(data);
-        registration.unpack();
-        if (dataSize != registration.size() || registration.version != dataSize) {
+        registration = new PthreadRegistrationData(data, dataSize);
+        if (!registration.isKnown()) {
             throw new UnsupportedOperationException("bsdthread_register data=" + Hex.encodeHexString(data.getByteArray(0, dataSize)));
         }
         dispatchQueueOffset = registration.dispatch_queue_offset;
         registration.main_qos = PRIORITY_USER_INTERACTIVE;
-        registration.stack_addr_hint = 0; // no address is better than another
-        registration.mutex_default_policy = 0; // that of the library
         registration.pack();
-        return PTHREAD_FEATURES;
+        return ((MachOLoader) emulator.getMemory()).getLibraryVersion() < 11 ? PTHREAD_FEATURES & ~PTHREAD_FEATURE_WORKLOOP : PTHREAD_FEATURES;
     }
 
     private int munmap(Emulator<?> emulator) {
@@ -2118,8 +2125,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int cur_protection = context.getIntArg(5);
         int tag = flags >> 24;
         boolean anywhere = (flags & MachO.VM_FLAGS_ANYWHERE) != 0;
-        if (!anywhere) {
-            throw new BackendException("_kernelrpc_mach_vm_map_trap fixed");
+        if (!anywhere) { // malloc of iOS 11 reserves the place of its nano zone
+            if (cur_protection != (UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE)) {
+                throw new BackendException("_kernelrpc_mach_vm_map_trap at a fixed address with protection " + cur_protection);
+            }
+            return allocateAt(emulator, address, address.getLong(0), size, flags);
         }
         if (isTooLarge(size)) {
             return Mach.KERN_NO_SPACE;

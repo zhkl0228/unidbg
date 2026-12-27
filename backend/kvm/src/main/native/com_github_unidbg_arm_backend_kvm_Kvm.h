@@ -187,11 +187,11 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1read_1nz
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
- * Method:    enable_comm_page
- * Signature: (J)V
+ * Method:    set_kernel_pages
+ * Signature: (JJLjava/nio/ByteBuffer;)V
  */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_enable_1comm_1page
-  (JNIEnv *, jclass, jlong);
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1kernel_1pages
+  (JNIEnv *, jclass, jlong, jlong, jobject);
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm

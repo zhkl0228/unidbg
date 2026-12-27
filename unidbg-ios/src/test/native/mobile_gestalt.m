@@ -17,6 +17,7 @@ extern CFTypeRef IORegistryEntryCreateCFProperty(io_registry_entry_t entry, CFSt
 extern int csops(pid_t pid, unsigned int op, void *addr, size_t size);
 extern int csops_audittoken(pid_t pid, unsigned int op, void *addr, size_t size, audit_token_t *token);
 extern int sandbox_check(pid_t pid, const char *operation, int type, ...);
+extern int __mac_syscall(const char *policy, int call, void *args);
 extern xpc_object_t xpc_copy_entitlement_for_self(const char *name);
 
 #define ALLOWED_KEYS "com.apple.private.MobileGestalt.AllowedProtectedKeys"
@@ -200,6 +201,26 @@ API int entitlements_some() {
 
 API int sandboxed() {
   return sandbox_check(getpid(), NULL, 0);
+}
+
+// What sandbox_container_path_for_pid of a newer system does: there is none outside of a sandbox
+API int container_path() {
+  @autoreleasepool {
+    char path[1024];
+    memset(path, 'x', sizeof(path));
+    struct {
+      long pid;
+      char *buffer;
+      size_t size;
+    } args = {getpid(), path, sizeof(path)};
+    CHECK(__mac_syscall("Sandbox", 4, &args) == 0);
+    CHECK([@(path) isEqual:sandboxed() ? NSHomeDirectory() : @""]);
+
+    NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"unidbg_container"];
+    CHECK([@"text" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:NULL] && unlink(file.fileSystemRepresentation) == 0);
+    CHECK(access([NSHomeDirectory() stringByAppendingPathComponent:@"tmp"].fileSystemRepresentation, W_OK) == 0);
+  }
+  return 0;
 }
 
 // A program that is signed with the entitlement for the UniqueDeviceID

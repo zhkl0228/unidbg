@@ -1,7 +1,6 @@
 package com.github.unidbg.arm.backend.hypervisor;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.Family;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.*;
@@ -27,19 +26,10 @@ public class HypervisorBackend64 extends HypervisorBackend {
 
         breakpoints = new HypervisorBreakPoint[hypervisor.getBRPs()];
         watchpoints = new HypervisorWatchpoint[hypervisor.getWRPs()];
-        if (emulator.getFamily() == Family.iOS) {
-            hypervisor.enable_comm_page();
-        }
     }
-
-    private static final long DARWIN_KERNEL_BASE = 0xffffff80001f0000L;
 
     @Override
     public void mem_map(long address, long size, int perms) throws BackendException {
-        if (address == DARWIN_KERNEL_BASE) {
-            throw new BackendException();
-        }
-
         super.mem_map(address, size, perms);
         onMemoryChanged(address, size);
     }

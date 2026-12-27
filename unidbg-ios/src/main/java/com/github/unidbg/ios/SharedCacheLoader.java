@@ -53,17 +53,24 @@ final class SharedCacheLoader extends MachOLoader {
             mapMemory(mapping.address, ARM.alignSize(mapping.size, emulator.getPageSize()), mapping.prot);
         }
         cache.write(backend);
-        mapCommPage();
         syscallHandler.setEnableThreadDispatcher(true); // CoreFoundation waits for replies that another thread of the process sends
         ((DarwinSyscallHandler) syscallHandler).startServices(emulator);
     }
 
     /**
-     * What the kernel tells every process in a page of its own, as osfmk/arm/cpu_capabilities.h of xnu-4903 describes it. There is
-     * nothing about the time in it, so the libraries ask the kernel for that.
+     * As osfmk/arm/cpu_capabilities.h of xnu-4903 describes the page. There is nothing about the time in it, so the libraries ask the
+     * kernel for that.
      */
-    private void mapCommPage() {
-        mapMemory(COMM_PAGE, emulator.getPageSize(), UnicornConst.UC_PROT_READ);
+    @Override
+    void mapCommPage() {
+        long address;
+        if (version.major < 11) {
+            address = OLDER_COMM_PAGE;
+            backend.mem_map(address, emulator.getPageSize(), UnicornConst.UC_PROT_READ); // no memory of the process, which has lower addresses
+        } else {
+            address = COMM_PAGE;
+            mapMemory(address, emulator.getPageSize(), UnicornConst.UC_PROT_READ);
+        }
         ByteBuffer page = ByteBuffer.allocate(0x180).order(ByteOrder.LITTLE_ENDIAN);
         page.putShort(0x1e, (short) 3); // _COMM_PAGE_THIS_VERSION
         page.putInt(0x20, CPU_CAPABILITIES);
@@ -73,14 +80,20 @@ final class SharedCacheLoader extends MachOLoader {
         page.put(0x34, (byte) 1).put(0x35, (byte) 1).put(0x36, (byte) 1).put(0x37, pageShift); // one CPU
         page.putLong(0x38, MEMORY_SIZE);
         page.putInt(0x80, CPU_FAMILY);
-        backend.mem_write(COMM_PAGE, page.array());
+        backend.mem_write(address, page.array());
     }
 
     private static final long COMM_PAGE = 0xfffffc000L;
+    private static final long OLDER_COMM_PAGE = 0xfffffff0001fc000L; // among the addresses of the kernel
     /** Those of an A7: kHasARMv8Crypto, one CPU, kUP, kHasFMA, kHasEvent, kHasVfp, kHasNeonHPFP, kHasNeon, kFastThreadLocalStorage, kCache64. */
     private static final int CPU_CAPABILITIES = 0x1000000 | 1 << 16 | 0x8000 | 0x2000 | 0x1000 | 0x400 | 0x200 | 0x100 | 0x80 | 0x20;
     private static final int CPU_FAMILY = 0x37a09642;
     private static final long MEMORY_SIZE = 1048203264; // hw.memsize
+
+    @Override
+    int getLibraryVersion() {
+        return version.major;
+    }
 
     long getCacheAddress() {
         return cache.mappings.get(0).address;

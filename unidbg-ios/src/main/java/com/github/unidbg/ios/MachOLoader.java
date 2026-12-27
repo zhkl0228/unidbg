@@ -47,6 +47,7 @@ import com.github.unidbg.virtualmodule.VirtualSymbol;
 import com.sun.jna.Pointer;
 import io.kaitai.MachO;
 import io.kaitai.struct.ByteBufferKaitaiStream;
+import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -57,6 +58,7 @@ import unicorn.UnicornConst;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -88,6 +90,13 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return firmware == null;
     }
 
+    /**
+     * @return the major version of iOS that the system libraries are of, whatever version the target is told
+     */
+    int getLibraryVersion() {
+        return 7;
+    }
+
     private final AllImageInfos allImageInfos = new AllImageInfos(this);
 
     /**
@@ -117,7 +126,23 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         setStackPoint(STACK_BASE);
         initializeTSD(envs);
         homeDirectory = Arrays.stream(envs).filter(env -> env.startsWith(FIXED_HOME)).map(env -> env.substring(FIXED_HOME.length())).findFirst().orElse(DarwinFileSystem.HOME_DIR);
+        try {
+            FileUtils.forceMkdir(new File(emulator.getFileSystem().getRootDir(), homeDirectory + "/tmp")); // that of a container, where libraries since iOS 10 put temporary files
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
         setSystemVersion("7.1.2");
+    }
+
+    /**
+     * What the kernel tells every process in a page of its own: that there is one CPU. The rest is zero, so without kHasEvent (0x1000)
+     * among its capabilities a spin lock yields, and does not wait with WFE.
+     */
+    void mapCommPage() {
+        long address = 0xffffff80001fc000L; // among the addresses of the kernel
+        backend.mem_map(address, emulator.getPageSize(), UnicornConst.UC_PROT_READ);
+        backend.mem_write(address + 0x22, new byte[]{1}); // configured CPUs
+        backend.mem_write(address + 0x34, new byte[]{1, 1, 1}); // active, physical and logical CPUs
     }
 
     @SuppressWarnings("unchecked")

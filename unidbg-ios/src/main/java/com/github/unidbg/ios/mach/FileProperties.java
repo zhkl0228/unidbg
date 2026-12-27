@@ -21,11 +21,12 @@ final class FileProperties {
     private static final String TYPE = "NSURLTypeIdentifierKey";
     private static final String TYPE_IN_WORDS = "NSURLLocalizedTypeDescriptionKey";
     private static final String NAME_IN_WORDS = "NSURLLocalizedNameKey";
+    private static final String DISTINCT_NAME = "_NSURLDistinctLocalizedNameKey"; // which the name in words is made of up to iOS 10
     private static final String NAME_OF_VOLUME = "NSURLVolumeLocalizedNameKey";
     private static final String IS_PACKAGE = "NSURLIsPackageKey";
     private static final String IS_APPLICATION = "_NSURLIsApplicationKey";
 
-    static final Set<String> KEYS = new HashSet<>(Arrays.asList(TYPE, TYPE_IN_WORDS, NAME_IN_WORDS, NAME_OF_VOLUME, IS_PACKAGE, IS_APPLICATION));
+    static final Set<String> KEYS = new HashSet<>(Arrays.asList(TYPE, TYPE_IN_WORDS, NAME_IN_WORDS, DISTINCT_NAME, NAME_OF_VOLUME, IS_PACKAGE, IS_APPLICATION));
 
     private static final String APPLICATION = "com.apple.application";
     private static final String PACKAGE = "com.apple.package";
@@ -80,6 +81,7 @@ final class FileProperties {
             case TYPE_IN_WORDS:
                 return getTypeInWords();
             case NAME_IN_WORDS:
+            case DISTINCT_NAME:
                 return getNameInWords();
             case NAME_OF_VOLUME:
                 return DarwinVolume.of(path).getVolumeName();

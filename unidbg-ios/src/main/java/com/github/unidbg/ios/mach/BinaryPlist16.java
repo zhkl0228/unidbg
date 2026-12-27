@@ -14,11 +14,25 @@ import java.util.Map;
 
 /**
  * How Foundation writes what goes through an NSXPCConnection since iOS 10. A value has a byte with its kind and size before it,
- * and a container the offset of its last byte. An object is a dictionary with the name of its class as {@link #CLASS}.
+ * and a container the offset of its last byte. An object is a dictionary with the name of its class as {@link #CLASS}. A value
+ * may have null for its key: those are a list under {@link #WITHOUT_KEY}.
  */
 final class BinaryPlist16 {
 
     static final String CLASS = "$class";
+    static final String WITHOUT_KEY = null;
+
+    /**
+     * A text that is not an object, as all keys and the names of classes are. When it is read, it is a String as well.
+     */
+    static final class CString {
+
+        private final String text;
+
+        CString(String text) {
+            this.text = text;
+        }
+    }
 
     private static final byte[] MAGIC = "bplist16".getBytes(StandardCharsets.US_ASCII);
 
@@ -88,9 +102,18 @@ final class BinaryPlist16 {
             case DICTIONARY: {
                 int end = (int) buffer.getLong();
                 Map<String, Object> dictionary = new LinkedHashMap<>();
+                List<Object> withoutKey = new ArrayList<>();
                 while (buffer.position() <= end) {
                     String key = (String) readValue(buffer);
-                    dictionary.put(key, readValue(buffer));
+                    Object value = readValue(buffer);
+                    if (key == null) {
+                        withoutKey.add(value);
+                    } else {
+                        dictionary.put(key, value);
+                    }
+                }
+                if (!withoutKey.isEmpty()) {
+                    dictionary.put(WITHOUT_KEY, withoutKey);
                 }
                 return dictionary;
             }
@@ -127,17 +150,12 @@ final class BinaryPlist16 {
     }
 
     /**
-     * @param types     of the block that takes the reply
-     * @param arguments Boolean, byte[], Double, Integer, List, Long, Map, String or null
+     * @param value Boolean, byte[], CString, Double, Integer, List, Long, Map, String or null
      */
-    static byte[] writeReply(String types, List<?> arguments) {
+    static byte[] write(Object value) {
         Writer writer = new Writer(0);
         writer.write(MAGIC, 0, MAGIC.length);
-        Writer content = writer.startContainer();
-        content.writeValue(null); // in place of a selector
-        content.writeKey(types);
-        content.writeValue(arguments);
-        writer.writeContainer(ARRAY, content);
+        writer.writeValue(value);
         return writer.toByteArray();
     }
 
@@ -169,8 +187,8 @@ final class BinaryPlist16 {
             writeBytes(UTF_16, text.length(), text.getBytes(StandardCharsets.UTF_16LE));
         }
 
-        private void writeKey(String key) {
-            byte[] text = (key + '\0').getBytes(StandardCharsets.US_ASCII);
+        private void writeCString(String value) {
+            byte[] text = (value + '\0').getBytes(StandardCharsets.US_ASCII);
             writeBytes(ASCII, text.length, text);
         }
 
@@ -182,6 +200,18 @@ final class BinaryPlist16 {
             write(kind << 4);
             write(MachMessage.allocate(8).putLong(content.start + content.size() - 1).array(), 0, 8);
             write(content.toByteArray(), 0, content.size());
+        }
+
+        private void writeEntry(String key, Object value) {
+            if (key == null) {
+                for (Object element : (List<?>) value) {
+                    writeValue(null);
+                    writeValue(element);
+                }
+            } else {
+                writeCString(key);
+                writeValue(CLASS.equals(key) ? new CString((String) value) : value);
+            }
         }
 
         void writeValue(Object value) {
@@ -198,20 +228,15 @@ final class BinaryPlist16 {
                 writeBytes(DATA, ((byte[]) value).length, (byte[]) value);
             } else if (value instanceof String) {
                 writeText((String) value);
+            } else if (value instanceof CString) {
+                writeCString(((CString) value).text);
             } else if (value instanceof List) {
                 Writer content = startContainer();
                 ((List<?>) value).forEach(content::writeValue);
                 writeContainer(ARRAY, content);
             } else if (value instanceof Map) {
                 Writer content = startContainer();
-                ((Map<?, ?>) value).forEach((key, element) -> {
-                    content.writeKey((String) key);
-                    if (CLASS.equals(key)) {
-                        content.writeKey((String) element);
-                    } else {
-                        content.writeValue(element);
-                    }
-                });
+                ((Map<?, ?>) value).forEach((key, element) -> content.writeEntry((String) key, element));
                 writeContainer(DICTIONARY, content);
             } else {
                 throw new UnsupportedOperationException("Value for a property list: " + value);

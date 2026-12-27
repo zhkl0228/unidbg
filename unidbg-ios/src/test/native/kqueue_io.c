@@ -411,6 +411,9 @@ API int timer_events() {
   EXPECT(0, change(kq, 1, EVFILT_TIMER, EV_ADD, NOTE_ABSOLUTE | NOTE_USECONDS, now.tv_sec * 1000000L + now.tv_usec));
   CHECK(none(kq));
   EXPECT(1, get_events(kq, &event, 1, 5000));
+  // The time is unsigned: that of a timer that is not to run out, as libdispatch of iOS 10 sets it
+  EXPECT(0, change(kq, 1, EVFILT_TIMER, EV_ADD, NOTE_ABSOLUTE | NOTE_NSECONDS, (intptr_t) (now.tv_sec * 1000000000UL + INT64_MAX)));
+  CHECK(none(kq));
   close(kq);
   return 0;
 }

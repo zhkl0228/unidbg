@@ -37,6 +37,7 @@ public class LanguagesTest {
     @Rule
     public final TemporaryFolder folder = new TemporaryFolder();
 
+    private final BackendFactory[] factories = AbstractNativeTest.backendFactories(); // the class sets a locale too, so before those of the tests
     private final Locale locale = Locale.getDefault();
 
     @After
@@ -60,7 +61,7 @@ public class LanguagesTest {
             add(zip, "en.lproj/Localizable.strings", "\"hello\" = \"Hello\";".getBytes(StandardCharsets.UTF_8));
             add(zip, "zh-Hans.lproj/Localizable.strings", ("\"hello\" = \"" + HELLO + "\";").getBytes(StandardCharsets.UTF_8));
         }
-        for (BackendFactory factory : AbstractNativeTest.backendFactories()) {
+        for (BackendFactory factory : factories) {
             IpaLoader64 loader = new IpaLoader64(ipa, folder.newFolder());
             loader.addBackendFactory(factory);
             LoadedIpa loaded = loader.load(new EmulatorConfigurator() {
@@ -113,7 +114,7 @@ public class LanguagesTest {
     @Test
     public void library() throws IOException {
         Locale.setDefault(Locale.TRADITIONAL_CHINESE);
-        for (BackendFactory factory : AbstractNativeTest.backendFactories()) {
+        for (BackendFactory factory : factories) {
             try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
                 emulator.getMemory().setLibraryResolver(new DarwinResolver());
                 ((MachOLoader) emulator.getMemory()).setSystemVersion("18.6.2");

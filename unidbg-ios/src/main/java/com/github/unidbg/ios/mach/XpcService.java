@@ -13,7 +13,7 @@ public abstract class XpcService implements MachService {
     private static final int REPLY = 0x20000000;
 
     @Override
-    public final MachMessage handle(MachMessage request) {
+    public MachMessage handle(MachMessage request) {
         if (request.id != CHECK_IN) {
             throw new UnsupportedOperationException("Unknown first message of a connection: " + request);
         }

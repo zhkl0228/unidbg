@@ -9,16 +9,18 @@
 
 #include "io_test.h"
 
-// What the frameworks of a firmware with iOS 12 ask the daemons for, for FirmwareTest, which sets what is not the default.
+// What the frameworks of a firmware ask the daemons for, for FirmwareTest, which sets what is not the default.
 // A function returns 0, or the line of what was wrong.
 
 #define IS(expected, ...) CHECK([(__VA_ARGS__) isEqual:(expected)])
 
-API int system_version() {
-  IS(@"12.5.8", UIDevice.currentDevice.systemVersion);
+API int system_version(const char *expected, const char *build) {
+  IS(@(expected), UIDevice.currentDevice.systemVersion);
   NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
-  CHECK(version.majorVersion == 12 && version.minorVersion == 5 && version.patchVersion == 8);
-  IS(@"Version 12.5.8 (Build 16H88)", NSProcessInfo.processInfo.operatingSystemVersionString);
+  NSString *numbers = [NSString stringWithFormat:@"%ld.%ld.%ld", (long) version.majorVersion, (long) version.minorVersion, (long) version.patchVersion];
+  IS(@(expected), numbers);
+  NSString *text = [NSString stringWithFormat:@"Version %s (Build %s)", expected, build];
+  IS(text, NSProcessInfo.processInfo.operatingSystemVersionString);
   return 0;
 }
 
@@ -49,7 +51,9 @@ API int telephony() {
   IS(@"01", carrier.mobileNetworkCode);
   IS(@"xx", carrier.isoCountryCode);
   IS(CTRadioAccessTechnologyLTE, info.currentRadioAccessTechnology);
-  CHECK(info.serviceSubscriberCellularProviders.count == 1);
+  if (@available(iOS 12, *)) {
+    CHECK(info.serviceSubscriberCellularProviders.count == 1);
+  }
   return 0;
 }
 
@@ -77,7 +81,10 @@ API int touch() {
   LAContext *context = [LAContext new];
   NSError *error = nil;
   CHECK([context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:&error] && error == nil);
-  CHECK(context.biometryType == LABiometryTypeTouchID && context.evaluatedPolicyDomainState.length == 32);
+  CHECK(context.evaluatedPolicyDomainState.length == 32);
+  if (@available(iOS 11, *)) {
+    CHECK(context.biometryType == LABiometryTypeTouchID);
+  }
   dispatch_semaphore_t told = dispatch_semaphore_create(0);
   __block BOOL agreed = NO;
   [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics localizedReason:@"a test" reply:^(BOOL success, NSError *failure) {

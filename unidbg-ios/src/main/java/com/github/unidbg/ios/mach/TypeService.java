@@ -37,6 +37,7 @@ public final class TypeService extends NsXpcService {
     @Override
     protected List<?> invoke(String selector, List<?> arguments) {
         switch (selector) {
+            case "resolveQueries:completionHandler:": // up to iOS 10
             case "resolveQueries:legacySPI:completionHandler:":
                 return resolve(getElements(arguments.get(0)));
             case "getResourceValuesForKeys:URL:preferredLocalizations:completionHandler:":

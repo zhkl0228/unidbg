@@ -35,7 +35,7 @@ public class MobileGestaltTest extends AbstractNativeTest {
 
     @Test
     public void app() throws IOException {
-        check("gestalt_open", "gestalt_screen", "gestalt_phone", "gestalt_refused", "entitlements_none");
+        check("gestalt_open", "gestalt_screen", "gestalt_phone", "gestalt_refused", "entitlements_none", "container_path");
     }
 
     @Test
@@ -49,7 +49,7 @@ public class MobileGestaltTest extends AbstractNativeTest {
     @Test
     public void outsideOfSandbox() throws IOException {
         sandboxed = false;
-        check("sandboxed", "gestalt_allowed", "gestalt_open");
+        check("sandboxed", "gestalt_allowed", "gestalt_open", "container_path");
     }
 
     /**

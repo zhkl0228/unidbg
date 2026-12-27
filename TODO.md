@@ -359,12 +359,14 @@ loads as it is, so far of `CFNetwork`, `Security` and `SystemConfiguration`.
 
 ### The libraries of a firmware
 
-`setFirmware` of `DarwinApp.Builder` and `DarwinEmulatorBuilder` runs a target on the dyld shared cache of iOS 12.5.8 for the
-iPhone 5s in place of the libraries of iOS 7.1 and the stand-ins. `SharedCacheLoader` maps the cache at its own address and
-initializes the images that the target needs, and the daemons that its libraries ask are played in Java. Of the tests for the
-libraries of iOS 7.1 two thirds pass with it. The others are built for a newer system than 12.5, or expect what iOS 7.1 has.
+`setFirmware` of `DarwinApp.Builder` and `DarwinEmulatorBuilder` runs a target on the dyld shared cache of iOS 10.3.3, 11.4.1 or
+12.5.8 for the iPhone 5s in place of the libraries of iOS 7.1 and the stand-ins. `SharedCacheLoader` maps the cache at its own
+address and initializes the images that the target needs, and the daemons that its libraries ask are played in Java. Of the
+tests for the libraries of iOS 7.1 two thirds pass with it. The others are built for a newer system, or expect what iOS 7.1 has.
 
-- No other version was tried, neither another one of iOS 12. One that works goes into the enum `Firmware`, which lets no other be set.
+- No other version was tried, neither another one of these three systems. One that works goes into the enum `Firmware`, which lets
+  no other be set.
+- The images of the systems up to iOS 9 are encrypted in the IPSW, and have HFS+ in place of APFS, which `Ipsw` cannot read.
 - `UIApplicationMain` fails, as `backboardd` is not there: `run()` of an app ends with the exception of `BackBoardServices`. The
   functions and methods of an app that is only loaded can be called.
 - These daemons are asked and not there: `logd`, `cfprefsd` (CoreFoundation reads and writes the files itself then), `pasted` for

@@ -1,7 +1,6 @@
 package com.github.unidbg.arm.backend.kvm;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.Family;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.BackendException;
@@ -40,8 +39,6 @@ public class KvmBackend64 extends KvmBackend {
      */
     private static final int EXCLUSIVE_MAX_STEPS = 32;
 
-    private static final long DARWIN_KERNEL_BASE = 0xffffff80001f0000L;
-
     /**
      * The flags of the pstate of EL0 in SPSR_EL1, which also holds its mode and its masks.
      */
@@ -50,9 +47,6 @@ public class KvmBackend64 extends KvmBackend {
     public KvmBackend64(Emulator<?> emulator, Kvm kvm) throws BackendException {
         super(emulator, kvm);
 
-        if (emulator.getFamily() == Family.iOS) {
-            kvm.enable_comm_page();
-        }
         // The guest records the accesses while every hook only looks
         watchpoints = new KvmWatchpoints(kvm, tables, this, (watching, replayable) -> setWatchRing(watching && replayable));
         zeroBlockSize = Kvm.getZeroBlockSize();
@@ -434,15 +428,6 @@ public class KvmBackend64 extends KvmBackend {
                 throw new UnsupportedOperationException("handleException ec=0x" + Integer.toHexString(ec) + ", esr=0x" + Long.toHexString(esr) +
                         ", far=0x" + Long.toHexString(far) + ", pc=0x" + Long.toHexString(elr));
         }
-    }
-
-    @Override
-    public void mem_map(long address, long size, int perms) throws BackendException {
-        if (address == DARWIN_KERNEL_BASE) {
-            throw new BackendException();
-        }
-
-        super.mem_map(address, size, perms);
     }
 
     @Override

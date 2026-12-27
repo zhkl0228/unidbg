@@ -2,6 +2,7 @@
 #include <setjmp.h>
 #include <stdlib.h>
 #include <sys/select.h>
+#include <sys/syscall.h>
 
 #include "io_test.h"
 
@@ -398,4 +399,26 @@ API int handled_abort() {
   CHECK((mask_of_thread() & sigmask(SIGABRT)) == 0);
   set_action(SIGABRT, SIG_DFL, 0, 0);
   return 0;
+}
+
+// The same by a library that tells why, as libobjc does it since iOS 10. The function for it came later than the call
+API int abort_with_reason_of_library() {
+  uint32_t payload = 0x04030201;
+  return syscall(SYS_abort_with_payload, 8, 0x5ull, &payload, sizeof(payload), "a reason", 0ull);
+}
+
+API int handled_reason() {
+  begin();
+  set_action(SIGABRT, leave_abort, 0, 0);
+  if (sigsetjmp(before_abort, 1) == 0) {
+    return abort_with_reason_of_library();
+  }
+  CHECK(recorded(1, MAIN(SIGABRT), 0));
+  set_action(SIGABRT, SIG_DFL, 0, 0);
+  EXPECT(-ESRCH, syscall(SYS_terminate_with_payload, 1, 8, 0ull, NULL, 0, NULL, 0ull)); // another process
+  return 0;
+}
+
+API int terminate_with_reason() {
+  return syscall(SYS_terminate_with_payload, getpid(), 8, 0x5ull, NULL, 0, NULL, 0ull);
 }

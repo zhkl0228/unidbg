@@ -77,6 +77,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     private final UserMemoryRegion[] slots;
     protected final Map<Long, UserMemoryRegion> memoryRegionMap; // key is guest_phys_addr
     protected final Stage1PageTables tables;
+    private KernelPages kernelPages = KernelPages.NONE;
 
     protected KvmBackend(Emulator<?> emulator, Kvm kvm) throws BackendException {
         super(emulator);
@@ -261,7 +262,15 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     }
 
     @Override
-    public void mem_map(long address, long size, int perms) throws BackendException {
+    public final void mem_map(long address, long size, int perms) throws BackendException {
+        if (KernelPages.contain(address)) {
+            if (kernelPages != KernelPages.NONE) {
+                throw new BackendException("Pages of the kernel mapped already: address=0x" + Long.toHexString(address));
+            }
+            kernelPages = new KernelPages(address, size);
+            kvm.set_kernel_pages(address, kernelPages.getMemory());
+            return;
+        }
         tables.map(address, size, perms);
     }
 
@@ -337,6 +346,10 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     @Override
     protected final void writeMemory(long address, byte[] bytes) throws BackendException {
         checkNotReplaying("mem_write address=0x" + Long.toHexString(address));
+        if (KernelPages.contain(address)) {
+            kernelPages.write(address, bytes);
+            return;
+        }
         checkMapped("mem_write", address, bytes.length);
         try {
             kvm.mem_write(address, bytes);
@@ -356,6 +369,9 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
                 bytes[i] = (byte) (readValue >>> (i * 8));
             }
             return bytes;
+        }
+        if (KernelPages.contain(address)) {
+            return kernelPages.read(address, size);
         }
         checkMapped("mem_read", address, size);
         try {

@@ -242,20 +242,29 @@ final class TrustEvaluation {
             case "TemporalValidity": // which is one check for all of them later
                 checkValidity(name, 0, last);
                 break;
+            case "WeakLeaf": // iOS 10 has three checks for them
+                failIf(name, 0, 1, TrustEvaluation::hasWeakKey);
+                break;
+            case "WeakIntermediates":
+                failIf(name, 1, last, TrustEvaluation::hasWeakKey);
+                break;
+            case "WeakRoot":
+                failIf(name, last, last + 1, TrustEvaluation::hasWeakKey);
+                break;
             case "WeakKeySize":
-                failIf(name, chain.size(), certificate -> !hasKeyOf(certificate, 1024, 160));
+                failIf(name, 0, last + 1, TrustEvaluation::hasWeakKey);
                 break;
             case "WeakSignature":
-                failIf(name, chain.size(), certificate -> isHashedWith(certificate, BROKEN_HASHES) && !isSelfSigned(certificate));
+                failIf(name, 0, last + 1, certificate -> isHashedWith(certificate, BROKEN_HASHES) && !isSelfSigned(certificate));
                 break;
             case "SystemTrustedWeakHash":
                 if (isTrustedBySystem()) {
-                    failIf(name, last, certificate -> isHashedWith(certificate, BROKEN_HASHES) || isHashedWith(certificate, Collections.singleton("SHA1")));
+                    failIf(name, 0, last, certificate -> isHashedWith(certificate, BROKEN_HASHES) || isHashedWith(certificate, Collections.singleton("SHA1")));
                 }
                 break;
             case "SystemTrustedWeakKey":
                 if (isTrustedBySystem()) {
-                    failIf(name, last, certificate -> !hasKeyOf(certificate, 2048, 224));
+                    failIf(name, 0, last, certificate -> !hasKeyOf(certificate, 2048, 224));
                 }
                 break;
             case "BasicConstraints":
@@ -291,8 +300,8 @@ final class TrustEvaluation {
     /**
      * @param end of the certificates to look at
      */
-    private void failIf(String name, int end, Predicate<X509Certificate> failure) {
-        for (int i = 0; i < end; i++) {
+    private void failIf(String name, int begin, int end, Predicate<X509Certificate> failure) {
+        for (int i = begin; i < end; i++) {
             if (failure.test(chain.get(i))) {
                 fail(name, i);
             }
@@ -316,6 +325,10 @@ final class TrustEvaluation {
             return ((RSAKey) key).getModulus().bitLength() >= rsa;
         }
         return key instanceof ECKey && ((ECKey) key).getParams().getOrder().bitLength() >= curve;
+    }
+
+    private static boolean hasWeakKey(X509Certificate certificate) {
+        return !hasKeyOf(certificate, 1024, 160);
     }
 
     private void checkValidity(String name, int from, int to) {

@@ -45,8 +45,9 @@ final class DiskImage {
         }
     }
 
+    private static final String APFS = "7C3457EF-0000-11AA-AA11-00306543ECAC"; // the type of a partition, which has no name before iOS 11
+
     private final Storage storage;
-    private final long offset;
     private final NavigableMap<Long, Chunk> chunks = new TreeMap<>(); // by the position
 
     private final Map<Long, byte[]> cache = new LinkedHashMap<Long, byte[]>(16, 0.75f, true) {
@@ -56,17 +57,13 @@ final class DiskImage {
         }
     };
 
-    /**
-     * @param offset where the image is in the storage
-     */
-    DiskImage(Storage storage, long offset, long size) throws IOException {
+    DiskImage(Storage storage) throws IOException {
         this.storage = storage;
-        this.offset = offset;
-        ByteBuffer trailer = storage.read(offset + size - TRAILER_SIZE, TRAILER_SIZE);
+        ByteBuffer trailer = storage.read(storage.getLength() - TRAILER_SIZE, TRAILER_SIZE);
         if (trailer.getInt(0) != TRAILER_SIGNATURE) {
             throw new IOException("No disk image: 0x" + Integer.toHexString(trailer.getInt(0)) + " at its end");
         }
-        NSDictionary plist = (NSDictionary) Ipsw.parse(storage.read(offset + trailer.getLong(216), (int) trailer.getLong(224)).array());
+        NSDictionary plist = (NSDictionary) Ipsw.parse(storage.read(trailer.getLong(216), (int) trailer.getLong(224)).array());
         ByteBuffer partition = findPartition((NSArray) ((NSDictionary) plist.get("resource-fork")).get("blkx"));
         if (partition.getInt(0) != PARTITION_SIGNATURE) {
             throw new IOException("No partition: 0x" + Integer.toHexString(partition.getInt(0)));
@@ -96,7 +93,8 @@ final class DiskImage {
     private static ByteBuffer findPartition(NSArray partitions) throws IOException {
         for (NSObject object : partitions.getArray()) {
             NSDictionary partition = (NSDictionary) object;
-            if (partition.get("Name").toString().contains("(Apple_APFS : ")) {
+            String name = partition.get("Name").toString();
+            if (name.contains("(Apple_APFS : ") || name.contains("(" + APFS + " : ")) {
                 return ByteBuffer.wrap(((NSData) partition.get("Data")).bytes());
             }
         }
@@ -151,11 +149,11 @@ final class DiskImage {
     private byte[] unpack(Chunk chunk) throws IOException {
         switch (chunk.type) {
             case CHUNK_RAW:
-                return storage.read(offset + chunk.offset, chunk.size).array();
+                return storage.read(chunk.offset, chunk.size).array();
             case CHUNK_ZERO:
                 return new byte[chunk.size];
             case CHUNK_ZLIB:
-                return Packed.inflate(storage.read(offset + chunk.offset, chunk.packedSize).array(), 0, chunk.packedSize, chunk.size, false);
+                return Packed.inflate(storage.read(chunk.offset, chunk.packedSize).array(), 0, chunk.packedSize, chunk.size, false);
             default:
                 throw new IOException("Chunk of type 0x" + Integer.toHexString(chunk.type) + ", " + chunk.packedSize + " bytes at " + chunk.offset);
         }

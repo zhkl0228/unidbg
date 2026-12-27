@@ -17,4 +17,15 @@ public interface StartFlags {
         return qos | WQ_FLAG_THREAD_PRIO_QOS | (overcommit ? WQ_FLAG_THREAD_OVERCOMMIT : 0);
     }
 
+    /**
+     * Before iOS 12 the low bits are a qos_class_t, not the number of the class.
+     */
+    static int toOlder(int flags) {
+        if ((flags & WQ_FLAG_THREAD_PRIO_QOS) == 0) {
+            return flags;
+        }
+        int[] classes = {0x05, 0x09, 0x11, 0x15, 0x19, 0x21}; // from QOS_CLASS_MAINTENANCE to QOS_CLASS_USER_INTERACTIVE
+        return flags & 0xffff0000 | classes[(flags & ~WQ_FLAG_THREAD_PRIO_QOS & 0xffff) - 1];
+    }
+
 }

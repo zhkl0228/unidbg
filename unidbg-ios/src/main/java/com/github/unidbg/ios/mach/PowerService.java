@@ -18,16 +18,22 @@ public final class PowerService implements MachService {
     public static final String SERVICE_NAME = "com.apple.PowerManagement.control";
 
     private static final int COPY_POWER_SOURCES = 73022;
+    private static final int COPY_POWER_SOURCES_11 = 73023; // before iOS 12, which has lost a request
 
     private final Supplier<Registry> registry;
+    private final int copyPowerSources;
 
-    public PowerService(Supplier<Registry> registry) {
+    /**
+     * @param systemVersion the major version of the libraries
+     */
+    public PowerService(Supplier<Registry> registry, int systemVersion) {
         this.registry = registry;
+        this.copyPowerSources = systemVersion < 12 ? COPY_POWER_SOURCES_11 : COPY_POWER_SOURCES;
     }
 
     @Override
     public MachMessage handle(MachMessage request) {
-        if (request.id != COPY_POWER_SOURCES) {
+        if (request.id != copyPowerSources) {
             log.warn("powerd fails for an unknown request: {}", request);
             return request.createReply(Mach.MIG_BAD_ID);
         }

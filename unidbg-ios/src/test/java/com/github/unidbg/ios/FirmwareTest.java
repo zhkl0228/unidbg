@@ -1,5 +1,7 @@
 package com.github.unidbg.ios;
 
+import com.dd.plist.NSDictionary;
+import com.dd.plist.PropertyListParser;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.file.ios.DarwinFileIO;
@@ -19,8 +21,8 @@ import java.util.UUID;
 import static org.junit.Assume.assumeNotNull;
 
 /**
- * The libraries of iOS 12.5.8. They are too large for every run, so -Dtest.firmware names the IPSW or the directory with its files.
- * The functions are in src/test/native/firmware.m, and in what other tests have for systems up to that one.
+ * The libraries of a {@link Firmware}. They are too large for every run, so -Dtest.firmware names the IPSW or the directory with its
+ * files. The functions are in src/test/native/firmware.m, and in what other tests have for later systems than iOS 7.1.
  */
 public class FirmwareTest extends AbstractNativeTest {
 
@@ -31,17 +33,23 @@ public class FirmwareTest extends AbstractNativeTest {
 
     public FirmwareTest() {
         super("libfirmware.dylib");
-        systemVersion = "12.5.8";
     }
 
+    private File directory;
+    private String build;
+
     @Before
-    public void findFirmware() {
+    public void findFirmware() throws Exception {
         assumeNotNull(FIRMWARE);
+        directory = Firmware.getFiles(new File(FIRMWARE));
+        NSDictionary system = (NSDictionary) PropertyListParser.parse(new File(directory, DarwinResolver.SYSTEM_VERSION));
+        systemVersion = system.get("ProductVersion").toString();
+        build = system.get("ProductBuildVersion").toString();
     }
 
     @Override
     Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        return new DarwinARM64Emulator(processName, null, Collections.singletonList(factory), DarwinARM64Emulator.FIRMWARE_ENV + Firmware.getFiles(new File(FIRMWARE))) {
+        return new DarwinARM64Emulator(processName, null, Collections.singletonList(factory), DarwinARM64Emulator.FIRMWARE_ENV + directory) {
             @Override
             protected UnixSyscallHandler<DarwinFileIO> createSyscallHandler(SvcMemory svcMemory) {
                 ARM64SyscallHandler handler = new ARM64SyscallHandler(svcMemory) {
@@ -64,7 +72,9 @@ public class FirmwareTest extends AbstractNativeTest {
 
     @Test
     public void device() throws IOException {
-        check("system_version", "device", "identifiers");
+        check("device", "identifiers");
+        arguments = new Object[]{systemVersion, build};
+        check("system_version");
     }
 
     @Test
@@ -79,7 +89,7 @@ public class FirmwareTest extends AbstractNativeTest {
 
     @Test
     public void network() throws IOException {
-        arguments = new Object[]{0};
+        arguments = new Object[]{systemVersion.startsWith("12.") ? 0 : 1}; // before that it takes no entitlement
         check("wifi");
         entitled = true;
         arguments = new Object[]{1};
@@ -88,7 +98,7 @@ public class FirmwareTest extends AbstractNativeTest {
 
     @Test
     public void fileTypes() throws IOException {
-        libraryName = "libfile_types_12.dylib";
+        libraryName = "libolder_file_types.dylib";
         processName = FileTypesTest.PROCESS_NAME;
         files = FileTypesTest::resolve;
         check("type_functions", "dynamic_types", "types_of_files", "types_by_mode", "own_types");
@@ -104,7 +114,7 @@ public class FirmwareTest extends AbstractNativeTest {
     @Test
     public void gestalt() throws IOException {
         libraryName = "libmobile_gestalt.dylib";
-        check("gestalt_screen", "gestalt_refused");
+        check("gestalt_screen", "gestalt_refused", "container_path");
     }
 
     @Test

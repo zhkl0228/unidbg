@@ -41,7 +41,7 @@ final class Keychain {
     private final Map<KeychainTable, Map<Long, KeychainItem>> items = new TreeMap<>();
 
     /**
-     * @param newerSystem whether to answer as iOS 12 and not as iOS 7.1
+     * @param newerSystem whether to answer as iOS 8 and later do, and not as iOS 7.1
      */
     Keychain(File file, List<String> groups, boolean newerSystem) {
         this.file = file;

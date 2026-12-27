@@ -23,6 +23,7 @@ public final class SecurityService extends XpcService {
     private static final int COPY_MATCHING = 1;
     private static final int UPDATE = 2;
     private static final int DELETE = 3;
+    private static final int OTA_PKI_ASSET_VERSION = 19; // came with iOS 12: what follows has a lower number before
     private static final int ADD_SHARED_CREDENTIAL = 27;
     private static final int COPY_SHARED_CREDENTIAL = 28;
 
@@ -36,14 +37,16 @@ public final class SecurityService extends XpcService {
 
     private final Keychain keychain;
     private final SharedCredentials sharedCredentials;
+    private final int systemVersion;
 
     /**
-     * @param rootDir      has the keychain in private/var/Keychains
-     * @param entitlements of the process
-     * @param newerSystem  whether the libraries are those of iOS 12 and not of iOS 7.1
+     * @param rootDir       has the keychain in private/var/Keychains
+     * @param entitlements  of the process
+     * @param systemVersion the major version of the libraries
      */
-    public SecurityService(File rootDir, NSDictionary entitlements, boolean newerSystem) {
-        this.keychain = new Keychain(new File(rootDir, "private/var/Keychains/keychain-2.plist"), getGroups(entitlements), newerSystem);
+    public SecurityService(File rootDir, NSDictionary entitlements, int systemVersion) {
+        this.keychain = new Keychain(new File(rootDir, "private/var/Keychains/keychain-2.plist"), getGroups(entitlements), systemVersion > 7);
+        this.systemVersion = systemVersion;
         this.sharedCredentials = new SharedCredentials(entitlements);
     }
 
@@ -66,6 +69,9 @@ public final class SecurityService extends XpcService {
     protected Map<String, Object> answer(Map<String, Object> request) {
         Map<String, Object> reply = new LinkedHashMap<>();
         int operation = ((Long) request.get("operation")).intValue();
+        if (operation >= OTA_PKI_ASSET_VERSION && systemVersion < 12) {
+            operation++;
+        }
         if (operation == TrustService.EVALUATE) {
             return new TrustEvaluation(request).evaluate("AnchorTrusted");
         }

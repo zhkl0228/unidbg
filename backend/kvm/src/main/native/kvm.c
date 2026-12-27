@@ -39,8 +39,10 @@ typedef struct kvm {
   volatile bool stop_request;
   // Another thread asked the run to leave, by emu_interrupt, and to go on later
   bool interrupt_request;
-  // iOS code reads the comm page, which the guest cannot map: answered by comm_page_read
-  bool comm_page;
+  // Pages in the kernel's half of the addresses, see kernel_pages_read: where they begin, and their memory in Java
+  uint64_t kernel_pages;
+  uint64_t kernel_pages_size;
+  const char *kernel_memory;
   // Java changed a page the TLB may hold, see invalidate_tlb
   bool tlb_stale;
   // Java changed a watchpoint, see set_watchpoint
@@ -925,12 +927,15 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_invalidate_1co
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
- * Method:    enable_comm_page
- * Signature: (J)V
+ * Method:    set_kernel_pages
+ * Signature: (JJLjava/nio/ByteBuffer;)V
  */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_enable_1comm_1page
-  (JNIEnv *env, jclass clazz, jlong handle) {
-  ((t_kvm) handle)->comm_page = true;
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1kernel_1pages
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jobject memory) {
+  t_kvm kvm = (t_kvm) handle;
+  kvm->kernel_pages = (uint64_t) address;
+  kvm->kernel_pages_size = (uint64_t) (*env)->GetDirectBufferCapacity(env, memory);
+  kvm->kernel_memory = (const char *) (*env)->GetDirectBufferAddress(env, memory);
 }
 
 /*
@@ -1187,72 +1192,41 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1write_1ve
 }
 
 /*
- * The comm page iOS code reads at _COMM_PAGE64_BASE_ADDRESS. The guest cannot map it: the address is in the TTBR1_EL1
- * half, which TCR_EL1.EPD1 turns off, so a load from it faults with a translation fault at level 0. A kernel that sets
- * HCR_EL2.DC, as the one patched for unidbg did, turns stage 1 off instead: the load faults with an address size fault
- * at level 0, as the address is wider than the IPA.
+ * A load from the pages of set_kernel_pages, which the guest cannot map: they are in the TTBR1_EL1 half, which
+ * TCR_EL1.EPD1 turns off, so it faults with a translation fault at level 0. A kernel that sets HCR_EL2.DC, as the one
+ * patched for unidbg did, turns stage 1 off instead: the load faults with an address size fault at level 0, as the
+ * address is wider than the IPA. Gives its register the value and goes on after it. False with an exception thrown for
+ * an instruction not known yet.
  */
-#define DARWIN_COMM_PAGE64_BASE 0xffffff80001fc000ULL
-#define DARWIN_COMM_PAGE64_SIZE 0x4000
-// The fields read so far, by offset, and the value each load gets
-static const struct {
-  uint16_t offset;
-  uint8_t value;
-} kCommPageFields[] = {
-    {0x21, 0}, // bits 8 to 15 of the CPU's capabilities: without kHasEvent (0x1000) a spin lock yields, and does not wait with WFE
-    {0x22, 1}, // uint8_t number of configured CPUs
-    {0x34, 1}, // uint8_t number of active CPUs (hw.activecpu)
-    {0x35, 1}, // uint8_t number of physical CPUs (hw.physicalcpu_max)
-    {0x36, 1}, // uint8_t number of logical CPUs (hw.logicalcpu_max)
-    {0x38, 0}, // uint64_t max memory size
-    {0x40, 0},
-    {0x48, 0},
-    {0x4c, 0},
-    {0x50, 0},
-    {0x58, 0},
-    {0x60, 0},
-    {0x64, 0},
-    {0x90, 0},
-};
-
-/*
- * A load from the comm page: gives its register the field's value and goes on after it. False with an exception
- * thrown for an instruction or a field not known yet.
- */
-static bool comm_page_read(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu, uint64_t elr, uint64_t far) {
+static bool kernel_pages_read(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu, uint64_t elr, uint64_t far) {
   uint32_t insn = *(uint32_t *) (get_memory_page(kvm, elr) + (elr & KVM_PAGE_MASK));
-  char msg[192];
+  uint64_t offset = far - kvm->kernel_pages;
+  size_t size = 1ULL << (insn >> 30);
   // LDRB, LDRH or LDR of a general register, unsigned offset: size 111 0 01 01 imm12 Rn Rt
-  if((insn & 0x3fc00000) != 0x39400000) {
-    snprintf(msg, sizeof(msg), "Comm page read by an instruction not decoded yet: pc=0x%llx, address=0x%llx, insn=0x%08x", elr, far, insn);
+  if((insn & 0x3fc00000) != 0x39400000 || offset + size > kvm->kernel_pages_size) {
+    char msg[192];
+    snprintf(msg, sizeof(msg), "Read of a page of the kernel by an instruction not decoded yet: pc=0x%llx, address=0x%llx, insn=0x%08x", elr, far, insn);
     (*env)->ThrowNew(env, cKvmException, msg);
     return false;
   }
-  uint64_t offset = far - DARWIN_COMM_PAGE64_BASE;
-  size_t i;
-  for(i = 0; i < sizeof(kCommPageFields) / sizeof(kCommPageFields[0]); i++) {
-    if(kCommPageFields[i].offset == offset) {
-      int rt = (int) (insn & 0x1f);
-      uint64_t *saved = snapshot(kvm);
-      if(rt != 31) { // the zero register keeps nothing
-        HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, gprs[rt], kCommPageFields[i].value));
-        if(saved) {
-          saved[CONTROL_SNAPSHOT + rt] = kCommPageFields[i].value;
-        }
-      }
-      HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, elr + 4));
-      if(saved) {
-        saved[CONTROL_ELR] = elr + 4;
-      }
-      if(kvm->mdscr & DBG_MDSCR_SS) { // the step exception of the next instruction comes first
-        set_spsr_ss(kvm, false);
-      }
-      return true;
+  int rt = (int) (insn & 0x1f);
+  uint64_t *saved = snapshot(kvm);
+  if(rt != 31) { // the zero register keeps nothing
+    uint64_t value = 0;
+    memcpy(&value, kvm->kernel_memory + offset, size);
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, gprs[rt], value));
+    if(saved) {
+      saved[CONTROL_SNAPSHOT + rt] = value;
     }
   }
-  snprintf(msg, sizeof(msg), "Comm page field not known yet: offset=0x%llx, pc=0x%llx, insn=0x%08x", offset, elr, insn);
-  (*env)->ThrowNew(env, cKvmException, msg);
-  return false;
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, elr + 4));
+  if(saved) {
+    saved[CONTROL_ELR] = elr + 4;
+  }
+  if(kvm->mdscr & DBG_MDSCR_SS) { // the step exception of the next instruction comes first
+    set_spsr_ss(kvm, false);
+  }
+  return true;
 }
 
 /*
@@ -1465,11 +1439,11 @@ static int cpu_loop(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu) {
           clear_interrupt(kvm);
           return com_github_unidbg_arm_backend_kvm_Kvm_INTERRUPTED;
         }
-        // A data abort from EL0 in the comm page: a translation fault at level 0, or an address size fault at level 0
+        // A read from EL0 in the pages of the kernel: a translation fault at level 0, or an address size fault at level 0
         // with HCR_EL2.DC
-        if(kvm->comm_page && (esr >> 26) == 0x24 && ((esr & 0x3f) == 0x04 || (esr & 0x3f) == 0x00) &&
-           far >= DARWIN_COMM_PAGE64_BASE && far - DARWIN_COMM_PAGE64_BASE < DARWIN_COMM_PAGE64_SIZE) {
-          if(!comm_page_read(env, kvm, cpu, elr, far)) {
+        if((esr >> 26) == 0x24 && ((esr & 0x7f) == 0x04 || (esr & 0x7f) == 0x00) &&
+           far - kvm->kernel_pages < kvm->kernel_pages_size) {
+          if(!kernel_pages_read(env, kvm, cpu, elr, far)) {
             return -1;
           }
           break;

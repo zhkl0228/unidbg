@@ -3,8 +3,10 @@ package com.github.unidbg.ios.mach;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -17,6 +19,15 @@ public final class CommCenterServer extends XpcService {
 
     public static final String SERVICE_NAME = "com.apple.commcenter.xpc";
 
+    /**
+     * What the numbers from 1 on mean, and 0 is no connection.
+     */
+    private static final List<String> RADIO_ACCESS_TECHNOLOGIES = Arrays.asList("CTRadioAccessTechnologyGPRS", "CTRadioAccessTechnologyEdge", "CTRadioAccessTechnologyWCDMA",
+            "CTRadioAccessTechnologyHSDPA", "CTRadioAccessTechnologyHSUPA", null, null, null, null, "CTRadioAccessTechnologyCDMA1x", "CTRadioAccessTechnologyCDMAEVDORev0",
+            "CTRadioAccessTechnologyCDMAEVDORevA", "CTRadioAccessTechnologyeHRPD", "CTRadioAccessTechnologyLTE", "CTRadioAccessTechnologyCDMAEVDORevB");
+
+    private static final long SIGNAL_STRENGTH = 4; // all bars
+
     private final Telephony telephony;
 
     public CommCenterServer(Telephony telephony) {
@@ -28,6 +39,20 @@ public final class CommCenterServer extends XpcService {
         switch ((String) request.get("kRequest")) {
             case "kWhois": // names the client, without a reply
                 return null;
+            case "kRegisterNotification": // nothing changes that it would tell of
+                return Collections.emptyMap();
+            case "kRegistrationProviderName":
+                return Collections.singletonMap("kRegistrationProviderName", telephony.getCarrierName());
+            case "kRegistrationIsoCountryCode": {
+                Map<String, Object> reply = new HashMap<>();
+                reply.put("kRegistrationMCC", telephony.getMobileCountryCode());
+                reply.put("kRegistrationIsoCountryCode", telephony.getIsoCountryCode());
+                return reply;
+            }
+            case "kRegistrationDataMode":
+                return Collections.singletonMap("kRegistrationDataMode", RADIO_ACCESS_TECHNOLOGIES.indexOf(telephony.getRadioAccessTechnology()) + 1L);
+            case "kRegistrationGetPublicSignalStrength":
+                return Collections.singletonMap("kRegistrationSignalStrength", SIGNAL_STRENGTH);
             case "kSettingsModelGetProperty":
                 if (request.containsKey("kSettingsModelCopySystemCapabilities")) {
                     return Collections.singletonMap("kSettingsModelSystemCapabilitiesDict", createCapabilities());
@@ -39,6 +64,11 @@ public final class CommCenterServer extends XpcService {
                     reply.put("kRadioModuleValid", true);
                     reply.put("kRadioModuleFirmwareVersion", telephony.getFirmwareVersion());
                     return reply;
+                }
+                break;
+            case "kCarrierSettingsGetProperty":
+                if ("AllowsVoIP".equals(request.get("kCarrierSettingsKey"))) {
+                    return Collections.singletonMap("kCarrierSettingsKey", telephony.isAllowsVoip());
                 }
                 break;
             case "kPostponementGetStatus":

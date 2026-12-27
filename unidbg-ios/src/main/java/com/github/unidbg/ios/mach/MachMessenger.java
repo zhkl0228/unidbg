@@ -265,7 +265,7 @@ public final class MachMessenger implements Mach {
         request.voucher.release();
         MachPort port = request.destination.port;
         MachService service = port.getService();
-        MachMessage reply = service != null ? service.handle(request) : askKernel(port, request);
+        MachMessage reply = service != null ? askService(service, request) : askKernel(port, request);
         if (reply == null) {
             if (service != null) {
                 return MACH_MSG_SUCCESS;
@@ -287,6 +287,14 @@ public final class MachMessenger implements Mach {
             reply.releaseContents();
         }
         return MACH_MSG_SUCCESS;
+    }
+
+    private static MachMessage askService(MachService service, MachMessage request) {
+        try {
+            return service.handle(request);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException(Inspector.inspectString(request.body, service.getClass().getName() + " fails for " + request), e);
+        }
     }
 
     /**

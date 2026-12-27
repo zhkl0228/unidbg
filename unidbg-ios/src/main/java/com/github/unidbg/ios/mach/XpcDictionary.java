@@ -19,12 +19,13 @@ import java.util.UUID;
 final class XpcDictionary {
 
     /**
-     * What comes first in a message: the magic, and the version.
+     * What comes first in a message: the magic, and the version. All the rest is the same.
      */
     enum Format {
 
         IOS_7(0x58504321, 4), // !CPX
-        IOS_8(0x40585043, 5); // CPX@, and all the rest is the same
+        IOS_10(0x58504321, 5),
+        IOS_11(0x40585043, 5); // CPX@
 
         final int magic, version;
 

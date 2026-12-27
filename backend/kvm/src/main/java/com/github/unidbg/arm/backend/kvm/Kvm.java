@@ -42,7 +42,7 @@ public class Kvm implements Closeable {
     private static native long reg_read_pc64(long handle);
     private static native void reg_set_pc64(long handle, long value);
     private static native long reg_read_nzcv(long handle);
-    private static native void enable_comm_page(long handle);
+    private static native void set_kernel_pages(long handle, long address, ByteBuffer memory);
     private static native void invalidate_tlb(long handle);
     private static native void install_vectors(long handle);
     private static native ByteBuffer memory_buffer(long handle, long address, int size);
@@ -147,10 +147,12 @@ public class Kvm implements Closeable {
     }
 
     /**
-     * The guest's reads of the iOS comm page, which it cannot map, get the values of its fields: see comm_page_read.
+     * Pages in the kernel's half of the addresses, which the guest cannot map: the native code answers its loads there.
+     *
+     * @param memory a direct buffer, which has to stay
      */
-    public void enable_comm_page() {
-        enable_comm_page(nativeHandle);
+    public void set_kernel_pages(long address, ByteBuffer memory) {
+        set_kernel_pages(nativeHandle, address, memory);
     }
 
     /**

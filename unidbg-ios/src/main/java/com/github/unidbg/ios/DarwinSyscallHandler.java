@@ -228,15 +228,36 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         System.exit(status);
     }
 
+    private String abortReason; // null when the guest did not give one
+
     /**
-     * What SIGABRT does without a handler: it ends the call, as an invalid memory access does.
+     * What SIGABRT does without a handler.
      */
     private void abort(Emulator<?> emulator) {
+        end(emulator, abortReason == null ? "The guest called abort(), and may have written the reason to its standard error or its log" : "The guest called abort() with a reason: " + abortReason);
+    }
+
+    /**
+     * abort by a library that tells why.
+     */
+    final int abort(Emulator<?> emulator, String reason) {
+        abortReason = reason;
+        try {
+            return handleSignal(getSignals(emulator).send(getCurrentThread(emulator), Signals.SIGABRT));
+        } finally {
+            abortReason = null;
+        }
+    }
+
+    /**
+     * The guest ends itself, which ends the call as an invalid memory access does.
+     */
+    final void end(Emulator<?> emulator, String message) {
         if (!exitEndsCall) {
-            System.err.println("abort");
+            System.err.println(message);
             emulator.attach().debug("abort() called");
         }
-        throw new IllegalStateException("The guest called abort(), and may have written the reason to its standard error or its log");
+        throw new IllegalStateException(message);
     }
 
     private static final SyscallNames NAMES = new SyscallNames("/ios/syscalls.txt", 1);
@@ -1670,15 +1691,16 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * @return a service of launchd, null when there is none of the name
      */
     private MachPort findService(Emulator<?> emulator, String name) {
+        int systemVersion = ((MachOLoader) emulator.getMemory()).getLibraryVersion();
         switch (name) {
             case LOGGER:
                 return new MachPort(name);
             case NotificationCenter.SERVICE_NAME:
                 return new MachPort(name, new NotificationCenter(this::getFirstState));
             case SecurityService.SERVICE_NAME:
-                return new MachPort(name, new SecurityService(emulator.getFileSystem().getRootDir(), parseEntitlements(emulator), hasNewerKernel()));
+                return new MachPort(name, new SecurityService(emulator.getFileSystem().getRootDir(), parseEntitlements(emulator), systemVersion));
             case TrustService.SERVICE_NAME:
-                return new MachPort(name, new TrustService());
+                return new MachPort(name, new TrustService(systemVersion));
             case DynamicStore.SERVICE_NAME:
                 return new MachPort(name, getDynamicStore());
             case CommCenterService.SERVICE_NAME: // only the libraries of a firmware ask this one and those below
@@ -1690,17 +1712,17 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             case CaptiveService.SERVICE_NAME:
                 return new MachPort(name, new CaptiveService());
             case RenderServer.SERVICE_NAME:
-                return new MachPort(name, new RenderServer());
+                return new MachPort(name, new RenderServer(systemVersion));
             case TypeService.SERVICE_NAME:
                 return new MachPort(name, typeServiceSupplier.get());
             case AuthenticationService.SERVICE_NAME:
                 return new MachPort(name, new AuthenticationService());
             case LocationService.SERVICE_NAME:
-                return new MachPort(name, new LocationService());
+                return new MachPort(name, new LocationService(systemVersion));
             case PowerService.SERVICE_NAME:
-                return new MachPort(name, new PowerService(registrySupplier));
+                return new MachPort(name, new PowerService(registrySupplier, systemVersion));
             case CellularPolicyService.SERVICE_NAME:
-                return new MachPort(name, new CellularPolicyService());
+                return new MachPort(name, new CellularPolicyService(systemVersion));
             case GestaltService.SERVICE_NAME:
                 return new MachPort(name, new GestaltService(parseEntitlements(emulator), registrySupplier, telephony));
             default:
@@ -1716,6 +1738,8 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             return 0;
         }
         switch (notification) {
+            case "com.apple.system.notify.ipc_version":
+                return NotificationCenter.VERSION_STATE;
             case "com.apple.system.powersources.percent":
                 return new Battery(registrySupplier.get()).getPercentState();
             case "com.apple.system.powersources.timeremaining":
@@ -2426,7 +2450,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     final WorkqueueThread createWorkqueueThread(Emulator<?> emulator, WorkqueueThread.WorkSource source, UnidbgPointer start) {
         int threadId = incrementThreadId(emulator);
         int port = getThreadPort(threadId);
-        return new WorkqueueThread(emulator, threadId, source, threadPorts.get(threadId), port, start, pthreadSize, getTsdOffset(emulator));
+        return new WorkqueueThread(emulator, threadId, source, threadPorts.get(threadId), port, start, pthreadSize, getTsdOffset(emulator), ((MachOLoader) emulator.getMemory()).getLibraryVersion() < 12);
     }
 
     protected int bsdthread_terminate(Emulator<DarwinFileIO> emulator) {

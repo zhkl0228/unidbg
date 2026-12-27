@@ -21,12 +21,14 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -44,12 +46,16 @@ public class FirmwareImageTest {
 
     @Before
     public void createIpsw() throws IOException {
-        ipsw = folder.newFile("test.ipsw");
+        createIpsw(ZipEntry.STORED);
+    }
+
+    private void createIpsw(int method) throws IOException {
+        ipsw = new File(folder.getRoot(), "test.ipsw");
         byte[] image = Files.readAllBytes(new File("src/test/resources/example_binaries/system.dmg").toPath());
         CRC32 crc = new CRC32();
         crc.update(image);
         ZipEntry entry = new ZipEntry("system.dmg");
-        entry.setMethod(ZipEntry.STORED);
+        entry.setMethod(method);
         entry.setSize(image.length);
         entry.setCrc(crc.getValue());
         try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(ipsw.toPath()))) {
@@ -67,10 +73,67 @@ public class FirmwareImageTest {
         try (Storage storage = new FileStorage(ipsw)) {
             checkFiles(storage);
         }
+        assertFalse(getImage().exists());
+        createIpsw(ZipEntry.DEFLATED); // as before iOS 11.3
+        try (Storage storage = new FileStorage(ipsw)) {
+            checkFiles(storage);
+        }
+        assertTrue(getImage().exists());
+    }
+
+    private File getImage() {
+        return new File(folder.getRoot(), "test.dmg");
     }
 
     @Test
     public void download() throws Exception {
+        download(content -> {
+            try (Storage storage = open()) {
+                checkFiles(storage);
+            }
+        });
+    }
+
+    /**
+     * An image that is compressed as a whole is downloaded first, which goes on where it was interrupted.
+     */
+    @Test
+    public void downloadCompressed() throws Exception {
+        createIpsw(ZipEntry.DEFLATED);
+        File packed = new File(getImage().getPath() + ".deflated");
+        download(content -> {
+            int start = indexOf(content, "system.dmg") + "system.dmg".length(); // of the first header, which has nothing behind the name
+            Files.write(packed.toPath(), Arrays.copyOfRange(content, start, start + 1000));
+            try (Storage storage = open()) {
+                checkFiles(storage);
+            }
+            assertFalse(packed.exists());
+
+            Files.delete(getImage().toPath());
+            Files.write(packed.toPath(), new byte[1000]); // so it does not fit
+            try (Storage storage = open()) {
+                assertThrows(ZipException.class, () -> new Ipsw(storage).openSystem(getImage()));
+                assertFalse(packed.exists() || getImage().exists());
+                checkFiles(storage);
+            }
+        });
+    }
+
+    private static int indexOf(byte[] content, String text) {
+        return new String(content, StandardCharsets.ISO_8859_1).indexOf(text);
+    }
+
+    private interface Content {
+        void accept(byte[] content) throws Exception;
+    }
+
+    private URL url;
+
+    private Storage open() throws IOException {
+        return new HttpStorage(url);
+    }
+
+    private void download(Content test) throws Exception {
         byte[] content = Files.readAllBytes(ipsw.toPath());
         HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", exchange -> {
@@ -86,18 +149,24 @@ public class FirmwareImageTest {
             exchange.close();
         });
         server.start();
-        try (Storage storage = new HttpStorage(new URL("http", InetAddress.getLoopbackAddress().getHostAddress(), server.getAddress().getPort(), "/test.ipsw"))) {
-            checkFiles(storage);
+        url = new URL("http", InetAddress.getLoopbackAddress().getHostAddress(), server.getAddress().getPort(), "/test.ipsw");
+        try {
+            test.accept(content);
         } finally {
             server.stop(0);
         }
     }
 
-    private static void checkFiles(Storage storage) throws Exception {
+    private void checkFiles(Storage storage) throws Exception {
         Ipsw ipsw = new Ipsw(storage);
         assertEquals("1.2.3", ipsw.getVersion());
         assertEquals("4A5", ipsw.getBuild());
-        ApfsVolume volume = new ApfsVolume(ipsw.openSystem());
+        try (Storage system = ipsw.openSystem(getImage())) {
+            checkFiles(new ApfsVolume(new DiskImage(system)));
+        }
+    }
+
+    private static void checkFiles(ApfsVolume volume) throws Exception {
         assertTrue(volume.list(volume.find("")).containsAll(Arrays.asList("broken", "folder", "large.txt", "link", "small.txt")));
         assertEquals(new HashSet<>(Arrays.asList("absolute", "empty.txt", "inner", "plain.txt")), new HashSet<>(volume.list(volume.find("folder"))));
 
@@ -159,7 +228,7 @@ public class FirmwareImageTest {
             Firmware.getFiles(file);
             fail();
         } catch (IllegalArgumentException e) {
-            assertEquals(file + " is iOS 1.2.3 (4A5), and unidbg was only tested with [iOS 12.5.8 (16H88)]", e.getMessage());
+            assertEquals(file + " is iOS 1.2.3 (4A5), and unidbg was only tested with " + Arrays.toString(Firmware.values()), e.getMessage());
         }
     }
 

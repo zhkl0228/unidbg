@@ -22,7 +22,7 @@ public class KQueue extends DatalessFileIO implements KEventSource {
     /**
      * @param files     the open files of the process: one that is closed is no longer watched
      * @param messenger receives the messages for it
-     * @param later     whether the kernel is of iOS 12, not of iOS 7
+     * @param later     whether the kernel is newer than that of iOS 7
      */
     public KQueue(Emulator<?> emulator, Map<Integer, DarwinFileIO> files, MachMessenger messenger, boolean later) {
         super(IOConstants.O_RDWR);
