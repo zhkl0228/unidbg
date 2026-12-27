@@ -481,7 +481,8 @@ public func invalidUrls() -> Int32 {
         print(line)
         try expect(false)
       }
-      try expect(URLComponents(string: string, encodingInvalidCharacters: true)?.string == valid)
+      try expect(URL(string: string)?.absoluteString == valid)
+      try expect(URLComponents(string: string)?.string == valid && URLComponents(string: string, encodingInvalidCharacters: true)?.string == valid)
       try expect(URLComponents(string: string, encodingInvalidCharacters: false) == nil)
     }
     for string in ["https://a.b/c%20d?x#y", "a/b", "https://[::1]/", "mailto:a@b"] {

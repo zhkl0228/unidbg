@@ -75,6 +75,7 @@ take out what gets done, and add what a change leaves open.
 
 - `dlvsym` does not look at the version it is given: it finds what `dlsym` finds.
 - An `InitFunctionListener` is not told about the init functions that run because native code calls `dlopen`.
+- With the libraries of Android 16 the init functions get no `argc`, `argv` and `envp`, which the linker gives since Android 8.
 - `dlclose` neither calls the destructors of a library nor lets go of the libraries that it needed.
 - `dl_iterate_phdr` does not tell where the thread local variables of a library are (`dlpi_tls_modid`, `dlpi_tls_data`).
 - When native code calls `dlopen` for a library with functions that a resolver picks (`STT_GNU_IFUNC`) the KVM backend
@@ -141,8 +142,7 @@ take out what gets done, and add what a change leaves open.
 
 ### Loading, 64-bit
 
-- The initializers of a library get neither the arguments nor the environment of the process: `argc` is 0, and `argv`,
-  `envp` and `apple` are `NULL`.
+- The initializers of a program get its path as the only argument. What `callEntry` is given comes too late for them.
 - `+[NSBundle bundleForClass:]` gives nil for a class of a library that is no framework, where a device gives a bundle for
   the folder of the library.
 - A library with a strong symbol that no other library has is loaded, where a device does not load it. Its initializers do
@@ -176,8 +176,8 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
 - Of Foundation these are missing: the formats of `Duration`, `Calendar.RecurrenceRule`, `Predicate` and `Expression`,
   `LocalizedStringResource`, `URL.FormatStyle` and `URL.Template`, `ProgressManager`, `Morphology`, the typed notifications and
   the attributed strings of iOS 26.
-- `libswiftFoundation` behaves as that of iOS 15: `URL(string:)` gives nil for characters that are not allowed, where a target
-  for iOS 17 gets them encoded, and `JSONEncoder` sorts keys as `NSJSONSerialization` does, where iOS 17 goes by their bytes.
+- `libswiftFoundation` behaves as that of iOS 15: `JSONEncoder` sorts keys as `NSJSONSerialization` does, where iOS 17 goes by
+  their bytes.
 - `Date.FormatStyle`, the formats of numbers and lists and the like need 25 functions that ICU 51 does not have (`unumf_*`,
   `ulistfmt_*`, `ureldatefmt_*`, `ufieldpositer_*`), and the grammar of a text a class that Foundation does not have,
   `NSMorphology`. ICU 51 also knows less of locales: "en" is the parent of "en-AU", not "en-GB".
@@ -275,8 +275,10 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
   - `NSURLSessionTaskMetrics` has no dates of the lookup of the name, the connection and the sending of a request, no size of its
     header, no local address and nothing about TLS, as iOS 7.1 does not tell them. A response from the cache is not told apart.
   - `NSCalendar` does not fill in `dayOfYear` of components and does not go by it.
-  - A URL is read as in iOS 7.1: nil for characters that are not allowed, where a program made for iOS 17 gets them encoded, but
-    `http://[::1` and `http://a.b:x/` are accepted. `NSData` knows no Brotli.
+  - `NSURL` differs from that of iOS 27 for texts with a scheme that is none (`1a:b`, a path there), with a user that has a colon
+    and with a `#` behind a scheme without a slash (`about:blank#a` has `%23` here, as up to iOS 26). There is no URL
+    for a text with half of a surrogate pair, and `NSURLComponents` has a `string` for a host that cannot be one (`a b`).
+  - `NSData` knows no Brotli.
   - An `NSNumber` is as in iOS 7.1. In iOS 26 `decimalValue` of a `double` has the digits of `-[NSDecimalNumber initWithDouble:]`
     (`0.3000000000000000512` for `0.1 + 0.2`, here `0.3`), and `descriptionWithLocale:` with a locale has 16 digits instead of 15.
     Since when is not known. An unsigned number above the range of `long long` or `int` is written as `-1` with a locale.

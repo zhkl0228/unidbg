@@ -80,13 +80,13 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     MachOLoader(Emulator<DarwinFileIO> emulator, UnixSyscallHandler<DarwinFileIO> syscallHandler, String[] envs) {
         super(emulator, syscallHandler);
-        setSystemVersion("7.1.2");
 
         stackSize = STACK_SIZE_OF_PAGE * emulator.getPageSize();
         backend.mem_map(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
 
         setStackPoint(STACK_BASE);
         initializeTSD(envs);
+        setSystemVersion("7.1.2");
     }
 
     @SuppressWarnings("unchecked")
@@ -129,12 +129,22 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     public final void setSystemVersion(String systemVersion) {
         this.systemVersion = systemVersion;
         ((DarwinSyscallHandler) syscallHandler).release = SystemRelease.of(systemVersion);
+        program.apple.setPointer(0, executablePath.share(new SystemVersion(systemVersion).major >= 9 ? 0 : EXECUTABLE_PATH.length(), 0));
     }
 
     public String getSystemVersion() {
         return systemVersion;
     }
 
+    /** In front of the path of the program that the kernel gives it since iOS 9. */
+    private static final String EXECUTABLE_PATH = "executable_path=";
+
+    private final List<UnidbgPointer> envs = new ArrayList<>();
+    private UnidbgPointer executablePath;
+
+    /** Those of the initializers. */
+    private ProgramArguments program;
+    /** The struct ProgramVars with the addresses of what _NSGetArgc() and the like tell. */
     private UnidbgPointer vars;
     private Pointer errno;
 
@@ -167,37 +177,13 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 envList.add(env);
             }
         }
-        final Pointer environ = allocateStack(emulator.getPointerSize() * (envList.size() + 1));
-        assert environ != null;
-        Pointer pointer = environ;
         for (String env : envList) {
-            Pointer envPointer = writeStackString(env);
-            pointer.setPointer(0, envPointer);
-            pointer = pointer.share(emulator.getPointerSize());
+            this.envs.add(writeStackString(env));
         }
-        pointer.setPointer(0, null);
-
-        UnidbgPointer _NSGetEnviron = allocateStack(emulator.getPointerSize());
-        _NSGetEnviron.setPointer(0, environ);
-
-        final Pointer programName = writeStackString(emulator.getProcessName());
-        Pointer _NSGetProgname = allocateStack(emulator.getPointerSize());
-        _NSGetProgname.setPointer(0, programName);
-
-        Pointer _NSGetArgc = allocateStack(emulator.getPointerSize());
-        _NSGetArgc.setInt(0, 1);
-
-        Pointer args = allocateStack(emulator.getPointerSize());
-        args.setPointer(0, programName);
-        Pointer _NSGetArgv = allocateStack(emulator.getPointerSize());
-        _NSGetArgv.setPointer(0, args);
-
-        vars = allocateStack(emulator.getPointerSize() * 5);
-        vars.setPointer(0, null); // _NSGetMachExecuteHeader
-        vars.setPointer(emulator.getPointerSize(), _NSGetArgc);
-        vars.setPointer(2L * emulator.getPointerSize(), _NSGetArgv);
-        vars.setPointer(3L * emulator.getPointerSize(), _NSGetEnviron);
-        vars.setPointer(4L * emulator.getPointerSize(), _NSGetProgname);
+        executablePath = writeStackString(EXECUTABLE_PATH + emulator.getProcessName());
+        program = createArguments();
+        vars = allocateStack(ARM.alignSize(emulator.getPointerSize() * 5));
+        vars.setPointer(0, null); // _NSGetMachExecuteHeader, LibDyldPatcher sets the others
 
         final Pointer thread = allocateStack(UnidbgStructure.calculateSize(emulator.is64Bit() ? Pthread64.class : Pthread32.class)); // reserve space for pthread_internal_t
         Pthread pthread = Pthread.create(emulator, thread);
@@ -222,10 +208,31 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         setStackPoint(sp);
 
         if (log.isDebugEnabled()) {
-            log.debug("initializeTSD tsd={}, thread={}, environ={}, vars={}, sp=0x{}, errno={}", tsd, thread, environ, vars, Long.toHexString(getStackPoint()), errno);
+            log.debug("initializeTSD tsd={}, thread={}, environ={}, vars={}, sp=0x{}, errno={}", tsd, thread, program.envp, vars, Long.toHexString(getStackPoint()), errno);
         }
 
-        addModuleListener(new LibDyldPatcher(_NSGetArgc, _NSGetArgv, _NSGetEnviron, _NSGetProgname));
+        addModuleListener(new LibDyldPatcher(vars, program.argc, program.argv, program.envp));
+    }
+
+    private ProgramArguments createArguments(String... args) {
+        List<UnidbgPointer> pointers = new ArrayList<>(args.length + 1);
+        pointers.add(writeStackString(emulator.getProcessName()));
+        for (String arg : args) {
+            pointers.add(writeStackString(arg));
+        }
+        return new ProgramArguments(this, emulator.getPointerSize(), pointers, envs, program == null ? null : program.apple.getPointer(0));
+    }
+
+    /**
+     * What the main function of a program gets. An app does not see the arguments elsewhere, as they are for UIApplicationMain here.
+     */
+    final ProgramArguments createMainArguments(Module executable, String... args) {
+        ProgramArguments arguments = createArguments(args);
+        if (!isPayloadModule(executable)) {
+            vars.getPointer(emulator.getPointerSize()).setInt(0, arguments.argc);
+            vars.getPointer(2L * emulator.getPointerSize()).setPointer(0, arguments.argv);
+        }
+        return arguments;
     }
 
     public final void onExecutableLoaded(String executable) {
@@ -418,7 +425,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         InitFunctionFilter initFunctionFilter = libraryResolver instanceof InitFunctionFilter ? (InitFunctionFilter) libraryResolver : null;
         MachOModule module = new MachOModule(machO, dyId, loadBase, layout.size, neededLibraries, image.regions,
                 image.symtabCommand, image.dysymtabCommand, buffer, lazyLoadNeededList, upwardLibraries, exportModules, layout.dylibPath, emulator,
-                layout.dyldInfoCommand, layout.chainedFixups, layout.exportsTrie, null, null, vars, image.machHeader, isExecutable, this, hookListeners, image.ordinalList,
+                layout.dyldInfoCommand, layout.chainedFixups, layout.exportsTrie, program, vars, image.machHeader, isExecutable, this, hookListeners, image.ordinalList,
                 image.fEHFrameSection, image.fUnwindInfoSection, image.threadLocalSection, image.objcSections, image.segments.toArray(new Segment[0]), libraryFile, initFunctionFilter);
         module.runPaths = runPaths;
         addModule(module, layout.dylibPath, isExecutable, layout.subModule);
@@ -594,15 +601,19 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     }
 
     /**
-     * The libraries of the system keep to what a program for an older SDK knows. The program that a library is from is not
-     * here, so the one in its place says that it was built with the same SDK.
+     * The libraries of the system keep to what a program for an older SDK knows, and some ask for that in their initializers.
+     * The program that a library is from is not here, so the one in its place says that it was built with the same SDK.
      */
-    private void setProgramSdkVersion(MachOModule program, int version) {
-        Pointer command = UnidbgPointer.pointer(emulator, program.machHeader + 32); // behind mach_header_64
-        while (command.getInt(0) != (int) MachO.LoadCommandType.VERSION_MIN_IPHONEOS.id()) {
-            command = command.share(command.getInt(4));
+    private static ByteBuffer withSdkVersion(ByteBuffer program, int version) {
+        byte[] image = new byte[program.remaining()];
+        program.get(image);
+        ByteBuffer commands = ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN);
+        int command = 32; // behind mach_header_64
+        while (commands.getInt(command) != (int) MachO.LoadCommandType.VERSION_MIN_IPHONEOS.id()) {
+            command += commands.getInt(command + 4);
         }
-        command.setInt(12, version);
+        commands.putInt(command + 12, version);
+        return ByteBuffer.wrap(image);
     }
 
     private void loadBootstrap(LibraryFile libraryFile, boolean objcRuntime, int sdkVersion) throws IOException {
@@ -611,10 +622,13 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         if (libraryFile instanceof DarwinLibraryFile) {
             path = ((DarwinLibraryFile) libraryFile).resolveBootstrapPath();
         }
-        MachOModule bootstrap = loadInternal(new URLibraryFile(url, path, null), false, false);
-        if (emulator.is64Bit() && sdkVersion != 0) {
-            setProgramSdkVersion(bootstrap, sdkVersion);
-        }
+        loadInternal(new URLibraryFile(url, path, null) {
+            @Override
+            public ByteBuffer mapBuffer() throws IOException {
+                ByteBuffer program = super.mapBuffer();
+                return sdkVersion == 0 ? program : withSdkVersion(program, sdkVersion);
+            }
+        }, false, false);
     }
 
     /**

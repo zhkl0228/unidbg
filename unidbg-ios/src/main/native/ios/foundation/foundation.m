@@ -1,5 +1,6 @@
 #import "../product_version.h"
 #import <objc/runtime.h>
+#include <crt_externs.h>
 
 // What newer systems added to Foundation, which that of iOS 7.1 does not have.
 
@@ -35,6 +36,14 @@ NSString *const NSExtensionHostDidBecomeActiveNotification = @"NSExtensionHostDi
     return own.minorVersion > version.minorVersion;
   }
   return own.patchVersion >= version.patchVersion;
+}
+/** That of iOS 7.1 keeps those from when CoreFoundation was initialized, but a harness gives a program its arguments only when it calls main. */
+- (NSArray<NSString *> *)arguments {
+  NSMutableArray *strings = [NSMutableArray array];
+  for (char **argument = *_NSGetArgv(); *argument; argument++) {
+    [strings addObject:@(*argument)];
+  }
+  return strings;
 }
 - (NSProcessInfoThermalState)thermalState {
   return NSProcessInfoThermalStateNominal;
@@ -731,9 +740,6 @@ static NSString *withoutPercentEncoding(NSString *text) {
 }
 
 @implementation NSURLComponents (Newer)
-- (NSString *)string {
-  return self.URL.relativeString;
-}
 - (NSArray<NSURLQueryItem *> *)percentEncodedQueryItems {
   NSString *query = self.percentEncodedQuery;
   if (!query) {

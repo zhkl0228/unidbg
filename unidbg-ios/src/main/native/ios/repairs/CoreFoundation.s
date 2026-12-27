@@ -63,6 +63,28 @@ Ltry: // names, language, chosen, flag
   ldp x29, x30, [sp], #64
   ret
 
+// Since iOS 13 what comes after a semicolon belongs to the path of a URL, before it was a parameter. ../foundation/core_foundation.m sets the
+// byte at 0x1db800, behind the numbers below, for that. These are in place of the start of the two loops that look for the semicolon.
+.set LnoParameters, 0x1db800 - 0x1000
+LparametersOfASCII: // x21 becomes the position, x22 is the end of the path and x25 its start
+  adr x11, Llibrary + 0x1000
+  mov w21, #(LnoParameters & 0xffff)
+  movk w21, #(LnoParameters >> 16), lsl #16
+  ldrb w11, [x11, x21]
+  mov x21, x22
+  cbnz w11, Llibrary + 0x33a24
+  mov x21, x25
+  b Llibrary + 0x339f8
+LparametersOfUnicode: // the same with x27
+  adr x11, Llibrary + 0x1000
+  mov w27, #(LnoParameters & 0xffff)
+  movk w27, #(LnoParameters >> 16), lsl #16
+  ldrb w11, [x11, x27]
+  mov x27, x22
+  cbnz w11, Llibrary + 0x33d5c
+  mov x27, x25
+  b Llibrary + 0x33d30
+
 // An integer from -1 to 12 was one object for all types, which said that it is an int, as the runtime here has no tagged pointers. A tagged pointer has the type, so that [@1LL objCType] is "q". Here
 // there is one object for each type: the pointers to them are in what is left of the last page of __DATA, 0x1810 behind the variables of CFNumber.
 .org 0x62dc // in CFNumberCreate, with the value in x8, the flags of the type in x21 and the variables in x22
@@ -86,6 +108,10 @@ Lcached:
   bl Llibrary + 0x3130 // CFRetain
   b Llibrary + 0x6454
 
+.org 0x339f4 // __parseComponents
+  b LparametersOfASCII
+.org 0x33d2c
+  b LparametersOfUnicode
 .org 0x51ec8 // __CFBundleTryOnePreferredLprojNameInURL
   b LinURL
 .org 0x57820 // __CFBundleTryOnePreferredLprojNameInArray

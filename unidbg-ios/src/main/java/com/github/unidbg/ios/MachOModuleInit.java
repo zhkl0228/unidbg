@@ -7,61 +7,40 @@ import com.github.unidbg.spi.InitFunction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayList;
-import java.util.List;
-
 class MachOModuleInit extends InitFunction {
 
     private static final Logger log = LoggerFactory.getLogger(MachOModuleInit.class);
 
-    private final UnidbgPointer envp;
-    private final UnidbgPointer apple;
+    private final ProgramArguments program;
     private final UnidbgPointer vars;
-    private final boolean isModInit;
+    private final String kind;
 
-    MachOModuleInit(MachOModule module, UnidbgPointer envp, UnidbgPointer apple, UnidbgPointer vars, boolean isModInit, long address) {
+    /**
+     * @param kind for the log, what tells of the function: a pointer or an offset in a section, or a load command
+     */
+    MachOModuleInit(MachOModule module, ProgramArguments program, UnidbgPointer vars, String kind, long address) {
         super(module.base, module.name, address);
-        this.envp = envp;
-        this.apple = apple;
+        this.program = program;
         this.vars = vars;
-        this.isModInit = isModInit;
+        this.kind = kind;
     }
 
     @Override
     public long getAddress() {
-        return load_base + address;
+        return address;
     }
 
     /**
      * initializer(int argc, const char* argv[], const char* envp[], const char* apple[], const struct ProgramVars* vars)
      */
     public long call(Emulator<?> emulator) {
-        if (isModInit) {
-            log.debug("[{}]CallInitFunction: 0x{}", libName, Long.toHexString(address));
-        } else {
-            log.debug("[{}]CallRoutineFunction: 0x{}", libName, Long.toHexString(address));
-        }
+        log.debug("[{}]Call{}Function: 0x{}", libName, kind, Long.toHexString(address));
         long start = System.currentTimeMillis();
-        callModInit(emulator, load_base + address, 0, null, envp, apple, vars);
+        emulator.eFunc(address, program.argc, new PointerNumber(program.argv), new PointerNumber(program.envp), new PointerNumber(program.apple), new PointerNumber(vars));
         if (log.isDebugEnabled()) {
-            if (isModInit) {
-                System.err.println("[" + libName + "]CallInitFunction: 0x" + Long.toHexString(address) + ", offset=" + (System.currentTimeMillis() - start) + "ms");
-            } else {
-                System.err.println("[" + libName + "]CallRoutineFunction: 0x" + Long.toHexString(address) + ", offset=" + (System.currentTimeMillis() - start) + "ms");
-            }
+            System.err.println("[" + libName + "]Call" + kind + "Function: 0x" + Long.toHexString(address) + ", offset=" + (System.currentTimeMillis() - start) + "ms");
         }
-        return load_base + address;
-    }
-
-    // (int argc, const char* argv[], const char* envp[], const char* apple[], const struct ProgramVars* vars)
-    static void callModInit(Emulator<?> emulator, long address, int argc, UnidbgPointer argv, UnidbgPointer envp, UnidbgPointer apple, UnidbgPointer vars) {
-        List<Number> list = new ArrayList<>(5);
-        list.add(argc);
-        list.add(argv == null ? null : new PointerNumber(UnidbgPointer.pointer(emulator, argv.peer)));
-        list.add(envp == null ? null : new PointerNumber(UnidbgPointer.pointer(emulator, envp.peer)));
-        list.add(apple == null ? null : new PointerNumber(UnidbgPointer.pointer(emulator, apple.peer)));
-        list.add(vars == null ? null : new PointerNumber(UnidbgPointer.pointer(emulator, vars.peer)));
-        emulator.eFunc(address, list.toArray(new Number[0]));
+        return address;
     }
 
 }

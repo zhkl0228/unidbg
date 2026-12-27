@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#import <sys/sysctl.h>
 
 // What newer systems added to CoreFoundation, which that of iOS 7.1 does not have.
 
@@ -152,6 +153,15 @@ void _CFLogvEx3(void) {
 }
 
 void _CFNotificationCenterRegisterDependentNotificationList(void) {
+}
+
+__attribute__((constructor)) static void leaveParametersInPaths() {
+  char version[32];
+  size_t length = sizeof(version);
+  sysctlbyname("kern.osproductversion", version, &length, NULL, 0);
+  if (atoi(version) >= 13) { // see ../repairs/CoreFoundation.s
+    *((char *) CFURLCreateWithString - 0x3df68 + 0x1db800) = 1;
+  }
 }
 
 @implementation NSMutableDictionary (NewerDictionary)

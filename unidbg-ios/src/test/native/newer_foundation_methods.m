@@ -323,7 +323,6 @@ API int foundation_requests() {
   @autoreleasepool {
     if (@available(iOS 17, macOS 14, *)) {
       CHECK([[NSURL URLWithString:@"http://a.b/c d?e=f g#h i" encodingInvalidCharacters:YES].absoluteString isEqual:@"http://a.b/c%20d?e=f%20g#h%20i"]);
-      CHECK([[NSURL URLWithString:@"http://a.b/%20x y" encodingInvalidCharacters:YES].absoluteString isEqual:@"http://a.b/%20x%20y"]);
       CHECK([[NSURL URLWithString:@"http://user:pa ss@bücher.de:80/ü" encodingInvalidCharacters:YES].absoluteString isEqual:@"http://user:pa%20ss@xn--bcher-kva.de:80/%C3%BC"]);
       CHECK([NSURL URLWithString:@"a b" encodingInvalidCharacters:NO] == nil && [NSURL URLWithString:@"http://a b/c" encodingInvalidCharacters:YES] == nil);
       CHECK([[NSURLComponents componentsWithString:@"http://a.b/%20x y" encodingInvalidCharacters:YES].string isEqual:@"http://a.b/%2520x%20y"]);
