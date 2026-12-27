@@ -113,6 +113,12 @@ public class FirmwareTest extends AbstractNativeTest {
     }
 
     @Test
+    public void files() throws IOException {
+        libraryName = "libfile_locks.dylib";
+        check("locks_of_files", "locks_of_ranges", "locks_of_process", "locks_of_both_kinds", "locks_waited_for", "locks_of_ranges_waited_for");
+    }
+
+    @Test
     public void sockets() throws IOException {
         libraryName = "libsocket_io.dylib";
         check("tcp_connect", "tcp_shutdown", "tcp_statistics", "udp", "stream_pair");

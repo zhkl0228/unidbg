@@ -284,8 +284,8 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     }
 
     /**
-     * Has the open of a pipe with a name wait for somebody who opens its other end. A signal can end that, which closes the
-     * file again.
+     * Has an open wait for somebody who opens the other end of a pipe with a name, or who unlocks the file. A signal can end
+     * that, which closes the file again.
      *
      * @param onOpen gives what the call returns
      */
@@ -295,7 +295,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
         }
         if (!canWait(emulator)) {
             removeFile(fd);
-            throw new IllegalStateException("Only another thread of the guest can open the other end of the pipe: call setEnableThreadDispatcher(true)");
+            throw new IllegalStateException("Only another thread of the guest can open the other end of the pipe, or unlock the file: call setEnableThreadDispatcher(true)");
         }
         return waitFor(emulator, new ReadWaiter(isOpen, onOpen, 0, 0) {
             @Override

@@ -126,9 +126,6 @@ take out what gets done, and add what a change leaves open.
 - `kern.version` has the date and the number of xnu of iOS 7.1.2, whatever version the system has.
 - `fstat` tells of standard output and standard error as regular files, where a device has a terminal or `/dev/null`, and
   `F_GETPATH` gives `/stdin`, `/stdout` and `/stderr` for the three.
-- Locks of files are always granted. Between processes nothing else can happen, but `flock`, `F_OFD_SETLK` (which throws) and
-  `O_EXLOCK` of `open` also keep out another descriptor of the same process when it has opened the file itself. `flock` on
-  Android has the same gap.
 - `mknod` only makes named pipes and fails with `EPERM` for anything else. On the host they are empty files.
 - A symbolic link without a target fails, as Linux as the host does not make one.
 - When the guest deletes its working directory, `open(".")` fails, and a file that it makes there makes the directory again.

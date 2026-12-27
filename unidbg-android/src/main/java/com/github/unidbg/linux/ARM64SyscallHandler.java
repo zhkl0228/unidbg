@@ -347,9 +347,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 135:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sigprocmask(emulator));
                     return;
-                case 32:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, flock(emulator));
-                    return;
                 case 66:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, writev(emulator));
                     return;
@@ -598,16 +595,6 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         log.info("fork");
         emulator.getMemory().setErrno(UnixEmulator.ENOSYS);
         return -1;
-    }
-
-    private int flock(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        int operation = context.getIntArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("flock fd={}, operation={}", fd, operation);
-        }
-        return 0;
     }
 
     private int pselect6(Emulator<?> emulator) {

@@ -7,6 +7,8 @@ public interface IOConstants {
     int O_RDWR = 0x0002; /* open for reading and writing */
     int O_ACCMODE = 0x0003; /* mask for the three above */
     int O_NONBLOCK = 0x0004; /* no delay */
+    int O_SHLOCK = 0x0010; /* open with shared file lock */
+    int O_EXLOCK = 0x0020; /* open with exclusive file lock */
     int O_APPEND = 0x0008; /* set append mode */
     int O_SYNC = 0x0080; /* synch I/O file integrity */
     int O_NOFOLLOW = 0x0100; /* don't follow symlinks */

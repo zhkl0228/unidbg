@@ -262,6 +262,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     private ProcessIds processIds;
     private IntervalTimers intervalTimers; // null before the first system call
     MachTraps machTraps;
+    private DarwinLocks locks;
     private DescriptorGuards guards;
 
     /**
@@ -286,8 +287,10 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         new NamedSemaphores(this, fdMap).addTo(syscalls);
         new AsynchronousFiles(this, fdMap).addTo(syscalls);
         new FileCalls(this, emulator, fdMap).addTo(syscalls);
+        locks = new DarwinLocks(this, emulator);
         syscalls.put("pselect", this::pselect);
         syscalls.put("pselect_nocancel", this::pselect);
+        syscalls.put("flock", (e, arguments) -> locks.flock(fdMap.get(arguments.getInt(0)), arguments.getInt(1)));
         guards = new DescriptorGuards(this, emulator, fdMap);
         guards.addTo(syscalls);
     }
@@ -892,6 +895,9 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * @return the descriptor, or a negative errno
      */
     final int open(Emulator<DarwinFileIO> emulator, String pathname, int oflags, int mode) {
+        if ((oflags & (IOConstants.O_SHLOCK | IOConstants.O_EXLOCK)) != 0) {
+            return openLocked(emulator, pathname, oflags, mode);
+        }
         int fd = open(emulator, pathname, oflags);
         if (fd == -1) {
             return -emulator.getMemory().getLastErrno();
@@ -917,9 +923,36 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return fd;
     }
 
+    /**
+     * Locks the file as flock does, before it loses what is in it.
+     */
+    private int openLocked(Emulator<DarwinFileIO> emulator, String pathname, int oflags, int mode) {
+        int fd = open(emulator, pathname, oflags & ~(IOConstants.O_SHLOCK | IOConstants.O_EXLOCK | IOConstants.O_TRUNC), mode);
+        if (fd < 0) {
+            return fd;
+        }
+        DarwinFileIO file = fdMap.get(fd);
+        if (file.getInode(emulator) == null) {
+            return fd;
+        }
+        boolean exclusive = (oflags & IOConstants.O_EXLOCK) != 0;
+        BooleanSupplier unlocked = () -> locks.canLock(file, exclusive);
+        if ((oflags & IOConstants.O_NONBLOCK) != 0 && !unlocked.getAsBoolean()) {
+            removeFile(fd);
+            return failWithoutWaiting(emulator);
+        }
+        return waitToOpen(emulator, fd, unlocked, () -> {
+            locks.lock(file, exclusive);
+            return (oflags & IOConstants.O_TRUNC) == 0 ? fd : ftruncate(emulator, fd, 0) == 0 ? fd : -emulator.getMemory().getLastErrno();
+        });
+    }
+
     @Override
     protected int fcntl(Emulator<?> emulator, int fd, int cmd, long arg) {
         DarwinFileIO file = fdMap.get(fd);
+        if (file != null && locks.isCommand(cmd)) {
+            return locks.fcntl(file, cmd, UnidbgPointer.pointer(emulator, arg));
+        }
         if (file != null && hasNewerKernel()) {
             switch (cmd) {
                 case DarwinFileIO.F_SETCONFINED:
@@ -932,8 +965,16 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     @Override
+    protected final void onDescriptorClosed(DarwinFileIO file) {
+        if (locks != null) {
+            locks.onDescriptorClosed(file);
+        }
+    }
+
+    @Override
     protected final void onClosed(DarwinFileIO file) {
-        if (guards != null) {
+        if (locks != null) {
+            locks.onClosed(file);
             guards.onClosed(file);
         }
     }

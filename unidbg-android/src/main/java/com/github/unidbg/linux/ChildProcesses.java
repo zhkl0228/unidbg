@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * The children that the guest makes with vfork and fork. A child runs on the memory of its parent, which waits until the
@@ -102,6 +103,10 @@ final class ChildProcesses {
         return !running.isEmpty() && running.element().task == emulator.get(Task.TASK_KEY);
     }
 
+    boolean isRunning() {
+        return !running.isEmpty();
+    }
+
     /**
      * @return whether a parent has the file open
      */
@@ -112,18 +117,15 @@ final class ChildProcesses {
     /**
      * Goes on as the parent, whose call returns the pid of the child.
      *
+     * @param releaseFile gets the files that were open in the child, and may be so in the parent
      * @return the pid of the child
      */
-    int exit(Emulator<?> emulator, int status, Signals signals) {
+    int exit(Emulator<?> emulator, int status, Signals signals, Consumer<AndroidFileIO> releaseFile) {
         Child child = running.pop();
         Set<AndroidFileIO> childFiles = new LinkedHashSet<>(files.values());
         files.clear();
         files.putAll(child.parentFiles);
-        for (AndroidFileIO file : childFiles) {
-            if (!files.containsValue(file) && !isOpenInParent(file)) {
-                file.close();
-            }
-        }
+        childFiles.forEach(releaseFile);
         signals.setActions(child.parentActions);
         getSignalOps(emulator, child.task).setSigMaskSet(child.parentMask);
         Backend backend = emulator.getBackend();

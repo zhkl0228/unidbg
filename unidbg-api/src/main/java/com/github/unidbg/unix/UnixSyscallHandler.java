@@ -92,10 +92,18 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             return null;
         }
         closeOnExec.clear(fd);
+        onDescriptorClosed(file);
+        releaseFile(file);
+        return file;
+    }
+
+    /**
+     * A descriptor of the file is gone: closes the file when that was the last one.
+     */
+    protected final void releaseFile(T file) {
         if (closeUnused(file)) {
             onClosed(file);
         }
-        return file;
     }
 
     /**
@@ -109,6 +117,12 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             file.close();
         }
         return unused;
+    }
+
+    /**
+     * A descriptor of a file goes, before the file is closed with the last one.
+     */
+    protected void onDescriptorClosed(T file) {
     }
 
     /**
@@ -150,9 +164,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     public final void dropFiles(List<T> files) {
         for (T file : files) {
             sentFiles.remove(file);
-            if (closeUnused(file)) {
-                onClosed(file);
-            }
+            releaseFile(file);
         }
     }
 

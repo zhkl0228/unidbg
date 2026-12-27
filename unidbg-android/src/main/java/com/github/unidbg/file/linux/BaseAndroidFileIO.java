@@ -17,15 +17,8 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
 
     protected static final int TCGETS = 0x5401; // what isatty asks
 
-    private static final int F_GETLK = 5;
-    private static final short F_UNLCK = 2;
-
     @Override
     public int fcntl(Emulator<?> emulator, int cmd, long arg) {
-        if (cmd == F_GETLK) {
-            Objects.requireNonNull(UnidbgPointer.pointer(emulator, arg)).setShort(0, F_UNLCK); // l_type: no other process holds a lock
-            return 0;
-        }
         if (cmd == F_GETFL) {
             return oflags & ~(IOConstants.O_CREAT | IOConstants.O_EXCL | IOConstants.O_TRUNC | IOConstants.O_CLOEXEC); // those are for open only
         }

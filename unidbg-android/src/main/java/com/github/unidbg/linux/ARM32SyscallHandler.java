@@ -306,9 +306,6 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 142:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, newselect(emulator));
                     return;
-                case 143:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, flock(backend));
-                    return;
                 case 146:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, writev(emulator));
                     return;
@@ -723,15 +720,6 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         }
         emulator.getMemory().setErrno(UnixEmulator.ENOSYS);
         return -1;
-    }
-
-    private int flock(Backend backend) {
-        int fd = backend.reg_read(ArmConst.UC_ARM_REG_R0).intValue();
-        int operation = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue();
-        if (log.isDebugEnabled()) {
-            log.debug("flock fd={}, operation={}", fd, operation);
-        }
-        return 0;
     }
 
     private int llseek(Backend backend, Emulator<?> emulator) {

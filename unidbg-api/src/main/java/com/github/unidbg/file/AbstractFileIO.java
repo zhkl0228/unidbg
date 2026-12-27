@@ -15,8 +15,6 @@ public abstract class AbstractFileIO implements NewFileIO {
 
     public static final int F_GETFL = 3; /* get file status flags */
     public static final int F_SETFL = 4; /* set file status flags */
-    private static final int F_SETLK = 6; /* Set record locking info (non-blocking).  */
-    private static final int F_SETLKW = 7; /* Set record locking info (blocking).	*/
     private static final int F_ADDFILESIGS = 61; /* add signature from same file (used by dyld for shared libs) */
 
     protected int oflags;
@@ -35,8 +33,6 @@ public abstract class AbstractFileIO implements NewFileIO {
             case F_SETFL:
                 setFlags(arg);
                 return 0;
-            case F_SETLK:
-            case F_SETLKW:
             case F_ADDFILESIGS:
                 return 0;
         }

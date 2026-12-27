@@ -486,6 +486,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         new ResourceUsage(this::getUptimeNanos, emulator -> processFiles.getResidentKilobytes((AndroidEmulator) emulator)).addTo(syscalls);
         MemoryCalls.addTo(syscalls, getSharedMappings());
         new FileCalls(this, fdMap).addTo(syscalls);
+        syscalls.put("flock", (emulator, arguments) -> getLocks((AndroidEmulator) emulator).flock(fdMap.get(arguments.getInt(0)), arguments.getInt(1)));
         new ExtendedAttributes(this).addTo(syscalls, fdMap);
         watches.addTo(syscalls);
         syscalls.put("clock_getres", this::clock_getres);
@@ -3000,9 +3001,36 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         this.programRunner = programRunner;
     }
 
+    private LinuxLocks locks; // null before the first lock
+
+    private LinuxLocks getLocks(Emulator<AndroidFileIO> emulator) {
+        if (locks == null) {
+            locks = new LinuxLocks(this, emulator);
+        }
+        return locks;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    protected int fcntl(Emulator<?> emulator, int fd, int cmd, long arg) {
+        AndroidFileIO file = fdMap.get(fd);
+        LinuxLocks locks = getLocks((Emulator<AndroidFileIO>) emulator);
+        return file != null && locks.isCommand(cmd) ? locks.fcntl(file, cmd, UnidbgPointer.pointer(emulator, arg)) : super.fcntl(emulator, fd, cmd, arg);
+    }
+
+    @Override
+    protected final void onDescriptorClosed(AndroidFileIO file) {
+        if (locks != null && !childProcesses.isRunning()) { // a child does not have the locks of its parent
+            locks.onDescriptorClosed(file);
+        }
+    }
+
     @Override
     protected final void onClosed(AndroidFileIO file) {
         watches.onClosed(file);
+        if (locks != null) {
+            locks.onClosed(file);
+        }
     }
 
     @Override
@@ -3045,7 +3073,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     private int exitChild(Emulator<?> emulator, int status) {
         status &= 0xff;
         Signals signals = getSignals(emulator);
-        int pid = childProcesses.exit(emulator, status, signals);
+        int pid = childProcesses.exit(emulator, status, signals, this::releaseFile);
         emulator.getThreadDispatcher().limitRun();
         if (log.isDebugEnabled()) {
             log.debug("child {} exits with {}", pid, status);
