@@ -23,4 +23,9 @@ public class AttributeSet extends UnidbgStructure {
         return Arrays.asList("commonattr", "volattr", "dirattr", "fileattr", "forkattr");
     }
 
+    @Override
+    public String toString() {
+        return String.format("{common=0x%x, volume=0x%x, directory=0x%x, file=0x%x, fork=0x%x}", commonattr, volattr, dirattr, fileattr, forkattr);
+    }
+
 }

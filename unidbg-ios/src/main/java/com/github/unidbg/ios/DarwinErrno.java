@@ -55,6 +55,8 @@ public final class DarwinErrno {
                 return DarwinSyscall.ETIMEDOUT;
             case UnixEmulator.ECONNREFUSED:
                 return DarwinSyscall.ECONNREFUSED;
+            case UnixEmulator.ELOOP:
+                return 62;
             case UnixEmulator.ENAMETOOLONG:
                 return 63;
             case UnixEmulator.EHOSTUNREACH:

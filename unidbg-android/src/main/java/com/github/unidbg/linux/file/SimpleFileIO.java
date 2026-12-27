@@ -186,7 +186,8 @@ public class SimpleFileIO extends BaseAndroidFileIO implements NewFileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        getInode(emulator).stat(stat, IO.S_IFREG, 1, getFileLength());
+        Inode inode = getInode(emulator);
+        inode.stat(stat, IO.S_IFREG, inode.getLinks(), getFileLength());
         return 0;
     }
 

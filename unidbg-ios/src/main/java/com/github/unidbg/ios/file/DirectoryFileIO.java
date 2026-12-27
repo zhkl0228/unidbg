@@ -8,7 +8,6 @@ import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.struct.Dirent;
-import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
 import org.apache.commons.io.FilenameUtils;
@@ -150,19 +149,6 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
     }
 
     @Override
-    public int fcntl(Emulator<?> emulator, int cmd, long arg) {
-        if (cmd == F_GETPATH) {
-            UnidbgPointer pointer = UnidbgPointer.pointer(emulator, arg);
-            if (pointer != null) {
-                pointer.setString(0, getPath());
-            }
-            return 0;
-        }
-
-        return super.fcntl(emulator, cmd, arg);
-    }
-
-    @Override
     public String getPath() {
         return path;
     }
@@ -212,6 +198,24 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
         }
 
         return offset;
+    }
+
+    private static final int FIRST_ENTRY = 2; // after "." and ".."
+
+    /**
+     * For the calls that read the attributes too, which leave out "." and "..", and do not count them.
+     *
+     * @return the path of the entry that is read next, null when there is none left
+     */
+    public String getNextPath() {
+        if (pos == 0 || entries == null) {
+            entries = readEntries();
+        }
+        return FIRST_ENTRY + pos < entries.size() ? FilenameUtils.normalizeNoEndSeparator(path + "/" + entries.get(FIRST_ENTRY + pos).name, true) : null;
+    }
+
+    public void skipEntry() {
+        pos++;
     }
 
 }

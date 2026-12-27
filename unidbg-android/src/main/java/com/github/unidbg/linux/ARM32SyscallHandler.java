@@ -159,11 +159,17 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 6:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, close(emulator));
                     return;
+                case 9:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, link(emulator));
+                    return;
                 case 10:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, withPath(emulator, path -> unlink(emulator, path, false)));
                     return;
                 case 11:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, execve(emulator));
+                    return;
+                case 12:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, chdir(emulator));
                     return;
                 case 15:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, withPath(emulator, path -> chmod(emulator, path, emulator.getContext().getIntArg(1))));
@@ -237,6 +243,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 78:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, gettimeofday(emulator));
                     return;
+                case 83:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, symlink(emulator));
+                    return;
                 case 85:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, withPath(emulator, path -> readlink(emulator, path, emulator.getContext().getPointerArg(1), emulator.getContext().getIntArg(2))));
                     return;
@@ -295,6 +304,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                 case 132:
                     syscall = "getpgid";
                     break;
+                case 133:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, fchdir(emulator));
+                    return;
                 case 136:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, personality(emulator));
                     return;
@@ -401,7 +413,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, fstat(emulator));
                     return;
                 case 198:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, withPath(emulator, path -> chown(emulator, path, emulator.getContext().getIntArg(1), emulator.getContext().getIntArg(2))));
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, chown(emulator, false));
                     return;
                 case 199: // getuid
                 case 200: // getgid
@@ -422,7 +434,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, setresgid(emulator));
                     return;
                 case 212:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, withPath(emulator, path -> chown(emulator, path, emulator.getContext().getIntArg(1), emulator.getContext().getIntArg(2))));
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, chown(emulator, true));
                     return;
                 case 214:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, setgid(emulator));
@@ -559,6 +571,12 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     return;
                 case 328:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, unlinkat(emulator));
+                    return;
+                case 330:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, linkat(emulator));
+                    return;
+                case 331:
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, symlinkat(emulator));
                     return;
                 case 332:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, readlinkat(emulator));
@@ -795,7 +813,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
     /**
      * A call with the path as its first argument, as only 32-bit code has them.
      */
-    private int withPath(Emulator<?> emulator, ToIntFunction<String> call) {
+    private int withPath(Emulator<AndroidFileIO> emulator, ToIntFunction<String> call) {
         String path = getPath(emulator, IO.AT_FDCWD, emulator.getContext().getPointerArg(0));
         return path == null ? -1 : call.applyAsInt(path);
     }
@@ -803,6 +821,21 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
     private int rename(Emulator<AndroidFileIO> emulator) {
         String newPath = getPath(emulator, IO.AT_FDCWD, emulator.getContext().getPointerArg(1));
         return newPath == null ? -1 : withPath(emulator, oldPath -> rename(emulator, oldPath, newPath));
+    }
+
+    private int chown(Emulator<AndroidFileIO> emulator, boolean follow) {
+        RegisterContext context = emulator.getContext();
+        return withPath(emulator, path -> chown(emulator, path, context.getIntArg(1), context.getIntArg(2), follow));
+    }
+
+    private int link(Emulator<AndroidFileIO> emulator) {
+        String newPath = getPath(emulator, IO.AT_FDCWD, emulator.getContext().getPointerArg(1));
+        return newPath == null ? -1 : withPath(emulator, path -> link(emulator, path, newPath, false));
+    }
+
+    private int symlink(Emulator<AndroidFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        return symlink(emulator, context.getPointerArg(0), getPath(emulator, IO.AT_FDCWD, context.getPointerArg(1)));
     }
 
     private int utimes(Emulator<AndroidFileIO> emulator, String path) {
@@ -815,7 +848,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
             access = FileTime.from(Instant.ofEpochSecond(times.getInt(0), times.getInt(4) * 1000L));
             modify = FileTime.from(Instant.ofEpochSecond(times.getInt(8), times.getInt(12) * 1000L));
         }
-        return setTimes(emulator, path, access, modify);
+        return setTimes(emulator, path, access, modify, true);
     }
 
     private int fallocate(Emulator<?> emulator) {

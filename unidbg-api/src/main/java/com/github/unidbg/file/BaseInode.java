@@ -9,6 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -21,6 +23,7 @@ public abstract class BaseInode {
 
     private static final int FILE_MODE = 0644;
     private static final int DIRECTORY_MODE = 0755;
+    private static final int LINK_MODE = 0755; // of Darwin, as Linux does not have create set it
 
     private static final AtomicLong ANONYMOUS = new AtomicLong(20000);
 
@@ -34,10 +37,11 @@ public abstract class BaseInode {
     private final long number;
 
     /**
-     * On the host, null when it is in memory only or deleted.
+     * On the host, more than one when the guest made hard links. Empty when it is in memory only or deleted.
      */
-    private File file;
+    private final List<File> files = new ArrayList<>();
     private boolean deleted;
+    private File newName; // on the host, null as long as it has the one that the guest first asked about
 
     /**
      * The guest made the file with the call that is under way.
@@ -57,9 +61,10 @@ public abstract class BaseInode {
 
     protected BaseInode(long number, File file) {
         this.number = number;
-        this.file = file;
         if (file == null) {
             modifyTime = now();
+        } else {
+            files.add(file);
         }
     }
 
@@ -71,12 +76,33 @@ public abstract class BaseInode {
         return number;
     }
 
+    /**
+     * @return one of its names on the host, null when it is in memory only or deleted
+     */
     protected final File getFile() {
-        return file;
+        return files.isEmpty() ? null : files.get(0);
+    }
+
+    protected final List<File> getFiles() {
+        return files;
+    }
+
+    /**
+     * @return how many names a file has, 0 when it is deleted
+     */
+    public final int getLinks() {
+        return deleted ? 0 : Math.max(files.size(), 1);
     }
 
     protected final boolean isDeleted() {
         return deleted;
+    }
+
+    /**
+     * @return the last one on the host when it is deleted, null as long as it has the one that the guest first asked about
+     */
+    final File getNewName() {
+        return newName;
     }
 
     /**
@@ -100,15 +126,31 @@ public abstract class BaseInode {
         this.gid = gid;
     }
 
-    final void setFile(File file) {
-        this.file = file;
+    final void rename(File oldFile, File newFile) {
+        files.set(files.indexOf(oldFile), newFile);
+        newName = files.get(0);
     }
 
-    final void setDeleted() {
+    final void addLink(File file) {
         load();
-        modifyTime = getModifyTime();
-        file = null;
-        deleted = true;
+        files.add(file);
+        updateChangeTime();
+        save();
+    }
+
+    /**
+     * Before the name goes on the host.
+     */
+    final void removeLink(File file) {
+        load();
+        if (files.size() == 1) {
+            modifyTime = getModifyTime();
+            deleted = true;
+        }
+        files.remove(file);
+        if (!deleted) {
+            newName = files.get(0);
+        }
         updateChangeTime();
     }
 
@@ -135,7 +177,8 @@ public abstract class BaseInode {
         if (created) {
             created = false;
             this.mode = mode;
-            if (gid != 0 || mode != (file.isDirectory() ? DIRECTORY_MODE : FILE_MODE)) { // else it has it anyway
+            int usual = isSymbolicLink() ? LINK_MODE : getFile().isDirectory() ? DIRECTORY_MODE : FILE_MODE;
+            if (gid != 0 || mode != usual) { // else it has it anyway
                 save();
             }
         }
@@ -160,13 +203,13 @@ public abstract class BaseInode {
 
     /**
      * @param type     S_IFREG, S_IFSOCK, S_IFDIR, S_IFLNK or S_IFCHR
-     * @param linkMode the permission bits of a symbolic link, which nothing changes
+     * @param linkMode the permission bits of a symbolic link that nothing changed
      * @return the type with the permission bits
      */
     protected final int getMode(int type, int linkMode) {
         switch (type) {
             case IO.S_IFLNK:
-                return type | linkMode;
+                return type | (mode == null ? linkMode : mode);
             case IO.S_IFREG:
             case IO.S_IFSOCK:
                 return type | (mode == null ? FILE_MODE : mode);
@@ -216,11 +259,16 @@ public abstract class BaseInode {
      * @return for a symbolic link its own, as what it leads to has another inode, or does not exist
      */
     private FileTime getHostModifyTime() throws IOException {
-        return Files.getLastModifiedTime(file.toPath(), LinkOption.NOFOLLOW_LINKS);
+        return Files.getLastModifiedTime(getFile().toPath(), LinkOption.NOFOLLOW_LINKS);
+    }
+
+    protected final boolean isSymbolicLink() {
+        File file = getFile();
+        return file != null && Files.isSymbolicLink(file.toPath());
     }
 
     public final FileTime getModifyTime() {
-        if (file == null) {
+        if (files.isEmpty()) {
             return modifyTime;
         }
         try {
@@ -231,11 +279,11 @@ public abstract class BaseInode {
         }
     }
 
-    protected final FileTime getAccessTime() {
+    public final FileTime getAccessTime() {
         return accessTime == null ? getModifyTime() : accessTime;
     }
 
-    protected final FileTime getChangeTime() {
+    public final FileTime getChangeTime() {
         FileTime modifyTime = getModifyTime();
         return changeTime == null || changeTime.compareTo(modifyTime) < 0 ? modifyTime : changeTime;
     }
@@ -248,9 +296,12 @@ public abstract class BaseInode {
         this.accessTime = accessTime == null ? getAccessTime() : accessTime;
         if (modifyTime != null) {
             this.modifyTime = modifyTime;
+            File file = getFile();
             if (file != null) {
                 try {
-                    Files.setLastModifiedTime(file.toPath(), modifyTime);
+                    if (!isSymbolicLink()) { // Java sets the time of what it leads to
+                        Files.setLastModifiedTime(file.toPath(), modifyTime);
+                    }
                     hostModifyTime = getHostModifyTime();
                 } catch (IOException e) {
                     throw new UncheckedIOException(e);

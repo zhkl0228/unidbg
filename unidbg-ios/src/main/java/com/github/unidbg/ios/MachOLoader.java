@@ -2115,15 +2115,26 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     }
 
     private int lastErrno;
+    private int syscallErrno;
 
     @Override
     public int getLastErrno() {
         return lastErrno;
     }
 
+    /**
+     * @return the errno that was set since the last time this was asked, EPERM without one
+     */
+    final int takeSyscallErrno() {
+        int errno = syscallErrno;
+        syscallErrno = 0;
+        return errno == 0 ? UnixEmulator.EPERM : errno;
+    }
+
     @Override
     public void setErrno(int errno) {
         this.lastErrno = errno;
+        this.syscallErrno = errno;
         Task task = emulator.get(Task.TASK_KEY);
         if (task != null && task.setErrno(emulator, errno)) {
             return;

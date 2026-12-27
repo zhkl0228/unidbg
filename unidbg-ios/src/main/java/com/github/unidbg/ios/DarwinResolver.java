@@ -5,7 +5,6 @@ import com.dd.plist.PropertyListParser;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.LibraryResolver;
 import com.github.unidbg.file.FileResult;
-import com.github.unidbg.file.FileSystem;
 import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.file.ByteArrayFileIO;
@@ -98,11 +97,6 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
 
     @Override
     public FileResult<DarwinFileIO> resolve(Emulator<DarwinFileIO> emulator, String path, int oflags) {
-        FileSystem<DarwinFileIO> fileSystem = emulator.getFileSystem();
-        if (".".equals(path)) {
-            return FileResult.success(createFileIO(fileSystem.createWorkDir(), path, oflags));
-        }
-
         if (path.endsWith("/Library/Preferences/.GlobalPreferences.plist")) {
             if (_GlobalPreferences == null) {
                 Locale locale = Locale.getDefault();

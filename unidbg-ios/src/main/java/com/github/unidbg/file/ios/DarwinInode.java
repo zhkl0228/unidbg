@@ -16,6 +16,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Map;
@@ -41,7 +42,13 @@ public final class DarwinInode extends BaseInode {
     public static final int NOTE_NONE = 0x00000080; /* No specific vnode event: to test for EVFILT_READ activation*/
     private static final int NOTE_COUNT = 8;
 
+    public static final String FINDER_INFO = "com.apple.FinderInfo"; // the extended attribute, which getattrlist has too
+    public static final int FINDER_INFO_SIZE = 32;
+
+    private static final int UF_HIDDEN = 0x8000;
+
     private int flags;
+    private Integer protectionClass; // null as long as the guest did not say
     private Map<String, byte[]> xattr = new HashMap<>();
     private FileTime birthTime; // null as long as nobody asked for it
     private boolean socketFile;
@@ -52,6 +59,13 @@ public final class DarwinInode extends BaseInode {
 
     DarwinInode(long number, File file) {
         super(number, file);
+    }
+
+    /**
+     * @return how much a file of the size takes on the disk
+     */
+    static long getAllocatedSize(long size) {
+        return getBlocks(size) * 512;
     }
 
     /**
@@ -81,6 +95,7 @@ public final class DarwinInode extends BaseInode {
             restore(attr.mode == 0 ? null : (Integer) (attr.mode & 07777), attr.uid, attr.gid);
             socketFile = (attr.mode & ~07777) == IO.S_IFSOCK;
             flags = attr.flags;
+            protectionClass = attr.protectionClass;
             xattr = attr.xattr == null ? new HashMap<>() : attr.xattr;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -89,20 +104,22 @@ public final class DarwinInode extends BaseInode {
 
     @Override
     protected void save() {
-        File file = getFile();
-        if (file == null) {
+        if (getFiles().isEmpty()) {
             return;
         }
         Integer mode = getMode();
         DarwinFileAttr attr = new DarwinFileAttr();
-        int type = isDirectory(file) ? IO.S_IFDIR : socketFile ? IO.S_IFSOCK : IO.S_IFREG;
+        int type = isDirectory(getFile()) ? IO.S_IFDIR : isSymbolicLink() ? IO.S_IFLNK : socketFile ? IO.S_IFSOCK : IO.S_IFREG;
         attr.mode = mode == null ? 0 : mode | type; // so that it is not 0 without permissions
         attr.uid = getUid();
         attr.gid = getGid();
         attr.flags = flags;
+        attr.protectionClass = protectionClass;
         attr.xattr = xattr;
         try {
-            FileUtils.writeStringToFile(getAttrFile(file), JSON.toJSONString(attr), StandardCharsets.UTF_8);
+            for (File file : getFiles()) {
+                FileUtils.writeStringToFile(getAttrFile(file), JSON.toJSONString(attr), StandardCharsets.UTF_8);
+            }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -120,6 +137,13 @@ public final class DarwinInode extends BaseInode {
                 lastEvents[i] = eventCount;
             }
         }
+    }
+
+    /**
+     * @return another number each time the content has changed
+     */
+    public int getWriteState() {
+        return (int) lastEvents[Integer.numberOfTrailingZeros(NOTE_WRITE)];
     }
 
     /**
@@ -158,6 +182,23 @@ public final class DarwinInode extends BaseInode {
         load();
         this.flags = flags;
         setChanged();
+        save();
+    }
+
+    /**
+     * @param path of the file
+     */
+    public int getProtectionClass(String path) {
+        load();
+        return protectionClass == null ? DarwinVolume.getProtectionClass(path, getFile() != null && isDirectory(getFile())) : protectionClass;
+    }
+
+    /**
+     * When the file is locked, one of the PROTECTION_CLASS constants.
+     */
+    public void setProtectionClass(int protectionClass) {
+        load();
+        this.protectionClass = protectionClass;
         save();
     }
 
@@ -214,11 +255,30 @@ public final class DarwinInode extends BaseInode {
         load();
         if (data == null) {
             xattr.remove(name);
+        } else if (FINDER_INFO.equals(name)) {
+            setFinderInfo(data);
         } else {
             xattr.put(name, data);
         }
         setChanged();
         save();
+    }
+
+    /**
+     * Zeros are the same as none. A change of the bit for an invisible file changes the flag for a hidden one too, but not the
+     * other way round.
+     */
+    private void setFinderInfo(byte[] info) {
+        byte[] none = new byte[FINDER_INFO_SIZE];
+        byte[] old = Arrays.equals(info, none) ? xattr.remove(FINDER_INFO) : xattr.put(FINDER_INFO, info);
+        boolean invisible = isInvisible(info);
+        if (invisible != isInvisible(old == null ? none : old)) {
+            flags = invisible ? flags | UF_HIDDEN : flags & ~UF_HIDDEN;
+        }
+    }
+
+    private static boolean isInvisible(byte[] finderInfo) {
+        return (finderInfo[8] & 0x40) != 0; // kIsInvisible of the flags, which are big-endian
     }
 
     /**

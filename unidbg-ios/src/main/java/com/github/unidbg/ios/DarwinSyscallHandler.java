@@ -8,6 +8,7 @@ import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.NewFileIO;
+import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.DarwinInode;
@@ -39,6 +40,8 @@ import com.github.unidbg.ios.struct.kernel.HostStatisticsRequest;
 import com.github.unidbg.ios.struct.kernel.MachMsgHeader;
 import com.github.unidbg.ios.struct.kernel.MigReply;
 import com.github.unidbg.ios.struct.kernel.Pthread;
+import com.github.unidbg.ios.struct.attr.AttrList;
+import com.github.unidbg.ios.struct.attr.AttributeSet;
 import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupReply;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupRequest;
@@ -61,7 +64,6 @@ import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.unix.thread.WriteWaiter;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
-import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -84,6 +86,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntSupplier;
 import java.util.function.IntUnaryOperator;
+import java.util.function.ToIntBiFunction;
 import java.util.function.ToIntFunction;
 
 public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<DarwinFileIO> implements SyscallHandler<DarwinFileIO>, DarwinSyscall  {
@@ -185,21 +188,26 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     /**
      * @param ret 0 or the negative errno, as a {@link com.github.unidbg.file.FileSystem} gives it
      */
-    private static int toResult(Emulator<?> emulator, String call, int ret) {
+    private static int logResult(String call, int ret) {
         if (ret == 0) {
-            log.debug(call);
+            log.debug("{}", call);
         } else {
             log.info("{}, ret={}", call, ret);
-            setCarry(emulator);
         }
-        return -ret;
+        return ret;
     }
 
+    /**
+     * An error is the number of it with the carry flag set.
+     *
+     * @param result what the call returns, or the negative number that Linux has for an error. For -1 the error is the one that
+     *               {@link com.github.unidbg.memory.Memory#setErrno(int)} was called with, EPERM without that.
+     */
     @Override
     public final void returnResult(Emulator<?> emulator, int result) {
-        if (result < -1) {
+        if (result < 0) {
             setCarry(emulator);
-            result = DarwinErrno.fromLinux(-result);
+            result = result == -1 ? ((MachOLoader) emulator.getMemory()).takeSyscallErrno() : DarwinErrno.fromLinux(-result);
         }
         emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, result);
     }
@@ -555,42 +563,163 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return fds;
     }
 
-    protected final int mkdir(Emulator<?> emulator) {
+    static final int AT_FDCWD = -2;
+    private static final int AT_EACCESS = 0x10;
+    private static final int AT_SYMLINK_NOFOLLOW = 0x20;
+    private static final int AT_SYMLINK_FOLLOW = 0x40;
+    private static final int AT_REMOVEDIR = 0x80;
+
+    /**
+     * @param dirfd where a path begins that is not absolute, AT_FDCWD or the descriptor of a directory
+     * @return the path, or null with errno set
+     */
+    private String getPath(Emulator<DarwinFileIO> emulator, int dirfd, Pointer pathname) {
+        return getPath(emulator, dirfd, AT_FDCWD, pathname);
+    }
+
+    /**
+     * A call with a path.
+     *
+     * @param dirfd see {@link #getPath(Emulator, int, Pointer)}
+     * @param index of the path in the arguments
+     */
+    protected final int withPath(Emulator<DarwinFileIO> emulator, int dirfd, int index, ToIntFunction<String> call) {
+        String path = getPath(emulator, dirfd, emulator.getContext().getPointerArg(index));
+        return path == null ? -1 : call.applyAsInt(path);
+    }
+
+    /**
+     * A call with two paths.
+     */
+    private int withPaths(Emulator<DarwinFileIO> emulator, int dirfd, int index, int newDirfd, int newIndex, ToIntBiFunction<String, String> call) {
+        return withPath(emulator, dirfd, index, path -> withPath(emulator, newDirfd, newIndex, newPath -> call.applyAsInt(path, newPath)));
+    }
+
+    @Override
+    protected final boolean isDirectory(DarwinFileIO file) {
+        return file instanceof DirectoryFileIO;
+    }
+
+    protected final int chdir(Emulator<DarwinFileIO> emulator) {
+        return withPath(emulator, AT_FDCWD, 0, path -> chdir(emulator, lookup(emulator, path)));
+    }
+
+    protected final int fchdir(Emulator<DarwinFileIO> emulator) {
+        return chdir(emulator, getFile(emulator.getContext().getIntArg(0)));
+    }
+
+    private FileResult<DarwinFileIO> getFile(int fd) {
+        DarwinFileIO file = fdMap.get(fd);
+        return file == null ? FileResult.failed(UnixEmulator.EBADF) : FileResult.success(file);
+    }
+
+    protected final int mkdir(Emulator<DarwinFileIO> emulator) {
+        return mkdir(emulator, AT_FDCWD, 0);
+    }
+
+    protected final int mkdirat(Emulator<DarwinFileIO> emulator) {
+        return mkdir(emulator, emulator.getContext().getIntArg(0), 1);
+    }
+
+    /**
+     * @param index of the path in the arguments, as for the other calls
+     */
+    private int mkdir(Emulator<DarwinFileIO> emulator, int dirfd, int index) {
+        int mode = emulator.getContext().getIntArg(index + 1);
+        return withPath(emulator, dirfd, index, path -> logResult("mkdir path=" + path + ", mode=0" + Integer.toOctalString(mode), emulator.getFileSystem().mkdir(path, applyMask(mode & 0777))));
+    }
+
+    protected final int rmdir(Emulator<DarwinFileIO> emulator) {
+        return rmdir(emulator, AT_FDCWD, 0);
+    }
+
+    private int rmdir(Emulator<DarwinFileIO> emulator, int dirfd, int index) {
+        return withPath(emulator, dirfd, index, path -> logResult("rmdir path=" + path, emulator.getFileSystem().rmdir(path)));
+    }
+
+    protected final int unlink(Emulator<DarwinFileIO> emulator) {
+        return unlink(emulator, AT_FDCWD, 0);
+    }
+
+    private int unlink(Emulator<DarwinFileIO> emulator, int dirfd, int index) {
+        return withPath(emulator, dirfd, index, path -> logResult("unlink path=" + path, emulator.getFileSystem().unlink(path)));
+    }
+
+    protected final int unlinkat(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
-        String path = context.getPointerArg(0).getString(0);
-        int mode = context.getIntArg(1);
-        return toResult(emulator, "mkdir path=" + path + ", mode=0" + Integer.toOctalString(mode), emulator.getFileSystem().mkdir(path, applyMask(mode & 0777)));
+        int dirfd = context.getIntArg(0);
+        int flags = context.getIntArg(2);
+        if ((flags & ~AT_REMOVEDIR) != 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        return flags == 0 ? unlink(emulator, dirfd, 1) : rmdir(emulator, dirfd, 1);
     }
 
-    protected final int rmdir(Emulator<?> emulator) {
-        String path = emulator.getContext().getPointerArg(0).getString(0);
-        return toResult(emulator, "rmdir path=" + path, emulator.getFileSystem().rmdir(path));
+    protected final int rename(Emulator<DarwinFileIO> emulator) {
+        return rename(emulator, AT_FDCWD, 0, AT_FDCWD, 1);
     }
 
-    protected final int unlink(Emulator<?> emulator) {
-        String path = FilenameUtils.normalize(emulator.getContext().getPointerArg(0).getString(0), true);
-        return toResult(emulator, "unlink path=" + path, emulator.getFileSystem().unlink(path));
-    }
-
-    protected final int rename(Emulator<?> emulator) {
+    protected final int renameat(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
-        String oldPath = context.getPointerArg(0).getString(0);
-        String newPath = context.getPointerArg(1).getString(0);
-        return toResult(emulator, "rename oldPath=" + oldPath + ", newPath=" + newPath, emulator.getFileSystem().rename(oldPath, newPath));
+        return rename(emulator, context.getIntArg(0), 1, context.getIntArg(2), 3);
+    }
+
+    private int rename(Emulator<DarwinFileIO> emulator, int dirfd, int index, int newDirfd, int newIndex) {
+        return withPaths(emulator, dirfd, index, newDirfd, newIndex,
+                (oldPath, newPath) -> logResult("rename oldPath=" + oldPath + ", newPath=" + newPath, emulator.getFileSystem().rename(oldPath, newPath)));
+    }
+
+    /**
+     * Unlike Linux Darwin follows a symbolic link here.
+     */
+    protected final int link(Emulator<DarwinFileIO> emulator) {
+        return link(emulator, AT_FDCWD, 0, AT_FDCWD, 1, true);
+    }
+
+    protected final int linkat(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        int flags = context.getIntArg(4);
+        if ((flags & ~AT_SYMLINK_FOLLOW) != 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        return link(emulator, context.getIntArg(0), 1, context.getIntArg(2), 3, flags != 0);
+    }
+
+    private int link(Emulator<DarwinFileIO> emulator, int dirfd, int index, int newDirfd, int newIndex, boolean follow) {
+        return withPaths(emulator, dirfd, index, newDirfd, newIndex,
+                (path, newPath) -> logResult("link path=" + path + ", newPath=" + newPath + ", follow=" + follow, emulator.getFileSystem().link(path, newPath, follow)));
+    }
+
+    protected final int symlink(Emulator<DarwinFileIO> emulator) {
+        return symlink(emulator, AT_FDCWD, 1);
+    }
+
+    protected final int symlinkat(Emulator<DarwinFileIO> emulator) {
+        return symlink(emulator, emulator.getContext().getIntArg(1), 2);
+    }
+
+    private int symlink(Emulator<DarwinFileIO> emulator, int dirfd, int index) {
+        Pointer pointer = emulator.getContext().getPointerArg(0);
+        if (pointer == null) {
+            return -UnixEmulator.EFAULT;
+        }
+        String target = pointer.getString(0);
+        return withPath(emulator, dirfd, index, path -> logResult("symlink target=" + target + ", path=" + path, emulator.getFileSystem().symlink(target, path)));
     }
 
     @Override
     protected final int checkOpen(Emulator<DarwinFileIO> emulator, DarwinFileIO file) {
-        return file instanceof SimpleFileIO && file.getInode(emulator).isSocket() ? DarwinSyscall.EOPNOTSUPP : 0;
+        return file instanceof SimpleFileIO && file.getInode(emulator).isSocket() ? UnixEmulator.EOPNOTSUPP : 0;
     }
 
     /**
      * @param mode the permission bits when the call makes the file
+     * @return the descriptor, or a negative errno
      */
     final int open(Emulator<DarwinFileIO> emulator, String pathname, int oflags, int mode) {
         int fd = open(emulator, pathname, oflags);
         if (fd == -1) {
-            return fd;
+            return -emulator.getMemory().getLastErrno();
         }
         if ((oflags & IOConstants.O_CLOEXEC) != 0) {
             fdMap.get(fd).fcntl(emulator, DarwinFileIO.F_SETFD, DarwinFileIO.FD_CLOEXEC);
@@ -611,29 +740,32 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return fd;
     }
 
-    protected final int open_NOCANCEL(Emulator<DarwinFileIO> emulator, int offset) {
-        RegisterContext context = emulator.getContext();
-        Pointer pathname_p = context.getPointerArg(offset);
-        int oflags = context.getIntArg(offset + 1);
-        int mode = context.getIntArg(offset + 2);
-        String pathname = pathname_p.getString(0);
-        int fd = open(emulator, pathname, oflags, mode);
-        if (log.isDebugEnabled()) {
-            log.debug("open_NOCANCEL pathname={}, oflags=0x{}, mode={}, fd={}, LR={}", pathname, Integer.toHexString(oflags), Integer.toHexString(mode), fd, context.getLRPointer());
-        }
-        if (fd == -1) {
-            setCarry(emulator);
-            return emulator.getMemory().getLastErrno();
-        } else {
-            return fd;
-        }
+    protected final int open_NOCANCEL(Emulator<DarwinFileIO> emulator) {
+        return open(emulator, AT_FDCWD, 0);
     }
 
-    protected int getfsstat64(Emulator<DarwinFileIO> emulator, int off) {
+    protected final int openat(Emulator<DarwinFileIO> emulator) {
+        return open(emulator, emulator.getContext().getIntArg(0), 1);
+    }
+
+    private int open(Emulator<DarwinFileIO> emulator, int dirfd, int index) {
         RegisterContext context = emulator.getContext();
-        UnidbgPointer buf = context.getPointerArg(off);
-        int bufSize = context.getIntArg(off + 1);
-        int flags = context.getIntArg(off + 2);
+        int oflags = context.getIntArg(index + 1);
+        int mode = context.getIntArg(index + 2);
+        return withPath(emulator, dirfd, index, path -> {
+            int fd = open(emulator, path, oflags, mode);
+            if (log.isDebugEnabled()) {
+                log.debug("open path={}, oflags=0x{}, mode=0{}, fd={}, LR={}", path, Integer.toHexString(oflags), Integer.toOctalString(mode), fd, context.getLRPointer());
+            }
+            return fd;
+        });
+    }
+
+    protected int getfsstat64(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        UnidbgPointer buf = context.getPointerArg(0);
+        int bufSize = context.getIntArg(1);
+        int flags = context.getIntArg(2);
         if (log.isDebugEnabled()) {
             log.debug("getfsstat64 buf={}, bufSize={}, flags=0x{}", buf, bufSize, Integer.toHexString(flags));
         }
@@ -656,15 +788,14 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     protected final int statfs64(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer path = context.getPointerArg(0);
-        Pointer buf = context.getPointerArg(1);
-        String pathname = path.getString(0);
-        FileResult<DarwinFileIO> result = lookup(emulator, pathname);
-        if (log.isDebugEnabled()) {
-            log.debug("statfs64 pathname={}, buf={}, result={}", pathname, buf, result);
-        }
-        return result.isSuccess() ? result.io.fstatfs(new StatFS(buf)) : -result.errno;
+        Pointer buf = emulator.getContext().getPointerArg(1);
+        return withPath(emulator, AT_FDCWD, 0, path -> {
+            FileResult<DarwinFileIO> result = lookup(emulator, path);
+            if (log.isDebugEnabled()) {
+                log.debug("statfs64 path={}, buf={}, result={}", path, buf, result);
+            }
+            return result.isSuccess() ? result.io.fstatfs(new StatFS(buf)) : -result.errno;
+        });
     }
 
     protected final int fstatfs64(Emulator<DarwinFileIO> emulator) {
@@ -682,14 +813,59 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     protected final int access(Emulator<DarwinFileIO> emulator) {
+        int mode = emulator.getContext().getIntArg(1);
+        return withPath(emulator, AT_FDCWD, 0, path -> access(emulator, path, mode, true));
+    }
+
+    protected final int faccessat(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
-        Pointer pathname = context.getPointerArg(0);
-        int mode = context.getIntArg(1);
-        String path = pathname.getString(0);
-        if (log.isDebugEnabled()) {
-            log.debug("access pathname={}, mode={}", path, mode);
+        int mode = context.getIntArg(2);
+        int flags = context.getIntArg(3);
+        if ((flags & ~(AT_EACCESS | AT_SYMLINK_NOFOLLOW)) != 0) {
+            return -UnixEmulator.EINVAL;
         }
-        return faccessat(emulator, path, mode);
+        return withPath(emulator, context.getIntArg(0), 1, path -> access(emulator, path, mode, (flags & AT_SYMLINK_NOFOLLOW) == 0));
+    }
+
+    private static final int ACCESSX_DESCRIPTOR_SIZE = 16;
+
+    /**
+     * Asks about several files, or several times about one: a descriptor without a name is about the file of the one before.
+     * The names are behind the descriptors.
+     */
+    protected final int accessx_np(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        Pointer descriptors = context.getPointerArg(0);
+        int size = context.getIntArg(1);
+        Pointer results = context.getPointerArg(2);
+        int max = (size - 2) / ACCESSX_DESCRIPTOR_SIZE;
+        if (max < 1 || descriptors.getInt(0) == 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        int count = max;
+        for (int i = 0; i < count; i++) {
+            int offset = descriptors.getInt((long) i * ACCESSX_DESCRIPTOR_SIZE);
+            if (offset / ACCESSX_DESCRIPTOR_SIZE > max) {
+                return -UnixEmulator.EINVAL;
+            }
+            if (offset != 0) {
+                count = Math.min(count, offset / ACCESSX_DESCRIPTOR_SIZE);
+            }
+        }
+        String path = null;
+        for (int i = 0; i < count; i++) {
+            Pointer descriptor = descriptors.share((long) i * ACCESSX_DESCRIPTOR_SIZE);
+            int offset = descriptor.getInt(0);
+            if (offset != 0) {
+                path = getPath(emulator, descriptors.getString(offset));
+            }
+            int errno = -access(emulator, path, descriptor.getInt(4), true);
+            if (errno == UnixEmulator.ELOOP) {
+                return -errno;
+            }
+            results.setInt(i * 4L, errno == 0 ? 0 : DarwinErrno.fromLinux(errno));
+        }
+        return 0;
     }
 
     /**
@@ -706,74 +882,103 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     /**
      * The guest is root, who may read and write any file, but execute only one that somebody may.
      */
-    protected final int faccessat(Emulator<DarwinFileIO> emulator, String pathname, int mode) {
-        FileResult<DarwinFileIO> result = lookup(emulator, pathname);
+    private int access(Emulator<DarwinFileIO> emulator, String path, int mode, boolean follow) {
+        FileResult<DarwinFileIO> result = lookup(emulator, path, follow);
         int errno = result.isSuccess() ? 0 : result.errno;
-        if (errno == 0 && (mode & DarwinFileIO.X_OK) != 0 && !(result.io instanceof DirectoryFileIO)) {
+        if (errno == 0 && (mode & (DarwinFileIO.X_OK | DarwinFileIO._EXECUTE_OK)) != 0 && !(result.io instanceof DirectoryFileIO)) {
             DarwinInode inode = result.io.getInode(emulator);
             if (inode != null && inode.isNotExecutable()) {
                 errno = UnixEmulator.EACCES;
             }
         }
         if (verbose) {
-            System.out.printf("File access%s '%s' with mode=0x%x from %s%n", errno == 0 ? "" : " failed", pathname, mode, emulator.getContext().getLRPointer());
+            System.out.printf("File access%s '%s' with mode=0x%x from %s%n", errno == 0 ? "" : " failed", path, mode, emulator.getContext().getLRPointer());
         }
-        if (errno == 0) {
-            return 0;
-        }
-        emulator.getMemory().setErrno(errno);
-        return -1;
+        log.debug("access path={}, mode={}, follow={}, errno={}", path, mode, follow, errno);
+        return -errno;
     }
 
     /**
-     * A call for what a file has besides its content. It takes a descriptor or a path before its other arguments.
+     * What a call is for that takes a descriptor or a path before its other arguments.
+     */
+    protected static final class Target {
+        private final String name; // for the log
+        private final FileResult<DarwinFileIO> result;
+
+        private Target(String name, FileResult<DarwinFileIO> result) {
+            this.name = name;
+            this.result = result;
+        }
+    }
+
+    protected final Target toOpenFile(Emulator<DarwinFileIO> emulator) {
+        int fd = emulator.getContext().getIntArg(0);
+        return new Target("fd=" + fd, getFile(fd));
+    }
+
+    protected final Target toPath(Emulator<DarwinFileIO> emulator) {
+        return toPath(emulator, AT_FDCWD, 0, true);
+    }
+
+    /**
+     * That of a call whose options are to tell whether it follows a symbolic link.
+     */
+    private Target toPath(Emulator<DarwinFileIO> emulator, int dirfd, int index, boolean follow) {
+        String path = getPath(emulator, dirfd, emulator.getContext().getPointerArg(index));
+        return new Target("path=" + path + ", follow=" + follow, path == null ? FileResult.failed(emulator.getMemory().getLastErrno()) : lookup(emulator, path, follow));
+    }
+
+    /**
+     * A call for what a file has besides its content.
      *
-     * @param open  whether it is a descriptor
-     * @param index of that argument
-     * @param call  for the log
+     * @param call for the log
      * @return what the function returns, or a negative errno
      */
-    private int callInode(Emulator<DarwinFileIO> emulator, boolean open, int index, String call, ToIntFunction<DarwinInode> function) {
-        RegisterContext context = emulator.getContext();
-        String name;
-        FileResult<DarwinFileIO> result;
-        if (open) {
-            int fd = context.getIntArg(index);
-            DarwinFileIO file = fdMap.get(fd);
-            name = "fd=" + fd;
-            result = file == null ? FileResult.failed(UnixEmulator.EBADF) : FileResult.success(file);
-        } else {
-            String path = context.getPointerArg(index).getString(0);
-            name = "path=" + path;
-            result = lookup(emulator, path);
-        }
+    private static int callInode(Emulator<DarwinFileIO> emulator, Target target, String call, ToIntFunction<DarwinInode> function) {
+        FileResult<DarwinFileIO> result = target.result;
         DarwinInode inode = result.isSuccess() ? result.io.getInode(emulator) : null;
         int ret = !result.isSuccess() ? -result.errno : inode == null ? -UnixEmulator.EINVAL : function.applyAsInt(inode); // a pipe has none
         if (ret < 0) {
-            log.info("{}, {}, ret={}", call, name, ret);
+            log.info("{}, {}, ret={}", call, target.name, ret);
         } else {
-            log.debug("{}, {}, ret={}", call, name, ret);
+            log.debug("{}, {}, ret={}", call, target.name, ret);
         }
         return ret;
     }
 
-    protected final int chmod(Emulator<DarwinFileIO> emulator, boolean open) {
-        int mode = emulator.getContext().getIntArg(1);
-        return callInode(emulator, open, 0, "chmod mode=0" + Integer.toOctalString(mode), inode -> {
+    protected final int chmod(Emulator<DarwinFileIO> emulator, Target target) {
+        return chmod(emulator, target, emulator.getContext().getIntArg(1));
+    }
+
+    private int chmod(Emulator<DarwinFileIO> emulator, Target target, int mode) {
+        return callInode(emulator, target, "chmod mode=0" + Integer.toOctalString(mode), inode -> {
             inode.setMode(mode & 07777);
             return 0;
         });
     }
 
+    protected final int fchmodat(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        int mode = context.getIntArg(2);
+        return withFlags(context.getIntArg(3), follow -> chmod(emulator, toPath(emulator, context.getIntArg(0), 1, follow), mode));
+    }
+
+    /**
+     * A call that only takes the flag not to follow a symbolic link.
+     */
+    static int withFlags(int flags, ToIntFunction<Boolean> call) {
+        return (flags & ~AT_SYMLINK_NOFOLLOW) == 0 ? call.applyAsInt(flags == 0) : -UnixEmulator.EINVAL;
+    }
+
     private static final int KAUTH_ID_NONE = -101; // to keep the owner or the group
 
-    protected final int chmodx_np(Emulator<DarwinFileIO> emulator, boolean open) {
+    protected final int chmodx_np(Emulator<DarwinFileIO> emulator, Target target) {
         RegisterContext context = emulator.getContext();
         int uid = context.getIntArg(1);
         int gid = context.getIntArg(2);
         int mode = context.getIntArg(3);
         Pointer fsacl = context.getPointerArg(4);
-        return callInode(emulator, open, 0, "chmodx_np uid=" + uid + ", gid=" + gid + ", mode=0" + Integer.toOctalString(mode) + ", fsacl=" + fsacl, inode -> {
+        return callInode(emulator, target, "chmodx_np uid=" + uid + ", gid=" + gid + ", mode=0" + Integer.toOctalString(mode) + ", fsacl=" + fsacl, inode -> {
             if (uid != KAUTH_ID_NONE || gid != KAUTH_ID_NONE) {
                 inode.setOwner(uid == KAUTH_ID_NONE ? -1 : uid, gid == KAUTH_ID_NONE ? -1 : gid);
             }
@@ -784,33 +989,174 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         });
     }
 
-    protected final int chown(Emulator<DarwinFileIO> emulator, boolean open) {
+    protected final int chown(Emulator<DarwinFileIO> emulator, Target target) {
+        return chown(emulator, target, 1);
+    }
+
+    protected final int lchown(Emulator<DarwinFileIO> emulator) {
+        return chown(emulator, toPath(emulator, AT_FDCWD, 0, false), 1);
+    }
+
+    protected final int fchownat(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
-        int uid = context.getIntArg(1);
-        int gid = context.getIntArg(2);
-        return callInode(emulator, open, 0, "chown uid=" + uid + ", gid=" + gid, inode -> {
+        return withFlags(context.getIntArg(4), follow -> chown(emulator, toPath(emulator, context.getIntArg(0), 1, follow), 2));
+    }
+
+    /**
+     * @param index of the owner in the arguments
+     */
+    private int chown(Emulator<DarwinFileIO> emulator, Target target, int index) {
+        RegisterContext context = emulator.getContext();
+        int uid = context.getIntArg(index);
+        int gid = context.getIntArg(index + 1);
+        return callInode(emulator, target, "chown uid=" + uid + ", gid=" + gid, inode -> {
             inode.setOwner(uid, gid);
             return 0;
         });
     }
 
-    protected final int chflags(Emulator<DarwinFileIO> emulator, boolean open) {
+    protected final int getdirentriesattr(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        int fd = context.getIntArg(0);
+        AttrList attrList = new AttrList(context.getPointerArg(1));
+        Pointer buf = context.getPointerArg(2);
+        int bufSize = context.getIntArg(3);
+        Pointer count = context.getPointerArg(4);
+        Pointer base = context.getPointerArg(5);
+        Pointer state = context.getPointerArg(6);
+        FileResult<DarwinFileIO> result = getFile(fd);
+        int ret;
+        if (!result.isSuccess()) {
+            ret = -result.errno;
+        } else if (!(result.io instanceof DirectoryFileIO) || (attrList.attributeSet.commonattr & DarwinFileIO.ATTR_CMN_RETURNED_ATTRS) != 0) {
+            ret = -UnixEmulator.EINVAL;
+        } else {
+            DirectoryFileIO directory = (DirectoryFileIO) result.io;
+            base.setInt(0, (int) directory.lseek(0, FileIO.SEEK_CUR));
+            state.setInt(0, directory.getInode(emulator).getWriteState());
+            ret = readEntries(emulator, directory, attrList.attributeSet, 4, buf, bufSize, count.getInt(0));
+            if (ret >= 0) {
+                count.setInt(0, ret);
+                ret = directory.getNextPath() == null ? 1 : 0;
+            }
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("getdirentriesattr fd={}, attributes={}, bufSize={}, options=0x{}, count={}, ret={}", fd, attrList.attributeSet, bufSize,
+                    Long.toHexString(context.getLongArg(7)), count.getInt(0), ret);
+        }
+        return ret;
+    }
+
+    private static final int REQUIRED_ATTRIBUTES = DarwinFileIO.ATTR_CMN_NAME | DarwinFileIO.ATTR_CMN_RETURNED_ATTRS;
+
+    /**
+     * What newer systems have for {@link #getdirentriesattr(Emulator)}.
+     */
+    protected final int getattrlistbulk(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        int fd = context.getIntArg(0);
+        AttrList attrList = new AttrList(context.getPointerArg(1));
+        Pointer buf = context.getPointerArg(2);
+        int bufSize = context.getIntArg(3);
+        FileResult<DarwinFileIO> result = getFile(fd);
+        int ret;
+        if (!result.isSuccess()) {
+            ret = -result.errno;
+        } else if (!(result.io instanceof DirectoryFileIO)) {
+            ret = -UnixEmulator.ENOTDIR;
+        } else if ((attrList.attributeSet.commonattr & REQUIRED_ATTRIBUTES) != REQUIRED_ATTRIBUTES) {
+            ret = -UnixEmulator.EINVAL;
+        } else {
+            DirectoryFileIO directory = (DirectoryFileIO) result.io;
+            ret = readEntries(emulator, directory, attrList.attributeSet, 8, buf, bufSize, Integer.MAX_VALUE);
+            if (ret == 0 && directory.getNextPath() != null) {
+                ret = -UnixEmulator.ERANGE;
+            }
+        }
+        if (log.isDebugEnabled()) {
+            log.debug("getattrlistbulk fd={}, attributes={}, bufSize={}, options=0x{}, ret={}", fd, attrList.attributeSet, bufSize,
+                    Long.toHexString(context.getLongArg(4)), ret);
+        }
+        return ret;
+    }
+
+    /**
+     * Reads what is next in a directory, together with the attributes.
+     *
+     * @param alignment of the length of an entry
+     * @return how many entries there are, or a negative errno
+     */
+    private int readEntries(Emulator<DarwinFileIO> emulator, DirectoryFileIO directory, AttributeSet set, int alignment, Pointer buf, int bufSize, int max) {
+        int count = 0;
+        int offset = 0;
+        String path;
+        while (count < max && (path = directory.getNextPath()) != null) {
+            FileResult<DarwinFileIO> result = lookup(emulator, path, false);
+            if (result.isSuccess()) {
+                byte[] data = ((BaseDarwinFileIO) result.io).getAttributes(emulator, set);
+                if (data == null) {
+                    return -UnixEmulator.EINVAL;
+                }
+                int length = (int) ARM.alignSize(data.length, alignment);
+                if (offset + length > bufSize) {
+                    break;
+                }
+                buf.write(offset, data, 0, data.length);
+                buf.setInt(offset, length);
+                offset += length;
+                count++;
+            } else {
+                log.warn("A directory has {}, but there is no such file: errno={}", path, result.errno);
+            }
+            directory.skipEntry();
+        }
+        return count;
+    }
+
+    /**
+     * The path of a file by its number.
+     */
+    protected final int fsgetpath(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        Pointer buf = context.getPointerArg(0);
+        int bufSize = context.getIntArg(1);
+        int device = context.getPointerArg(2).getInt(0);
+        long number = context.getLongArg(3);
+        DarwinVolume volume = DarwinVolume.of(device);
+        String path = volume == null ? null : ((DarwinFileSystem) emulator.getFileSystem()).getPath(volume, number);
+        log.debug("fsgetpath device=0x{}, number={}, bufSize={}, path={}", Integer.toHexString(device), number, bufSize, path);
+        if (path == null) {
+            return volume == null ? -DarwinSyscall.ENOTSUP : -UnixEmulator.ENOENT;
+        }
+        byte[] data = (path + '\0').getBytes(StandardCharsets.UTF_8);
+        if (data.length > bufSize) {
+            return -UnixEmulator.ENOSPC;
+        }
+        buf.write(0, data, 0, data.length);
+        return data.length;
+    }
+
+    protected final int pathconf(Emulator<DarwinFileIO> emulator, Target target) {
+        int name = emulator.getContext().getIntArg(1);
+        int ret = target.result.isSuccess() ? target.result.io.getPathLimits().get(name) : -target.result.errno;
+        log.debug("pathconf {}, name={}, ret={}", target.name, name, ret);
+        return ret;
+    }
+
+    protected final int chflags(Emulator<DarwinFileIO> emulator, Target target) {
         int flags = emulator.getContext().getIntArg(1);
-        return callInode(emulator, open, 0, "chflags flags=0x" + Integer.toHexString(flags), inode -> {
+        return callInode(emulator, target, "chflags flags=0x" + Integer.toHexString(flags), inode -> {
             inode.setFlags(flags);
             return 0;
         });
     }
 
-    /**
-     * @param index of the first argument
-     */
-    protected final int utimes(Emulator<DarwinFileIO> emulator, boolean open, int index) {
-        Pointer times = emulator.getContext().getPointerArg(index + 1);
+    protected final int utimes(Emulator<DarwinFileIO> emulator, Target target) {
+        Pointer times = emulator.getContext().getPointerArg(1);
         FileTime now = FileTime.from(Instant.now());
         FileTime access = times == null ? now : getFileTime(emulator, times);
         FileTime modify = times == null ? now : getFileTime(emulator, times.share(emulator.getPointerSize() * 2L));
-        return callInode(emulator, open, index, "utimes access=" + access + ", modify=" + modify, inode -> {
+        return callInode(emulator, target, "utimes access=" + access + ", modify=" + modify, inode -> {
             inode.setTimes(access, modify);
             return 0;
         });
@@ -825,13 +1171,22 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return FileTime.from(Instant.ofEpochSecond(seconds, TimeUnit.MICROSECONDS.toNanos(micros)));
     }
 
-    protected final int getxattr(Emulator<DarwinFileIO> emulator, boolean open) {
+    /**
+     * The target of a call for an extended attribute.
+     *
+     * @param index of the options in the arguments
+     */
+    protected final Target toXattrPath(Emulator<DarwinFileIO> emulator, int index) {
+        return toPath(emulator, AT_FDCWD, 0, (emulator.getContext().getIntArg(index) & DarwinFileIO.XATTR_NOFOLLOW) == 0);
+    }
+
+    protected final int getxattr(Emulator<DarwinFileIO> emulator, Target target) {
         RegisterContext context = emulator.getContext();
         String name = context.getPointerArg(1).getString(0);
         Pointer value = context.getPointerArg(2);
         int size = context.getIntArg(3);
         int position = context.getIntArg(4);
-        return callInode(emulator, open, 0, "getxattr name=" + name + ", value=" + value + ", size=" + size + ", position=" + position, inode -> {
+        return callInode(emulator, target, "getxattr name=" + name + ", value=" + value + ", size=" + size + ", position=" + position, inode -> {
             if (position != 0) {
                 return -UnixEmulator.EINVAL;
             }
@@ -858,14 +1213,14 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return data.length;
     }
 
-    protected final int setxattr(Emulator<DarwinFileIO> emulator, boolean open) {
+    protected final int setxattr(Emulator<DarwinFileIO> emulator, Target target) {
         RegisterContext context = emulator.getContext();
         String name = context.getPointerArg(1).getString(0);
         Pointer value = context.getPointerArg(2);
         int size = context.getIntArg(3);
         int position = context.getIntArg(4);
         int options = context.getIntArg(5);
-        return callInode(emulator, open, 0, "setxattr name=" + name + ", value=" + value + ", size=" + size + ", position=" + position + ", options=0x" + Integer.toHexString(options), inode -> {
+        return callInode(emulator, target, "setxattr name=" + name + ", value=" + value + ", size=" + size + ", position=" + position + ", options=0x" + Integer.toHexString(options), inode -> {
             if (position != 0) {
                 return -UnixEmulator.EINVAL;
             }
@@ -876,14 +1231,17 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             if ((options & DarwinFileIO.XATTR_REPLACE) != 0 && !exists) {
                 return noAttribute(emulator);
             }
+            if (DarwinInode.FINDER_INFO.equals(name) && size != DarwinInode.FINDER_INFO_SIZE) {
+                return -UnixEmulator.ERANGE;
+            }
             inode.setXattr(name, value.getByteArray(0, size));
             return 0;
         });
     }
 
-    protected final int removexattr(Emulator<DarwinFileIO> emulator, boolean open) {
+    protected final int removexattr(Emulator<DarwinFileIO> emulator, Target target) {
         String name = emulator.getContext().getPointerArg(1).getString(0);
-        return callInode(emulator, open, 0, "removexattr name=" + name, inode -> {
+        return callInode(emulator, target, "removexattr name=" + name, inode -> {
             if (inode.getXattr(name) == null) {
                 return noAttribute(emulator);
             }
@@ -892,11 +1250,11 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         });
     }
 
-    protected final int listxattr(Emulator<DarwinFileIO> emulator, boolean open) {
+    protected final int listxattr(Emulator<DarwinFileIO> emulator, Target target) {
         RegisterContext context = emulator.getContext();
         Pointer namebuf = context.getPointerArg(1);
         int size = context.getIntArg(2);
-        return callInode(emulator, open, 0, "listxattr namebuf=" + namebuf + ", size=" + size, inode -> {
+        return callInode(emulator, target, "listxattr namebuf=" + namebuf + ", size=" + size, inode -> {
             StringBuilder names = new StringBuilder();
             for (String name : inode.getXattrNames()) {
                 names.append(name).append('\0');
@@ -905,27 +1263,86 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         });
     }
 
+    protected final int readlink(Emulator<DarwinFileIO> emulator) {
+        return readlink(emulator, AT_FDCWD, 0);
+    }
+
+    protected final int readlinkat(Emulator<DarwinFileIO> emulator) {
+        return readlink(emulator, emulator.getContext().getIntArg(0), 1);
+    }
+
     /**
      * Gives the target without a zero at the end, as much of it as fits.
      */
-    protected final int readlink(Emulator<DarwinFileIO> emulator) {
+    private int readlink(Emulator<DarwinFileIO> emulator, int dirfd, int index) {
         RegisterContext context = emulator.getContext();
-        String path = context.getPointerArg(0).getString(0);
-        Pointer buf = context.getPointerArg(1);
-        int bufSize = context.getIntArg(2);
-        if (log.isDebugEnabled()) {
-            log.debug("readlink path={}, buf={}, bufSize={}", path, buf, bufSize);
+        Pointer buf = context.getPointerArg(index + 1);
+        int bufSize = context.getIntArg(index + 2);
+        return withPath(emulator, dirfd, index, path -> {
+            String target = "/var/db/timezone/localtime".equals(path) ? "/var/db/timezone/zoneinfo/Asia/Shanghai" // the time zone
+                    : emulator.getFileSystem().readLink(path);
+            log.debug("readlink path={}, buf={}, bufSize={}, target={}", path, buf, bufSize, target);
+            if (target == null) {
+                FileResult<DarwinFileIO> result = lookup(emulator, path);
+                return result.isSuccess() ? -UnixEmulator.EINVAL : -result.errno;
+            }
+            byte[] data = target.getBytes(StandardCharsets.UTF_8);
+            int count = Math.min(data.length, bufSize);
+            buf.write(0, data, 0, count);
+            return count;
+        });
+    }
+
+    private static final int FSOPT_NOFOLLOW = 0x1;
+
+    protected final int getattrlist(Emulator<DarwinFileIO> emulator, Target target) {
+        return callAttributes(emulator, "getattrlist", target, 1, DarwinFileIO::getattrlist);
+    }
+
+    protected final int getattrlistat(Emulator<DarwinFileIO> emulator) {
+        return callAttributes(emulator, "getattrlistat", toAttributesPathAt(emulator), 2, DarwinFileIO::getattrlist);
+    }
+
+    protected final int setattrlist(Emulator<DarwinFileIO> emulator, Target target) {
+        return callAttributes(emulator, "setattrlist", target, 1, DarwinFileIO::setattrlist);
+    }
+
+    protected final int setattrlistat(Emulator<DarwinFileIO> emulator) {
+        return callAttributes(emulator, "setattrlistat", toAttributesPathAt(emulator), 2, DarwinFileIO::setattrlist);
+    }
+
+    private Target toAttributesPathAt(Emulator<DarwinFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        return toPath(emulator, context.getIntArg(0), 1, (context.getIntArg(5) & FSOPT_NOFOLLOW) == 0);
+    }
+
+    /**
+     * The path of getattrlist and setattrlist.
+     */
+    protected final Target toAttributesPath(Emulator<DarwinFileIO> emulator) {
+        return toPath(emulator, AT_FDCWD, 0, (emulator.getContext().getIntArg(4) & FSOPT_NOFOLLOW) == 0);
+    }
+
+    private interface AttributesCall {
+        int call(DarwinFileIO file, Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize);
+    }
+
+    /**
+     * @param index of the list of attributes in the arguments
+     */
+    private static int callAttributes(Emulator<DarwinFileIO> emulator, String name, Target target, int index, AttributesCall call) {
+        RegisterContext context = emulator.getContext();
+        AttrList attrList = new AttrList(context.getPointerArg(index));
+        UnidbgPointer attrBuf = context.getPointerArg(index + 1);
+        int attrBufSize = context.getIntArg(index + 2);
+        FileResult<DarwinFileIO> result = target.result;
+        int ret = result.isSuccess() ? call.call(result.io, emulator, attrList, attrBuf, attrBufSize) : -result.errno;
+        if (ret == -UnixEmulator.EINVAL) {
+            log.info("{} {}, attributes={}, attrBufSize={}, ret={}", name, target.name, attrList.attributeSet, attrBufSize, ret);
+        } else {
+            log.debug("{} {}, attributes={}, attrBufSize={}, ret={}", name, target.name, attrList.attributeSet, attrBufSize, ret);
         }
-        String target = "/var/db/timezone/localtime".equals(path) ? "/var/db/timezone/zoneinfo/Asia/Shanghai" // the time zone
-                : ((DarwinFileSystem) emulator.getFileSystem()).readLink(path);
-        if (target == null) {
-            FileResult<DarwinFileIO> result = lookup(emulator, path);
-            return result.isSuccess() ? -UnixEmulator.EINVAL : -result.errno;
-        }
-        byte[] data = target.getBytes(StandardCharsets.UTF_8);
-        int count = Math.min(data.length, bufSize);
-        buf.write(0, data, 0, count);
-        return count;
+        return ret;
     }
 
     protected final boolean host_statistics(Pointer request, MachMsgHeader header) {
@@ -1508,19 +1925,18 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     protected final int guarded_open_np(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
-        String pathname = context.getPointerArg(0).getString(0);
         Pointer guard = context.getPointerArg(1);
         int guardFlags = context.getIntArg(2);
         int oflags = context.getIntArg(3);
         int mode = context.getIntArg(4);
         if (log.isDebugEnabled()) {
-            log.debug("guarded_open_np pathname={}, guard={}, guardFlags=0x{}, oflags=0x{}, mode={}, LR={}", pathname, guard, Integer.toHexString(guardFlags), Integer.toHexString(oflags), Integer.toOctalString(mode), context.getLRPointer());
+            log.debug("guarded_open_np guard={}, guardFlags=0x{}, oflags=0x{}, mode={}, LR={}", guard, Integer.toHexString(guardFlags), Integer.toHexString(oflags), Integer.toOctalString(mode), context.getLRPointer());
         }
         if (DescriptorGuards.isInvalid(guard, guardFlags) || (oflags & IOConstants.O_CLOEXEC) == 0) {
             return -UnixEmulator.EINVAL;
         }
-        int fd = open(emulator, pathname, oflags, mode);
-        if (fd != -1) {
+        int fd = withPath(emulator, AT_FDCWD, 0, path -> open(emulator, path, oflags, mode));
+        if (fd >= 0) {
             guards.add(fd, guard, guardFlags);
         }
         return fd;
@@ -1532,7 +1948,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         Pointer guard = context.getPointerArg(1);
         int error = guards.check(fd, guard);
         log.debug("guarded_close_np fd={}, guard={}, error={}", fd, guard, error);
-        return error == 0 ? close(emulator, fd) : resultOf(emulator, error);
+        return error == 0 ? close(emulator, fd) : error;
     }
 
     protected final int change_fdguard_np(Emulator<?> emulator) {
@@ -1540,16 +1956,6 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         int fd = context.getIntArg(0);
         int result = guards.change(emulator, fd, context.getPointerArg(1), context.getIntArg(2), context.getPointerArg(3), context.getIntArg(4), context.getPointerArg(5));
         log.debug("change_fdguard_np fd={}, result={}", fd, result);
-        return resultOf(emulator, result);
-    }
-
-    /**
-     * @param result one for {@link #returnResult}, but it may also be EPERM, whose negative is -1 and tells nothing there
-     */
-    private static int resultOf(Emulator<?> emulator, int result) {
-        if (result == -UnixEmulator.EPERM) {
-            emulator.getMemory().setErrno(UnixEmulator.EPERM);
-        }
         return result;
     }
 
@@ -1589,7 +1995,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
         int ret = queue.change(emulator, changelist, nchanges, eventlist, nevents);
         if (ret != 0 || nevents == 0) {
-            return resultOf(emulator, ret);
+            return ret;
         }
         long waitMillis = -1;
         if (timeout != null) {

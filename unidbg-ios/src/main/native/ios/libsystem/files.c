@@ -9,14 +9,83 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/attr.h>
+#include <sys/fsgetpath.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/stdio.h>
 #include <sys/uio.h>
 #include <time.h>
 #include <sysdir.h>
 #include <unistd.h>
+#include "kernel.h"
 
-// The calls with a path that is relative to an open directory, made with those of iOS 7.1 for a whole path
+// The calls with a path that is relative to an open directory
+
+int openat(int directory, const char *path, int flags, ...) {
+  va_list args;
+  va_start(args, flags);
+  int mode = flags & O_CREAT ? va_arg(args, int) : 0;
+  va_end(args);
+  return (int) set_error(call_kernel(OPENAT, directory, (uint64_t) path, flags, mode));
+}
+
+int faccessat(int directory, const char *path, int mode, int flags) {
+  return (int) set_error(call_kernel(FACCESSAT, directory, (uint64_t) path, mode, flags));
+}
+
+int fchmodat(int directory, const char *path, mode_t mode, int flags) {
+  return (int) set_error(call_kernel(FCHMODAT, directory, (uint64_t) path, mode, flags));
+}
+
+int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flags) {
+  return (int) set_error(call_kernel6(FCHOWNAT, directory, (uint64_t) path, owner, group, flags, 0));
+}
+
+int fstatat(int directory, const char *path, struct stat *status, int flags) {
+  return (int) set_error(call_kernel(FSTATAT64, directory, (uint64_t) path, (uint64_t) status, flags));
+}
+
+int mkdirat(int directory, const char *path, mode_t mode) {
+  return (int) set_error(call_kernel(MKDIRAT, directory, (uint64_t) path, mode, 0));
+}
+
+ssize_t readlinkat(int directory, const char *path, char *target, size_t size) {
+  return set_error(call_kernel(READLINKAT, directory, (uint64_t) path, (uint64_t) target, size));
+}
+
+int symlinkat(const char *target, int directory, const char *path) {
+  return (int) set_error(call_kernel(SYMLINKAT, (uint64_t) target, directory, (uint64_t) path, 0));
+}
+
+int unlinkat(int directory, const char *path, int flags) {
+  return (int) set_error(call_kernel(UNLINKAT, directory, (uint64_t) path, flags, 0));
+}
+
+int linkat(int directory, const char *path, int new_directory, const char *new_path, int flags) {
+  return (int) set_error(call_kernel6(LINKAT, directory, (uint64_t) path, new_directory, (uint64_t) new_path, flags, 0));
+}
+
+int renameat(int directory, const char *path, int new_directory, const char *new_path) {
+  return (int) set_error(call_kernel(RENAMEAT, directory, (uint64_t) path, new_directory, (uint64_t) new_path));
+}
+
+int getattrlistat(int directory, const char *path, void *list, void *values, size_t size, unsigned long options) {
+  return (int) set_error(call_kernel6(GETATTRLISTAT, directory, (uint64_t) path, (uint64_t) list, (uint64_t) values, size, options));
+}
+
+int setattrlistat(int directory, const char *path, void *list, void *values, size_t size, uint32_t options) {
+  return (int) set_error(call_kernel6(SETATTRLISTAT, directory, (uint64_t) path, (uint64_t) list, (uint64_t) values, size, options));
+}
+
+int getattrlistbulk(int directory, void *list, void *entries, size_t size, uint64_t options) {
+  return (int) set_error(call_kernel6(GETATTRLISTBULK, directory, (uint64_t) list, (uint64_t) entries, size, options, 0));
+}
+
+ssize_t fsgetpath(char *path, size_t size, fsid_t *file_system, uint64_t number) {
+  return set_error(call_kernel(FSGETPATH, (uint64_t) path, size, (uint64_t) file_system, number));
+}
+
+// Those that take more than one call for a whole path
 
 typedef char path_buffer[2 * PATH_MAX];
 
@@ -38,79 +107,6 @@ static const char *resolve(int directory, const char *path, char *buffer) {
   if (!resolved) { \
     return -1; \
   }
-
-int openat(int directory, const char *path, int flags, ...) {
-  RESOLVE(directory, path)
-  va_list args;
-  va_start(args, flags);
-  int mode = flags & O_CREAT ? va_arg(args, int) : 0;
-  va_end(args);
-  return open(resolved, flags, mode);
-}
-
-int faccessat(int directory, const char *path, int mode, int flags) {
-  RESOLVE(directory, path)
-  return access(resolved, mode);
-}
-
-int fchmodat(int directory, const char *path, mode_t mode, int flags) {
-  RESOLVE(directory, path)
-  return flags & AT_SYMLINK_NOFOLLOW ? lchmod(resolved, mode) : chmod(resolved, mode);
-}
-
-int fchownat(int directory, const char *path, uid_t owner, gid_t group, int flags) {
-  RESOLVE(directory, path)
-  return flags & AT_SYMLINK_NOFOLLOW ? lchown(resolved, owner, group) : chown(resolved, owner, group);
-}
-
-int fstatat(int directory, const char *path, struct stat *status, int flags) {
-  RESOLVE(directory, path)
-  return flags & AT_SYMLINK_NOFOLLOW ? lstat(resolved, status) : stat(resolved, status);
-}
-
-int mkdirat(int directory, const char *path, mode_t mode) {
-  RESOLVE(directory, path)
-  return mkdir(resolved, mode);
-}
-
-ssize_t readlinkat(int directory, const char *path, char *target, size_t size) {
-  RESOLVE(directory, path)
-  return readlink(resolved, target, size);
-}
-
-int symlinkat(const char *target, int directory, const char *path) {
-  RESOLVE(directory, path)
-  return symlink(target, resolved);
-}
-
-int unlinkat(int directory, const char *path, int flags) {
-  RESOLVE(directory, path)
-  return flags & AT_REMOVEDIR ? rmdir(resolved) : unlink(resolved);
-}
-
-int linkat(int directory, const char *path, int new_directory, const char *new_path, int flags) {
-  RESOLVE(directory, path)
-  path_buffer new_buffer;
-  const char *new_resolved = resolve(new_directory, new_path, new_buffer);
-  return new_resolved ? link(resolved, new_resolved) : -1;
-}
-
-int renameat(int directory, const char *path, int new_directory, const char *new_path) {
-  RESOLVE(directory, path)
-  path_buffer new_buffer;
-  const char *new_resolved = resolve(new_directory, new_path, new_buffer);
-  return new_resolved ? rename(resolved, new_resolved) : -1;
-}
-
-int getattrlistat(int directory, const char *path, void *list, void *values, size_t size, unsigned long options) {
-  RESOLVE(directory, path)
-  return getattrlist(resolved, list, values, size, (unsigned int) options);
-}
-
-int setattrlistat(int directory, const char *path, void *list, void *values, size_t size, uint32_t options) {
-  RESOLVE(directory, path)
-  return setattrlist(resolved, list, values, size, options);
-}
 
 int mkfifoat(int directory, const char *path, mode_t mode) {
   RESOLVE(directory, path)
@@ -241,10 +237,9 @@ static struct attrlist to_attributes(const struct timespec *times, struct timesp
 }
 
 int utimensat(int directory, const char *path, const struct timespec times[2], int flags) {
-  RESOLVE(directory, path)
   struct timespec values[2];
   struct attrlist list = to_attributes(times, values);
-  return setattrlist(resolved, &list, values, sizeof(values), flags & AT_SYMLINK_NOFOLLOW ? FSOPT_NOFOLLOW : 0);
+  return setattrlistat(directory, path, &list, values, sizeof(values), flags & AT_SYMLINK_NOFOLLOW ? FSOPT_NOFOLLOW : 0); // other flags do not matter
 }
 
 int futimens(int fd, const struct timespec times[2]) {

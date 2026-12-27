@@ -9,6 +9,7 @@ import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.linux.android.LogCatHandler;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
 import com.github.unidbg.linux.file.DirectoryFileIO;
+import com.github.unidbg.linux.file.LinkFileIO;
 import com.github.unidbg.linux.file.MapsFileIO;
 import com.github.unidbg.linux.file.NullFileIO;
 import com.github.unidbg.linux.file.SimpleFileIO;
@@ -17,6 +18,7 @@ import com.github.unidbg.linux.file.Stdout;
 import com.github.unidbg.linux.file.ThreadNameFileIO;
 import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import org.apache.commons.io.FileUtils;
 
 import java.io.File;
@@ -34,16 +36,39 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
         return new Inode(number, file);
     }
 
+    @Override
+    protected AndroidFileIO createLinkFileIO(File file, String path, String target) {
+        return new LinkFileIO(file, path, target);
+    }
+
+    @Override
+    protected FileResult<AndroidFileIO> openLink(File file, int oflags, String path) {
+        return (oflags & (O_PATH | O_DIRECTORY)) == O_PATH ? FileResult.success(getLink(path)) : super.openLink(file, oflags, path);
+    }
+
+    @Override
+    protected boolean isFollowing(int oflags) {
+        return (oflags & O_NOFOLLOW) == 0;
+    }
+
+    @Override
+    protected boolean opensDirectoryWithCreat() {
+        return false;
+    }
+
     /**
-     * lstat of a symbolic link.
-     * @param target what {@link #readLink(String)} has for the path
+     * A link stays one here with a slash after it, and is no directory.
      */
-    public final void statLink(String path, String target, StatStructure stat) {
-        getLinkInode(new File(rootDir, path)).stat(stat, IO.S_IFLNK, 1, target.getBytes(StandardCharsets.UTF_8).length);
+    @Override
+    public int rmdir(String path) {
+        return super.rmdir(path.length() > 1 && path.endsWith("/") ? path.substring(0, path.length() - 1) : path);
     }
 
     @Override
     public FileResult<AndroidFileIO> open(String pathname, int oflags) {
+        if (hasCreat(oflags) && !hasDirectory(oflags) && pathname.endsWith("/")) {
+            return FileResult.failed(UnixEmulator.EISDIR);
+        }
         if ("/dev/tty".equals(pathname)) {
             return FileResult.success(new NullFileIO(pathname));
         }
@@ -56,7 +81,7 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
         }
         String process = "/proc/" + emulator.getPid() + "/";
         String name = pathname.startsWith(process) ? "/proc/self/" + pathname.substring(process.length()) : pathname;
-        AndroidFileIO file = new File(rootDir, pathname).exists() ? null : openProcess(name, oflags, pathname);
+        AndroidFileIO file = exists(pathname) ? null : openProcess(name, oflags, pathname);
         return file == null ? super.open(pathname, oflags) : FileResult.success(file);
     }
 

@@ -241,6 +241,12 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                 case 35:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, unlinkat(emulator));
                     return;
+                case 36:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, symlinkat(emulator));
+                    return;
+                case 37:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, linkat(emulator));
+                    return;
                 case 38:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, renameat(emulator));
                     return;
@@ -249,6 +255,12 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                     return;
                 case 47:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fallocate(emulator));
+                    return;
+                case 49:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, chdir(emulator));
+                    return;
+                case 50:
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fchdir(emulator));
                     return;
                 case 53:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, fchmodat(emulator));

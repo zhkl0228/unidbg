@@ -276,13 +276,13 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, close(emulator));
                     return;
                 case 10:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, unlink(emulator));
+                    returnResult(emulator, unlink(emulator));
                     return;
                 case 15:
-                    returnResult(emulator, chmod(emulator, false));
+                    returnResult(emulator, chmod(emulator, toPath(emulator)));
                     return;
                 case 16:
-                    returnResult(emulator, chown(emulator, false));
+                    returnResult(emulator, chown(emulator, toPath(emulator)));
                     return;
                 case 20:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, getpid(emulator));
@@ -297,10 +297,10 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, 0);
                     return;
                 case 33:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, access(emulator));
+                    returnResult(emulator, access(emulator));
                     return;
                 case 34:
-                    returnResult(emulator, chflags(emulator, false));
+                    returnResult(emulator, chflags(emulator, toPath(emulator)));
                     return;
                 case 37:
                     returnResult(emulator, kill(emulator));
@@ -356,16 +356,16 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, writev(emulator));
                     return;
                 case 128:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, rename(emulator));
+                    returnResult(emulator, rename(emulator));
                     return;
                 case 133:
                     returnResult(emulator, sendto(emulator));
                     return;
                 case 136:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, mkdir(emulator));
+                    returnResult(emulator, mkdir(emulator));
                     return;
                 case 137:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, rmdir(emulator));
+                    returnResult(emulator, rmdir(emulator));
                     return;
                 case 194:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, getrlimit(emulator));
@@ -386,13 +386,13 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, open_dprotected_np(emulator));
                     return;
                 case 220:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, getattrlist(emulator));
+                    returnResult(emulator, getattrlist(emulator));
                     return;
                 case 221:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, setattrlist(emulator));
+                    returnResult(emulator, setattrlist(emulator));
                     return;
                 case 240:
-                    returnResult(emulator, listxattr(emulator, false));
+                    returnResult(emulator, listxattr(emulator, toXattrPath(emulator, 3)));
                     return;
                 case 236:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, setxattr(emulator));
@@ -455,7 +455,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, fstatfs64(emulator));
                     return;
                 case 347:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, getfsstat64(emulator, 0));
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, getfsstat64(emulator));
                     return;
                 case 357:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, getaudit_addr(emulator));
@@ -498,7 +498,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     return;
                 case 5: // unix open
                 case 398:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, open_NOCANCEL(emulator, 0));
+                    returnResult(emulator, open_NOCANCEL(emulator));
                     return;
                 case 266:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, shm_open(emulator));

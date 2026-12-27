@@ -5,6 +5,7 @@ import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
+import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.memory.Memory;
 
@@ -25,6 +26,7 @@ abstract class AbstractNativeTest {
     String systemVersion = "7.1.2";
     DarwinResolver libraryResolver = new DarwinResolver();
     Object[] arguments = {}; // of each function
+    IOResolver<DarwinFileIO> files; // that only the harness has
 
     AbstractNativeTest(String libraryName) {
         this.libraryName = libraryName;
@@ -45,6 +47,9 @@ abstract class AbstractNativeTest {
                 memory.setLibraryResolver(libraryResolver);
                 ((MachOLoader) memory).setSystemVersion(systemVersion);
                 emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
+                if (files != null) {
+                    emulator.getSyscallHandler().addIOResolver(files);
+                }
                 if (loadedBefore != null) {
                     memory.load(new File("src/test/resources/example_binaries", loadedBefore));
                 }

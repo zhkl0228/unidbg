@@ -21,6 +21,7 @@ public interface UnixEmulator {
     int EISDIR = 21; /* Is a directory */
     int EINVAL = 22; /* Invalid argument */
     int ENOTTY = 25; /* Inappropriate ioctl for device */
+    int ENOSPC = 28; /* No space left on device */
     int ESPIPE = 29; /* Illegal seek */
     int EPIPE = 32; /* Broken pipe */
     int EDOM = 33; /* Math argument out of domain of function */
@@ -28,6 +29,7 @@ public interface UnixEmulator {
     int ENAMETOOLONG = 36; /* File name too long */
     int ENOSYS = 38; /* Function not implemented */
     int ENOTEMPTY = 39; /* Directory not empty */
+    int ELOOP = 40; /* Too many levels of symbolic links */
     int EOVERFLOW = 75; /* Value too large for defined data type */
     int ENOTSOCK = 88; /* Socket operation on non-socket */
     int EDESTADDRREQ = 89; /* Destination address required */

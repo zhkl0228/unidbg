@@ -206,7 +206,6 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         for (IOResolver<T> resolver : resolvers) {
             FileResult<T> result = resolver.resolve(emulator, pathname, oflags);
             if (result != null && result.isSuccess()) {
-                emulator.getMemory().setErrno(0);
                 return result;
             } else if (result != null) {
                 if (failResult == null || !failResult.isFallback()) {
@@ -220,9 +219,19 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
 
         FileResult<T> result = emulator.getFileSystem().open(pathname, oflags);
         if (result != null && result.isSuccess()) {
-            emulator.getMemory().setErrno(0);
             return result;
-        } else if (failResult == null) {
+        }
+        String target = null;
+        if (result != null && result.errno == UnixEmulator.ENOENT) {
+            target = emulator.getFileSystem().followLinks(pathname);
+            if (target == null) {
+                target = readSystemLink(emulator, pathname);
+            }
+        }
+        if (target != null) {
+            return resolve(emulator, target, oflags); // a resolver may have it
+        }
+        if (failResult == null) {
             failResult = result;
         }
 
@@ -232,7 +241,6 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
                 for (MemRegion memRegion : module.getRegions()) {
                     if (pathname.equals(memRegion.getName())) {
                         try {
-                            emulator.getMemory().setErrno(0);
                             return FileResult.success(createByteArrayFileIO(pathname, oflags, memRegion.readLibrary()));
                         } catch (IOException e) {
                             throw new IllegalStateException(e);
@@ -276,6 +284,89 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             return FileResult.success(device);
         }
         return result == null ? FileResult.failed(UnixEmulator.ENOENT) : result;
+    }
+
+    /**
+     * @param follow whether a symbolic link at the end of the path is followed
+     */
+    protected final FileResult<T> lookup(Emulator<T> emulator, String path, boolean follow) {
+        T link = follow ? null : emulator.getFileSystem().getLink(path);
+        return link == null ? lookup(emulator, path) : FileResult.success(link);
+    }
+
+    /**
+     * @return where a link leads to that the kernel has and not the file system, null for any other path
+     */
+    protected String readSystemLink(Emulator<T> emulator, String path) {
+        return null;
+    }
+
+    /**
+     * @return the path without the links on the way that the kernel has and not the file system
+     */
+    protected String followSystemLinks(Emulator<T> emulator, String path) {
+        return path;
+    }
+
+    /**
+     * The working directory, null for the root directory that a process begins in. A path that is not absolute stays as it is
+     * then, as a resolver may know it so.
+     */
+    protected T workDir;
+
+    protected abstract boolean isDirectory(T file);
+
+    /**
+     * @param dirfd where a path begins that is not absolute: a descriptor, or atCwd for the working directory
+     * @param atCwd the AT_FDCWD of the system
+     * @return the path, or null with errno set
+     */
+    protected final String getPath(Emulator<T> emulator, int dirfd, int atCwd, Pointer pathname) {
+        if (pathname == null) {
+            emulator.getMemory().setErrno(UnixEmulator.EFAULT);
+            return null;
+        }
+        String path = pathname.getString(0);
+        if (dirfd == atCwd || path.startsWith("/")) {
+            return getPath(emulator, path);
+        }
+        T dir = fdMap.get(dirfd);
+        if (dir == null || !isDirectory(dir)) {
+            emulator.getMemory().setErrno(dir == null ? UnixEmulator.EBADF : UnixEmulator.ENOTDIR);
+            return null;
+        }
+        return path.isEmpty() ? path : emulator.getFileSystem().normalize(emulator.getFileSystem().getPath(dir) + "/" + path);
+    }
+
+    /**
+     * @param path as the guest gives it, which begins at the working directory when it is not absolute
+     */
+    public final String getPath(Emulator<T> emulator, String path) {
+        boolean relative = workDir != null && !path.isEmpty() && !path.startsWith("/");
+        return emulator.getFileSystem().normalize(followSystemLinks(emulator, relative ? getWorkPath(emulator) + "/" + path : path));
+    }
+
+    /**
+     * @param result of the path or the descriptor
+     * @return 0 or a negative errno
+     */
+    protected final int chdir(Emulator<T> emulator, FileResult<T> result) {
+        if (!result.isSuccess()) {
+            return -result.errno;
+        }
+        if (!isDirectory(result.io)) {
+            return -UnixEmulator.ENOTDIR;
+        }
+        workDir = result.io;
+        log.debug("chdir path={}", getWorkPath(emulator));
+        return 0;
+    }
+
+    /**
+     * @return the path of the working directory
+     */
+    protected final String getWorkPath(Emulator<T> emulator) {
+        return workDir == null ? "/" : emulator.getFileSystem().getPath(workDir);
     }
 
     protected FileResult<T> createTaskDir(Emulator<T> emulator, int oflags, String pathname) {
@@ -436,7 +527,6 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
             resolveResult = FileResult.failed(refused);
         }
         if (resolveResult != null && resolveResult.isSuccess()) {
-            emulator.getMemory().setErrno(0);
             resolveResult.io.onOpen(emulator);
             this.fdMap.put(minFd, resolveResult.io);
             if (verbose) {
@@ -450,7 +540,6 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
 
         T driverIO = createDriverFileIO(emulator, oflags, pathname);
         if (driverIO != null) {
-            emulator.getMemory().setErrno(0);
             this.fdMap.put(minFd, driverIO);
             if (verbose) {
                 System.out.printf("File opened '%s' with oflags=0x%x from %s%n", driverIO, oflags, emulator.getContext().getLRPointer());
@@ -525,21 +614,6 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         } catch (NumberFormatException e) {
             return -1;
         }
-    }
-
-    protected int readlink(Emulator<?> emulator, String path, Pointer buf, int bufSize) {
-        if (log.isDebugEnabled()) {
-            log.debug("readlink path={}, buf={}, bufSize={}", path, buf, bufSize);
-        }
-        int fd = parseProcFd(path, emulator.getPid());
-        if (fd >= 0) {
-            FileIO io = fdMap.get(fd);
-            if (io != null) {
-                path = io.getPath();
-            }
-        }
-        buf.setString(0, path);
-        return path.length() + 1;
     }
 
     private final Map<Integer, byte[]> sigMap = new HashMap<>();

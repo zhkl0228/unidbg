@@ -5,6 +5,7 @@ import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
+import com.github.unidbg.file.ios.PathLimits;
 import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.ios.DarwinErrno;
 import com.github.unidbg.ios.DarwinSyscall;
@@ -85,6 +86,11 @@ public class KQueue extends BaseDarwinFileIO implements KEventSource {
     @Override
     public DarwinInode getInode(Emulator<?> emulator) {
         return null;
+    }
+
+    @Override
+    public PathLimits getPathLimits() {
+        return PathLimits.NONE;
     }
 
     /**

@@ -3,6 +3,7 @@ package com.github.unidbg.ios.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
+import com.github.unidbg.file.ios.PathLimits;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.kevent.KEventSource;
 import com.github.unidbg.ios.struct.attr.AttrList;
@@ -99,6 +100,11 @@ public class Stdin extends BaseDarwinFileIO implements KEventSource {
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
         return statDevice(emulator, stat, 0x10000000); // the first terminal
+    }
+
+    @Override
+    public PathLimits getPathLimits() {
+        return PathLimits.DEVICE;
     }
 
     @Override

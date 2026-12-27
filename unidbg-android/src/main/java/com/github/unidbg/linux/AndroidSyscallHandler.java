@@ -17,7 +17,6 @@ import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.file.linux.Inode;
-import com.github.unidbg.file.linux.LinuxFileSystem;
 import com.github.unidbg.file.linux.StatStructure;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
@@ -27,6 +26,7 @@ import com.github.unidbg.linux.file.EpollFD;
 import com.github.unidbg.linux.file.EventFD;
 import com.github.unidbg.linux.file.InetSocketIO;
 import com.github.unidbg.linux.file.LocalAndroidUdpSocket;
+import com.github.unidbg.linux.file.LinkFileIO;
 import com.github.unidbg.linux.file.LocalSocketIO;
 import com.github.unidbg.linux.file.NetLinkSocket;
 import com.github.unidbg.linux.file.NetworkIF;
@@ -438,19 +438,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             log.debug("sched_setscheduler pid={}, policy={}, param={}", pid, policy, param);
         }
         return 0;
-    }
-
-    protected int getcwd(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        UnidbgPointer buf = context.getPointerArg(0);
-        int size = context.getIntArg(1);
-        File workDir = emulator.getFileSystem().createWorkDir();
-        String path = workDir.getPath();
-        if (log.isDebugEnabled()) {
-            log.debug("getcwd buf={}, size={}, path={}", buf, size, path);
-        }
-        buf.setString(0, ".");
-        return (int) buf.peer;
     }
 
     private static final int SCHED_OTHER = 0;
@@ -1110,55 +1097,98 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     private static final int AT_SYMLINK_NOFOLLOW = 0x100;
     private static final int AT_REMOVEDIR = 0x200;
+    private static final int AT_NO_AUTOMOUNT = 0x800;
     private static final int AT_EMPTY_PATH = 0x1000;
 
     /**
      * @param dirfd where a path begins that is not absolute, AT_FDCWD or the descriptor of a directory
      * @return the path, or null with errno set
      */
-    protected final String getPath(Emulator<?> emulator, int dirfd, Pointer pathname) {
-        if (pathname == null) {
-            emulator.getMemory().setErrno(UnixEmulator.EFAULT);
-            return null;
-        }
-        String path = pathname.getString(0);
-        if (!path.isEmpty() && !path.startsWith("/") && dirfd != IO.AT_FDCWD) {
-            AndroidFileIO dir = fdMap.get(dirfd);
-            if (dir == null) {
-                emulator.getMemory().setErrno(UnixEmulator.EBADF);
-                return null;
-            }
-            if (!(dir instanceof DirectoryFileIO)) {
-                emulator.getMemory().setErrno(UnixEmulator.ENOTDIR);
-                return null;
-            }
-            path = dir.getPath() + "/" + path;
-        }
-        return normalizePath(path);
+    protected final String getPath(Emulator<AndroidFileIO> emulator, int dirfd, Pointer pathname) {
+        return getPath(emulator, dirfd, IO.AT_FDCWD, pathname);
+    }
+
+    @Override
+    protected final boolean isDirectory(AndroidFileIO file) {
+        return file instanceof DirectoryFileIO;
+    }
+
+    protected int chdir(Emulator<AndroidFileIO> emulator) {
+        String path = getPath(emulator, IO.AT_FDCWD, emulator.getContext().getPointerArg(0));
+        return path == null ? -1 : chdir(emulator, lookup(emulator, path));
+    }
+
+    protected int fchdir(Emulator<AndroidFileIO> emulator) {
+        AndroidFileIO file = fdMap.get(emulator.getContext().getIntArg(0));
+        return file == null ? -UnixEmulator.EBADF : chdir(emulator, FileResult.success(file));
     }
 
     /**
-     * An empty path stays one, which no file has.
+     * @return how long the path is, with the zero at its end: the C library returns the buffer
      */
-    private static String normalizePath(String path) {
-        if (path.isEmpty()) {
-            return path;
+    protected int getcwd(Emulator<AndroidFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        UnidbgPointer buf = context.getPointerArg(0);
+        int size = context.getIntArg(1);
+        String path = getWorkPath(emulator);
+        log.debug("getcwd buf={}, size={}, path={}", buf, size, path);
+        if (workDir != null && isDeleted(emulator, workDir)) {
+            return -UnixEmulator.ENOENT;
         }
-        List<String> names = new ArrayList<>();
-        for (String name : path.split("/")) {
-            if ("..".equals(name)) {
-                if (!names.isEmpty()) { // else it is the root directory, which is its own parent
-                    names.remove(names.size() - 1);
-                }
-            } else if (!name.isEmpty() && !".".equals(name)) {
-                names.add(name);
-            }
+        byte[] data = (path + '\0').getBytes(StandardCharsets.UTF_8);
+        if (data.length > size) {
+            return -UnixEmulator.ERANGE;
         }
-        boolean absolute = path.startsWith("/");
-        if (names.isEmpty()) {
-            return absolute ? "/" : ".";
+        if (buf == null) {
+            return -UnixEmulator.EFAULT;
         }
-        return (absolute ? "/" : "") + String.join("/", names) + (path.endsWith("/") ? "/" : "");
+        buf.write(data);
+        return data.length;
+    }
+
+    protected int symlinkat(Emulator<AndroidFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        return symlink(emulator, context.getPointerArg(0), getPath(emulator, context.getIntArg(1), context.getPointerArg(2)));
+    }
+
+    /**
+     * @param path of the link, null with errno set
+     */
+    final int symlink(Emulator<AndroidFileIO> emulator, Pointer target, String path) {
+        if (target == null) {
+            return -UnixEmulator.EFAULT;
+        }
+        return path == null ? -1 : logResult("symlink target=" + target.getString(0) + ", path=" + path, emulator.getFileSystem().symlink(target.getString(0), path));
+    }
+
+    private static final int AT_SYMLINK_FOLLOW = 0x400;
+
+    protected int linkat(Emulator<AndroidFileIO> emulator) {
+        RegisterContext context = emulator.getContext();
+        String path = getPath(emulator, context.getIntArg(0), context.getPointerArg(1));
+        String newPath = getPath(emulator, context.getIntArg(2), context.getPointerArg(3));
+        int flags = emulator.is64Bit() ? context.getIntArg(4) : context.getIntByReg(ArmConst.UC_ARM_REG_R4);
+        if ((flags & ~AT_SYMLINK_FOLLOW) != 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        if (path == null || newPath == null) {
+            return -1;
+        }
+        AndroidFileIO opened = flags == 0 ? null : fdMap.get(parseProcFd(path, emulator.getPid()));
+        return link(emulator, opened == null ? path : emulator.getFileSystem().getPath(opened), newPath, flags != 0);
+    }
+
+    final int link(Emulator<AndroidFileIO> emulator, String path, String newPath, boolean follow) {
+        return logResult("link path=" + path + ", newPath=" + newPath + ", follow=" + follow, emulator.getFileSystem().link(path, newPath, follow));
+    }
+
+    private static int logResult(String call, int ret) {
+        if (ret == 0) {
+            log.debug("{}", call);
+        } else {
+            log.info("{}, ret={}", call, ret);
+        }
+        return ret;
     }
 
     protected int fchmodat(Emulator<AndroidFileIO> emulator) {
@@ -1194,15 +1224,18 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if ((flags & AT_EMPTY_PATH) != 0 && pathname.getString(0).isEmpty()) {
             return fchown(emulator, dirfd, owner, group);
         }
+        if ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) != 0) {
+            return -UnixEmulator.EINVAL;
+        }
         String path = getPath(emulator, dirfd, pathname);
-        return path == null ? -1 : chown(emulator, path, owner, group);
+        return path == null ? -1 : chown(emulator, path, owner, group, (flags & AT_SYMLINK_NOFOLLOW) == 0);
     }
 
-    final int chown(Emulator<AndroidFileIO> emulator, String path, int owner, int group) {
+    final int chown(Emulator<AndroidFileIO> emulator, String path, int owner, int group, boolean follow) {
         if (log.isDebugEnabled()) {
-            log.debug("chown path={}, owner={}, group={}", path, owner, group);
+            log.debug("chown path={}, owner={}, group={}, follow={}", path, owner, group, follow);
         }
-        FileResult<AndroidFileIO> result = lookup(emulator, path);
+        FileResult<AndroidFileIO> result = lookup(emulator, path, follow);
         return result.isSuccess() ? chown(emulator, result.io, owner, group) : -result.errno;
     }
 
@@ -1227,9 +1260,12 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return 0;
     }
 
-    protected int readlinkat(Emulator<?> emulator) {
+    protected int readlinkat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int dirfd = context.getIntArg(0);
+        if (fdMap.get(dirfd) instanceof LinkFileIO && context.getPointerArg(1).getString(0).isEmpty()) { // open with O_PATH
+            return readlink(emulator, emulator.getFileSystem().getPath(fdMap.get(dirfd)), context.getPointerArg(2), context.getIntArg(3));
+        }
         String path = getPath(emulator, dirfd, context.getPointerArg(1));
         return path == null ? -1 : readlink(emulator, path, context.getPointerArg(2), context.getIntArg(3));
     }
@@ -1237,7 +1273,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     /**
      * Gives the target without a zero at the end, as much of it as fits.
      */
-    @Override
     protected int readlink(Emulator<?> emulator, String path, Pointer buf, int bufSize) {
         if (log.isDebugEnabled()) {
             log.debug("readlink path={}, buf={}, bufSize={}", path, buf, bufSize);
@@ -1245,9 +1280,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (bufSize <= 0) {
             return -UnixEmulator.EINVAL;
         }
-        String target = readlink(emulator, path);
+        AndroidEmulator android = (AndroidEmulator) emulator;
+        String target = readlink(android, path);
         if (target == null) {
-            FileResult<AndroidFileIO> result = lookup((AndroidEmulator) emulator, path);
+            FileResult<AndroidFileIO> result = lookup(android, path);
             return result.isSuccess() ? -UnixEmulator.EINVAL : -result.errno;
         }
         byte[] data = target.getBytes(StandardCharsets.UTF_8);
@@ -1259,23 +1295,66 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     /**
      * @return null when the path is no link
      */
-    private String readlink(Emulator<?> emulator, String path) {
+    private String readlink(Emulator<AndroidFileIO> emulator, String path) {
         int fd = parseProcFd(path, emulator.getPid());
         if (fd >= 0) {
             AndroidFileIO file = fdMap.get(fd);
-            return file == null ? null : file.getPath();
+            return file == null ? null : getDescriptorPath(emulator, file);
         }
+        String target = readSystemLink(emulator, path);
+        return target == null ? emulator.getFileSystem().readLink(path) : target;
+    }
+
+    /**
+     * Of the process, but for those of its descriptors.
+     */
+    @Override
+    protected final String readSystemLink(Emulator<AndroidFileIO> emulator, String path) {
         String process = "/proc/" + emulator.getPid() + "/";
         String name = path.startsWith("/proc/self/") ? path.substring("/proc/self/".length()) : path.startsWith(process) ? path.substring(process.length()) : "";
         switch (name) {
             case "exe": // what the process of an app runs
                 return "/system/bin/app_process" + (getSdk() < 21 ? "" : emulator.is64Bit() ? "64" : "32");
             case "cwd":
+                return workDir == null ? "/" : getDescriptorPath(emulator, workDir);
             case "root":
                 return "/";
             default:
-                return ((LinuxFileSystem) emulator.getFileSystem()).readLink(path);
+                return null;
         }
+    }
+
+    @Override
+    protected final String followSystemLinks(Emulator<AndroidFileIO> emulator, String path) {
+        final String processes = "/proc/";
+        if (!path.startsWith(processes)) {
+            return path;
+        }
+        for (int end = path.indexOf('/', processes.length()); end != -1; end = path.indexOf('/', end + 1)) {
+            String link = path.substring(0, end);
+            AndroidFileIO file = fdMap.get(parseProcFd(link, emulator.getPid()));
+            String target = file == null ? readSystemLink(emulator, link) : getDescriptorPath(emulator, file);
+            if (target != null && target.startsWith("/")) {
+                return target + path.substring(end);
+            }
+        }
+        return path;
+    }
+
+    /**
+     * @return where the link in /proc/self/fd leads to
+     */
+    private static String getDescriptorPath(Emulator<AndroidFileIO> emulator, AndroidFileIO file) {
+        String path = file.getPath();
+        if (path == null || !path.startsWith("/")) {
+            return path; // of a pipe or a socket
+        }
+        return emulator.getFileSystem().getPath(file) + (isDeleted(emulator, file) ? " (deleted)" : "");
+    }
+
+    private static boolean isDeleted(Emulator<AndroidFileIO> emulator, AndroidFileIO file) {
+        Inode inode = file.getInode(emulator);
+        return inode != null && inode.getLinks() == 0;
     }
 
     protected int mkdirat(Emulator<AndroidFileIO> emulator) {
@@ -1326,7 +1405,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             throw new UnsupportedOperationException("renameat2 flags=0x" + Integer.toHexString(flags));
         }
         String newPath = getPath(emulator, context.getIntArg(2), context.getPointerArg(3));
-        if (flags != 0 && newPath != null && lookup(emulator, newPath).isSuccess()) {
+        if (flags != 0 && newPath != null && lookup(emulator, newPath, false).isSuccess()) {
             return -UnixEmulator.EEXIST;
         }
         return renameat(emulator);
@@ -1741,13 +1820,26 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (file instanceof LimitedFileIO) {
             return waitToWrite(emulator, (LimitedFileIO) file, data, onEnd);
         }
+        int written = change(emulator, file, () -> file.write(data));
+        onEnd.accept(written);
+        return written;
+    }
+
+    @Override
+    protected final int pwrite(Emulator<?> emulator, FileIO file, byte[] data, long offset) {
+        return change(emulator, file, () -> super.pwrite(emulator, file, data, offset));
+    }
+
+    /**
+     * @param call writes to the file, which its shared mappings have too
+     */
+    private int change(Emulator<?> emulator, FileIO file, IntSupplier call) {
         boolean mapped = sharedMappings.writeToFile(emulator, file);
-        int written = file.write(data);
+        int ret = call.getAsInt();
         if (mapped) {
             sharedMappings.readFromFile(emulator, file);
         }
-        onEnd.accept(written);
-        return written;
+        return ret;
     }
 
     protected final int msync(Emulator<?> emulator) {
@@ -2312,6 +2404,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         int dirfd = context.getIntArg(0);
         Pointer pathname = context.getPointerArg(1);
         Pointer times = context.getPointerArg(2);
+        int flags = context.getIntArg(3);
+        if ((flags & ~AT_SYMLINK_NOFOLLOW) != 0) {
+            return -UnixEmulator.EINVAL;
+        }
         FileTime now = FileTime.from(Instant.now()), access = now, modify = now;
         if (times != null) {
             TimeSpec accessTime = TimeSpec.createTimeSpec(emulator, times);
@@ -2327,7 +2423,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return file == null ? -UnixEmulator.EBADF : setTimes(emulator, file, access, modify);
         }
         String path = getPath(emulator, dirfd, pathname);
-        return path == null ? -1 : setTimes(emulator, path, access, modify);
+        return path == null ? -1 : setTimes(emulator, path, access, modify, flags == 0);
     }
 
     private static boolean isInvalid(TimeSpec time) {
@@ -2340,9 +2436,9 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return nanos == UTIME_NOW ? now : nanos == UTIME_OMIT ? null : FileTime.from(Instant.ofEpochSecond(time.getTvSec(), nanos));
     }
 
-    final int setTimes(Emulator<AndroidFileIO> emulator, String path, FileTime access, FileTime modify) {
-        log.debug("setTimes path={}, access={}, modify={}", path, access, modify);
-        FileResult<AndroidFileIO> result = lookup(emulator, path);
+    final int setTimes(Emulator<AndroidFileIO> emulator, String path, FileTime access, FileTime modify, boolean follow) {
+        log.debug("setTimes path={}, access={}, modify={}, follow={}", path, access, modify, follow);
+        FileResult<AndroidFileIO> result = lookup(emulator, path, follow);
         return result.isSuccess() ? setTimes(emulator, result.io, access, modify) : -result.errno;
     }
 
@@ -2466,6 +2562,9 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if ((flags & AT_EMPTY_PATH) != 0 && pathname.getString(0).isEmpty()) {
             return fstat(emulator, dirfd, statbuf);
         }
+        if ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH | AT_NO_AUTOMOUNT)) != 0) {
+            return -UnixEmulator.EINVAL;
+        }
         String path = getPath(emulator, dirfd, pathname);
         if (path == null) {
             return -1;
@@ -2483,13 +2582,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      * Tells of a symbolic link itself.
      */
     final int lstat64(Emulator<AndroidFileIO> emulator, String pathname, Pointer statbuf) {
-        LinuxFileSystem fileSystem = (LinuxFileSystem) emulator.getFileSystem();
-        String target = fileSystem.readLink(pathname);
-        if (target == null) {
-            return stat64(emulator, pathname, statbuf);
-        }
-        fileSystem.statLink(pathname, target, createStat(emulator, statbuf));
-        return 0;
+        AndroidFileIO link = emulator.getFileSystem().getLink(pathname);
+        return link == null ? stat64(emulator, pathname, statbuf) : link.fstat(emulator, createStat(emulator, statbuf));
     }
 
     private static StatStructure createStat(Emulator<?> emulator, Pointer statbuf) {

@@ -30,25 +30,79 @@ public interface DarwinFileIO extends NewFileIO {
     int ATTR_CMN_DEVID = 0x00000002;
     int ATTR_CMN_FSID = 0x00000004;
     int ATTR_CMN_OBJTYPE = 0x00000008;
+    int ATTR_CMN_OBJTAG = 0x00000010;
     int ATTR_CMN_OBJID = 0x00000020;
+    int ATTR_CMN_OBJPERMANENTID = 0x00000040;
+    int ATTR_CMN_PAROBJID = 0x00000080;
     int ATTR_CMN_CRTIME = 0x00000200;
     int ATTR_CMN_MODTIME = 0x00000400;
+    int ATTR_CMN_CHGTIME = 0x00000800;
     int ATTR_CMN_ACCTIME = 0x00001000;
+    int ATTR_CMN_BKUPTIME = 0x00002000;
     int ATTR_CMN_FNDRINFO = 0x00004000;
+    int ATTR_CMN_OWNERID = 0x00008000;
+    int ATTR_CMN_GRPID = 0x00010000;
+    int ATTR_CMN_ACCESSMASK = 0x00020000;
+    int ATTR_CMN_FLAGS = 0x00040000;
     int ATTR_CMN_USERACCESS = 0x00200000; // (used to get the user's access mode to the file).
+    int ATTR_CMN_EXTENDED_SECURITY = 0x00400000;
+    int ATTR_CMN_UUID = 0x00800000;
+    int ATTR_CMN_GRPUUID = 0x01000000;
+    int ATTR_CMN_FILEID = 0x02000000;
+    int ATTR_CMN_PARENTID = 0x04000000;
+    int ATTR_CMN_FULLPATH = 0x08000000;
     int ATTR_CMN_RETURNED_ATTRS = 0x80000000; // It is always the first attribute in the return buffer.
 
     int ATTR_VOL_INFO = 0x80000000;
+    int ATTR_VOL_FSTYPE = 0x00000001;
+    int ATTR_VOL_SIGNATURE = 0x00000002;
+    int ATTR_VOL_SIZE = 0x00000004;
+    int ATTR_VOL_SPACEFREE = 0x00000008;
+    int ATTR_VOL_SPACEAVAIL = 0x00000010;
+    int ATTR_VOL_MINALLOCATION = 0x00000020;
+    int ATTR_VOL_ALLOCATIONCLUMP = 0x00000040;
+    int ATTR_VOL_IOBLOCKSIZE = 0x00000080;
+    int ATTR_VOL_OBJCOUNT = 0x00000100;
+    int ATTR_VOL_FILECOUNT = 0x00000200;
+    int ATTR_VOL_DIRCOUNT = 0x00000400;
+    int ATTR_VOL_MAXOBJCOUNT = 0x00000800;
+    int ATTR_VOL_MOUNTPOINT = 0x00001000;
+    int ATTR_VOL_NAME = 0x00002000;
+    int ATTR_VOL_MOUNTFLAGS = 0x00004000;
+    int ATTR_VOL_MOUNTEDDEVICE = 0x00008000;
+    int ATTR_VOL_ENCODINGSUSED = 0x00010000;
+    int ATTR_VOL_CAPABILITIES = 0x00020000;
+    int ATTR_VOL_UUID = 0x00040000;
     int ATTR_VOL_SPACEUSED = 0x00800000;
+    int ATTR_VOL_ATTRIBUTES = 0x40000000;
+
+    int ATTR_DIR_LINKCOUNT = 0x00000001;
+    int ATTR_DIR_ENTRYCOUNT = 0x00000002;
+    int ATTR_DIR_MOUNTSTATUS = 0x00000004;
+
+    int ATTR_FILE_LINKCOUNT = 0x00000001;
+    int ATTR_FILE_TOTALSIZE = 0x00000002;
+    int ATTR_FILE_ALLOCSIZE = 0x00000004;
+    int ATTR_FILE_IOBLOCKSIZE = 0x00000008;
+    int ATTR_FILE_DEVTYPE = 0x00000020;
+    int ATTR_FILE_DATALENGTH = 0x00000200;
+    int ATTR_FILE_DATAALLOCSIZE = 0x00000400;
+    int ATTR_FILE_RSRCLENGTH = 0x00001000;
+    int ATTR_FILE_RSRCALLOCSIZE = 0x00002000;
 
     int X_OK = 1;
     int W_OK = 2;
     int R_OK = 4;
+    int _EXECUTE_OK = 1 << 11; // X_OK of accessx_np
 
     int F_SETLK = 8; /* set record locking information */
     int F_SETLKW = 9; /* F_SETLK; wait if blocked */
     int F_GETPROTECTIONCLASS =	63;	/* Get the protection class of a file from the EA, returns int */
     int F_SETPROTECTIONCLASS =	64; /* Set the protection class of a file for the EA, requires int */
+
+    int PROTECTION_CLASS_C = 3; // NSFileProtectionCompleteUntilFirstUserAuthentication
+    int PROTECTION_CLASS_D = 4; // NSFileProtectionNone
+    int PROTECTION_CLASS_F = 5;
 
     int XATTR_NOFOLLOW =   0x0001;     /* Don't follow symbolic links */
     int XATTR_CREATE =     0x0002;     /* set the value, fail if attr already exists */
@@ -74,6 +128,8 @@ public interface DarwinFileIO extends NewFileIO {
     int setattrlist(Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize);
 
     int getdirentries64(Pointer buf, int bufSize);
+
+    PathLimits getPathLimits();
 
     /**
      * @return what the file has besides its content, null for what has no name in the file system, like a pipe

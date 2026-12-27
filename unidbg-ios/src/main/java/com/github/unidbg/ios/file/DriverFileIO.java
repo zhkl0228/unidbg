@@ -5,9 +5,8 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.file.ios.BaseDarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.file.ios.PathLimits;
 import com.github.unidbg.file.ios.StatStructure;
-import com.github.unidbg.ios.struct.attr.AttrList;
-import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.sun.jna.Pointer;
 
 public class DriverFileIO extends BaseDarwinFileIO implements NewFileIO, DarwinFileIO {
@@ -62,18 +61,18 @@ public class DriverFileIO extends BaseDarwinFileIO implements NewFileIO, DarwinF
     }
 
     @Override
+    protected vtype getType(Emulator<?> emulator) {
+        return vtype.VCHR;
+    }
+
+    @Override
+    public PathLimits getPathLimits() {
+        return PathLimits.DEVICE;
+    }
+
+    @Override
     public String getPath() {
         return path;
-    }
-
-    @Override
-    public int fstatfs(StatFS statFS) {
-        throw new UnsupportedOperationException();
-    }
-
-    @Override
-    public int getattrlist(Emulator<?> emulator, AttrList attrList, Pointer attrBuf, int attrBufSize) {
-        throw new UnsupportedOperationException();
     }
 
     @Override

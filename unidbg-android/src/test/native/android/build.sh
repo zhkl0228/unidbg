@@ -25,6 +25,7 @@ build dns.mk sdk19.mk
 build udp.mk sdk19.mk
 build programs.mk sdk19.mk
 build filesystem.mk sdk19.mk
+build links.mk sdk19.mk
 build system_properties.mk sdk19.mk
 build event_files.mk sdk19.mk
 build stream_io.mk sdk19.mk

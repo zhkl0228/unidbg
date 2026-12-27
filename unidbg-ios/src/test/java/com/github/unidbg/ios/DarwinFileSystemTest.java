@@ -266,7 +266,7 @@ public class DarwinFileSystemTest {
         });
     }
 
-    /** Only the host makes links. */
+    /** Those that the host makes. The guest makes its own in DarwinLinksTest. */
     @Test
     public void links() throws IOException {
         check(() -> {

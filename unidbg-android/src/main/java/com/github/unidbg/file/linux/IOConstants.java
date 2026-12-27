@@ -14,5 +14,6 @@ public interface IOConstants {
     int O_DIRECTORY = 0x4000; /* this and the next one have other values on x86 */
     int O_NOFOLLOW = 0x8000;
     int O_CLOEXEC = 0x80000;
+    int O_PATH = 0x200000; /* only for calls about the file, not for its content */
 
 }

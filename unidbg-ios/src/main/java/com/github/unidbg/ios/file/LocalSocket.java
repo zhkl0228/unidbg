@@ -327,7 +327,7 @@ public final class LocalSocket extends SocketIO {
         }
         byte[] address = addr.getByteArray(0, addrlen);
         address[0] = (byte) addrlen; // whatever the guest has there
-        String path = getPath(address);
+        String path = getSyscallHandler().getPath(emulator, getPath(address));
         log.debug("bind path={}, {}", path, this);
         FileResult<DarwinFileIO> result = emulator.getFileSystem().open(path, IOConstants.O_RDWR | IOConstants.O_CREAT | IOConstants.O_EXCL);
         if (!result.isSuccess()) {
@@ -351,7 +351,7 @@ public final class LocalSocket extends SocketIO {
         if (addrlen == PATH_OFFSET) {
             return -UnixEmulator.EINVAL;
         }
-        String path = getPath(addr.getByteArray(0, addrlen));
+        String path = getSyscallHandler().getPath(emulator, getPath(addr.getByteArray(0, addrlen)));
         log.debug("find path={}, {}", path, this);
         FileResult<DarwinFileIO> result = getSyscallHandler().lookup(emulator, path);
         if (!result.isSuccess()) {

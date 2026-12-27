@@ -9,5 +9,6 @@ public class DarwinFileAttr {
     public int gid;
     public int mode;
     public int flags;
+    public Integer protectionClass; // null when it is the one of any such file
 
 }

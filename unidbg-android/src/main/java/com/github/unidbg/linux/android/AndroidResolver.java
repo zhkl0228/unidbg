@@ -120,10 +120,6 @@ public class AndroidResolver implements LibraryResolver, IOResolver<AndroidFileI
             }
         }
 
-        if (".".equals(path)) {
-            return FileResult.success(createFileIO(fileSystem.createWorkDir(), path, oflags));
-        }
-
         String androidResource = FilenameUtils.normalize("/android/sdk" + sdk + "/" + path, true);
         URL url = getClass().getResource(androidResource);
         if (url != null) {

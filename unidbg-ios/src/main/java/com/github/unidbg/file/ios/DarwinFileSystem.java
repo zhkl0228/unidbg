@@ -2,8 +2,10 @@ package com.github.unidbg.file.ios;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.file.BaseFileSystem;
+import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.FileSystem;
 import com.github.unidbg.ios.file.DirectoryFileIO;
+import com.github.unidbg.ios.file.LinkFileIO;
 import com.github.unidbg.ios.file.SimpleFileIO;
 import com.github.unidbg.ios.file.Stdin;
 import com.github.unidbg.ios.file.Stdout;
@@ -14,12 +16,9 @@ import org.apache.commons.io.FileUtils;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
 public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> implements FileSystem<DarwinFileIO>, IOConstants {
-
-    private static final int ENOTEMPTY = 66; // the number that Darwin has
 
     public DarwinFileSystem(Emulator<DarwinFileIO> emulator, File rootDir) {
         super(emulator, rootDir);
@@ -29,7 +28,9 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
     protected void initialize(File rootDir) throws IOException {
         super.initialize(rootDir);
 
-        FileUtils.forceMkdir(new File(rootDir, "private"));
+        for (DarwinVolume volume : DarwinVolume.values()) {
+            FileUtils.forceMkdir(new File(rootDir, volume.getMountPoint()));
+        }
     }
 
     @Override
@@ -73,35 +74,97 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
     }
 
     @Override
-    public int rmdir(String path) {
-        int ret = super.rmdir(path);
-        return ret == -UnixEmulator.ENOTEMPTY ? -ENOTEMPTY : ret;
-    }
-
-    @Override
     public int unlink(String path) {
         int ret = super.unlink(path);
         return ret == -UnixEmulator.EISDIR ? -UnixEmulator.EPERM : ret;
     }
 
+    /**
+     * The number of the root directory of a volume.
+     */
+    private static final int ROOT_INODE = 2;
+
     @Override
     protected DarwinInode createInode(long number, File file) {
+        for (DarwinVolume volume : DarwinVolume.values()) {
+            if (file != null && isAt(file, volume.getMountPoint())) {
+                return new DarwinInode(ROOT_INODE, file);
+            }
+        }
         return new DarwinInode(number, file);
     }
 
     /**
-     * lstat of a symbolic link.
-     * @param target what {@link #readLink(String)} has for the path
+     * @param number as the guest knows it
+     * @return null when it knows no such file
      */
-    public final void statLink(String path, String target, StatStructure stat) {
-        getLinkInode(new File(rootDir, path)).stat(stat, path, IO.S_IFLNK, 1, target.getBytes(StandardCharsets.UTF_8).length);
+    public String getPath(DarwinVolume volume, long number) {
+        return number == ROOT_INODE ? volume.getMountPoint() : findPath(number);
+    }
+
+    /**
+     * @param path of a file
+     * @return the number of the directory that it is in
+     */
+    long getParentNumber(String path) {
+        if (DarwinVolume.isMountPoint(path)) {
+            return ROOT_INODE - 1; // of nothing
+        }
+        String parent = normalize(path + "/..");
+        return (exists(parent) ? open(parent, O_RDONLY).io.getInode(emulator) : getInode(parent)).getNumber();
+    }
+
+    @Override
+    protected boolean isFollowing(int oflags) {
+        return (oflags & (O_NOFOLLOW | O_SYMLINK)) == 0;
+    }
+
+    @Override
+    protected boolean opensDirectoryWithCreat() {
+        return true;
+    }
+
+    @Override
+    protected DarwinFileIO createLinkFileIO(File file, String path, String target) {
+        return new LinkFileIO(file, path, target);
+    }
+
+    @Override
+    protected FileResult<DarwinFileIO> openLink(File file, int oflags, String path) {
+        return (oflags & (O_SYMLINK | O_NOFOLLOW | O_DIRECTORY)) == O_SYMLINK ? FileResult.success(getLink(path)) : super.openLink(file, oflags, path);
     }
 
     @Override
     protected void onCreated(File file) {
         FileUtils.deleteQuietly(DarwinInode.getAttrFile(file)); // of one that the host deleted
         super.onCreated(file);
+        protect(file);
         postToDirectory(file, isDirectory(file));
+    }
+
+    /**
+     * A new file has the protection class of the directory, or the usual one when that has none.
+     */
+    private void protect(File file) {
+        String path = getGuestPath(file);
+        if (DarwinVolume.of(path) != DarwinVolume.DATA) {
+            return;
+        }
+        File directory = file.getParentFile();
+        int inherited = getInode(directory).getProtectionClass(getGuestPath(directory));
+        int protectionClass = inherited == 0 && !isDirectory(file) ? DarwinFileIO.PROTECTION_CLASS_D : inherited;
+        DarwinInode inode = getLinkInode(file);
+        if (protectionClass != inode.getProtectionClass(path)) {
+            inode.setProtectionClass(protectionClass);
+        }
+    }
+
+    @Override
+    protected void onLinked(File file, File link) {
+        FileUtils.deleteQuietly(DarwinInode.getAttrFile(link)); // of one that the host deleted
+        super.onLinked(file, link);
+        getInode(file).post(DarwinInode.NOTE_LINK);
+        postToDirectory(link, false);
     }
 
     /**
@@ -156,7 +219,7 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
         if (inode != null) {
             inode.post(DarwinInode.NOTE_RENAME);
         }
-        if (!newFile.isFile()) {
+        if (isDirectory(newFile)) {
             return; // that of a directory is in it
         }
         File attrFile = DarwinInode.getAttrFile(oldFile), newAttrFile = DarwinInode.getAttrFile(newFile);
@@ -168,11 +231,5 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
                 throw new UncheckedIOException(e);
             }
         }
-    }
-
-    @Override
-    public int rename(String oldPath, String newPath) {
-        int ret = super.rename(oldPath, newPath);
-        return ret == -UnixEmulator.ENOTEMPTY ? -ENOTEMPTY : ret;
     }
 }

@@ -11,7 +11,6 @@ import com.github.unidbg.file.ios.DarwinInode;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.file.ios.RegularFileIO;
 import com.github.unidbg.file.ios.StatStructure;
-import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
@@ -80,19 +79,6 @@ public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO {
         if (!file.exists()) {
             throw new IllegalArgumentException("file not exists: " + file);
         }
-    }
-
-    @Override
-    public int fcntl(Emulator<?> emulator, int cmd, long arg) {
-        if (cmd == F_GETPATH) {
-            UnidbgPointer pointer = UnidbgPointer.pointer(emulator, arg);
-            if (pointer != null) {
-                pointer.setString(0, getPath());
-            }
-            return 0;
-        }
-
-        return super.fcntl(emulator, cmd, arg);
     }
 
     @Override
@@ -242,7 +228,8 @@ public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO {
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        getInode(emulator).stat(stat, path, IO.S_IFREG, 1, getLength());
+        DarwinInode inode = getInode(emulator);
+        inode.stat(stat, path, IO.S_IFREG, inode.getLinks(), getLength());
         return 0;
     }
 

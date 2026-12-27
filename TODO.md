@@ -22,7 +22,8 @@ take out what gets done, and add what a change leaves open.
 - `epoll_ctl` throws with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file that is not a pipe, a socket or one
   of `eventfd`, `timerfd` and `signalfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` report nothing for `exceptfds`: there is no out-of-band data.
-- `chdir`, `symlinkat` and `linkat` are not implemented, and `getcwd` gives `.` instead of a path.
+- `mknod` and `mkfifo` are not implemented: there are no named pipes.
+- When the guest deletes its working directory, `open(".")` fails, and a file that it makes there makes the directory again.
 - The permissions, the owner and the number (`st_ino`) that a file has for the guest last as long as the emulator. The file
   on the host keeps its own permissions, and the guest, which is root, may read and write every file whatever they are.
 - `mkdir`, `rename` and `open` with `O_CREAT` make the parents of the path too, where a device fails with `ENOENT`: the
@@ -30,7 +31,7 @@ take out what gets done, and add what a change leaves open.
 - `fallocate` only makes a file longer. The other modes, such as `FALLOC_FL_PUNCH_HOLE`, fail with `EOPNOTSUPP`.
 - `/proc/self/maps` has segments of a library that start where their content does, not at the page, all with the offset 0
   and the inode 0.
-- The link in `/proc/self/fd` leads to the name a file had when it was opened, also after it was renamed or deleted.
+- The link in `/proc/self/fd` leads to one of the names of a file that has several, not always to that it was opened with.
 - On Windows a directory cannot be renamed while the guest has a file in it open, `rename` throws then.
 - Two mappings of one file with `MAP_SHARED` see what is stored to the other only after a call that reads, writes or maps
   the file, or `msync`.
@@ -97,13 +98,20 @@ take out what gets done, and add what a change leaves open.
   file of a socket.
 - The flags that `chflags` sets are only told by `stat`: a file with `UF_IMMUTABLE` can be written and deleted.
 - `fstat` tells of standard output and standard error as regular files, where a device has a terminal or `/dev/null`.
-- `symlink`, `link` and `lchown` are not implemented. Links that the host made are followed, and `lstat`, `readlink` and
-  `getdirentries64` tell of them.
-- `setattrlist` sets the times of a file. The Finder info that it is given is ignored.
+- `mknod` and `mkfifo` are not implemented: there are no named pipes. A symbolic link without a target fails, as Linux as
+  the host does not make one.
+- When the guest deletes its working directory, `open(".")` fails, and a file that it makes there makes the directory again.
+- `getattrlist` and `setattrlist` fail with `EINVAL` for what is not known: the text encoding, the generation and the time when a
+  file came to its directory, so `NSURLAddedToDirectoryDateKey` and `NSURLGenerationIdentifierKey` have no value. No file has an
+  access control list, and none can be set.
+- The class of data protection of a file is only told: the emulated device is always unlocked, so that every file can be read.
+- What is told about a volume, such as how much of it is free, is that of an iPhone 5s and never changes.
+- `/var` and `/tmp` are directories of their own, where a device has links to those in `/private`: a file in one of them is
+  not in the other, unlike what `NSURL` and `realpath` give on a device.
 - A signal without a handler does not end or stop the process, `SIGPIPE` neither: the log warns of it.
-- Of the system calls since iOS 8 there are only `ulock_wait`, `ulock_wake` and `thread_selfusage`. `openat` and the others
-  with a path that is relative to a directory are functions of the guest, which make the whole path of it, so a program that
-  makes the system call itself fails.
+- Of the system calls since iOS 8 there are those with a path that is relative to a directory (`openat` to `setattrlistat`),
+  `ulock_wait`, `ulock_wake` and `thread_selfusage`. `renameatx_np`, `clonefile`, `getentropy` and the like are functions of
+  the guest, so a program that makes the system call itself fails.
 
 ### Pipes and sockets, 64-bit
 
@@ -142,7 +150,7 @@ take out what gets done, and add what a change leaves open.
   - `DNSServiceAttribute*`, the `vis.h` functions that take a size (`strnvis`, `strsnvis`), those of `mach-o/arch.h`,
     `mach-o/swap.h` and `mach-o/utils.h` for a slice, `backtrace_from_fp`, `backtrace_async` and `backtrace_image_offsets`,
     `pthread_stack_frame_decode_np`, and the exact predicates of `simd` (`simd_orient`, `simd_incircle`, `simd_insphere`).
-  - `getattrlistbulk`, `fsgetpath`, `aio_readv`, and those of iOS 26 and 27: `dup3`, `pipe2`, `fdclosedir`, `scandirat`, `getumask`.
+  - `aio_readv`, and those of iOS 26 and 27: `dup3`, `pipe2`, `fdclosedir`, `scandirat`, `getumask`.
   - Of ASL what works on an object of `asl_new` or `asl_open` alike, such as `asl_release` and `asl_append`: in iOS 7.1 a client
     does not tell what it is.
   - Of `libobjc` `objc_enumerateClasses` and `objc_copyImageHeaders`, and of CoreFoundation
