@@ -18,9 +18,11 @@ final class CompressedFile {
 
     private static final int ZLIB_ATTRIBUTE = 3;
     private static final int ZLIB_RESOURCE_FORK = 4;
+    private static final int RAW_ATTRIBUTE = 9; // since iOS 14, for what zlib does not make smaller too
 
     private static final int BLOCK_SIZE = 0x10000;
     private static final byte NOT_PACKED = (byte) 0xff; // before a block that zlib would not make smaller
+    private static final byte RAW = (byte) 0xcc; // before the content of a RAW_ATTRIBUTE
 
     private final byte[] packed; // of the attribute
     private final int type;
@@ -53,6 +55,12 @@ final class CompressedFile {
                 break;
             case ZLIB_RESOURCE_FORK:
                 writeBlocks(resourceFork, out);
+                break;
+            case RAW_ATTRIBUTE:
+                if (packed[0] != RAW || packed.length != size + 1) {
+                    throw new IOException("Raw file of " + size + " bytes with " + packed.length + " that begin with 0x" + Integer.toHexString(packed[0] & 0xff));
+                }
+                out.write(packed, 1, (int) size);
                 break;
             default:
                 throw new IOException("Compressed file of type " + type + " with " + size + " bytes");

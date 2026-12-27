@@ -30,6 +30,7 @@ import com.github.unidbg.ios.kevent.KEventFormat;
 import com.github.unidbg.ios.kevent.KQueue;
 import com.github.unidbg.ios.kevent.MessageArea;
 import com.github.unidbg.ios.mach.AuthenticationService;
+import com.github.unidbg.ios.mach.BoardService;
 import com.github.unidbg.ios.mach.CaptiveService;
 import com.github.unidbg.ios.mach.CellularPolicyService;
 import com.github.unidbg.ios.mach.CommCenterServer;
@@ -50,6 +51,7 @@ import com.github.unidbg.ios.mach.LsdService;
 import com.github.unidbg.ios.mach.MachMessage;
 import com.github.unidbg.ios.mach.MachMessenger;
 import com.github.unidbg.ios.mach.MachPort;
+import com.github.unidbg.ios.mach.NetworkExtensionService;
 import com.github.unidbg.ios.mach.NotificationCenter;
 import com.github.unidbg.ios.mach.Telephony;
 import com.github.unidbg.ios.mach.SilentService;
@@ -1756,6 +1758,8 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
                 return new MachPort(name, systemVersion < 10 ? new LsdService(identifiers, typeDatabaseSupplier) : identifiers);
             case CaptiveService.SERVICE_NAME:
                 return new MachPort(name, new CaptiveService());
+            case NetworkExtensionService.SERVICE_NAME:
+                return new MachPort(name, new NetworkExtensionService(parseEntitlements(emulator)));
             case RenderServer.SERVICE_NAME:
                 return new MachPort(name, new RenderServer(systemVersion));
             case DisplayService.SERVICE_NAME:
@@ -1780,6 +1784,10 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             case WorkspaceService.SERVICE_NAME: {
                 String identifier = identifierSupplier.get();
                 return identifier == null ? null : new MachPort(name, new WorkspaceService(identifier, systemVersion, emulator.getThreadDispatcher()::detachMain));
+            }
+            case BoardService.SERVICE_NAME: { // which is asked for other things in another way until iOS 12
+                String identifier = identifierSupplier.get();
+                return identifier == null || systemVersion < 13 ? null : new MachPort(name, new BoardService(identifier, systemVersion, emulator.getThreadDispatcher()::detachMain));
             }
             case "PurpleSystemAppPort":
             case "PurpleWorkspacePort":
@@ -2560,7 +2568,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     final WorkqueueThread createWorkqueueThread(Emulator<?> emulator, WorkqueueThread.WorkSource source, UnidbgPointer start) {
         int threadId = incrementThreadId(emulator);
         int port = getThreadPort(threadId);
-        return new WorkqueueThread(emulator, threadId, source, threadPorts.get(threadId), port, start, pthreadSize, getTsdOffset(emulator), ((MachOLoader) emulator.getMemory()).getLibraryVersion() < 12);
+        return new WorkqueueThread(emulator, threadId, source, threadPorts.get(threadId), port, start, pthreadSize, getTsdOffset(emulator), getKernelVersion(emulator));
     }
 
     protected int bsdthread_terminate(Emulator<DarwinFileIO> emulator) {
@@ -2591,6 +2599,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     private static final int PTHREAD_START_CUSTOM = 0x1000000;
+    private static final int PTHREAD_START_TSD_BASE_SET = 0x10000000; // what a thread is told since iOS 13
     private static final int PTHREAD_START_SUSPENDED = 0x20000000;
 
     /**
@@ -2628,7 +2637,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             if (registration != null) { // else the new thread stores its port itself once it is set up: pthread_join waits for that
                 registration.setThreadPort(tsd, port);
             }
-            emulator.getThreadDispatcher().addThread(new BsdThread(emulator, threadId, port, thread_start, thread, start_routine, arg, stack, stackSize, flags, tsd));
+            emulator.getThreadDispatcher().addThread(new BsdThread(emulator, threadId, port, thread_start, thread, start_routine, arg, stack, stackSize, getKernelVersion(emulator) >= 13 ? flags | PTHREAD_START_TSD_BASE_SET : flags, tsd));
         } else {
             Pthread pThread = Pthread.create(emulator, thread);
             pThread.setMachThreadSelf(getThreadPort(threadId));

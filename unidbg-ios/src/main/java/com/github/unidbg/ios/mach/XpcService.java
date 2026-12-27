@@ -13,6 +13,8 @@ public abstract class XpcService implements MachService {
     private static final int CHECK_IN = 0x77303074; // w00t
     private static final int REQUEST = 0x10000000;
     private static final int REPLY = 0x20000000;
+    private static final int NOTIFICATION = 0x30000000;
+    static final int REQUEST_WAITING = 0x40000000; // since iOS 13 one of xpc_connection_send_message_with_reply_sync
 
     @Override
     public MachMessage handle(MachMessage request) {
@@ -51,6 +53,13 @@ public abstract class XpcService implements MachService {
     protected void handleAnswer(Map<String, Object> event, Map<String, Object> answer) {
     }
 
+    /**
+     * @param notification which has no answer
+     */
+    protected void handleNotification(Map<String, Object> notification) {
+        throw new UnsupportedOperationException("Unknown notification for " + getClass().getSimpleName() + ": " + notification);
+    }
+
     private class Connection implements MachService {
 
         private final PortRight client; // where events for it go
@@ -61,7 +70,11 @@ public abstract class XpcService implements MachService {
 
         @Override
         public MachMessage handle(MachMessage request) {
-            if (request.id != REQUEST) {
+            if (request.id == NOTIFICATION) {
+                handleNotification(XpcDictionary.parse(request));
+                return null;
+            }
+            if (request.id != REQUEST && request.id != REQUEST_WAITING) {
                 throw new UnsupportedOperationException("Unknown message of a connection: " + request);
             }
             XpcDictionary.Format format = XpcDictionary.Format.of(request);

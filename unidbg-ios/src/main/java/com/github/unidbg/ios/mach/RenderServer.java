@@ -58,8 +58,10 @@ public final class RenderServer implements MachService {
             case 10:
             case 11:
                 return 40225;
-            default:
+            case 12:
                 return 40231;
+            default:
+                return 40232;
         }
     }
 
@@ -81,8 +83,10 @@ public final class RenderServer implements MachService {
                 return 40232;
             case 11:
                 return 40234;
-            default:
+            case 12:
                 return 40241;
+            default:
+                return 40245;
         }
     }
 
@@ -126,6 +130,19 @@ public final class RenderServer implements MachService {
         return display;
     }
 
+    private static int getDescriptionSize(int systemVersion) {
+        switch (systemVersion) {
+            case 10:
+                return 132;
+            case 11:
+                return 152;
+            case 12:
+                return 196;
+            default:
+                return 208;
+        }
+    }
+
     /**
      * What a CADisplay is made of. Every version of the system has more to tell.
      */
@@ -138,7 +155,7 @@ public final class RenderServer implements MachService {
         }
         byte[] modes = MachMessage.allocate(8).putLong(PANEL_MODE).array();
         int modesOffset = MachMessage.COUNT_SIZE, stateOffset = modesOffset + MessageDescriptor.Memory.SIZE, offset = stateOffset + MessageDescriptor.Right.SIZE;
-        ByteBuffer body = MachMessage.allocate(offset + (systemVersion < 11 ? 132 : systemVersion < 12 ? 152 : 196));
+        ByteBuffer body = MachMessage.allocate(offset + getDescriptionSize(systemVersion));
         body.putInt(2).position(offset);
         MachMessage.putNdr(body);
         body.putInt(1).putInt(0); // how often it has changed, and the connection
@@ -146,6 +163,9 @@ public final class RenderServer implements MachService {
             body.putInt(0).putInt(1).putInt(0); // an empty text: the identifier, the container and the product of a display that one can connect
         }
         body.putInt(modes.length).putLong(PANEL_MODE).putLong(PANEL_MODE); // the current mode and the preferred one
+        if (systemVersion >= 13) {
+            body.putDouble(0); // the latency
+        }
         for (int i = 0; i < 2; i++) {
             body.putInt(0).putInt(0).putInt(Screen.WIDTH).putInt(Screen.HEIGHT); // the bounds and the frame
         }

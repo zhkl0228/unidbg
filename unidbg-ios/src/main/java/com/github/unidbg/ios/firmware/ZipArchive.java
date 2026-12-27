@@ -20,10 +20,16 @@ final class ZipArchive {
 
     private static final int END_SIGNATURE = 0x06054b50;
     private static final int END_SIZE = 22; // without a comment, which none has
+    private static final int LOCATOR_SIGNATURE = 0x07064b50; // before the end of a file with more than 4 GB
+    private static final int LOCATOR_SIZE = 20;
+    private static final int LARGE_END_SIGNATURE = 0x06064b50;
+    private static final int LARGE_END_SIZE = 56;
     private static final int ENTRY_SIGNATURE = 0x02014b50;
     private static final int ENTRY_SIZE = 46;
     private static final int LOCAL_SIGNATURE = 0x04034b50;
     private static final int LOCAL_SIZE = 30;
+
+    private static final int ZIP64 = 1; // which an IPSW since iOS 13 has for all entries, however small they are
 
     private static final int STORED = 0;
     private static final int DEFLATED = 8;
@@ -64,7 +70,7 @@ final class ZipArchive {
     ZipArchive(Storage storage) throws IOException {
         this.storage = storage;
         ByteBuffer end = read(storage.getLength() - END_SIZE, END_SIZE, END_SIGNATURE);
-        ByteBuffer directory = storage.read(Integer.toUnsignedLong(end.getInt(16)), end.getInt(12)).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer directory = storage.read(end.getInt(16) == -1 ? readLargeStart() : Integer.toUnsignedLong(end.getInt(16)), end.getInt(12)).order(ByteOrder.LITTLE_ENDIAN);
         while (directory.hasRemaining()) { // the number of entries is there too, but has only 16 bits: iOS 7.1.2 has 69323
             int start = directory.position();
             if (directory.getInt(start) != ENTRY_SIGNATURE) {
@@ -74,10 +80,43 @@ final class ZipArchive {
             directory.position(start + ENTRY_SIZE);
             directory.get(bytes);
             String name = new String(bytes, StandardCharsets.UTF_8);
-            entries.put(name, new Entry(name, directory.getShort(start + 10), directory.getInt(start + 16), Integer.toUnsignedLong(directory.getInt(start + 20)),
-                    Integer.toUnsignedLong(directory.getInt(start + 24)), Integer.toUnsignedLong(directory.getInt(start + 42))));
-            directory.position(directory.position() + (directory.getShort(start + 30) & 0xffff) + (directory.getShort(start + 32) & 0xffff));
+            ByteBuffer extra = directory.slice().order(ByteOrder.LITTLE_ENDIAN);
+            extra.limit(directory.getShort(start + 30) & 0xffff);
+            ByteBuffer large = findLargeValues(extra);
+            long size = readValue(directory, start + 24, large), packedSize = readValue(directory, start + 20, large), offset = readValue(directory, start + 42, large);
+            entries.put(name, new Entry(name, directory.getShort(start + 10), directory.getInt(start + 16), packedSize, size, offset));
+            directory.position(directory.position() + extra.limit() + (directory.getShort(start + 32) & 0xffff));
         }
+    }
+
+    /**
+     * @return the offset of the directory, which is behind the first 4 GB
+     */
+    private long readLargeStart() throws IOException {
+        ByteBuffer locator = read(storage.getLength() - END_SIZE - LOCATOR_SIZE, LOCATOR_SIZE, LOCATOR_SIGNATURE);
+        return read(locator.getLong(8), LARGE_END_SIZE, LARGE_END_SIGNATURE).getLong(48);
+    }
+
+    /**
+     * @return the extra field of ZIP64, null when the entry has none
+     */
+    private static ByteBuffer findLargeValues(ByteBuffer extra) {
+        while (extra.hasRemaining()) {
+            int id = extra.getShort(), size = extra.getShort() & 0xffff;
+            if (id == ZIP64) {
+                return extra;
+            }
+            extra.position(extra.position() + size);
+        }
+        return null;
+    }
+
+    /**
+     * @param large where the value is when the entry itself has no place for it, behind those that were read before
+     */
+    private static long readValue(ByteBuffer directory, int position, ByteBuffer large) {
+        int value = directory.getInt(position);
+        return value == -1 ? large.getLong() : Integer.toUnsignedLong(value);
     }
 
     private ByteBuffer read(long position, int length, int signature) throws IOException {

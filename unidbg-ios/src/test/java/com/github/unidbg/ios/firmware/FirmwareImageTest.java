@@ -17,6 +17,8 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -57,12 +59,12 @@ public class FirmwareImageTest {
 
     @Before
     public void createIpsw() throws IOException {
-        createIpsw(ZipEntry.STORED);
+        createIpsw(ZipEntry.STORED, "system.dmg");
     }
 
-    private void createIpsw(int method) throws IOException {
+    private void createIpsw(int method, String imageName) throws IOException {
         ipsw = new File(folder.getRoot(), "test.ipsw");
-        byte[] image = Files.readAllBytes(new File("src/test/resources/example_binaries/system.dmg").toPath());
+        byte[] image = Files.readAllBytes(new File("src/test/resources/example_binaries", imageName).toPath());
         CRC32 crc = new CRC32();
         crc.update(image);
         ZipEntry entry = new ZipEntry("system.dmg");
@@ -84,12 +86,45 @@ public class FirmwareImageTest {
         try (Storage storage = new FileStorage(ipsw)) {
             checkFiles(storage);
         }
+        createIpsw(ZipEntry.STORED, "system_lzfse.dmg"); // as since iOS 13
+        try (Storage storage = new FileStorage(ipsw)) {
+            checkFiles(storage);
+        }
         assertFalse(getImage().exists());
-        createIpsw(ZipEntry.DEFLATED); // as before iOS 11.3
+        createIpsw(ZipEntry.DEFLATED, "system.dmg"); // as before iOS 11.3
         try (Storage storage = new FileStorage(ipsw)) {
             checkFiles(storage);
         }
         assertTrue(getImage().exists());
+    }
+
+    /**
+     * As since iOS 14, whose files have more than 4 GB: the end does not have the place of the directory, but that of a record before
+     * it, which does. Since iOS 13 an entry has its sizes and its offset in an extra field.
+     */
+    @Test
+    public void largeFile() throws Exception {
+        ByteBuffer content = ByteBuffer.wrap(Files.readAllBytes(ipsw.toPath())).order(ByteOrder.LITTLE_ENDIAN);
+        int end = content.capacity() - 22, start = content.getInt(end + 16);
+        ByteBuffer large = ByteBuffer.allocate(content.capacity() + 1000).order(ByteOrder.LITTLE_ENDIAN);
+        large.put(content.array(), 0, start);
+        for (int entry = start; entry < end; ) {
+            int nameSize = content.getShort(entry + 28), extraSize = content.getShort(entry + 30);
+            int copied = large.position();
+            large.put(content.array(), entry, 46 + nameSize);
+            large.putInt(copied + 20, -1).putInt(copied + 24, -1).putInt(copied + 42, -1).putShort(copied + 30, (short) (extraSize + 28));
+            large.put(content.array(), entry + 46 + nameSize, extraSize);
+            large.putShort((short) 1).putShort((short) 24).putLong(content.getInt(entry + 24)).putLong(content.getInt(entry + 20)).putLong(content.getInt(entry + 42));
+            entry += 46 + nameSize + extraSize;
+        }
+        int record = large.position(), entries = content.getShort(end + 10), size = record - start;
+        large.putInt(0x06064b50).putLong(44).putShort((short) 45).putShort((short) 45).putInt(0).putInt(0).putLong(entries).putLong(entries).putLong(size).putLong(start);
+        large.putInt(0x07064b50).putInt(0).putLong(record).putInt(1);
+        large.put(content.array(), end, 22).putInt(large.position() - 10, size).putInt(large.position() - 6, -1);
+        Files.write(ipsw.toPath(), Arrays.copyOf(large.array(), large.position()));
+        try (Storage storage = new FileStorage(ipsw)) {
+            checkFiles(storage);
+        }
     }
 
     private File getImage() {
@@ -110,7 +145,7 @@ public class FirmwareImageTest {
      */
     @Test
     public void downloadCompressed() throws Exception {
-        createIpsw(ZipEntry.DEFLATED);
+        createIpsw(ZipEntry.DEFLATED, "system.dmg");
         File packed = new File(getImage().getPath() + ".deflated");
         download(content -> {
             int start = indexOf(content, "system.dmg") + "system.dmg".length(); // of the first header, which has nothing behind the name
@@ -182,7 +217,7 @@ public class FirmwareImageTest {
     }
 
     private static void checkFiles(ApfsVolume volume) throws Exception {
-        assertTrue(volume.list(volume.find("")).containsAll(Arrays.asList("broken", "folder", "large.txt", "link", "small.txt")));
+        assertTrue(volume.list(volume.find("")).containsAll(Arrays.asList("broken", "folder", "large.txt", "link", "raw.txt", "small.txt")));
         assertEquals(new HashSet<>(Arrays.asList("absolute", "empty.txt", "inner", "plain.txt")), new HashSet<>(volume.list(volume.find("folder"))));
 
         assertArrayEquals("plain\n".getBytes(StandardCharsets.UTF_8), read(volume, "folder/plain.txt"));
@@ -199,6 +234,7 @@ public class FirmwareImageTest {
         assertNull(volume.find("folder/nothing"));
 
         assertArrayEquals(repeat("packed into the attribute\n", 40), read(volume, "small.txt"));
+        assertArrayEquals("not packed\n".getBytes(StandardCharsets.UTF_8), read(volume, "raw.txt"));
         ByteArrayOutputStream large = new ByteArrayOutputStream();
         large.write(repeat("packed into the resource fork\n", 5000));
         MessageDigest digest = MessageDigest.getInstance("SHA-256");

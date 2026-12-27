@@ -43,13 +43,16 @@ def make_resource_fork(data):
     return header.ljust(0x100, b'\0') + struct.pack('>I', len(resource)) + resource + resources
 
 
+ATTRIBUTES = {3: lambda data: zlib.compress(data, 9), 4: lambda data: b'', 9: lambda data: b'\xcc' + data}
+
+
 def write_packed(name, data, kind):
-    """A file that the file system has packed (decmpfs): into its attribute (3), or into its resource fork (4)."""
+    """A file that the file system has packed (decmpfs): into its attribute (3), or into its resource fork (4). Or has put there as it is (9)."""
     write(name, b'')
     path = os.path.join(root, name)
     if kind == 4:
         set_attribute(path, b'com.apple.ResourceFork', make_resource_fork(data))
-    set_attribute(path, b'com.apple.decmpfs', b'fpmc' + struct.pack('<IQ', kind, len(data)) + (zlib.compress(data, 9) if kind == 3 else b''))
+    set_attribute(path, b'com.apple.decmpfs', b'fpmc' + struct.pack('<IQ', kind, len(data)) + ATTRIBUTES[kind](data))
     os.chflags(path, stat.UF_COMPRESSED)
     with open(path, 'rb') as file:
         assert file.read() == data, name + ' is not what macOS reads'
@@ -64,6 +67,7 @@ write('folder/plain.txt', b'plain\n')
 write('folder/empty.txt', b'')
 write('folder/inner/deep.txt', b'deep\n')
 write_packed('small.txt', b'packed into the attribute\n' * 40, 3)
+write_packed('raw.txt', b'not packed\n', 9)
 write_packed('large.txt', b'packed into the resource fork\n' * 5000 + make_noise(96000) + b'the last block\n' * 1000, 4)
 os.symlink('folder/plain.txt', os.path.join(root, 'link'))
 os.symlink('/folder/inner', os.path.join(root, 'folder/absolute'))

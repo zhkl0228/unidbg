@@ -1,5 +1,7 @@
 #import <UIKit/UIKit.h>
 #include <objc/runtime.h>
+#include <pthread.h>
+#include <unistd.h>
 
 #include "io_test.h"
 
@@ -137,6 +139,25 @@ API int main_queue() {
 
 API int ticks() {
   return timers;
+}
+
+static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+
+// Has the main thread hold a lock for a while. A function that is called after that runs on it as well, but not before it is done
+API int work() {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    pthread_mutex_lock(&mutex);
+    usleep(300000);
+    pthread_mutex_unlock(&mutex);
+    queued++;
+  });
+  return queued;
+}
+
+API int after_work() {
+  CHECK(pthread_mutex_trylock(&mutex) == 0);
+  pthread_mutex_unlock(&mutex);
+  return 0;
 }
 
 int main(int argc, char *argv[]) {

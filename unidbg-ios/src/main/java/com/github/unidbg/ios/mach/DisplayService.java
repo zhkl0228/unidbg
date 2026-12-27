@@ -13,17 +13,30 @@ public final class DisplayService implements MachService {
     public static final String SERVICE_NAME = "com.apple.backboard.display.services";
 
     private static final int START = 6001000; // which since iOS 11 no client sends
-    private static final int GET_MAIN_SCREEN_INFO = 6001004;
-    private static final int GET_MAIN_SCREEN_INFO_10 = 6001005; // before iOS 11
-    private static final int GET_MAIN_SCREEN_INFO_9 = 6001003; // before iOS 10
 
-    private final int getMainScreenInfo;
+    private final int systemVersion;
 
     /**
      * @param systemVersion the major version of the libraries
      */
     public DisplayService(int systemVersion) {
-        this.getMainScreenInfo = systemVersion < 10 ? GET_MAIN_SCREEN_INFO_9 : systemVersion < 11 ? GET_MAIN_SCREEN_INFO_10 : GET_MAIN_SCREEN_INFO;
+        this.systemVersion = systemVersion;
+    }
+
+    private int getMainScreenInfoId() {
+        switch (systemVersion) {
+            case 7:
+            case 8:
+            case 9:
+                return 6001003;
+            case 10:
+                return 6001005;
+            case 11:
+            case 12:
+                return 6001004;
+            default:
+                return 6001007;
+        }
     }
 
     @Override
@@ -31,12 +44,16 @@ public final class DisplayService implements MachService {
         if (request.id == START) {
             return request.createReply(Mach.KERN_SUCCESS, 1); // it is alive
         }
-        if (request.id != getMainScreenInfo) {
+        if (request.id != getMainScreenInfoId()) {
             log.warn("backboardd fails for an unknown request about the display: {}", request);
             return request.createReply(Mach.MIG_BAD_ID);
         }
+        int width = Float.floatToIntBits(Screen.WIDTH), height = Float.floatToIntBits(Screen.HEIGHT), scale = Float.floatToIntBits(Screen.SCALE);
         int orientation = 0; // it is as high as it is seen
-        return request.createReply(Mach.KERN_SUCCESS, Float.floatToIntBits(Screen.WIDTH), Float.floatToIntBits(Screen.HEIGHT), Float.floatToIntBits(Screen.SCALE), orientation);
+        if (systemVersion < 13) {
+            return request.createReply(Mach.KERN_SUCCESS, width, height, scale, orientation);
+        }
+        return request.createReply(Mach.KERN_SUCCESS, width, height, scale, orientation, 0, 0); // it is not one that may have no size
     }
 
 }

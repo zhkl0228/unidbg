@@ -96,7 +96,7 @@ public final class FileImage {
     public long readRebase(long address) {
         long raw = buffer.getLong(getOffset(address));
         if (cache != null) {
-            return cache.decodePointer(raw);
+            return cache.decodePointer(address, raw);
         }
         if (pointerFormat == 0) {
             return raw;

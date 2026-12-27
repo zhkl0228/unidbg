@@ -72,6 +72,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory, Loader, com.github.unidbg.ios.MachO {
 
@@ -191,6 +192,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     /** In front of the path of the program that the kernel gives it since iOS 9. */
     private static final String EXECUTABLE_PATH = "executable_path=";
+    /** What libpthread hides pointers with, without which it does not start since iOS 13. The kernel takes a random number. */
+    private static final String PTR_MUNGE = "ptr_munge=0x5e2d7b91c4a63f08";
 
     private final List<UnidbgPointer> envs = new ArrayList<>();
 
@@ -201,6 +204,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      */
     final String homeDirectory;
     private UnidbgPointer executablePath;
+    private UnidbgPointer ptrMunge;
 
     /** Those of the initializers. */
     private ProgramArguments program;
@@ -247,6 +251,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             this.envs.add(writeStackString(env));
         }
         executablePath = writeStackString(EXECUTABLE_PATH + emulator.getProcessName());
+        ptrMunge = writeStackString(PTR_MUNGE);
         program = createArguments();
         vars = allocateStack(ARM.alignSize(emulator.getPointerSize() * 5));
         vars.setPointer(0, null); // _NSGetMachExecuteHeader, LibDyldPatcher sets the others
@@ -289,7 +294,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         for (String arg : args) {
             pointers.add(writeStackString(arg));
         }
-        return new ProgramArguments(this, emulator.getPointerSize(), pointers, envs, program == null ? null : program.apple.getPointer(0));
+        UnidbgPointer path = program == null ? executablePath : program.apple.getPointer(0);
+        return new ProgramArguments(this, emulator.getPointerSize(), pointers, envs, Arrays.asList(path, ptrMunge));
     }
 
     /**
@@ -359,7 +365,30 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 notifyAdded(module);
             }
         }
+        call(getBulkCalls(modules));
         call(imageStates.getBoundCalls(modules));
+    }
+
+    /**
+     * @return the calls that tell of those of the modules that were not told of yet, all at once
+     */
+    final List<long[]> getBulkCalls(List<MachOModule> modules) {
+        List<long[]> calls = new ArrayList<>();
+        for (UnidbgPointer callback : bulkImageCallbacks) {
+            List<MachOModule> added = modules.stream().filter(module -> !module.isVirtual() && module.addImageCallSet.add(callback)).collect(Collectors.toList());
+            if (!added.isEmpty()) {
+                calls.add(createBulkCall(callback, added));
+            }
+        }
+        return calls;
+    }
+
+    /**
+     * @return the callback and what it gets: unsigned imageCount, const struct mach_header* mhs[], const char* paths[]
+     */
+    final long[] createBulkCall(UnidbgPointer callback, List<MachOModule> modules) {
+        ImageArrays images = new ImageArrays(emulator.getSvcMemory(), modules);
+        return new long[]{callback.peer, images.count, images.headers.peer, images.paths.peer};
     }
 
     private void notifyAdded(MachOModule module) {
@@ -2509,6 +2538,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     final List<UnidbgPointer> addImageCallbacks = new ArrayList<>();
     /** Those of _dyld_register_for_image_loads. */
     final List<UnidbgPointer> loadImageCallbacks = new ArrayList<>();
+    /** Those of _dyld_register_for_bulk_image_loads. */
+    final List<UnidbgPointer> bulkImageCallbacks = new ArrayList<>();
     final ImageStateHandlers imageStates;
     UnidbgPointer _objcNotifyMapped;
     UnidbgPointer _objcNotifyInit;

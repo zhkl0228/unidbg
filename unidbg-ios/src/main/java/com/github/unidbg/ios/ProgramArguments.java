@@ -20,14 +20,14 @@ final class ProgramArguments {
     /**
      * Writes the arrays as the kernel does, one behind the other: the runtime of Go finds the second and the third by the first.
      *
-     * @param path what the kernel tells of the program, the only string of <code>apple</code>
+     * @param apple what the kernel tells the program, first of all its path
      */
-    ProgramArguments(Memory memory, int pointerSize, List<UnidbgPointer> args, List<UnidbgPointer> envs, UnidbgPointer path) {
+    ProgramArguments(Memory memory, int pointerSize, List<UnidbgPointer> args, List<UnidbgPointer> envs, List<UnidbgPointer> apple) {
         List<UnidbgPointer> pointers = new ArrayList<>(args);
         pointers.add(null);
         pointers.addAll(envs);
         pointers.add(null);
-        pointers.add(path);
+        pointers.addAll(apple);
         pointers.add(null);
         argc = args.size();
         argv = memory.allocateStack(ARM.alignSize(pointers.size() * pointerSize));
@@ -35,7 +35,7 @@ final class ProgramArguments {
             argv.setPointer((long) i * pointerSize, pointers.get(i));
         }
         envp = argv.share((argc + 1L) * pointerSize, 0);
-        apple = envp.share((envs.size() + 1L) * pointerSize, 0);
+        this.apple = envp.share((envs.size() + 1L) * pointerSize, 0);
     }
 
 }

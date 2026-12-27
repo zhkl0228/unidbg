@@ -23,11 +23,14 @@ public interface ThreadDispatcher extends SignalOps {
      */
     <V> V callGuest(Supplier<V> call);
 
+    /**
+     * @param timeout how long, which gets longer when the code of a {@link #detachMain detached} main thread handles an event then
+     */
     void runThreads(long timeout, TimeUnit unit);
 
     /**
-     * Has the call of a function that never returns, as the main function of an app, return 0 once its code waits. The code stays
-     * on the main thread: it goes on in {@link #runThreads}, and what Java calls runs on top of it.
+     * Has the call of a function that never returns, as the main function of an app, return 0 once its code waits for the next
+     * event. The code stays on the main thread: it goes on in {@link #runThreads}, and what Java calls runs on top of it.
      */
     void detachMain();
 

@@ -23,6 +23,7 @@ import unicorn.UnicornConst;
 import javax.xml.parsers.ParserConfigurationException;
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.text.ParseException;
@@ -103,7 +104,11 @@ final class SharedCacheLoader extends MachOLoader {
      * @return the addresses of what a library of the cache does not export
      */
     Map<String, Long> getLocalSymbols(String path) {
-        return cache.getLocalSymbols(cache.getImage(path));
+        try {
+            return cache.getLocalSymbols(cache.getImage(path));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Read the symbols of " + path, e);
+        }
     }
 
     long getCacheAddress() {

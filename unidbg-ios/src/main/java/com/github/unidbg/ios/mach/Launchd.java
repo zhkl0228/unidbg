@@ -24,6 +24,7 @@ public final class Launchd implements MachService, Mach {
     private static final int LOOK_UP_7 = 404; // job_mig_look_up2
 
     private static final int REQUEST = 0x10000000;
+    private static final int REQUEST_WAITING = XpcService.REQUEST_WAITING; // since iOS 14
     private static final int REPLY = 0x20000000;
 
     private static final int SERVICE_NAME_SIZE = 128;
@@ -81,6 +82,7 @@ public final class Launchd implements MachService, Mach {
                 registered.put(MachMessage.readString(request.getArguments(), SERVICE_NAME_SIZE), request.getRight(0));
                 return request.createReply(KERN_SUCCESS);
             case REQUEST:
+            case REQUEST_WAITING:
                 return answer(request);
             default:
                 throw new UnsupportedOperationException("Unknown message to launchd: " + request);

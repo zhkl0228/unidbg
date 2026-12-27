@@ -23,7 +23,10 @@ API int system_version(const char *expected, const char *build) {
   IS(@(expected), UIDevice.currentDevice.systemVersion);
   if (@available(iOS 8, *)) {
     NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
-    NSString *numbers = [NSString stringWithFormat:@"%ld.%ld.%ld", (long) version.majorVersion, (long) version.minorVersion, (long) version.patchVersion];
+    NSString *numbers = [NSString stringWithFormat:@"%ld.%ld", (long) version.majorVersion, (long) version.minorVersion];
+    if (version.patchVersion) {
+      numbers = [numbers stringByAppendingFormat:@".%ld", (long) version.patchVersion];
+    }
     IS(@(expected), numbers);
   }
   NSString *text = [NSString stringWithFormat:@"Version %s (Build %s)", expected, build];

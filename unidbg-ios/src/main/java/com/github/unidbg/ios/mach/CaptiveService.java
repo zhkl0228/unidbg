@@ -11,8 +11,8 @@ import org.slf4j.LoggerFactory;
 import java.nio.charset.StandardCharsets;
 
 /**
- * configd in its role for CaptiveNetwork of a firmware, behind CNCopySupportedInterfaces and CNCopyCurrentNetworkInfo. The
- * network is that of the stand-in of the framework.
+ * configd in its role for CaptiveNetwork of a firmware, behind CNCopySupportedInterfaces and, until iOS 12,
+ * CNCopyCurrentNetworkInfo. The network is that of the stand-in of the framework.
  */
 public final class CaptiveService implements MachService {
 
@@ -23,9 +23,9 @@ public final class CaptiveService implements MachService {
     private static final int COPY_INTERFACES = 28047712;
     private static final int COPY_CURRENT_NETWORK = 28047713;
 
-    private static final String INTERFACE = "en0";
+    static final String INTERFACE = "en0";
 
-    private static final String NAME = "SSID", ADDRESS = "00:00:00:00:00:01";
+    static final String NAME = "SSID", ADDRESS = "00:00:00:00:00:01";
 
     private static final int ENOENT = 2;
 

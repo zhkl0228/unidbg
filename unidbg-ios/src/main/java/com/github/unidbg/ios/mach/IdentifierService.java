@@ -1,10 +1,8 @@
 package com.github.unidbg.ios.mach;
 
-import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -57,12 +55,6 @@ public final class IdentifierService extends NsXpcService {
             default:
                 return null;
         }
-    }
-
-    private static Map<String, Object> createUUID(UUID uuid) {
-        Map<String, Object> object = createObject("NSUUID");
-        object.put("NS.uuidbytes", ByteBuffer.allocate(16).putLong(uuid.getMostSignificantBits()).putLong(uuid.getLeastSignificantBits()).array());
-        return object;
     }
 
 }

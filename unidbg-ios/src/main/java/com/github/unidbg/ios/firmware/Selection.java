@@ -16,6 +16,7 @@ final class Selection {
             "System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64",
             Firmware.SYSTEM_VERSION,
             "System/Library/ColorSync",
+            "System/Library/CoreServices/CoreGlyphs.bundle", // the symbols of UIImage since iOS 13
             "System/Library/CoreServices/MobileCoreTypes.bundle",
             "System/Library/CoreServices/SpringBoard.app/US.uchr", // the keyboard that the system begins with
             "System/Library/CoreServices/SystemVersion.bundle",

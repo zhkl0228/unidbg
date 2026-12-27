@@ -4,6 +4,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 
@@ -802,6 +804,64 @@ public final class PortSpace implements Mach {
         }
         removeReceive(entry);
         return KERN_SUCCESS;
+    }
+
+    /**
+     * mach_port_request_notification, whose right is given up when that fails.
+     *
+     * @param previous gets the right of the former request, an invalid one without any
+     */
+    int requestNotification(int name, int id, int sync, PortRight notify, Consumer<PortRight> previous) {
+        MachPort port = getPort(name);
+        MachPort last = null;
+        int result;
+        switch (id) {
+            case MACH_NOTIFY_PORT_DESTROYED:
+                result = sync == 0 ? checkReceive(name) : KERN_INVALID_VALUE;
+                if (result == KERN_SUCCESS) {
+                    last = Objects.requireNonNull(port).destroyedRequest;
+                    port.destroyedRequest = notify.port;
+                }
+                break;
+            case MACH_NOTIFY_NO_SENDERS:
+                result = checkReceive(name);
+                if (result == KERN_SUCCESS) {
+                    last = Objects.requireNonNull(port).requestNoSenders(notify.port, sync);
+                }
+                break;
+            case MACH_NOTIFY_SEND_POSSIBLE:
+            case MACH_NOTIFY_DEAD_NAME:
+                last = getRequest(name);
+                result = Mach.isValid(name) ? request(name, id == MACH_NOTIFY_SEND_POSSIBLE, sync != 0, notify.port) : KERN_INVALID_ARGUMENT;
+                break;
+            default:
+                result = KERN_INVALID_VALUE;
+                break;
+        }
+        if (result == KERN_SUCCESS) {
+            previous.accept(last == null ? PortRight.createInvalid(MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_PORT_NULL) : new PortRight(last, MACH_MSG_TYPE_MOVE_SEND_ONCE));
+        } else {
+            notify.release();
+        }
+        return result;
+    }
+
+    /**
+     * The same as a trap, which there is since iOS 13.
+     *
+     * @param notify      the name of the port, whose right the process gives
+     * @param disposition how it gives that
+     * @param previous    gets the name of the former port
+     */
+    public int requestNotification(int name, int id, int sync, int notify, int disposition, IntConsumer previous) {
+        if (PortRight.toType(disposition) != MACH_MSG_TYPE_MOVE_SEND_ONCE) {
+            return MACH_SEND_INVALID_DEST; // has the caller send the message
+        }
+        PortRight right = Mach.isValid(notify) ? copyIn(notify, disposition) : PortRight.createInvalid(disposition, notify);
+        if (right == null) {
+            return KERN_INVALID_RIGHT;
+        }
+        return requestNotification(name, id, sync, right, last -> previous.accept(last.isValid() ? copyOut(last) : MACH_PORT_NULL));
     }
 
     /**

@@ -13,7 +13,8 @@ import java.util.List;
  * The begin of struct _pthread_registration_data: what libsystem_pthread and the kernel tell each other. That of iOS 7 has none.
  * <p>The library and the kernel knew where the data of a thread is up to iOS 9, and the version was 0.
  * <p>Since iOS 11 two offsets follow, and then something for the library: the default policy of a mutex, and before it since
- * iOS 12 a hint where to put stacks. It has set both to 0 already, which means its own default and no address.
+ * iOS 12 a hint where to put stacks. It has set both to 0 already, which means its own default and no address. Since iOS 14
+ * the library tells where a thread has the bit that somebody may join it, which nobody here asks for.
  */
 public class PthreadRegistrationData extends UnidbgStructure {
 
@@ -21,6 +22,8 @@ public class PthreadRegistrationData extends UnidbgStructure {
     private static final int SIZE_WITH_TSD = 28; // of iOS 10
     private static final int SIZE_WITH_PORT = 40;
     private static final int SIZE_WITH_STACK_HINT = 48;
+    private static final int SIZE_WITH_JOINABLE = 52;
+    private static final List<Integer> SIZES = Arrays.asList(SIZE_WITH_TSD, SIZE_WITH_PORT, SIZE_WITH_STACK_HINT, SIZE_WITH_JOINABLE);
 
     private static final int TSD_OFFSET = 24;
     private static final int MACH_THREAD_SELF_OFFSET = 32;
@@ -43,7 +46,7 @@ public class PthreadRegistrationData extends UnidbgStructure {
     public long main_qos; /* copy-out */
 
     public boolean isKnown() {
-        return dataSize == SIZE ? version == 0 : version == dataSize && (dataSize == SIZE_WITH_TSD || dataSize == SIZE_WITH_PORT || dataSize == SIZE_WITH_STACK_HINT);
+        return dataSize == SIZE ? version == 0 : version == dataSize && SIZES.contains(dataSize);
     }
 
     /**

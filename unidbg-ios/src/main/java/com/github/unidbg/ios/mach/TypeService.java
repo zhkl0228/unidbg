@@ -105,7 +105,8 @@ public final class TypeService extends NsXpcService {
         type.put("UTTypeVersion", declared.getVersion());
         type.put("UTTypeDescription", declared.getDescription());
         type.put("localizedDescription", declared.getDescription());
-        type.put("localizedDescriptionDictionary", null);
+        type.put("localizedDescriptionDictionary", declared.getDescription() == null ? null :
+                createDictionary(Collections.singletonMap("LSDefaultLocalizedValue", declared.getDescription()))); // since iOS 13 the only one that counts
         type.put("declaringBundleBookmark", null);
         Map<String, Object> bundle = createObject("NSURL");
         bundle.put("NS.base", null);

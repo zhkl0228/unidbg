@@ -184,42 +184,13 @@ final class PortRequests implements Mach {
         int name = body.getInt(arguments);
         int id = body.getInt(arguments + 4);
         int sync = body.getInt(arguments + 8);
-        MessageDescriptor descriptor = request.descriptors.get(0);
-        PortRight notify = ((MessageDescriptor.Right) descriptor).getRight();
+        PortRight notify = request.getRight(0);
         if (notify.name == MACH_PORT_DEAD) {
             return request.createReply(KERN_INVALID_CAPABILITY);
         }
-        MachPort port = ports.getPort(name);
-        MachPort previous = null;
-        int result;
-        switch (id) {
-            case MACH_NOTIFY_PORT_DESTROYED:
-                result = sync == 0 ? ports.checkReceive(name) : KERN_INVALID_VALUE;
-                if (result == KERN_SUCCESS) {
-                    previous = Objects.requireNonNull(port).destroyedRequest;
-                    port.destroyedRequest = notify.port;
-                }
-                break;
-            case MACH_NOTIFY_NO_SENDERS:
-                result = ports.checkReceive(name);
-                if (result == KERN_SUCCESS) {
-                    previous = Objects.requireNonNull(port).requestNoSenders(notify.port, sync);
-                }
-                break;
-            case MACH_NOTIFY_SEND_POSSIBLE:
-            case MACH_NOTIFY_DEAD_NAME:
-                previous = ports.getRequest(name);
-                result = Mach.isValid(name) ? ports.request(name, id == MACH_NOTIFY_SEND_POSSIBLE, sync != 0, notify.port) : KERN_INVALID_ARGUMENT;
-                break;
-            default:
-                result = KERN_INVALID_VALUE;
-                break;
-        }
-        if (result != KERN_SUCCESS) {
-            descriptor.release();
-            return request.createReply(result);
-        }
-        return request.createReply(previous == null ? PortRight.createInvalid(MACH_MSG_TYPE_MOVE_SEND_ONCE, MACH_PORT_NULL) : new PortRight(previous, MACH_MSG_TYPE_MOVE_SEND_ONCE));
+        PortRight[] previous = new PortRight[1];
+        int result = ports.requestNotification(name, id, sync, notify, right -> previous[0] = right);
+        return result == KERN_SUCCESS ? request.createReply(previous[0]) : request.createReply(result);
     }
 
     private static MachMessage getAttributes(MachMessage request, MachPort port, int flavor) {

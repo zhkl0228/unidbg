@@ -4,6 +4,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * coreauthd, which LocalAuthentication of a firmware asks. It is that of a device with Touch ID, whose user agrees to
@@ -33,7 +34,8 @@ public final class AuthenticationService extends NsXpcService {
         switch (selector) {
             case "connectToContext:uiDelegate:callback:reply:": // up to iOS 9
             case "connectToExistingContext:callback:reply:":
-                return Arrays.asList(export(this::invokeContext), null);
+                return systemVersion < 13 ? Arrays.asList(export(this::invokeContext), null)
+                        : Arrays.asList(export(this::invokeContext), createUUID(UUID.randomUUID()), null);
             default:
                 return null;
         }
@@ -55,7 +57,7 @@ public final class AuthenticationService extends NsXpcService {
             Map<String, Object> info = new LinkedHashMap<>();
             if (tellsFingers()) {
                 info.put("BiometryType", TOUCH_ID);
-                info.put("FingerDatabaseHash", FINGERS_HASH);
+                info.put(systemVersion < 13 ? "FingerDatabaseHash" : "BiometryDatabaseHash", FINGERS_HASH);
             }
             return Arrays.asList(null, createError(ERROR_DOMAIN, NEEDS_INTERACTION, createDictionary(info)));
         }

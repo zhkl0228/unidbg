@@ -1395,6 +1395,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int ULF_WAKE_ALL = 0x100;
     private static final int ULF_WAIT_WORKQ_DATA_CONTENTION = 0x10000; // about how many threads the work queue has
     private static final int ULF_WAIT_CANCEL_POINT = 0x20000;
+    private static final int ULF_WAIT_ADAPTIVE_SPIN = 0x40000; // for a moment first, while the owner of the lock runs
 
     /**
      * Such as that of pthread_join, for the operation of an ulock_wait.
@@ -1419,7 +1420,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (isCancellationPoint(operation) && cancellation.endsCall(getThreadId(emulator))) {
             return -UnixEmulator.EINTR;
         }
-        int waited = operation & ~(ULF_WAIT_WORKQ_DATA_CONTENTION | ULF_WAIT_CANCEL_POINT | ThreadLocks.ULF_NO_ERRNO);
+        int waited = operation & ~(ULF_WAIT_WORKQ_DATA_CONTENTION | ULF_WAIT_CANCEL_POINT | ULF_WAIT_ADAPTIVE_SPIN | ThreadLocks.ULF_NO_ERRNO);
         boolean same;
         switch (waited) {
             case UL_COMPARE_AND_WAIT:
@@ -1797,8 +1798,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 args.getPointer(0).setLong(0, isSandboxed() && !allowed ? 1 : 0);
                 break;
             }
-            case SANDBOX_CONTAINER_PATH: // the process, the buffer, its size
-                args.getPointer(8).setString(0, isSandboxed() ? homeDirectory : "");
+            case SANDBOX_CONTAINER_PATH: // the process, its generation since iOS 13, the buffer, its size
+                args.getPointer(getKernelVersion(emulator) >= 13 ? 0x10 : 8).setString(0, isSandboxed() ? homeDirectory : "");
                 break;
             case SANDBOX_ISSUE_EXTENSION: // its class, the type, a path, flags, the buffer for the token
                 args.getPointer(0x20).setString(0, "invalid"); // what libsandbox makes itself for one that gives nothing: nobody here could use it
@@ -2250,6 +2251,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int WQOPS_SET_EVENT_MANAGER_PRIORITY = 0x80; /* max() in the provided priority in the the priority of the event manager */
     private static final int WQOPS_THREAD_WORKLOOP_RETURN = 0x100; /* parks the thread after delivering the passed kevent array */
     private static final int WQOPS_SHOULD_NARROW = 0x200; /* checks whether we should narrow our concurrency */
+    private static final int WQOPS_SETUP_DISPATCH = 0x400; /* where a queue has its number and its label, for who looks at the process from outside */
 
     /**
      * @return 0 or the negative errno
@@ -2269,6 +2271,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         switch (options) {
             case WQOPS_QUEUE_NEWSPISUPP:
             case WQOPS_SET_EVENT_MANAGER_PRIORITY: // all threads have the same priority
+            case WQOPS_SETUP_DISPATCH:
                 return 0;
             case WQOPS_SHOULD_NARROW: // no: a thread is made for every request
                 return 0;
@@ -2398,6 +2401,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int BSDTHREAD_CTL_QOS_OVERRIDE_RESET = 0x200;
     private static final int BSDTHREAD_CTL_QOS_OVERRIDE_DISPATCH = 0x400;
     private static final int BSDTHREAD_CTL_QOS_MAX_PARALLELISM = 0x800;
+    private static final int BSDTHREAD_CTL_WORKQ_ALLOW_KILL = 0x1000; // so that abort() may use pthread_kill()
 
     private static final int WORKQ_SET_SELF_QOS_FLAG = 0x1;
     private static final int WORKQ_SET_SELF_VOUCHER_FLAG = 0x2;
@@ -2427,6 +2431,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 return setSelf(emulator, (int) arg2, (int) arg3);
             case BSDTHREAD_CTL_QOS_MAX_PARALLELISM:
                 return getHwNcpu();
+            case BSDTHREAD_CTL_WORKQ_ALLOW_KILL:
+                return 0;
             default:
                 throw new UnsupportedOperationException(msg);
         }
@@ -2485,7 +2491,12 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             return result;
         }
         if (canWait(emulator)) {
-            return waitFor(emulator, new PollWaiter(call::isReady, call::finish, -1, call::interrupt));
+            return waitFor(emulator, new PollWaiter(call::isReady, call::finish, -1, call::interrupt) {
+                @Override
+                public boolean isEventLoop() {
+                    return call.isFromSet();
+                }
+            });
         }
         waitInJava("mach_msg", call::isReady, call.getTimeout());
         return call.finish();

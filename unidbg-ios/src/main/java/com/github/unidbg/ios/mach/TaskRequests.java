@@ -92,9 +92,12 @@ public final class TaskRequests implements Mach {
     private static final int THREAD_SUSPEND = 3605;
     private static final int THREAD_RESUME = 3606;
     private static final int THREAD_INFO = 3612;
+    private static final int TASK_RESTARTABLE_RANGES_REGISTER = 8000;
+    private static final int TASK_RESTARTABLE_RANGES_SYNCHRONIZE = 8001;
 
     private final Emulator<?> emulator;
     private final Source source;
+    private final RestartableRanges restartableRanges;
     private final long startNanos = System.nanoTime();
 
     private long residentPeak;
@@ -103,6 +106,7 @@ public final class TaskRequests implements Mach {
     public TaskRequests(Emulator<?> emulator, Source source) {
         this.emulator = emulator;
         this.source = source;
+        this.restartableRanges = new RestartableRanges(emulator);
     }
 
     /**
@@ -130,6 +134,10 @@ public final class TaskRequests implements Mach {
                 return request.createReply(changeThread(request));
             case THREAD_INFO:
                 return reply(request, KERN_INVALID_ARGUMENT, getThreadInfo(request, request.getArgument(0), request.getArgument(1)));
+            case TASK_RESTARTABLE_RANGES_REGISTER:
+                return request.createReply(restartableRanges.register(request.getArguments()));
+            case TASK_RESTARTABLE_RANGES_SYNCHRONIZE:
+                return request.createReply(restartableRanges.synchronize(emulator.get(Task.TASK_KEY)));
             default:
                 return null;
         }

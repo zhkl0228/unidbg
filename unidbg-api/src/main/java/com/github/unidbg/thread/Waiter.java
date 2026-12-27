@@ -10,4 +10,11 @@ public interface Waiter {
     void onContinueRun(Emulator<?> emulator);
 
     void onSignal(SignalTask task);
+
+    /**
+     * @return whether the thread waits for the next event of its loop, so its code is in the middle of nothing and holds no lock
+     */
+    default boolean isEventLoop() {
+        return false;
+    }
 }

@@ -57,7 +57,14 @@ public enum Firmware {
      * The last system of the iPhone 5s. Of its IPSW 1 GB is downloaded, and 2.2 GB are kept.
      */
     IOS_12_5_8("12.5.8", "16H88", "iPhone6,2",
-            "https://updates.cdn-apple.com/2026WinterFCS/fullrestores/047-28551/FB7714DB-6E9C-4750-8012-082B09341569/iPhone_4.0_64bit_12.5.8_16H88_Restore.ipsw");
+            "https://updates.cdn-apple.com/2026WinterFCS/fullrestores/047-28551/FB7714DB-6E9C-4750-8012-082B09341569/iPhone_4.0_64bit_12.5.8_16H88_Restore.ipsw"),
+
+    /**
+     * The first system that the iPhone 5s does not have: it is the one of the iPhone SE, which has the same screen. Of its IPSW 1.3 GB
+     * are downloaded, and 2.9 GB are kept.
+     */
+    IOS_13_7("13.7", "17H35", "iPhone8,4",
+            "https://updates.cdn-apple.com/2020SummerFCS/fullrestores/001-42589/5DCCFD6A-6B08-453D-9F3B-9828F687B8AC/iPhone_4.0_64bit_13.7_17H35_Restore.ipsw");
 
     static final String SYSTEM_VERSION = "System/Library/CoreServices/SystemVersion.plist";
 

@@ -54,6 +54,8 @@ final class MachTraps implements Mach {
         calls.put("_kernelrpc_mach_port_type_trap", this::getPortType);
         calls.put("_kernelrpc_mach_port_get_attributes_trap", (emulator, arguments) ->
                 getPortAttributes(arguments.getInt(1), arguments.getInt(2), arguments.getPointer(3), arguments.getPointer(4)));
+        calls.put("_kernelrpc_mach_port_request_notification_trap", (emulator, arguments) ->
+                handler.ports.requestNotification(arguments.getInt(1), arguments.getInt(2), arguments.getInt(3), arguments.getInt(4), arguments.getInt(5), name -> arguments.getPointer(6).setInt(0, name)));
         calls.put("thread_get_special_reply_port", (emulator, arguments) -> handler.ports.createReplyPort());
         calls.put("host_create_mach_voucher_trap", this::createVoucher);
         calls.put("mach_voucher_extract_attr_recipe_trap", this::getVoucherRecipe);

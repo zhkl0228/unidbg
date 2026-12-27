@@ -156,8 +156,15 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
         return request.createReply(false, body.array(), Collections.emptyList());
     }
 
+    private static final int GET_PROPERTIES_BIN = 2878, GET_PROPERTY_BIN = 2879; // io_registry_entry_get_properties_bin and that for one
+    private static final int GET_PROPERTIES_BIN_BUF = 2888, GET_PROPERTY_BIN_BUF = 2889; // since iOS 13
+
     private static MachMessage createReply(MachMessage request, NSObject properties) {
-        return createReply(request, BinaryProperties.write(properties));
+        byte[] content = BinaryProperties.write(properties);
+        if (request.id == GET_PROPERTIES_BIN_BUF || request.id == GET_PROPERTY_BIN_BUF) {
+            return request.createReply(new byte[][]{content}, 0, 0, content.length); // nothing in the buffer of the client, as when it is too small
+        }
+        return createReply(request, content);
     }
 
     private static MachMessage createXmlReply(MachMessage request, NSObject properties) {
@@ -379,9 +386,11 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
                     return request.createReply(createNotification("IOServiceMessageUserNotification", Collections.emptyList(), request.getRight(0)));
                 case 2871: // io_registry_entry_get_registry_entry_id
                     return request.createReply(KERN_SUCCESS, (int) entry.getId(), (int) (entry.getId() >> 32));
-                case 2878: // io_registry_entry_get_properties_bin
+                case GET_PROPERTIES_BIN:
+                case GET_PROPERTIES_BIN_BUF:
                     return createReply(request, entry.getProperties());
-                case 2879: { // io_registry_entry_get_property_bin
+                case GET_PROPERTY_BIN:
+                case GET_PROPERTY_BIN_BUF: {
                     Plane plane = Plane.of(MachMessage.readString(arguments));
                     NSObject property = findProperty(plane, MachMessage.readString(arguments), arguments.getInt());
                     return property == null ? request.createReply(kIOReturnNotFound) : createReply(request, property);

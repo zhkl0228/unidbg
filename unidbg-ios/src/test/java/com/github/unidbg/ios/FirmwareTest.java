@@ -72,7 +72,7 @@ public class FirmwareTest extends AbstractNativeTest {
                 ARM64SyscallHandler handler = new ARM64SyscallHandler(svcMemory) {
                     @Override
                     protected byte[] getEntitlements(Emulator<?> emulator) {
-                        return entitled ? "<plist version=\"1.0\"><dict><key>com.apple.developer.networking.wifi-info</key><true/></dict></plist>".getBytes(StandardCharsets.UTF_8) : null;
+                        return entitled ? "<plist version=\"1.0\"><dict><key>com.apple.developer.networking.wifi-info</key><true/><key>com.apple.captive.private</key><true/></dict></plist>".getBytes(StandardCharsets.UTF_8) : null;
                     }
                 };
                 handler.getIdentifiers().setIdentifierForVendor(UUID.fromString("01234567-89ab-cdef-0123-456789abcdef"));
@@ -157,6 +157,9 @@ public class FirmwareTest extends AbstractNativeTest {
                 }
                 int ticks = app.call("ticks").intValue();
                 assertTrue(before + " and " + ticks, ticks >= before + 2);
+                app.call("work");
+                app.getEmulator().getThreadDispatcher().runThreads(100, TimeUnit.MILLISECONDS);
+                call(app, "after_work");
                 call(app, "launched");
             }
         }

@@ -687,6 +687,7 @@ public class Dyld64 extends Dyld {
                 }
             }
         }
+        calls.addAll(loader.getBulkCalls(added));
         if (loader._objcNotifyMapped != null && !added.isEmpty()) {
             calls.add(mapForObjc(emulator.getSvcMemory(), added));
         }
@@ -738,16 +739,11 @@ public class Dyld64 extends Dyld {
 
     // void (*_dyld_objc_notify_mapped)(unsigned count, const char* const paths[], const struct mach_header* const mh[])
     private long[] mapForObjc(SvcMemory svcMemory, List<MachOModule> added) {
-        int count = added.size();
-        UnidbgPointer paths = svcMemory.allocate(16 * count, "dyld_objc_notify_mapped");
-        UnidbgPointer headers = paths.share(8L * count, 0);
-        for (int i = 0; i < count; i++) {
-            MachOModule mm = added.get(count - 1 - i);
-            paths.setPointer(i * 8L, mm.createPathMemory(svcMemory));
-            headers.setLong(i * 8L, mm.machHeader);
-            mm.objcNotifyMapped = true;
-        }
-        return new long[]{loader._objcNotifyMapped.peer, count, paths.peer, headers.peer};
+        List<MachOModule> modules = new ArrayList<>(added);
+        Collections.reverse(modules);
+        modules.forEach(module -> module.objcNotifyMapped = true);
+        ImageArrays images = new ImageArrays(svcMemory, modules);
+        return new long[]{loader._objcNotifyMapped.peer, images.count, images.paths.peer, images.headers.peer};
     }
 
     /**

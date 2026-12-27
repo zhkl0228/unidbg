@@ -28,6 +28,7 @@ final class DiskImage {
     private static final int CHUNK_RAW = 1;
     private static final int CHUNK_ZERO = 2;
     private static final int CHUNK_ZLIB = 0x80000005;
+    private static final int CHUNK_LZFSE = 0x80000007;
     private static final int CHUNK_END = 0xffffffff;
 
     private static final int CACHED_CHUNKS = 32; // of a megabyte
@@ -94,7 +95,7 @@ final class DiskImage {
         for (NSObject object : partitions.getArray()) {
             NSDictionary partition = (NSDictionary) object;
             String name = partition.get("Name").toString();
-            if (name.contains("(Apple_APFS : ") || name.contains("(" + APFS + " : ")) {
+            if (name.equals("Apple_APFS") || name.contains("(Apple_APFS : ") || name.contains("(" + APFS + " : ")) { // the first since iOS 14
                 return ByteBuffer.wrap(((NSData) partition.get("Data")).bytes());
             }
         }
@@ -154,6 +155,8 @@ final class DiskImage {
                 return new byte[chunk.size];
             case CHUNK_ZLIB:
                 return Packed.inflate(storage.read(chunk.offset, chunk.packedSize).array(), 0, chunk.packedSize, chunk.size, false);
+            case CHUNK_LZFSE:
+                return Lzfse.unpack(storage.read(chunk.offset, chunk.packedSize).array(), chunk.size);
             default:
                 throw new IOException("Chunk of type 0x" + Integer.toHexString(chunk.type) + ", " + chunk.packedSize + " bytes at " + chunk.offset);
         }

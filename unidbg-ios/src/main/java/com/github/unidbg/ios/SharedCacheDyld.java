@@ -39,6 +39,7 @@ final class SharedCacheDyld extends Dyld64 {
         add(svcMemory, "__dyld_images_for_addresses", context -> findImages(loader, context));
         add(svcMemory, "__dyld_get_all_image_infos", context -> loader.updateAllImageInfos().peer);
         add(svcMemory, "__dyld_process_is_restricted", context -> 0);
+        add(svcMemory, "__dyld_has_inserted_or_interposing_libraries", context -> 0);
         add(svcMemory, "__dyld_is_memory_immutable", context -> { // bool (const void* addr, size_t length)
             long address = context.getLongArg(0);
             return isImmutable(loader, address, address + context.getLongArg(1)) ? 1 : 0;
@@ -55,6 +56,17 @@ final class SharedCacheDyld extends Dyld64 {
                     calls.add(mm.createLoadCall(callback));
                 }
                 pushCalls(emulator, calls, 0);
+                return 0;
+            }
+        }));
+        functions.put("__dyld_register_for_bulk_image_loads", svcMemory.registerSvc(new CallingSvc("dyld_register_for_bulk_image_loads") {
+            @Override
+            public long handle(Emulator<?> emulator) {
+                UnidbgPointer callback = emulator.getContext().getPointerArg(0);
+                loader.bulkImageCallbacks.add(callback);
+                List<MachOModule> modules = new ArrayList<>();
+                loader.getLoadedModulesNoVirtual().forEach(module -> modules.add((MachOModule) module));
+                pushCalls(emulator, loader.getBulkCalls(modules), 0);
                 return 0;
             }
         }));

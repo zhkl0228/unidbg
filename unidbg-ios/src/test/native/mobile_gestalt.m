@@ -203,7 +203,7 @@ API int sandboxed() {
   return sandbox_check(getpid(), NULL, 0);
 }
 
-// What sandbox_container_path_for_pid of a newer system does: there is none outside of a sandbox
+// There is no container outside of a sandbox. A system without sandbox_container_path_for_pid is asked as that of iOS 9 does it
 API int container_path() {
   @autoreleasepool {
     char path[1024];
@@ -213,7 +213,8 @@ API int container_path() {
       char *buffer;
       size_t size;
     } args = {getpid(), path, sizeof(path)};
-    CHECK(__mac_syscall("Sandbox", 4, &args) == 0);
+    int (*for_pid)(pid_t pid, char *buffer, size_t size) = dlsym(RTLD_DEFAULT, "sandbox_container_path_for_pid");
+    CHECK((for_pid ? for_pid(getpid(), path, sizeof(path)) : __mac_syscall("Sandbox", 4, &args)) == 0);
     CHECK([@(path) isEqual:sandboxed() ? NSHomeDirectory() : @""]);
 
     NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"unidbg_container"];

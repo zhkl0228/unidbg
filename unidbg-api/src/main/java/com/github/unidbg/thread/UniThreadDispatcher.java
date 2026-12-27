@@ -319,14 +319,38 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     private boolean detaching;
 
     /**
-     * What the code of the main thread waits for may be another thread, so it only counts as idle when no thread runs, or after this
-     * time.
+     * How long the code of the main thread may take in the end to handle an event.
      */
-    private static final long MAX_WAIT = TimeUnit.SECONDS.toNanos(1);
+    private static final long MAX_EVENT_MILLIS = TimeUnit.SECONDS.toMillis(10);
 
     @Override
     public void detachMain() {
         detaching = true;
+    }
+
+    /**
+     * What Java calls runs on the main thread, so it must not come in the middle of the code of the detached task.
+     */
+    private static boolean isBetweenEvents(Task task) {
+        Waiter waiter = task.getWaiter();
+        return waiter != null && waiter.isEventLoop() && task.getSignalTaskList().isEmpty();
+    }
+
+    /**
+     * @param late for how long the time has been up
+     */
+    private boolean canEnd(long late) {
+        if (late < 0) {
+            return false;
+        }
+        if (detachedTask == null || waitingTasks.contains(detachedTask) || !taskList.contains(detachedTask) || isBetweenEvents(detachedTask)) {
+            return true;
+        }
+        if (late < MAX_EVENT_MILLIS) {
+            return false;
+        }
+        log.warn("The main thread is still busy, what is called now runs in the middle of its code: {}", detachedTask);
+        return true;
     }
 
     /**
@@ -527,7 +551,6 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             long start = System.currentTimeMillis();
             long lastRuns = runs;
             long lastRunNanos = System.nanoTime();
-            long lastMainNanos = lastRunNanos;
             while (true) {
                 if (taskList.isEmpty()) {
                     return null; // the last thread ended in an earlier run
@@ -589,16 +612,11 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                     }
                 }
 
-                if (detaching && main != null && !threads.containsKey(main)) {
-                    long now = System.nanoTime();
-                    if (main.canDispatch()) {
-                        lastMainNanos = now;
-                    } else if (runs == lastRuns || now - lastMainNanos > MAX_WAIT) {
-                        detaching = false;
-                        detachedTask = main;
-                        restore(main);
-                        return 0;
-                    }
+                if (detaching && main != null && !threads.containsKey(main) && isBetweenEvents(main) && !main.canDispatch()) {
+                    detaching = false;
+                    detachedTask = main;
+                    restore(main);
+                    return 0;
                 }
 
                 Collections.reverse(threadTaskList);
@@ -607,8 +625,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                     iterator.remove();
                 }
 
-                if (timeout > 0 && unit != null &&
-                        System.currentTimeMillis() - start >= unit.toMillis(timeout)) {
+                if (timeout > 0 && unit != null && canEnd(System.currentTimeMillis() - start - unit.toMillis(timeout))) {
                     return null;
                 }
                 if (taskList.isEmpty()) {

@@ -27,7 +27,7 @@ public class BsdThread extends ThreadTask {
      * @param threadPort the name of its port, of which it gets the reference
      * @param stack      the highest address of its stack
      * @param stackSize  that of a stack that the system made, else its highest address again
-     * @param flags      those of bsdthread_create
+     * @param flags      what the start of the thread is told
      * @param tsd        its data in the struct pthread
      */
     public BsdThread(Emulator<?> emulator, int tid, int threadPort, UnidbgPointer thread_start, UnidbgPointer thread, UnidbgPointer fun, UnidbgPointer arg, UnidbgPointer stack, long stackSize, int flags, UnidbgPointer tsd) {
@@ -64,6 +64,7 @@ public class BsdThread extends ThreadTask {
             backend.reg_write(Arm64Const.UC_ARM64_REG_X3, this.arg == null ? 0 : this.arg.peer);
             backend.reg_write(Arm64Const.UC_ARM64_REG_X4, stackSize);
             backend.reg_write(Arm64Const.UC_ARM64_REG_X5, flags);
+            backend.reg_write(Arm64Const.UC_ARM64_REG_TPIDRRO_EL0, tsd.peer);
 
             backend.reg_write(Arm64Const.UC_ARM64_REG_SP, stack.peer);
             backend.reg_write(Arm64Const.UC_ARM64_REG_LR, until);

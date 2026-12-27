@@ -94,6 +94,13 @@ public final class MessageCall implements Mach {
         return messenger.getPorts().getSource(receiveName) != source;
     }
 
+    /**
+     * @return whether it waits for a message of any port of a set, as a run loop does, and not for a certain reply
+     */
+    public boolean isFromSet() {
+        return source instanceof PortSet;
+    }
+
     private void giveBack(int result) {
         messenger.giveBack(message, buffer);
         message = null;
