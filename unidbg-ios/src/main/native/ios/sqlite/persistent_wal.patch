@@ -1,0 +1,27 @@
+On iOS the files of the write-ahead log stay after the last connection is closed, so that an extension with less rights can open the
+database. This is how the branch apple-osx of SQLite does it.
+
+--- a/src/os_unix.c
++++ b/src/os_unix.c
+@@ -6772,6 +6772,7 @@
+   if( noLock )                  ctrlFlags |= UNIXFILE_NOLOCK;
+   if( isNewJrnl )               ctrlFlags |= UNIXFILE_DIRSYNC;
+   if( flags & SQLITE_OPEN_URI ) ctrlFlags |= UNIXFILE_URI;
++  if( eType==SQLITE_OPEN_MAIN_DB ) ctrlFlags |= UNIXFILE_PERSIST_WAL;
+ 
+ #if SQLITE_ENABLE_LOCKING_STYLE
+ #if SQLITE_PREFER_PROXY_LOCKING
+--- a/src/pager.c
++++ b/src/pager.c
+@@ -7776,6 +7776,11 @@
+       pPager->pWal = 0;
+       pagerFixMaplimit(pPager);
+       if( rc && !pPager->exclusiveMode ) pagerUnlockDb(pPager, SHARED_LOCK);
++      /* The mode is another one now, so the file goes even if it persists. */
++      if( rc==SQLITE_OK ){
++        rc = sqlite3OsDelete(pPager->pVfs, pPager->zWal, 0);
++        if( rc==SQLITE_IOERR_DELETE_NOENT ) rc = SQLITE_OK;
++      }
+     }
+   }
+   return rc;

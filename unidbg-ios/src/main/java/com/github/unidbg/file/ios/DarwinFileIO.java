@@ -95,6 +95,7 @@ public interface DarwinFileIO extends NewFileIO {
     int R_OK = 4;
     int _EXECUTE_OK = 1 << 11; // X_OK of accessx_np
 
+    int F_GETLK = 7; /* get record locking information */
     int F_SETLK = 8; /* set record locking information */
     int F_SETLKW = 9; /* F_SETLK; wait if blocked */
     int F_GETPROTECTIONCLASS =	63;	/* Get the protection class of a file from the EA, returns int */

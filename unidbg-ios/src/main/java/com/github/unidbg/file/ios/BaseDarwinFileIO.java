@@ -16,6 +16,7 @@ import org.apache.commons.io.FilenameUtils;
 
 import java.nio.file.attribute.FileTime;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileIO {
@@ -43,9 +44,16 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         return ((DarwinFileSystem) emulator.getFileSystem()).getPath(this);
     }
 
+    private static final int FLOCK_TYPE = 20; // the offset of l_type in a struct flock
+    private static final short F_UNLCK = 2;
+
     @Override
     public int fcntl(Emulator<?> emulator, int cmd, long arg) {
         if (cmd == F_NOCACHE || cmd == F_RDADVISE) {
+            return 0;
+        }
+        if (cmd == F_GETLK) {
+            Objects.requireNonNull(UnidbgPointer.pointer(emulator, arg)).setShort(FLOCK_TYPE, F_UNLCK); // no other process holds a lock
             return 0;
         }
         if (cmd == F_SETLK) {

@@ -98,6 +98,9 @@ take out what gets done, and add what a change leaves open.
   file of a socket.
 - The flags that `chflags` sets are only told by `stat`: a file with `UF_IMMUTABLE` can be written and deleted.
 - `fstat` tells of standard output and standard error as regular files, where a device has a terminal or `/dev/null`.
+- Locks of files are always granted. Between processes nothing else can happen, but `flock`, `F_OFD_SETLK` (which throws) and
+  `O_EXLOCK` of `open` also keep out another descriptor of the same process when it has opened the file itself. `flock` on
+  Android has the same gap.
 - `mknod` and `mkfifo` are not implemented: there are no named pipes. A symbolic link without a target fails, as Linux as
   the host does not make one.
 - When the guest deletes its working directory, `open(".")` fails, and a file that it makes there makes the directory again.
@@ -155,8 +158,9 @@ take out what gets done, and add what a change leaves open.
     does not tell what it is.
   - Of `libobjc` `objc_enumerateClasses` and `objc_copyImageHeaders`, and of CoreFoundation
     `CFStringCreateStringWithValidatedFormat` and `CFBundleCopyLocalizedStringForLocalizations`.
-- `libsqlite3` is 3.7.13 of iOS 7.1, without the 100 functions of the header that came since then, such as `sqlite3_prepare_v3`,
-  `sqlite3_close_v2` and `sqlite3_errstr`. `libicucore` is ICU 51 and misses 290 functions of its headers.
+- `libsqlite3` has neither the encryption of Apple nor its functions with a block, and a database that is opened with
+  `SQLITE_OPEN_FILEPROTECTION_...` gets no other class than any file.
+- `libicucore` is ICU 51 and misses 290 functions of its headers.
 
 ### Swift
 
