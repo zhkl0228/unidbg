@@ -97,6 +97,7 @@ take out what gets done, and add what a change leaves open.
 - As on Android `mkdir`, `rename` and `open` with `O_CREAT` make the parents of the path too, and so does `bind` for the
   file of a socket.
 - The flags that `chflags` sets are only told by `stat`: a file with `UF_IMMUTABLE` can be written and deleted.
+- `kern.version` has the date and the number of xnu of iOS 7.1.2, whatever version the system has.
 - `fstat` tells of standard output and standard error as regular files, where a device has a terminal or `/dev/null`.
 - Locks of files are always granted. Between processes nothing else can happen, but `flock`, `F_OFD_SETLK` (which throws) and
   `O_EXLOCK` of `open` also keep out another descriptor of the same process when it has opened the file itself. `flock` on
@@ -178,8 +179,8 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
 - `libswiftFoundation` behaves as that of iOS 15: `URL(string:)` gives nil for characters that are not allowed, where a target
   for iOS 17 gets them encoded, and `JSONEncoder` sorts keys as `NSJSONSerialization` does, where iOS 17 goes by their bytes.
 - `Date.FormatStyle`, the formats of numbers and lists and the like need 25 functions that ICU 51 does not have (`unumf_*`,
-  `ulistfmt_*`, `ureldatefmt_*`, `ufieldpositer_*`), and classes that Foundation does not have, such as `NSMeasurement`,
-  `NSPersonNameComponents` and `NSMorphology`. ICU 51 also knows less of locales: "en" is the parent of "en-AU", not "en-GB".
+  `ulistfmt_*`, `ureldatefmt_*`, `ufieldpositer_*`), and the grammar of a text a class that Foundation does not have,
+  `NSMorphology`. ICU 51 also knows less of locales: "en" is the parent of "en-AU", not "en-GB".
 - `Accelerate` misses 358 functions of vDSP, vForce and vImage, `Network` 152 of `nw_*`, and `CoreGraphics` 40 for paths and
   contexts, as the stand-ins do not have them.
 - `WebKit` needs the `ProxyConfiguration` of `Network`.
@@ -224,7 +225,7 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
   and one that is valid for a long time.
 - A key of the Secure Enclave is an ordinary one, whose number the keychain file has. The keychain throws for
   `kSecMatchHostOrSubdomainOfHost`, and tells of the access control of an item only when it was added with one.
-- An `NSURLSession` has HTTP/1.1 and TLS up to 1.2. The tasks for WebSocket and for streams and the metrics are missing.
+- An `NSURLSession` has HTTP/1.1 and TLS up to 1.2.
 - The trust of a certificate tells nothing about extended validation and asks for no revocation. A chain without its
   intermediates fails, which a device may complete with those that it has seen before. A certificate that Java does not read
   throws, for example one without a subject whose alternative names are not critical.
@@ -246,13 +247,39 @@ class is nil, and so is all that it is asked for. Those that give wrong answers,
 
 - What newer systems added to Foundation is in `libfoundation_additions` and `libcorefoundation_additions`
   (`src/main/native/ios/foundation`), as far as it is used most:
-  - Many of the methods that iOS 8 and later added to the classes of iOS 7.1 are missing, a call of which raises an exception
-    with their name. So are most of the newer classes, such as `NSMeasurement`, `NSItemProvider`, `NSPersonNameComponents`,
-    `NSDateComponentsFormatter` and `NSOrderedCollectionDifference`: they are nil, and so is all that they are asked for.
+  - These classes are missing, and so are the methods that need them: `NSURLSessionWebSocketTask`, `NSURLSessionStreamTask`,
+    `NSPresentationIntent` and the options for Markdown, those for the grammar of a text (`NSMorphology`, `NSInflectionRule`,
+    `NSTermOfAddress`), `NSLocalizedNumberFormatRule`, `NSKeyValueSharedObservers` and `NSFileProviderService`. Such a class
+    is nil, and so is all that it is asked for.
+  - These methods are missing, a call of which raises an exception with their name: what newer systems added to
+    `NSFileVersion`, `NSXPCConnection` and its listener, the methods of `NSLinguisticTagger` with a unit, those that remove
+    cookies and responses since a date, the cookies of an application group (`sharedCookieStorageForGroupContainerIdentifier:`),
+    `-[NSPredicate allowEvaluationWithValidator:]`, the `delegate` of a task, and uploads that go on where they ended.
   - An unarchiver of `initForReadingFromData:error:` raises an exception for wrong data, where a device sets its `error`.
-  - The quality of service and the underlying queue of an `NSOperationQueue` are ignored.
-  - `NSJSONSerialization` writes as newer systems do, but does not read JSON5 (`NSJSONReadingJSON5Allowed`,
-    `NSJSONReadingTopLevelDictionaryAssumed`). A `description` or `stringValue` of an `NSNumber` has 16 digits as in iOS 7.1.
+  - The quality of service of an operation or of a queue changes nothing, nor does the formatting context of a date or number
+    formatter. `allowsFractionalUnits` of `NSDateComponentsFormatter` has no effect on a device either.
+  - The formatters know what ICU 51 and a table here have of a language. Units of `NSMeasurementFormatter` have names in English
+    and Chinese, and the symbol otherwise. Short relative times are there for the same two, the long texts otherwise. Intervals
+    and lists have the wording of 2013 in some languages: a comma before "e" in Italian, " - " for some intervals. There is no
+    "this hour", and `en_GB`, `en_AU` and `en_CA` use the names of units of `en_US`.
+  - `NSPersonNameComponentsFormatter` takes a name apart by rules, a device with the help of a dictionary: a name of four words or
+    a surname with "van" may come out in another way.
+  - A number that a unit is converted to has 15 digits when it is written, on a device 17.
+  - The errors of iOS 27 for a file also have its `NSURL`, and there are small differences in what a cookie, a lock, a thread and
+    `NSURLComponents` say as their `description`.
+  - The frameworks have their texts in English and Chinese only.
+  - An app without the language of the user has a `currentLocale` in the language of its own localization on newer systems ("en_TW" for
+    "zh-Hant-TW"), here it is "zh_TW" as on iOS 7.1. Since which version is not known.
+  - The localization for "zh-Hant-HK", "es-MX", "en-AU", "pt-AO" and the like is that of the language, not the nearest one of a bundle
+    ("zh-HK", "es-419", "en-GB", "pt-PT").
+  - `NSURLSessionTaskMetrics` has no dates of the lookup of the name, the connection and the sending of a request, no size of its
+    header, no local address and nothing about TLS, as iOS 7.1 does not tell them. A response from the cache is not told apart.
+  - `NSCalendar` does not fill in `dayOfYear` of components and does not go by it.
+  - A URL is read as in iOS 7.1: nil for characters that are not allowed, where a program made for iOS 17 gets them encoded, but
+    `http://[::1` and `http://a.b:x/` are accepted. `NSData` knows no Brotli.
+  - An `NSNumber` is as in iOS 7.1. In iOS 26 `decimalValue` of a `double` has the digits of `-[NSDecimalNumber initWithDouble:]`
+    (`0.3000000000000000512` for `0.1 + 0.2`, here `0.3`), and `descriptionWithLocale:` with a locale has 16 digits instead of 15.
+    Since when is not known. An unsigned number above the range of `long long` or `int` is written as `-1` with a locale.
 - `Network` tells of a WiFi network that never changes, and a harness cannot choose another one. There is only the path
   monitor: no `nw_connection`, `nw_endpoint` or `nw_parameters`.
 - `UIKit` and `CoreGraphics` read and draw images, but no paths, gradients or text, and there is no `UIFont` and no

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%@ %@</key>
+	<string>%1$@%2$@</string>
+	<key>BundleErr3584</key>
+	<string>無法載入套件「%@」，因為套件的執行檔無法載入。</string>
+	<key>BundleErr3584-C</key>
+	<string>無法載入套件的執行檔。</string>
+	<key>BundleErr3584-R</key>
+	<string>請試著重新安裝此套件。</string>
+	<key>BundleErr3585</key>
+	<string>無法載入套件「%@」，因為此套件沒有目前架構的版本。</string>
+	<key>BundleErr3585-C</key>
+	<string>此套件沒有目前架構的版本。</string>
+	<key>BundleErr3585-R</key>
+	<string>請試著安裝此套件的通用版本。</string>
+	<key>BundleErr3586</key>
+	<string>無法載入套件「%@」，因為此套件與現有的應用程式不相容。</string>
+	<key>BundleErr3586-C</key>
+	<string>套件與此應用程式不相容。</string>
+	<key>BundleErr3586-R</key>
+	<string>請試著安裝此套件較新的版本。</string>
+	<key>BundleErr3587</key>
+	<string>無法載入套件「%@」，因為此套件已損毀或遺失必要的資源。</string>
+	<key>BundleErr3587-C</key>
+	<string>此套件已損毀或遺失必要的資源。</string>
+	<key>BundleErr3587-R</key>
+	<string>請試著重新安裝此套件。</string>
+	<key>BundleErr3588</key>
+	<string>無法載入套件「%@」。</string>
+	<key>BundleErr3588-C</key>
+	<string>無法載入套件。</string>
+	<key>BundleErr3588-R</key>
+	<string>請試著重新安裝此套件。</string>
+	<key>BundleErr4</key>
+	<string>無法載入套件「%@」，因為找不到套件的執行檔。</string>
+	<key>BundleErr4-C</key>
+	<string>找不到套件的執行檔。</string>
+	<key>BundleErr4-R</key>
+	<string>請試著重新安裝此套件。</string>
+	<key>NSCocoaErrorDomain</key>
+	<string>Cocoa</string>
+	<key>NSCoreFoundationErrorDomain</key>
+	<string>Core Foundation</string>
+	<key>NSMachErrorDomain</key>
+	<string>Mach</string>
+	<key>NSOSStatusErrorDomain</key>
+	<string>OSStatus</string>
+	<key>NSPOSIXErrorDomain</key>
+	<string>POSIX</string>
+	<key>The operation couldn\U2019t be completed. %@</key>
+	<string>無法完成作業。%@</string>
+	<key>The operation couldn\U2019t be completed. (%@ error %ld - %@)</key>
+	<string>無法完成作業。（%1$@錯誤%2$ld - %3$@）</string>
+	<key>The operation couldn\U2019t be completed. (%@ error %ld.)</key>
+	<string>無法完成作業。（%1$@錯誤%2$ld 。）</string>
+</dict>
+</plist>

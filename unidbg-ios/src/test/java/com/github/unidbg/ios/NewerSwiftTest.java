@@ -59,6 +59,11 @@ public class NewerSwiftTest extends AbstractNativeTest {
     }
 
     @Test
+    public void formatters() throws IOException {
+        check("newer_formatters");
+    }
+
+    @Test
     public void crypto() throws IOException {
         check("newer_digests", "newer_ciphers", "newer_curves", "newer_invalid_keys", "newer_encapsulation", "newer_enclave");
     }

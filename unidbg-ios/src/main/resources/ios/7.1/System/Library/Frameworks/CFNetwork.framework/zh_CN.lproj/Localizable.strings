@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Authentication for %@ proxy
+%@:%d</key>
+	<string>鉴定 %@ 代理
+%@：%d</string>
+	<key>CONNECTION_DOWN</key>
+	<string>这台电脑似乎已断开互联网连接。</string>
+	<key>CONNECTION_INDETERMINATE</key>
+	<string>这台电脑可能已断开互联网连接。</string>
+	<key>CONNECTION_UP</key>
+	<string>这台电脑似乎已接入互联网。</string>
+	<key>Cancel</key>
+	<string>取消</string>
+	<key>Err-1000</key>
+	<string>错误的 URL</string>
+	<key>Err-1001</key>
+	<string>请求超时。</string>
+	<key>Err-1002</key>
+	<string>不支持的 URL</string>
+	<key>Err-1003</key>
+	<string>未能找到使用指定主机名的服务器。</string>
+	<key>Err-1004</key>
+	<string>未能连接到服务器。</string>
+	<key>Err-1005</key>
+	<string>网络连接已中断。</string>
+	<key>Err-1006</key>
+	<string>DNS 查找错误</string>
+	<key>Err-1007</key>
+	<string>太多 HTTP 重定向</string>
+	<key>Err-1008</key>
+	<string>无可用资源</string>
+	<key>Err-1009</key>
+	<string>似乎已断开与互联网的连接。</string>
+	<key>Err-1010</key>
+	<string>不重定向到任何地方</string>
+	<key>Err-1011</key>
+	<string>服务器发出错误的响应。</string>
+	<key>Err-1014</key>
+	<string>0 字节资源</string>
+	<key>Err-1015</key>
+	<string>无法解码原始数据</string>
+	<key>Err-1016</key>
+	<string>无法对内容数据进行解码</string>
+	<key>Err-1017</key>
+	<string>无法解析响应</string>
+	<key>Err-1018</key>
+	<string>国际漫游目前已关闭。</string>
+	<key>Err-1019</key>
+	<string>无法建立数据连接，因为通话仍在进行中。</string>
+	<key>Err-1020</key>
+	<string>目前不允许数据连接。</string>
+	<key>Err-1021</key>
+	<string>请求正文流已耗尽</string>
+	<key>Err-1100</key>
+	<string>在此服务器上找不到所请求的 URL 。</string>
+	<key>Err-1101</key>
+	<string>文件是目录</string>
+	<key>Err-1102</key>
+	<string>您没有访问所请求的资源的权限。</string>
+	<key>Err-1103</key>
+	<string>资源大小超过了最大值</string>
+	<key>Err-1200</key>
+	<string>发生了 SSL 错误，无法建立与该服务器的安全连接。</string>
+	<key>Err-1201</key>
+	<string>此服务器的证书已过期。</string>
+	<key>Err-1201.w</key>
+	<string>此服务器的证书已过期。您可能正在连接到一个伪装成“%@”的服务器，这会威胁到您的机密信息的安全。</string>
+	<key>Err-1202</key>
+	<string>此服务器的证书无效。</string>
+	<key>Err-1202.w</key>
+	<string>此服务器的证书无效。您可能正在连接到一个伪装成“%@”的服务器，这会威胁到您的机密信息的安全。</string>
+	<key>Err-1203</key>
+	<string>此服务器的证书是由一个未知的认证代理签发的。</string>
+	<key>Err-1203.w</key>
+	<string>此服务器的证书是由未知的认证代理签发的。您可能正在连接到一个伪装成“%@”的服务器，这会威胁到您的机密信息的安全。</string>
+	<key>Err-1204</key>
+	<string>此服务器的证书仍旧无效。</string>
+	<key>Err-1204.w</key>
+	<string>此服务器的证书仍旧无效。您可能正在连接到一个伪装成“%@”的服务器，这会威胁到您的机密信息的安全。</string>
+	<key>Err-1205</key>
+	<string>服务器不接受证书。</string>
+	<key>Err-1205.w</key>
+	<string>服务器“%@”不接受证书。</string>
+	<key>Err-1206</key>
+	<string>服务器要求客户端证书。</string>
+	<key>Err-1206.w</key>
+	<string>服务器“%@”要求客户端证书。</string>
+	<key>Err-2000</key>
+	<string>无法从网络载入</string>
+	<key>Err-3000</key>
+	<string>无法创建文件</string>
+	<key>Err-3001</key>
+	<string>无法打开文件</string>
+	<key>Err-3002</key>
+	<string>关闭文件时发生故障</string>
+	<key>Err-3003</key>
+	<string>无法写文件</string>
+	<key>Err-3004</key>
+	<string>无法移除文件</string>
+	<key>Err-3005</key>
+	<string>无法移动文件</string>
+	<key>Err-3006</key>
+	<string>下载解码失败</string>
+	<key>Err-3007</key>
+	<string>下载解码失败</string>
+	<key>Err-998</key>
+	<string>未知错误</string>
+	<key>Err-999</key>
+	<string>已取消</string>
+	<key>Err306</key>
+	<string>与安全 web 代理服务器 (HTTP) 通信时出现问题。</string>
+	<key>Err310</key>
+	<string>与安全 web 代理服务器 (HTTPS) 通信时出现问题。</string>
+	<key>KEYCHAIN_LABEL_FORMAT</key>
+	<string>%@（%@）</string>
+	<key>KEYCHAIN_WEB_FORM_PASSWORD</key>
+	<string>网络表单密码</string>
+	<key>NAMELOOKUP_FAILED</key>
+	<string>DNS 服务器找不到服务器名称。</string>
+	<key>NAMESERVER_DOWN</key>
+	<string>此电脑的 DNS 服务器不响应。</string>
+	<key>Password</key>
+	<string>密码</string>
+	<key>Please check your proxy settings. For help with this problem, contact your system administrator.</key>
+	<string>请检查您的代理设置。有关此问题的帮助，请联系您的系统管理员。</string>
+	<key>Proxy Authentication Required</key>
+	<string>需要代理鉴定</string>
+	<key>ROUTER_DOWN</key>
+	<string>此电脑的路由器不响应。</string>
+	<key>SERVER_DOWN</key>
+	<string>这台电脑正在尝试连接的服务器不响应。</string>
+	<key>SERVER_UP</key>
+	<string>这台电脑似乎已接入互联网。</string>
+	<key>Username</key>
+	<string>用户名</string>
+	<key>Would you like to connect to the server anyway?</key>
+	<string>您仍要连接此服务器吗？</string>
+	<key>accepted</key>
+	<string>已接受</string>
+	<key>bad gateway</key>
+	<string>错误的网关</string>
+	<key>bad request</key>
+	<string>错误的请求</string>
+	<key>client error</key>
+	<string>客户端错误</string>
+	<key>conflict</key>
+	<string>冲突</string>
+	<key>continue</key>
+	<string>继续</string>
+	<key>created</key>
+	<string>已创建</string>
+	<key>expectation failed</key>
+	<string>预期失败</string>
+	<key>forbidden</key>
+	<string>已禁止</string>
+	<key>found</key>
+	<string>已找到</string>
+	<key>gateway timed out</key>
+	<string>网关超时</string>
+	<key>informational</key>
+	<string>信息</string>
+	<key>internal server error</key>
+	<string>内部服务器错误</string>
+	<key>length required</key>
+	<string>需要的长度</string>
+	<key>method not allowed</key>
+	<string>不允许的方式</string>
+	<key>moved permanently</key>
+	<string>已永久移动</string>
+	<key>multiple choices</key>
+	<string>多个选择</string>
+	<key>needs proxy</key>
+	<string>需要代理</string>
+	<key>no content</key>
+	<string>无内容</string>
+	<key>no error</key>
+	<string>无错误</string>
+	<key>no longer exists</key>
+	<string>不再存在</string>
+	<key>non-authoritative information</key>
+	<string>无需授权的信息</string>
+	<key>not found</key>
+	<string>未找到</string>
+	<key>not modified</key>
+	<string>未修改</string>
+	<key>partial content</key>
+	<string>部分内容</string>
+	<key>payment required</key>
+	<string>需要付费</string>
+	<key>precondition failed</key>
+	<string>前提条件失败</string>
+	<key>proxy authentication required</key>
+	<string>需要代理鉴定</string>
+	<key>redirected</key>
+	<string>已重定向</string>
+	<key>request timed out</key>
+	<string>请求超时</string>
+	<key>request too large</key>
+	<string>请求太大</string>
+	<key>requested URL too long</key>
+	<string>请求的 URL 太长</string>
+	<key>requested range not satisfiable</key>
+	<string>不能满足请求的范围</string>
+	<key>reset content</key>
+	<string>还原内容</string>
+	<key>see other</key>
+	<string>查看其他</string>
+	<key>server error</key>
+	<string>服务器错误</string>
+	<key>service unavailable</key>
+	<string>服务不可用</string>
+	<key>success</key>
+	<string>成功</string>
+	<key>switching protocols</key>
+	<string>交换协议</string>
+	<key>temporarily redirected</key>
+	<string>暂时重定向</string>
+	<key>unacceptable</key>
+	<string>不可接受</string>
+	<key>unauthorized</key>
+	<string>未经授权</string>
+	<key>unimplemented</key>
+	<string>未实现</string>
+	<key>unsupported media type</key>
+	<string>不被支持的媒体类型</string>
+	<key>unsupported version</key>
+	<string>不被支持的版本</string>
+</dict>
+</plist>

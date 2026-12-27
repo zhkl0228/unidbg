@@ -20,6 +20,9 @@ import java.nio.file.Files;
 
 public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> implements FileSystem<DarwinFileIO>, IOConstants {
 
+    /** Of root, whom the process runs as. Without it CFPreferences does not even read the settings that all programs share. */
+    private static final String HOME_DIR = "/var/root";
+
     public DarwinFileSystem(Emulator<DarwinFileIO> emulator, File rootDir) {
         super(emulator, rootDir);
     }
@@ -31,6 +34,7 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
         for (DarwinVolume volume : DarwinVolume.values()) {
             FileUtils.forceMkdir(new File(rootDir, volume.getMountPoint()));
         }
+        FileUtils.forceMkdir(new File(rootDir, HOME_DIR));
     }
 
     @Override

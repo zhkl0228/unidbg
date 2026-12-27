@@ -289,6 +289,31 @@ API int journal() {
   return 0;
 }
 
+/** What CFNetwork empties its cache with, also when the file is damaged or another connection reads it. */
+API int truncated() {
+  delete_files();
+  FILE *file = fopen(DATABASE, "w");
+  for (int i = 0; i < 1000; i++) {
+    fputs("no database ", file);
+  }
+  fclose(file);
+  const int truncate = 101, flags = 0x8d; // SQLITE_TRUNCATE_JOURNALMODE_WAL, _AUTOVACUUM_INCREMENTAL and _FORCE of Apple
+  sqlite3 *db, *reader;
+  CHECK(!sqlite3_open(DATABASE, &db) && run(db, "create table t(a)") == SQLITE_NOTADB);
+  CHECK(!sqlite3_file_control(db, NULL, truncate, (void *) &flags) && gives(db, "pragma journal_mode", "wal") && gives(db, "pragma auto_vacuum", "2"));
+  CHECK(!run(db, "create table t(a); insert into t values(1); pragma user_version = 7") && gives(db, "select name from sqlite_master", "t"));
+
+  CHECK(!sqlite3_open(DATABASE, &reader) && !run(reader, "begin") && gives(reader, "select a from t", "1"));
+  CHECK(sqlite3_file_control(db, "main", truncate, NULL) == SQLITE_BUSY && gives(db, "select a from t", "1"));
+  CHECK(!sqlite3_file_control(db, "main", truncate, (void *) &flags) && !run(reader, "commit"));
+  CHECK(gives(db, "select name from sqlite_master", "") && gives(reader, "select name from sqlite_master", "") && gives(reader, "pragma user_version", "0"));
+  CHECK(!sqlite3_close(reader) && !sqlite3_file_control(db, NULL, truncate, NULL) && gives(db, "pragma integrity_check", "ok") && !sqlite3_close(db));
+  db = open_memory();
+  CHECK(sqlite3_file_control(db, NULL, truncate, NULL) == SQLITE_NOTFOUND && !sqlite3_close(db));
+  delete_files();
+  return 0;
+}
+
 static void *insert_many(void *name) {
   sqlite3 *db;
   sqlite3_open(DATABASE, &db);

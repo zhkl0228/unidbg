@@ -1,0 +1,2894 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>06 02 55 04</key>
+	<string>X.520 屬性類別</string>
+	<key>06 02 55 06</key>
+	<string>X.520 物件類別</string>
+	<key>06 02 55 08</key>
+	<string>X.500 演算法</string>
+	<key>06 02 55 1D</key>
+	<string>X.509 憑證延伸功能</string>
+	<key>06 03 2B 24 01</key>
+	<string>文件</string>
+	<key>06 03 2B 24 02</key>
+	<string>SIO</string>
+	<key>06 03 2B 24 03</key>
+	<string>演算法</string>
+	<key>06 03 2B 24 04</key>
+	<string>屬性</string>
+	<key>06 03 2B 24 05</key>
+	<string>規則</string>
+	<key>06 03 2B 24 06</key>
+	<string>API</string>
+	<key>06 03 2B 24 07</key>
+	<string>密鑰管理</string>
+	<key>06 03 55 04 00</key>
+	<string>物件類別</string>
+	<key>06 03 55 04 01</key>
+	<string>替用的輸入名稱</string>
+	<key>06 03 55 04 02</key>
+	<string>知識資訊</string>
+	<key>06 03 55 04 03</key>
+	<string>一般名稱</string>
+	<key>06 03 55 04 04</key>
+	<string>姓氏</string>
+	<key>06 03 55 04 05</key>
+	<string>序號</string>
+	<key>06 03 55 04 06</key>
+	<string>國名</string>
+	<key>06 03 55 04 07</key>
+	<string>所在地名</string>
+	<key>06 03 55 04 08</key>
+	<string>州或省名</string>
+	<key>06 03 55 04 09</key>
+	<string>街道地址</string>
+	<key>06 03 55 04 0A</key>
+	<string>組織名稱</string>
+	<key>06 03 55 04 0B</key>
+	<string>組織單位名稱</string>
+	<key>06 03 55 04 0C</key>
+	<string>標題</string>
+	<key>06 03 55 04 0D</key>
+	<string>描述</string>
+	<key>06 03 55 04 0E</key>
+	<string>搜尋導引</string>
+	<key>06 03 55 04 0F</key>
+	<string>商業類別</string>
+	<key>06 03 55 04 10</key>
+	<string>郵寄地址</string>
+	<key>06 03 55 04 11</key>
+	<string>郵遞區號</string>
+	<key>06 03 55 04 12</key>
+	<string>郵政信箱</string>
+	<key>06 03 55 04 13</key>
+	<string>實際寄送的公司名稱</string>
+	<key>06 03 55 04 14</key>
+	<string>電話號碼</string>
+	<key>06 03 55 04 15</key>
+	<string>電傳號碼</string>
+	<key>06 03 55 04 16</key>
+	<string>電傳圖文終端識別碼</string>
+	<key>06 03 55 04 17</key>
+	<string>傳真電話號碼</string>
+	<key>06 03 55 04 18</key>
+	<string>X.121 位址</string>
+	<key>06 03 55 04 19</key>
+	<string>國際 ISDN 號碼</string>
+	<key>06 03 55 04 1A</key>
+	<string>已註冊的地址</string>
+	<key>06 03 55 04 1B</key>
+	<string>目標識別碼</string>
+	<key>06 03 55 04 1C</key>
+	<string>偏好的寄送方式</string>
+	<key>06 03 55 04 1D</key>
+	<string>現住地址</string>
+	<key>06 03 55 04 1E</key>
+	<string>支援的應用程式上下文</string>
+	<key>06 03 55 04 1F</key>
+	<string>成員</string>
+	<key>06 03 55 04 20</key>
+	<string>持有人</string>
+	<key>06 03 55 04 21</key>
+	<string>職位擔任者</string>
+	<key>06 03 55 04 22</key>
+	<string>也請見</string>
+	<key>06 03 55 04 23</key>
+	<string>使用者密碼</string>
+	<key>06 03 55 04 24</key>
+	<string>使用者憑證</string>
+	<key>06 03 55 04 25</key>
+	<string>CA 憑證</string>
+	<key>06 03 55 04 26</key>
+	<string>授權撤銷列表</string>
+	<key>06 03 55 04 27</key>
+	<string>憑證撤銷列表</string>
+	<key>06 03 55 04 28</key>
+	<string>交叉憑證配對</string>
+	<key>06 03 55 04 29</key>
+	<string>名稱</string>
+	<key>06 03 55 04 2A</key>
+	<string>名字</string>
+	<key>06 03 55 04 2B</key>
+	<string>起始字母</string>
+	<key>06 03 55 04 2C</key>
+	<string>世代辨識符號</string>
+	<key>06 03 55 04 2D</key>
+	<string>唯一識別碼</string>
+	<key>06 03 55 04 2E</key>
+	<string>DN 辨識符號</string>
+	<key>06 03 55 04 2F</key>
+	<string>增強的搜尋導引</string>
+	<key>06 03 55 04 30</key>
+	<string>通訊協定資訊</string>
+	<key>06 03 55 04 31</key>
+	<string>識別的名稱</string>
+	<key>06 03 55 04 32</key>
+	<string>獨有的成員</string>
+	<key>06 03 55 04 33</key>
+	<string>住宅識別碼</string>
+	<key>06 03 55 04 34</key>
+	<string>支援的演算法</string>
+	<key>06 03 55 04 35</key>
+	<string>Delta 撤銷列表</string>
+	<key>06 03 55 04 36</key>
+	<string>清除</string>
+	<key>06 03 55 04 3A</key>
+	<string>交叉憑證配對</string>
+	<key>06 03 55 06 00</key>
+	<string>頂端</string>
+	<key>06 03 55 06 01</key>
+	<string>替身</string>
+	<key>06 03 55 06 02</key>
+	<string>國家</string>
+	<key>06 03 55 06 03</key>
+	<string>所在地</string>
+	<key>06 03 55 06 04</key>
+	<string>組織</string>
+	<key>06 03 55 06 05</key>
+	<string>組織單位</string>
+	<key>06 03 55 06 06</key>
+	<string>個人</string>
+	<key>06 03 55 06 07</key>
+	<string>組織個人</string>
+	<key>06 03 55 06 08</key>
+	<string>組織職位</string>
+	<key>06 03 55 06 09</key>
+	<string>名稱群組</string>
+	<key>06 03 55 06 0A</key>
+	<string>居住地的個人</string>
+	<key>06 03 55 06 0B</key>
+	<string>應用程式程序</string>
+	<key>06 03 55 06 0C</key>
+	<string>應用程式實體</string>
+	<key>06 03 55 06 0D</key>
+	<string>DSA</string>
+	<key>06 03 55 06 0E</key>
+	<string>裝置</string>
+	<key>06 03 55 06 0F</key>
+	<string>強力認證使用者</string>
+	<key>06 03 55 06 10</key>
+	<string>憑證授權</string>
+	<key>06 03 55 06 11</key>
+	<string>獨有名稱的群組</string>
+	<key>06 03 55 06 15</key>
+	<string>PKI 使用者</string>
+	<key>06 03 55 06 16</key>
+	<string>PKI CA</string>
+	<key>06 03 55 08 01</key>
+	<string>X.500 加密演算法</string>
+	<key>06 03 55 1D 01</key>
+	<string>授權密鑰識別碼（舊）</string>
+	<key>06 03 55 1D 02</key>
+	<string>主要密鑰屬性（舊）</string>
+	<key>06 03 55 1D 03</key>
+	<string>憑證規則（舊）</string>
+	<key>06 03 55 1D 04</key>
+	<string>密鑰使用限制（舊）</string>
+	<key>06 03 55 1D 05</key>
+	<string>規則對應（舊）</string>
+	<key>06 03 55 1D 06</key>
+	<string>子目錄樹限制</string>
+	<key>06 03 55 1D 07</key>
+	<string>主題替用名稱（舊）</string>
+	<key>06 03 55 1D 08</key>
+	<string>簽發人替用名稱（舊）</string>
+	<key>06 03 55 1D 09</key>
+	<string>主題目錄屬性</string>
+	<key>06 03 55 1D 0A</key>
+	<string>基本限制（舊 2.5.29.10）</string>
+	<key>06 03 55 1D 0B</key>
+	<string>名稱限制（舊）</string>
+	<key>06 03 55 1D 0C</key>
+	<string>規則限制（舊）</string>
+	<key>06 03 55 1D 0D</key>
+	<string>基本限制（舊 2.5.29.13）</string>
+	<key>06 03 55 1D 0E</key>
+	<string>主題密鑰識別碼</string>
+	<key>06 03 55 1D 0F</key>
+	<string>密鑰用途</string>
+	<key>06 03 55 1D 10</key>
+	<string>專用密鑰使用期間</string>
+	<key>06 03 55 1D 11</key>
+	<string>主題替用名稱</string>
+	<key>06 03 55 1D 12</key>
+	<string>簽發人替用名稱</string>
+	<key>06 03 55 1D 13</key>
+	<string>基本限制</string>
+	<key>06 03 55 1D 14</key>
+	<string>憑證撤銷列表數目</string>
+	<key>06 03 55 1D 15</key>
+	<string>CRL 原因代碼</string>
+	<key>06 03 55 1D 16</key>
+	<string>到期日（舊）</string>
+	<key>06 03 55 1D 17</key>
+	<string>保持指令碼</string>
+	<key>06 03 55 1D 18</key>
+	<string>無效日期</string>
+	<key>06 03 55 1D 19</key>
+	<string>CRL 分配點（舊）</string>
+	<key>06 03 55 1D 1A</key>
+	<string>發行分配點（舊）</string>
+	<key>06 03 55 1D 1B</key>
+	<string>增量 CRL 指示器</string>
+	<key>06 03 55 1D 1C</key>
+	<string>發行分配點</string>
+	<key>06 03 55 1D 1D</key>
+	<string>憑證簽發人</string>
+	<key>06 03 55 1D 1E</key>
+	<string>名稱限制</string>
+	<key>06 03 55 1D 1F</key>
+	<string>CRL 分配點</string>
+	<key>06 03 55 1D 20</key>
+	<string>憑證規則</string>
+	<key>06 03 55 1D 21</key>
+	<string>規則對應</string>
+	<key>06 03 55 1D 22</key>
+	<string>規則限制</string>
+	<key>06 03 55 1D 23</key>
+	<string>授權密鑰識別碼</string>
+	<key>06 03 55 1D 24</key>
+	<string>規則限制</string>
+	<key>06 03 55 1D 25</key>
+	<string>延伸的密鑰用途</string>
+	<key>06 03 67 2A 00</key>
+	<string>內容類型</string>
+	<key>06 03 67 2A 01</key>
+	<string>訊息延伸功能</string>
+	<key>06 03 67 2A 02</key>
+	<string>欄位</string>
+	<key>06 03 67 2A 03</key>
+	<string>屬性</string>
+	<key>06 03 67 2A 04</key>
+	<string>演算法</string>
+	<key>06 03 67 2A 05</key>
+	<string>規則</string>
+	<key>06 03 67 2A 06</key>
+	<string>模組</string>
+	<key>06 03 67 2A 07</key>
+	<string>憑證延伸功能</string>
+	<key>06 03 67 2A 08</key>
+	<string>商標</string>
+	<key>06 03 67 2A 09</key>
+	<string>廠商</string>
+	<key>06 03 67 2A 0A</key>
+	<string>國家</string>
+	<key>06 04 2B 24 01 01</key>
+	<string>最終版本</string>
+	<key>06 04 2B 24 01 02</key>
+	<string>草稿</string>
+	<key>06 04 2B 24 02 01</key>
+	<string>SEDU</string>
+	<key>06 04 2B 24 03 01</key>
+	<string>加密演算法</string>
+	<key>06 04 2B 24 03 02</key>
+	<string>雜湊演算法</string>
+	<key>06 04 2B 24 03 03</key>
+	<string>簽名演算法</string>
+	<key>06 04 2B 24 03 04</key>
+	<string>簽名架構</string>
+	<key>06 04 2B 24 06 01</key>
+	<string>特定製造商 API</string>
+	<key>06 04 2B 24 06 02</key>
+	<string>特定功能性 API</string>
+	<key>06 04 2B 24 07 01</key>
+	<string>密鑰協定</string>
+	<key>06 04 2B 24 07 02</key>
+	<string>密鑰傳送</string>
+	<key>06 04 2B 65 01 04</key>
+	<string>Thawte 憑證延伸功能</string>
+	<key>06 04 55 04 07 01</key>
+	<string>集合的所在地名</string>
+	<key>06 04 55 04 08 01</key>
+	<string>集合的州或省名</string>
+	<key>06 04 55 04 09 01</key>
+	<string>集合的街道地址</string>
+	<key>06 04 55 04 0A 01</key>
+	<string>集合的組織名稱</string>
+	<key>06 04 55 04 0B 01</key>
+	<string>集合的組織單位名稱</string>
+	<key>06 04 55 04 10 01</key>
+	<string>集合的郵件地址</string>
+	<key>06 04 55 04 11 01</key>
+	<string>集合的郵遞區號</string>
+	<key>06 04 55 04 12 01</key>
+	<string>集合的郵政信箱</string>
+	<key>06 04 55 04 13 01</key>
+	<string>集合的實際寄送的公司名稱</string>
+	<key>06 04 55 04 14 01</key>
+	<string>集合的電話號碼</string>
+	<key>06 04 55 04 15 01</key>
+	<string>集合的電傳號碼</string>
+	<key>06 04 55 04 16 01</key>
+	<string>集合的電傳圖文終端識別碼</string>
+	<key>06 04 55 04 17 01</key>
+	<string>集合的傳真電話號碼</string>
+	<key>06 04 55 04 19 01</key>
+	<string>集合的國際 ISDN 號碼</string>
+	<key>06 04 55 08 01 01</key>
+	<string>RSA</string>
+	<key>06 04 55 1D 20 00</key>
+	<string>任何規則識別碼</string>
+	<key>06 04 55 1D 25 00</key>
+	<string>任何延伸密鑰用途</string>
+	<key>06 04 55 1D 25 03</key>
+	<string>代碼簽名</string>
+	<key>06 04 67 2A 00 00</key>
+	<string>PAN 資料</string>
+	<key>06 04 67 2A 00 01</key>
+	<string>PAN 代號</string>
+	<key>06 04 67 2A 00 02</key>
+	<string>僅 PAN</string>
+	<key>06 04 67 2A 02 00</key>
+	<string>全名</string>
+	<key>06 04 67 2A 02 01</key>
+	<string>名字</string>
+	<key>06 04 67 2A 02 02</key>
+	<string>姓氏</string>
+	<key>06 04 67 2A 02 03</key>
+	<string>出生姓氏</string>
+	<key>06 04 67 2A 02 04</key>
+	<string>地名</string>
+	<key>06 04 67 2A 02 05</key>
+	<string>識別號碼</string>
+	<key>06 04 67 2A 02 06</key>
+	<string>月</string>
+	<key>06 04 67 2A 02 07</key>
+	<string>日期</string>
+	<key>06 04 67 2A 02 08</key>
+	<string>地址</string>
+	<key>06 04 67 2A 02 09</key>
+	<string>電話</string>
+	<key>06 04 67 2A 02 0A</key>
+	<string>合計</string>
+	<key>06 04 67 2A 02 0B</key>
+	<string>帳號號碼</string>
+	<key>06 04 67 2A 02 0C</key>
+	<string>密語</string>
+	<key>06 04 67 2A 03 00</key>
+	<string>憑證</string>
+	<key>06 04 67 2A 05 00</key>
+	<string>根</string>
+	<key>06 04 67 2A 07 00</key>
+	<string>雜湊的根密鑰</string>
+	<key>06 04 67 2A 07 01</key>
+	<string>憑證類型</string>
+	<key>06 04 67 2A 07 02</key>
+	<string>廠商資料</string>
+	<key>06 04 67 2A 07 03</key>
+	<string>需要卡片憑證 </string>
+	<key>06 04 67 2A 07 04</key>
+	<string>通道連結中</string>
+	<key>06 04 67 2A 07 05</key>
+	<string>SET 延伸功能</string>
+	<key>06 04 67 2A 07 06</key>
+	<string>SET 辨識符號</string>
+	<key>06 04 67 2A 08 01</key>
+	<string>IATA-ATA</string>
+	<key>06 04 67 2A 08 04</key>
+	<string>VISA</string>
+	<key>06 04 67 2A 08 05</key>
+	<string>MasterCard</string>
+	<key>06 04 67 2A 08 1E</key>
+	<string>Diners</string>
+	<key>06 04 67 2A 08 22</key>
+	<string>American Express</string>
+	<key>06 04 67 2A 09 00</key>
+	<string>GlobeSet</string>
+	<key>06 04 67 2A 09 01</key>
+	<string>IBM</string>
+	<key>06 04 67 2A 09 02</key>
+	<string>CyberCash</string>
+	<key>06 04 67 2A 09 03</key>
+	<string>Terisa</string>
+	<key>06 04 67 2A 09 04</key>
+	<string>RSADSI</string>
+	<key>06 04 67 2A 09 05</key>
+	<string>VeriFone</string>
+	<key>06 04 67 2A 09 06</key>
+	<string>TrinTech</string>
+	<key>06 04 67 2A 09 07</key>
+	<string>BankGate</string>
+	<key>06 04 67 2A 09 08</key>
+	<string>GTE</string>
+	<key>06 04 67 2A 09 09</key>
+	<string>CompuSource</string>
+	<key>06 04 67 2A 09 0A</key>
+	<string>Griffin</string>
+	<key>06 04 67 2A 09 0B</key>
+	<string>Certicom</string>
+	<key>06 04 67 2A 09 0C</key>
+	<string>OSS</string>
+	<key>06 04 67 2A 09 0D</key>
+	<string>TenthMountain</string>
+	<key>06 04 67 2A 09 0E</key>
+	<string>Antares</string>
+	<key>06 04 67 2A 09 0F</key>
+	<string>ECC</string>
+	<key>06 04 67 2A 09 10</key>
+	<string>Maithean</string>
+	<key>06 04 67 2A 09 11</key>
+	<string>Netscape</string>
+	<key>06 04 67 2A 09 12</key>
+	<string>Verisign</string>
+	<key>06 04 67 2A 09 13</key>
+	<string>BlueMoney</string>
+	<key>06 04 67 2A 09 14</key>
+	<string>Lacerte</string>
+	<key>06 04 67 2A 09 15</key>
+	<string>Fujitsu</string>
+	<key>06 04 67 2A 09 16</key>
+	<string>eLab</string>
+	<key>06 04 67 2A 09 17</key>
+	<string>Entrust</string>
+	<key>06 04 67 2A 09 18</key>
+	<string>VIAnet</string>
+	<key>06 04 67 2A 09 19</key>
+	<string>III</string>
+	<key>06 04 67 2A 09 1A</key>
+	<string>OpenMarket</string>
+	<key>06 04 67 2A 09 1B</key>
+	<string>Lexem</string>
+	<key>06 04 67 2A 09 1C</key>
+	<string>Intertrader</string>
+	<key>06 04 67 2A 09 1D</key>
+	<string>Persimmon</string>
+	<key>06 04 67 2A 09 1E</key>
+	<string>NABLE</string>
+	<key>06 04 67 2A 09 1F</key>
+	<string>espace-net</string>
+	<key>06 04 67 2A 09 20</key>
+	<string>Hitachi</string>
+	<key>06 04 67 2A 09 21</key>
+	<string>Microsoft</string>
+	<key>06 04 67 2A 09 22</key>
+	<string>NEC</string>
+	<key>06 04 67 2A 09 23</key>
+	<string>Mitsubishi</string>
+	<key>06 04 67 2A 09 24</key>
+	<string>NCR</string>
+	<key>06 04 67 2A 09 25</key>
+	<string>e-COMM</string>
+	<key>06 04 67 2A 09 26</key>
+	<string>Gemplus</string>
+	<key>06 04 86 8D 6F 02</key>
+	<string>雜湊的根密鑰</string>
+	<key>06 04 86 8D 6F 03</key>
+	<string>憑證類型</string>
+	<key>06 04 86 8D 6F 04</key>
+	<string>廠商資料</string>
+	<key>06 04 86 8D 6F 05</key>
+	<string>需要卡片憑證</string>
+	<key>06 04 86 8D 6F 06</key>
+	<string>通道連結中</string>
+	<key>06 04 86 8D 6F 07</key>
+	<string>SET 辨識符號</string>
+	<key>06 04 86 8D 6F 63</key>
+	<string>SET 資料</string>
+	<key>06 05 02 82 06 01 0A</key>
+	<string>Telesec</string>
+	<key>06 05 2A 85 70 22 01</key>
+	<string>SEIS CP</string>
+	<key>06 05 2A 85 70 22 02</key>
+	<string>SEIS PE</string>
+	<key>06 05 2A 85 70 22 03</key>
+	<string>SEIS AT</string>
+	<key>06 05 2B 06 01 05 02</key>
+	<string>Kerberos v5</string>
+	<key>06 05 2B 0E 02 1A 05</key>
+	<string>SHA</string>
+	<key>06 05 2B 0E 03 02 02</key>
+	<string>含 RSA 的 MD4</string>
+	<key>06 05 2B 0E 03 02 03</key>
+	<string>含 RSA 的 MD5</string>
+	<key>06 05 2B 0E 03 02 04</key>
+	<string>含 RSA 加密的 MD4</string>
+	<key>06 05 2B 0E 03 02 06</key>
+	<string>DES-ECB</string>
+	<key>06 05 2B 0E 03 02 07</key>
+	<string>DES-CBC</string>
+	<key>06 05 2B 0E 03 02 08</key>
+	<string>DES-OFB</string>
+	<key>06 05 2B 0E 03 02 09</key>
+	<string>DES-CFB</string>
+	<key>06 05 2B 0E 03 02 0A</key>
+	<string>DES-MAC</string>
+	<key>06 05 2B 0E 03 02 0B</key>
+	<string>RSA 簽名</string>
+	<key>06 05 2B 0E 03 02 0C</key>
+	<string>DSA</string>
+	<key>06 05 2B 0E 03 02 0D</key>
+	<string>含 SHA 的 DSA</string>
+	<key>06 05 2B 0E 03 02 0E</key>
+	<string>含 RSA 簽名的 MDC2</string>
+	<key>06 05 2B 0E 03 02 0F</key>
+	<string>含 RSA 簽名的 SHA</string>
+	<key>06 05 2B 0E 03 02 10</key>
+	<string>含 Common Modulus 的 Diffie-Hellman</string>
+	<key>06 05 2B 0E 03 02 11</key>
+	<string>DES-EDE</string>
+	<key>06 05 2B 0E 03 02 12</key>
+	<string>SHA</string>
+	<key>06 05 2B 0E 03 02 13</key>
+	<string>MDC-2</string>
+	<key>06 05 2B 0E 03 02 14</key>
+	<string>DSA Common</string>
+	<key>06 05 2B 0E 03 02 15</key>
+	<string>含 SHA 的 DSA Common</string>
+	<key>06 05 2B 0E 03 02 16</key>
+	<string>RSA 密鑰傳輸</string>
+	<key>06 05 2B 0E 03 02 17</key>
+	<string>Keyed-hash-seal</string>
+	<key>06 05 2B 0E 03 02 18</key>
+	<string>含 RSA 簽名的 MD2</string>
+	<key>06 05 2B 0E 03 02 19</key>
+	<string>含 RSA 簽名的 MD5</string>
+	<key>06 05 2B 0E 03 02 1A</key>
+	<string>SHA-1</string>
+	<key>06 05 2B 0E 03 02 1B</key>
+	<string>含 SHA-1 的 DSA</string>
+	<key>06 05 2B 0E 03 02 1C</key>
+	<string>含 Common SHA-1 的 DSA</string>
+	<key>06 05 2B 0E 03 02 1D</key>
+	<string>含 RSA 加密的 SHA-1</string>
+	<key>06 05 2B 0E 03 03 01</key>
+	<string>Simple-strong-auth-mechanism</string>
+	<key>06 05 2B 24 03 01 01</key>
+	<string>DES</string>
+	<key>06 05 2B 24 03 01 02</key>
+	<string>IDEA</string>
+	<key>06 05 2B 24 03 01 03</key>
+	<string>DES3</string>
+	<key>06 05 2B 24 03 01 04</key>
+	<string>RSA 加密</string>
+	<key>06 05 2B 24 03 01 05</key>
+	<string>BSI-1</string>
+	<key>06 05 2B 24 03 02 01</key>
+	<string>RIPEMD-160</string>
+	<key>06 05 2B 24 03 02 02</key>
+	<string>RIPEMD-128</string>
+	<key>06 05 2B 24 03 02 03</key>
+	<string>RIPEMD-256</string>
+	<key>06 05 2B 24 03 02 04</key>
+	<string>單一長度 MDC2</string>
+	<key>06 05 2B 24 03 02 05</key>
+	<string>雙倍長度 MDC2</string>
+	<key>06 05 2B 24 03 03 01</key>
+	<string>RSA 簽名</string>
+	<key>06 05 2B 24 03 03 02</key>
+	<string>ECSIE 簽名</string>
+	<key>06 05 2B 24 03 04 01</key>
+	<string>ISO9796-1</string>
+	<key>06 05 2B 24 03 04 02</key>
+	<string>ISO9796-2</string>
+	<key>06 05 2B 24 03 04 02 01</key>
+	<string>含 RED 的 ISO9796-2</string>
+	<key>06 05 2B 24 06 01 01</key>
+	<string>UTIMACO-API</string>
+	<key>06 05 2B 24 07 01 01</key>
+	<string>BSI PKE</string>
+	<key>06 05 2B 24 07 02 01</key>
+	<string>含 RSA 加密的 ISO9796-2</string>
+	<key>06 05 2B 24 08 01 01</key>
+	<string>Teletrust SigiSigConform 規則識別碼</string>
+	<key>06 05 2B 24 08 02 01</key>
+	<string>目錄服務</string>
+	<key>06 05 2B 24 08 03 01</key>
+	<string>憑證產生日期</string>
+	<key>06 05 2B 24 08 03 02</key>
+	<string>代理</string>
+	<key>06 05 2B 24 08 03 03</key>
+	<string>許可</string>
+	<key>06 05 2B 24 08 03 04</key>
+	<string>金額限制</string>
+	<key>06 05 2B 24 08 03 05</key>
+	<string>大多數的聲明</string>
+	<key>06 05 2B 24 08 03 06</key>
+	<string>整合的電路卡序號</string>
+	<key>06 05 2B 24 08 03 07</key>
+	<string>公用密鑰基準</string>
+	<key>06 05 2B 24 08 03 08</key>
+	<string>限制</string>
+	<key>06 05 2B 24 08 03 09</key>
+	<string>在允許的情況下檢索</string>
+	<key>06 05 2B 24 08 03 0A</key>
+	<string>要求的憑證</string>
+	<key>06 05 2B 24 08 03 0B</key>
+	<string>命名授權</string>
+	<key>06 05 2B 24 08 03 0C</key>
+	<string>目錄中的憑證起始時間</string>
+	<key>06 05 2B 24 08 03 0D</key>
+	<string>雜湊憑證</string>
+	<key>06 05 2B 24 08 04 01</key>
+	<string>個人資料</string>
+	<key>06 05 2B 24 08 04 08</key>
+	<string>限制</string>
+	<key>06 05 2B 24 08 06 01</key>
+	<string>憑證</string>
+	<key>06 05 2B 24 08 06 02</key>
+	<string>憑證基準</string>
+	<key>06 05 2B 24 08 06 03</key>
+	<string>屬性憑證</string>
+	<key>06 05 2B 24 08 06 04</key>
+	<string>屬性基準</string>
+	<key>06 05 2B 24 08 06 05</key>
+	<string>檔案名稱</string>
+	<key>06 05 2B 24 08 06 06</key>
+	<string>儲存時間</string>
+	<key>06 05 2B 24 08 06 07</key>
+	<string>檔案大小</string>
+	<key>06 05 2B 24 08 06 08</key>
+	<string>位置</string>
+	<key>06 05 2B 24 08 06 09</key>
+	<string>簽名編號</string>
+	<key>06 05 2B 24 08 06 0A</key>
+	<string>自動產生的</string>
+	<key>06 05 2B 24 08 07 01</key>
+	<string>Teletrust 表示類型</string>
+	<key>06 05 2B 65 01 04 01</key>
+	<string>強力外部網路</string>
+	<key>06 05 67 2A 03 00 00</key>
+	<string>根密鑰指紋</string>
+	<key>06 05 67 2A 03 00 01</key>
+	<string>附加的規則</string>
+	<key>06 05 67 2A 08 AE 7B</key>
+	<string>Novus</string>
+	<key>06 05 67 2A 0A E2 00</key>
+	<string>日本</string>
+	<key>06 06 02 82 06 01 0A 00</key>
+	<string>Telesec 延伸功能</string>
+	<key>06 06 02 82 06 01 0A 01</key>
+	<string>Telesec 機制</string>
+	<key>06 06 02 82 06 01 0A 02</key>
+	<string>Telesec 模組</string>
+	<key>06 06 02 82 06 01 0A 03</key>
+	<string>物件類別</string>
+	<key>06 06 02 82 06 01 0A 04</key>
+	<string>套件</string>
+	<key>06 06 02 82 06 01 0A 05</key>
+	<string>參數</string>
+	<key>06 06 02 82 06 01 0A 06</key>
+	<string>名稱綁定</string>
+	<key>06 06 02 82 06 01 0A 07</key>
+	<string>屬性</string>
+	<key>06 06 02 82 06 01 0A 08</key>
+	<string>屬性群組</string>
+	<key>06 06 02 82 06 01 0A 09</key>
+	<string>動作</string>
+	<key>06 06 02 82 06 01 0A 0A</key>
+	<string>通知</string>
+	<key>06 06 02 82 06 01 0A 0B</key>
+	<string>SNMP-MIBS</string>
+	<key>06 06 02 82 06 01 0A 0C</key>
+	<string>憑證和 CRL 延伸功能定義</string>
+	<key>06 06 2A 24 01 82 4D 01</key>
+	<string>澳洲商業編號</string>
+	<key>06 06 2A 85 70 22 01 01</key>
+	<string>SEIS 高保障規則識別碼</string>
+	<key>06 06 2A 85 70 22 01 02</key>
+	<string>SEIS GAK 規則識別碼</string>
+	<key>06 06 2A 85 70 22 03 01</key>
+	<string>SEIS AT 個人識別碼</string>
+	<key>06 06 2A 86 48 86 F7 63</key>
+	<string>Apple</string>
+	<key>06 06 2A 86 48 CE 38 01</key>
+	<string>ANSI X9.57 模組</string>
+	<key>06 06 2A 86 48 CE 38 02</key>
+	<string>保留指令</string>
+	<key>06 06 2A 86 48 CE 38 03</key>
+	<string>屬性</string>
+	<key>06 06 2A 86 48 CE 38 03 01</key>
+	<string>副署</string>
+	<key>06 06 2A 86 48 CE 38 03 02</key>
+	<string>屬性憑證</string>
+	<key>06 06 2A 86 48 CE 38 04</key>
+	<string>演算法</string>
+	<key>06 06 2A 86 48 CE 3D 01</key>
+	<string>ANSI X9.62 欄位類型</string>
+	<key>06 06 2A 86 48 CE 3D 02</key>
+	<string>公用密鑰類型</string>
+	<key>06 06 2A 86 48 CE 3E 01</key>
+	<string>ANSI X9.42 欄位類型</string>
+	<key>06 06 2A 86 48 CE 3E 02</key>
+	<string>編號類型</string>
+	<key>06 06 2A 86 48 CE 3E 03</key>
+	<string>架構</string>
+	<key>06 06 2B 06 01 05 02 03</key>
+	<string>Kerberos PKINIT</string>
+	<key>06 06 2B 06 01 05 05 01</key>
+	<string>簡單的公用密鑰機制（SPKM）</string>
+	<key>06 06 2B 06 01 05 05 02</key>
+	<string>SPNEGO</string>
+	<key>06 06 2B 06 01 05 05 07</key>
+	<string>公用密鑰基礎結構</string>
+	<key>06 06 2B 0E 03 02 01 01</key>
+	<string>RSA</string>
+	<key>06 06 2B 0E 03 02 02 01</key>
+	<string>SqMod-N</string>
+	<key>06 06 2B 0E 03 02 03 01</key>
+	<string>含 RSA 的 SqMod-N</string>
+	<key>06 06 2B 0E 07 02 01 01</key>
+	<string>ElGamal</string>
+	<key>06 06 2B 0E 07 02 03 01</key>
+	<string>含 RSA 的 MD2</string>
+	<key>06 06 2B 0E 07 02 03 02</key>
+	<string>含 ElGamal 的 MD2</string>
+	<key>06 06 2B 24 03 01 01 01</key>
+	<string>DES-ECB Pad</string>
+	<key>06 06 2B 24 03 01 02 01</key>
+	<string>IDEA-ECB</string>
+	<key>06 06 2B 24 03 01 02 02</key>
+	<string>IDEA-CBC</string>
+	<key>06 06 2B 24 03 01 02 03</key>
+	<string>IDEA-OFB</string>
+	<key>06 06 2B 24 03 01 02 04</key>
+	<string>IDEA-CFB</string>
+	<key>06 06 2B 24 03 01 05 01</key>
+	<string>BSI-1-ECB Pad</string>
+	<key>06 06 2B 24 03 01 05 02</key>
+	<string>BSI-1-CBC Pad</string>
+	<key>06 06 2B 24 03 03 01 01</key>
+	<string>含 SHA-1 的 RSA 簽名</string>
+	<key>06 06 2B 24 03 03 01 02</key>
+	<string>含 RIPEMD-160 的 RSA 簽名</string>
+	<key>06 06 2B 24 03 03 01 03</key>
+	<string>含 RIPEMD-128 的 RSA 簽名</string>
+	<key>06 06 2B 24 03 03 01 04</key>
+	<string>含 RIPEMD-256 的 RSA 簽名</string>
+	<key>06 06 2B 24 03 03 02 01</key>
+	<string>含 SHA-1 的 ECSIE 簽名</string>
+	<key>06 06 2B 24 03 03 02 02</key>
+	<string>含 RIPEMD-160 的 ECSIE 簽名</string>
+	<key>06 06 2B 24 03 03 02 03</key>
+	<string>含 MD2 的 ECSIE 簽名</string>
+	<key>06 06 2B 24 03 03 02 04</key>
+	<string>含 MD5 的 ECSIE 簽名</string>
+	<key>06 06 2B 24 03 04 02 02</key>
+	<string>含 RSA 的 ISO9796-2</string>
+	<key>06 06 2B 24 03 04 02 03</key>
+	<string>含 RND 的 ISO9796-2</string>
+	<key>06 06 2B 24 08 07 01 01</key>
+	<string>Adobe Illustrator</string>
+	<key>06 06 2B 24 08 07 01 02</key>
+	<string>AmiPro</string>
+	<key>06 06 2B 24 08 07 01 03</key>
+	<string>AutoCAD</string>
+	<key>06 06 2B 24 08 07 01 04</key>
+	<string>二進位</string>
+	<key>06 06 2B 24 08 07 01 05</key>
+	<string>BMP</string>
+	<key>06 06 2B 24 08 07 01 06</key>
+	<string>CGM</string>
+	<key>06 06 2B 24 08 07 01 07</key>
+	<string>CorelCRT</string>
+	<key>06 06 2B 24 08 07 01 08</key>
+	<string>CorelDRW</string>
+	<key>06 06 2B 24 08 07 01 09</key>
+	<string>CorelEXC</string>
+	<key>06 06 2B 24 08 07 01 0A</key>
+	<string>CorelPHT</string>
+	<key>06 06 2B 24 08 07 01 0B</key>
+	<string>Draw</string>
+	<key>06 06 2B 24 08 07 01 0C</key>
+	<string>DVI</string>
+	<key>06 06 2B 24 08 07 01 0D</key>
+	<string>EPS</string>
+	<key>06 06 2B 24 08 07 01 0E</key>
+	<string>Excel</string>
+	<key>06 06 2B 24 08 07 01 0F</key>
+	<string>GEM</string>
+	<key>06 06 2B 24 08 07 01 10</key>
+	<string>GIF</string>
+	<key>06 06 2B 24 08 07 01 11</key>
+	<string>HPGL</string>
+	<key>06 06 2B 24 08 07 01 12</key>
+	<string>JPEG</string>
+	<key>06 06 2B 24 08 07 01 13</key>
+	<string>Kodak</string>
+	<key>06 06 2B 24 08 07 01 14</key>
+	<string>LaTeX</string>
+	<key>06 06 2B 24 08 07 01 15</key>
+	<string>Lotus</string>
+	<key>06 06 2B 24 08 07 01 16</key>
+	<string>LotusPIC</string>
+	<key>06 06 2B 24 08 07 01 17</key>
+	<string>MacPICT</string>
+	<key>06 06 2B 24 08 07 01 18</key>
+	<string>MacWord</string>
+	<key>06 06 2B 24 08 07 01 19</key>
+	<string>MSWfD</string>
+	<key>06 06 2B 24 08 07 01 1A</key>
+	<string>MSWord</string>
+	<key>06 06 2B 24 08 07 01 1B</key>
+	<string>MSWord2</string>
+	<key>06 06 2B 24 08 07 01 1C</key>
+	<string>MSWord6</string>
+	<key>06 06 2B 24 08 07 01 1D</key>
+	<string>MSWord8</string>
+	<key>06 06 2B 24 08 07 01 1E</key>
+	<string>PDF</string>
+	<key>06 06 2B 24 08 07 01 1F</key>
+	<string>PIF</string>
+	<key>06 06 2B 24 08 07 01 20</key>
+	<string>PostScript</string>
+	<key>06 06 2B 24 08 07 01 21</key>
+	<string>RTF</string>
+	<key>06 06 2B 24 08 07 01 22</key>
+	<string>SCITEX</string>
+	<key>06 06 2B 24 08 07 01 23</key>
+	<string>TAR</string>
+	<key>06 06 2B 24 08 07 01 24</key>
+	<string>Targa</string>
+	<key>06 06 2B 24 08 07 01 25</key>
+	<string>TeX</string>
+	<key>06 06 2B 24 08 07 01 26</key>
+	<string>文字</string>
+	<key>06 06 2B 24 08 07 01 27</key>
+	<string>TIFF</string>
+	<key>06 06 2B 24 08 07 01 28</key>
+	<string>TIFF-FC</string>
+	<key>06 06 2B 24 08 07 01 29</key>
+	<string>UID</string>
+	<key>06 06 2B 24 08 07 01 2A</key>
+	<string>UUEncode</string>
+	<key>06 06 2B 24 08 07 01 2B</key>
+	<string>WMF</string>
+	<key>06 06 2B 24 08 07 01 2C</key>
+	<string>WordPerfect</string>
+	<key>06 06 2B 24 08 07 01 2D</key>
+	<string>WPGrph</string>
+	<key>06 07 02 82 06 01 0A 01 00</key>
+	<string>Telesec 認證</string>
+	<key>06 07 02 82 06 01 0A 01 01</key>
+	<string>Telesec 簽名</string>
+	<key>06 07 02 82 06 01 0A 01 02</key>
+	<string>Telesec 加密</string>
+	<key>06 07 02 82 06 01 0A 01 03</key>
+	<string>單向功能</string>
+	<key>06 07 02 82 06 01 0A 01 04</key>
+	<string>FEC 功能</string>
+	<key>06 07 02 82 06 01 0A 02 00</key>
+	<string>演算法</string>
+	<key>06 07 02 82 06 01 0A 02 01</key>
+	<string>屬性類型</string>
+	<key>06 07 02 82 06 01 0A 02 02</key>
+	<string>憑證類型</string>
+	<key>06 07 02 82 06 01 0A 02 03</key>
+	<string>訊息類型</string>
+	<key>06 07 02 82 06 01 0A 02 04</key>
+	<string>PL 通訊協定</string>
+	<key>06 07 02 82 06 01 0A 02 05</key>
+	<string>SME 和 SME 的組件</string>
+	<key>06 07 02 82 06 01 0A 02 06</key>
+	<string>FEC</string>
+	<key>06 07 02 82 06 01 0A 02 07</key>
+	<string>有用的定義</string>
+	<key>06 07 02 82 06 01 0A 02 08</key>
+	<string>STE 檔案</string>
+	<key>06 07 02 82 06 01 0A 02 09</key>
+	<string>SAdmin</string>
+	<key>06 07 02 82 06 01 0A 02 0A</key>
+	<string>電子訂單</string>
+	<key>06 07 02 82 06 01 0A 02 0B</key>
+	<string>Telesec TTP Asymmetric 應用程式</string>
+	<key>06 07 02 82 06 01 0A 02 0C</key>
+	<string>Telesec TTP Basis 應用程式</string>
+	<key>06 07 02 82 06 01 0A 02 0D</key>
+	<string>Telesec TTP 訊息</string>
+	<key>06 07 02 82 06 01 0A 02 0E</key>
+	<string>Telesec TTP 時間戳記應用程式</string>
+	<key>06 07 02 82 06 01 0A 03 00</key>
+	<string>Telesec 其他名稱</string>
+	<key>06 07 02 82 06 01 0A 03 01</key>
+	<string>目錄</string>
+	<key>06 07 02 82 06 01 0A 03 02</key>
+	<string>目錄類型</string>
+	<key>06 07 02 82 06 01 0A 03 03</key>
+	<string>目錄群組</string>
+	<key>06 07 02 82 06 01 0A 03 04</key>
+	<string>目錄使用者</string>
+	<key>06 07 02 82 06 01 0A 03 05</key>
+	<string>對稱密鑰輸入</string>
+	<key>06 07 02 82 06 01 0A 07 00</key>
+	<string>應用程式群組識別碼</string>
+	<key>06 07 02 82 06 01 0A 07 01</key>
+	<string>憑證類型</string>
+	<key>06 07 02 82 06 01 0A 07 02</key>
+	<string>Telesec 憑證</string>
+	<key>06 07 02 82 06 01 0A 07 03</key>
+	<string>憑證編號</string>
+	<key>06 07 02 82 06 01 0A 07 04</key>
+	<string>憑證撤銷列表</string>
+	<key>06 07 02 82 06 01 0A 07 05</key>
+	<string>製作日期</string>
+	<key>06 07 02 82 06 01 0A 07 06</key>
+	<string>簽發人</string>
+	<key>06 07 02 82 06 01 0A 07 07</key>
+	<string>命名授權</string>
+	<key>06 07 02 82 06 01 0A 07 08</key>
+	<string>公用密鑰目錄</string>
+	<key>06 07 02 82 06 01 0A 07 09</key>
+	<string>安全性網域</string>
+	<key>06 07 02 82 06 01 0A 07 0A</key>
+	<string>主題</string>
+	<key>06 07 02 82 06 01 0A 07 0B</key>
+	<string>撤銷時間</string>
+	<key>06 07 02 82 06 01 0A 07 0C</key>
+	<string>使用者群組基準</string>
+	<key>06 07 02 82 06 01 0A 07 0D</key>
+	<string>有效性</string>
+	<key>06 07 02 82 06 01 0A 07 0E</key>
+	<string>ZERT93</string>
+	<key>06 07 02 82 06 01 0A 07 0F</key>
+	<string>安全性訊息環境</string>
+	<key>06 07 02 82 06 01 0A 07 10</key>
+	<string>匿名公用密鑰目錄</string>
+	<key>06 07 02 82 06 01 0A 07 11</key>
+	<string>Telesec 指定名稱</string>
+	<key>06 07 02 82 06 01 0A 07 12</key>
+	<string>其他名稱</string>
+	<key>06 07 02 82 06 01 0A 07 13</key>
+	<string>Telesec 郵遞區號</string>
+	<key>06 07 02 82 06 01 0A 07 14</key>
+	<string>名稱辨識碼</string>
+	<key>06 07 02 82 06 01 0A 07 15</key>
+	<string>Telesec 憑證列表</string>
+	<key>06 07 02 82 06 01 0A 07 16</key>
+	<string>Teletrust 憑證列表</string>
+	<key>06 07 02 82 06 01 0A 07 17</key>
+	<string>X.509 憑證列表</string>
+	<key>06 07 02 82 06 01 0A 07 18</key>
+	<string>簽發時間</string>
+	<key>06 07 02 82 06 01 0A 07 19</key>
+	<string>實體卡號</string>
+	<key>06 07 02 82 06 01 0A 07 1A</key>
+	<string>檔案類型</string>
+	<key>06 07 02 82 06 01 0A 07 1B</key>
+	<string>Ctl 檔案已歸檔</string>
+	<key>06 07 02 82 06 01 0A 07 1C</key>
+	<string>電子郵件位址</string>
+	<key>06 07 02 82 06 01 0A 07 1D</key>
+	<string>憑證樣板列表</string>
+	<key>06 07 02 82 06 01 0A 07 1E</key>
+	<string>目錄名稱</string>
+	<key>06 07 02 82 06 01 0A 07 1F</key>
+	<string>目錄類型名稱</string>
+	<key>06 07 02 82 06 01 0A 07 20</key>
+	<string>目錄群組名稱</string>
+	<key>06 07 02 82 06 01 0A 07 21</key>
+	<string>目錄使用者名稱</string>
+	<key>06 07 02 82 06 01 0A 07 22</key>
+	<string>撤銷旗標</string>
+	<key>06 07 02 82 06 01 0A 07 23</key>
+	<string>對稱密鑰輸入名稱</string>
+	<key>06 07 02 82 06 01 0A 07 24</key>
+	<string>GL 編號</string>
+	<key>06 07 02 82 06 01 0A 07 25</key>
+	<string>GO 編號</string>
+	<key>06 07 02 82 06 01 0A 07 26</key>
+	<string>G 密鑰資料</string>
+	<key>06 07 02 82 06 01 0A 07 27</key>
+	<string>Z 密鑰資料</string>
+	<key>06 07 02 82 06 01 0A 07 28</key>
+	<string>KT 密鑰資料</string>
+	<key>06 07 02 82 06 01 0A 07 2A</key>
+	<string>KT 密鑰編號</string>
+	<key>06 07 02 82 06 01 0A 07 33</key>
+	<string>撤銷發生時間</string>
+	<key>06 07 02 82 06 01 0A 07 34</key>
+	<string>責任文字</string>
+	<key>06 07 02 82 06 01 0A 0B 01</key>
+	<string>安全性應用程式</string>
+	<key>06 07 02 82 06 01 0A 0C 00</key>
+	<string>憑證延伸責任限制擴展</string>
+	<key>06 07 02 82 06 01 0A 0C 01</key>
+	<string>Telesec 憑證識別碼延伸功能</string>
+	<key>06 07 02 82 06 01 0A 0C 02</key>
+	<string>Telesec 規則識別碼</string>
+	<key>06 07 02 82 06 01 0A 0C 03</key>
+	<string>Telesec 規則辨識符號識別碼</string>
+	<key>06 07 02 82 06 01 0A 0C 04</key>
+	<string>經 Telesec CRL 過濾的延伸功能</string>
+	<key>06 07 02 82 06 01 0A 0C 05</key>
+	<string>Telesec CRL 過濾延伸功能</string>
+	<key>06 07 02 82 06 01 0A 0C 06</key>
+	<string>Telesec 命名授權延伸功能</string>
+	<key>06 07 2A 86 48 86 F6 7D 07</key>
+	<string>NSN</string>
+	<key>06 07 2A 86 48 86 F7 14 04</key>
+	<string>Microsoft 檔案格式</string>
+	<key>06 07 2A 86 48 86 F7 63 64</key>
+	<string>Apple 資料安全性</string>
+	<key>06 07 2A 86 48 CE 38 01 01</key>
+	<string>X9F1 憑證管理</string>
+	<key>06 07 2A 86 48 CE 38 02 01</key>
+	<string>保留指令－無</string>
+	<key>06 07 2A 86 48 CE 38 02 02</key>
+	<string>撥號簽發人</string>
+	<key>06 07 2A 86 48 CE 38 02 03</key>
+	<string>拒絕</string>
+	<key>06 07 2A 86 48 CE 38 02 04</key>
+	<string>挑選代號</string>
+	<key>06 07 2A 86 48 CE 38 04 01</key>
+	<string>DSA</string>
+	<key>06 07 2A 86 48 CE 38 04 02</key>
+	<string>DSA 符合</string>
+	<key>06 07 2A 86 48 CE 38 04 03</key>
+	<string>含 SHA-1 的 DSA</string>
+	<key>06 07 2A 86 48 CE 3D 01 01</key>
+	<string>首要欄位</string>
+	<key>06 07 2A 86 48 CE 3D 01 02</key>
+	<string>特徵二欄位</string>
+	<key>06 07 2A 86 48 CE 3D 02 01</key>
+	<string>橢圓曲線公用密鑰</string>
+	<key>06 07 2A 86 48 CE 3E 01 01</key>
+	<string>Galois 欄位首</string>
+	<key>06 07 2A 86 48 CE 3E 02 01</key>
+	<string>Diffie-Hellman 公用密鑰</string>
+	<key>06 07 2A 86 48 CE 3E 03 01</key>
+	<string>Diffie-Hellman 統計</string>
+	<key>06 07 2A 86 48 CE 3E 03 02</key>
+	<string>Diffie-Hellman 暫時</string>
+	<key>06 07 2A 86 48 CE 3E 03 03</key>
+	<string>Diffie-Hellman 融合 1</string>
+	<key>06 07 2A 86 48 CE 3E 03 04</key>
+	<string>Diffie-Hellman 融合 2</string>
+	<key>06 07 2A 86 48 CE 3E 03 05</key>
+	<string>MQV2</string>
+	<key>06 07 2A 86 48 CE 3E 03 06</key>
+	<string>MQV1</string>
+	<key>06 07 2B 06 01 04 01 AA 60</key>
+	<string>耐久的</string>
+	<key>06 07 2B 06 01 05 02 03 01</key>
+	<string>Kerberos 認證資料</string>
+	<key>06 07 2B 06 01 05 02 03 02</key>
+	<string>Kerberos Diffie-Hellman 密鑰資料</string>
+	<key>06 07 2B 06 01 05 02 03 03</key>
+	<string>Kerberos 回覆密鑰資料</string>
+	<key>06 07 2B 06 01 05 02 03 04</key>
+	<string>Kerberos 用戶端認證</string>
+	<key>06 07 2B 06 01 05 02 03 05</key>
+	<string>Kerberos 密鑰分配中心（KDC）</string>
+	<key>06 07 2B 06 01 05 05 07 01</key>
+	<string>PKIX 專用憑證延伸功能</string>
+	<key>06 07 2B 06 01 05 05 07 02</key>
+	<string>規則辨識符號類型</string>
+	<key>06 07 2B 06 01 05 05 07 03</key>
+	<string>密鑰目的</string>
+	<key>06 07 2B 06 01 05 05 07 04</key>
+	<string>CMP 資訊類型</string>
+	<key>06 07 2B 06 01 05 05 07 05</key>
+	<string>CRMF 註冊</string>
+	<key>06 07 2B 06 01 05 05 07 06</key>
+	<string>演算法</string>
+	<key>06 07 2B 06 01 05 05 07 07</key>
+	<string>CMC 控制項目</string>
+	<key>06 07 2B 06 01 05 05 07 08</key>
+	<string>其他名稱</string>
+	<key>06 07 2B 06 01 05 05 07 09</key>
+	<string>個人資料</string>
+	<key>06 07 2B 06 01 05 05 07 0A</key>
+	<string>屬性憑證</string>
+	<key>06 07 2B 0C 02 87 73 07 01</key>
+	<string>DEC 加密演算法</string>
+	<key>06 07 2B 0C 02 87 73 07 02</key>
+	<string>DEC 雜湊演算法</string>
+	<key>06 07 2B 0C 02 87 73 07 02 01</key>
+	<string>DEC MD2</string>
+	<key>06 07 2B 0C 02 87 73 07 02 02</key>
+	<string>DEC MD4</string>
+	<key>06 07 2B 0C 02 87 73 07 03</key>
+	<string>DEC 簽名演算法</string>
+	<key>06 07 2B 0C 02 87 73 07 03 01</key>
+	<string>含 RSA 的 DEC MD2</string>
+	<key>06 07 2B 0C 02 87 73 07 03 02</key>
+	<string>含 RSA 的 DEC MD4</string>
+	<key>06 07 2B 0C 02 87 73 07 03 03</key>
+	<string>DEC DEA-MAC</string>
+	<key>06 07 2B 24 03 01 01 01 01</key>
+	<string>DES-ECB ISO Pad</string>
+	<key>06 07 2B 24 03 01 01 02 01</key>
+	<string>DES-CBC Pad</string>
+	<key>06 07 2B 24 03 01 02 01 01</key>
+	<string>IDEA-ECB Pad</string>
+	<key>06 07 2B 24 03 01 02 02 01</key>
+	<string>IDEA-CBC Pad</string>
+	<key>06 07 2B 24 03 01 03 01 01</key>
+	<string>DES3-ECB Pad</string>
+	<key>06 07 2B 24 03 01 03 02 01</key>
+	<string>DES3-CBC Pad</string>
+	<key>06 07 2B 24 03 01 05 02 01</key>
+	<string>BSI-1-CBC PEM Pad</string>
+	<key>06 07 2B 24 08 05 01 01 01</key>
+	<string>RSA 指定 SHA-1</string>
+	<key>06 07 2B 24 08 05 01 01 02</key>
+	<string>RSA 指定 RIPEMD-160</string>
+	<key>06 07 2B 24 08 05 01 01 03</key>
+	<string>含 SHA-1 的 RSA</string>
+	<key>06 07 2B 24 08 05 01 01 04</key>
+	<string>含 RIPEMD-160 的 RSA</string>
+	<key>06 07 2B 24 08 05 01 02 01</key>
+	<string>延伸的 DSA</string>
+	<key>06 07 2B 24 08 05 01 02 02</key>
+	<string>含 RIPEMD-160 的 DSA</string>
+	<key>06 07 60 86 48 01 65 03 01</key>
+	<string>標籤</string>
+	<key>06 07 60 86 48 01 65 03 02</key>
+	<string>PKI</string>
+	<key>06 07 60 86 48 01 65 03 03</key>
+	<string>ARPA</string>
+	<key>06 07 60 86 48 01 65 03 04</key>
+	<string>NIST 演算法</string>
+	<key>06 07 60 86 48 01 86 F8 42</key>
+	<string>Netscape 目標識別碼</string>
+	<key>06 07 60 86 48 01 86 F8 4D</key>
+	<string>Intel</string>
+	<key>06 08 02 82 06 01 0A 01 00 01</key>
+	<string>密碼認證</string>
+	<key>06 08 02 82 06 01 0A 01 00 02</key>
+	<string>被保護的密碼認證</string>
+	<key>06 08 02 82 06 01 0A 01 00 03</key>
+	<string>單向 X.509 認證</string>
+	<key>06 08 02 82 06 01 0A 01 00 04</key>
+	<string>雙向 X.509 認證</string>
+	<key>06 08 02 82 06 01 0A 01 00 05</key>
+	<string>三向 X.509 認證</string>
+	<key>06 08 02 82 06 01 0A 01 00 06</key>
+	<string>單向 ISO9798 認證</string>
+	<key>06 08 02 82 06 01 0A 01 00 07</key>
+	<string>雙向 ISO9798 認證</string>
+	<key>06 08 02 82 06 01 0A 01 00 08</key>
+	<string>Telekom 認證</string>
+	<key>06 08 02 82 06 01 0A 01 01 01</key>
+	<string>含 RSA 和 ISO9697 的 MD4</string>
+	<key>06 08 02 82 06 01 0A 01 01 02</key>
+	<string>含 RSA 和 Telesec 簽名標準的 MD4</string>
+	<key>06 08 02 82 06 01 0A 01 01 03</key>
+	<string>含 RSA 和 ISO9697 的 MD5</string>
+	<key>06 08 02 82 06 01 0A 01 01 04</key>
+	<string>含 RSA 和 Telesec 簽名標準的 MD5</string>
+	<key>06 08 02 82 06 01 0A 01 01 05</key>
+	<string>含 RSA 和 Telekom 簽名標準的 RIPEMD-160</string>
+	<key>06 08 02 82 06 01 0A 01 01 09</key>
+	<string>HBCI RSA 簽名</string>
+	<key>06 08 02 82 06 01 0A 01 02 00</key>
+	<string>無</string>
+	<key>06 08 02 82 06 01 0A 01 02 01</key>
+	<string>RSA Telesec</string>
+	<key>06 08 02 82 06 01 0A 01 02 02</key>
+	<string>DES</string>
+	<key>06 08 02 82 06 01 0A 01 02 03</key>
+	<string>3DES</string>
+	<key>06 08 02 82 06 01 0A 01 02 04</key>
+	<string>Magenta</string>
+	<key>06 08 02 82 06 01 0A 01 02 05</key>
+	<string>IDEA</string>
+	<key>06 08 02 82 06 01 0A 01 03 01</key>
+	<string>MD4</string>
+	<key>06 08 02 82 06 01 0A 01 03 02</key>
+	<string>MD5</string>
+	<key>06 08 02 82 06 01 0A 01 03 03</key>
+	<string>SqModN-X509</string>
+	<key>06 08 02 82 06 01 0A 01 03 04</key>
+	<string>SqModN-ISO</string>
+	<key>06 08 02 82 06 01 0A 01 03 05</key>
+	<string>RIPEMD-128</string>
+	<key>06 08 02 82 06 01 0A 01 03 06</key>
+	<string>使用區塊編解碼的雜湊</string>
+	<key>06 08 02 82 06 01 0A 01 03 07</key>
+	<string>MAC</string>
+	<key>06 08 02 82 06 01 0A 01 03 08</key>
+	<string>RIPEMD-160</string>
+	<key>06 08 02 82 06 01 0A 01 04 01</key>
+	<string>Reed Solomon</string>
+	<key>06 08 2A 86 48 86 F6 7D 07 41</key>
+	<string>NSN-CE</string>
+	<key>06 08 2A 86 48 86 F6 7D 07 42</key>
+	<string>NSN-Alg</string>
+	<key>06 08 2A 86 48 86 F6 7D 07 43</key>
+	<string>NSN-OC</string>
+	<key>06 08 2A 86 48 86 F6 7D 07 44</key>
+	<string>NSN-AT</string>
+	<key>06 08 2A 86 48 86 F7 0D 01 01</key>
+	<string>PKCS-1</string>
+	<key>06 08 2A 86 48 86 F7 0D 01 02</key>
+	<string>BSAFE RSA 加密</string>
+	<key>06 08 2A 86 48 86 F7 0D 01 03</key>
+	<string>PKCS-3</string>
+	<key>06 08 2A 86 48 86 F7 0D 01 05</key>
+	<string>PKCS-5</string>
+	<key>06 08 2A 86 48 86 F7 0D 01 07</key>
+	<string>PKCS-7</string>
+	<key>06 08 2A 86 48 86 F7 0D 01 09</key>
+	<string>PKCS-9</string>
+	<key>06 08 2A 86 48 86 F7 0D 01 0C</key>
+	<string>PKCS-12 個人資訊交換語法</string>
+	<key>06 08 2A 86 48 86 F7 0D 02</key>
+	<string>RSADSI 摘要演算法</string>
+	<key>06 08 2A 86 48 86 F7 0D 02 02</key>
+	<string>MD2</string>
+	<key>06 08 2A 86 48 86 F7 0D 02 04</key>
+	<string>MD4</string>
+	<key>06 08 2A 86 48 86 F7 0D 02 05</key>
+	<string>MD5</string>
+	<key>06 08 2A 86 48 86 F7 0D 02 07</key>
+	<string>含 SHA-1 的 HMAC</string>
+	<key>06 08 2A 86 48 86 F7 0D 03</key>
+	<string>RSADSI 加密演算法</string>
+	<key>06 08 2A 86 48 86 F7 0D 03 02</key>
+	<string>RC2-CBC</string>
+	<key>06 08 2A 86 48 86 F7 0D 03 03</key>
+	<string>RC2-ECB</string>
+	<key>06 08 2A 86 48 86 F7 0D 03 04</key>
+	<string>RC4</string>
+	<key>06 08 2A 86 48 86 F7 0D 03 05</key>
+	<string>含 MAC 的 RC4</string>
+	<key>06 08 2A 86 48 86 F7 0D 03 06</key>
+	<string>DESX-CBC</string>
+	<key>06 08 2A 86 48 86 F7 0D 03 07</key>
+	<string>DES-EDE3-CBC</string>
+	<key>06 08 2A 86 48 86 F7 0D 03 08</key>
+	<string>RC5-CBC</string>
+	<key>06 08 2A 86 48 86 F7 0D 03 09</key>
+	<string>RC5-CBC Pad</string>
+	<key>06 08 2A 86 48 86 F7 0D 03 0A</key>
+	<string>DES-CDMF</string>
+	<key>06 08 2A 86 48 86 F7 14 01 03</key>
+	<string>Microsoft Exchange Server 物件類別</string>
+	<key>06 08 2A 86 48 86 F7 14 04 02</key>
+	<string>Microsoft Word</string>
+	<key>06 08 2A 86 48 86 F7 14 04 03</key>
+	<string>Microsoft Excel</string>
+	<key>06 08 2A 86 48 86 F7 14 04 04</key>
+	<string>Microsoft Project</string>
+	<key>06 08 2A 86 48 86 F7 14 04 05</key>
+	<string>Microsoft PowerPoint</string>
+	<key>06 08 2A 86 48 86 F7 14 04 06</key>
+	<string>Microsoft Works</string>
+	<key>06 08 2A 86 48 86 F7 63 64 01</key>
+	<string>Apple 信任規則識別碼</string>
+	<key>06 08 2A 86 48 86 F7 63 64 02</key>
+	<string>Apple 安全性演算法識別碼</string>
+	<key>06 08 2A 86 48 86 F7 63 64 03</key>
+	<string>Apple .Mac 憑證識別碼</string>
+	<key>06 08 2A 86 48 86 F7 63 64 04</key>
+	<string>Apple 延伸密鑰用途</string>
+	<key>06 08 2A 86 48 86 F7 63 64 05</key>
+	<string>Apple 憑證規則</string>
+	<key>06 08 2A 86 48 86 FA 65 04 01</key>
+	<string>Identrus OCSP</string>
+	<key>06 08 2B 06 01 04 01 82 37 02</key>
+	<string>Authenticode</string>
+	<key>06 08 2B 06 01 04 01 82 37 0D</key>
+	<string>Microsoft PKCS-10 目標識別碼</string>
+	<key>06 08 2B 06 01 04 01 82 37 0F</key>
+	<string>Microsoft Java</string>
+	<key>06 08 2B 06 01 04 01 82 37 10</key>
+	<string>Microsoft Outlook/Exchange</string>
+	<key>06 08 2B 06 01 04 01 82 37 11</key>
+	<string>Microsoft PKCS-12 屬性</string>
+	<key>06 08 2B 06 01 04 01 82 37 14</key>
+	<string>Microsoft 登記基礎架構</string>
+	<key>06 08 2B 06 01 04 01 82 37 15</key>
+	<string>Microsoft 憑證伺服器基礎架構</string>
+	<key>06 08 2B 06 01 04 01 82 37 58</key>
+	<string>CAPICOM</string>
+	<key>06 08 2B 06 01 04 01 95 18 0A</key>
+	<string>ICE-TEL 規則識別碼</string>
+	<key>06 08 2B 06 01 04 01 AA 60 01</key>
+	<string>時間簽名系統</string>
+	<key>06 08 2B 06 01 05 05 07 01 01</key>
+	<string>憑證授權資訊存取</string>
+	<key>06 08 2B 06 01 05 05 07 01 02</key>
+	<string>生理辨識資訊</string>
+	<key>06 08 2B 06 01 05 05 07 01 03</key>
+	<string>合格憑證準則</string>
+	<key>06 08 2B 06 01 05 05 07 01 04</key>
+	<string>屬性憑證審定識別</string>
+	<key>06 08 2B 06 01 05 05 07 01 05</key>
+	<string>屬性憑證目標</string>
+	<key>06 08 2B 06 01 05 05 07 01 06</key>
+	<string>屬性憑證授權控制</string>
+	<key>06 08 2B 06 01 05 05 07 01 07</key>
+	<string>SBGP IP 位址區塊</string>
+	<key>06 08 2B 06 01 05 05 07 01 08</key>
+	<string>SBGP 自主系統識別碼</string>
+	<key>06 08 2B 06 01 05 05 07 01 09</key>
+	<string>SBGP 路由器識別碼</string>
+	<key>06 08 2B 06 01 05 05 07 01 0A</key>
+	<string>屬性憑證代理伺服器</string>
+	<key>06 08 2B 06 01 05 05 07 01 0B</key>
+	<string>主題資訊存取</string>
+	<key>06 08 2B 06 01 05 05 07 01 0C</key>
+	<string>商標</string>
+	<key>06 08 2B 06 01 05 05 07 02 01</key>
+	<string>憑證實作準則</string>
+	<key>06 08 2B 06 01 05 05 07 02 02</key>
+	<string>使用者通知</string>
+	<key>06 08 2B 06 01 05 05 07 02 03</key>
+	<string>文字通知</string>
+	<key>06 08 2B 06 01 05 05 07 03 01</key>
+	<string>伺服器認證</string>
+	<key>06 08 2B 06 01 05 05 07 03 02</key>
+	<string>用戶端認證</string>
+	<key>06 08 2B 06 01 05 05 07 03 03</key>
+	<string>代碼簽名</string>
+	<key>06 08 2B 06 01 05 05 07 03 04</key>
+	<string>電子郵件保護</string>
+	<key>06 08 2B 06 01 05 05 07 03 05</key>
+	<string>IPSEC 後端系統</string>
+	<key>06 08 2B 06 01 05 05 07 03 06</key>
+	<string>IPSEC 通道</string>
+	<key>06 08 2B 06 01 05 05 07 03 07</key>
+	<string>IPSEC 使用者</string>
+	<key>06 08 2B 06 01 05 05 07 03 08</key>
+	<string>時間戳記</string>
+	<key>06 08 2B 06 01 05 05 07 03 09</key>
+	<string>OCSP 簽名</string>
+	<key>06 08 2B 06 01 05 05 07 03 0A</key>
+	<string>DVCS</string>
+	<key>06 08 2B 06 01 05 05 07 03 0B</key>
+	<string>SBGP AA 伺服器認證</string>
+	<key>06 08 2B 06 01 05 05 07 04 01</key>
+	<string>CA 通訊協定加密憑證</string>
+	<key>06 08 2B 06 01 05 05 07 04 02</key>
+	<string>簽名密鑰配對類型</string>
+	<key>06 08 2B 06 01 05 05 07 04 03</key>
+	<string>加密密鑰配對類型</string>
+	<key>06 08 2B 06 01 05 05 07 04 04</key>
+	<string>偏好的對稱演算法</string>
+	<key>06 08 2B 06 01 05 05 07 04 05</key>
+	<string>CA 密鑰更新簡介</string>
+	<key>06 08 2B 06 01 05 05 07 04 06</key>
+	<string>現用 CRL</string>
+	<key>06 08 2B 06 01 05 05 07 04 07</key>
+	<string>不支援的 OID</string>
+	<key>06 08 2B 06 01 05 05 07 04 08</key>
+	<string>訂閱要求</string>
+	<key>06 08 2B 06 01 05 05 07 04 09</key>
+	<string>訂閱回應</string>
+	<key>06 08 2B 06 01 05 05 07 04 0A</key>
+	<string>密鑰配對參數要求</string>
+	<key>06 08 2B 06 01 05 05 07 04 0B</key>
+	<string>密鑰配對參數回應</string>
+	<key>06 08 2B 06 01 05 05 07 04 0C</key>
+	<string>revPassphrase</string>
+	<key>06 08 2B 06 01 05 05 07 04 0D</key>
+	<string>implicitConfirm</string>
+	<key>06 08 2B 06 01 05 05 07 04 0E</key>
+	<string>confirmWaitTime</string>
+	<key>06 08 2B 06 01 05 05 07 04 0F</key>
+	<string>origPKIMessage</string>
+	<key>06 08 2B 06 01 05 05 07 04 10</key>
+	<string>suppLangTags</string>
+	<key>06 08 2B 06 01 05 05 07 05 01</key>
+	<string>註冊控制選項</string>
+	<key>06 08 2B 06 01 05 05 07 05 02</key>
+	<string>CRMF 註冊簡介</string>
+	<key>06 08 2B 06 01 05 05 07 06 01</key>
+	<string>DES-40</string>
+	<key>06 08 2B 06 01 05 05 07 06 02</key>
+	<string>無簽名</string>
+	<key>06 08 2B 06 01 05 05 07 06 03</key>
+	<string>dh-sig-hmac-sha1</string>
+	<key>06 08 2B 06 01 05 05 07 06 04</key>
+	<string>dh-pop</string>
+	<key>06 08 2B 06 01 05 05 07 08 01</key>
+	<string>個人資料</string>
+	<key>06 08 2B 06 01 05 05 07 08 02</key>
+	<string>使用者群組</string>
+	<key>06 08 2B 06 01 05 05 07 09 01</key>
+	<string>出生日期</string>
+	<key>06 08 2B 06 01 05 05 07 09 02</key>
+	<string>出生地</string>
+	<key>06 08 2B 06 01 05 05 07 09 03</key>
+	<string>筆名</string>
+	<key>06 08 2B 06 01 05 05 07 09 04</key>
+	<string>性別</string>
+	<key>06 08 2B 06 01 05 05 07 09 05</key>
+	<string>國籍</string>
+	<key>06 08 2B 06 01 05 05 07 09 06</key>
+	<string>居住國</string>
+	<key>06 08 2B 06 01 05 05 07 0A 01</key>
+	<string>認證資訊</string>
+	<key>06 08 2B 06 01 05 05 07 0A 02</key>
+	<string>存取身分</string>
+	<key>06 08 2B 06 01 05 05 07 0A 03</key>
+	<string>命令身分</string>
+	<key>06 08 2B 06 01 05 05 07 0A 04</key>
+	<string>群組</string>
+	<key>06 08 2B 06 01 05 05 07 0A 05</key>
+	<string>職位</string>
+	<key>06 08 2B 06 01 05 05 07 0A 06</key>
+	<string>WLAN SSID</string>
+	<key>06 08 2B 06 01 05 05 07 30 01</key>
+	<string>線上憑證的狀態通訊協定</string>
+	<key>06 08 2B 06 01 05 05 07 30 02</key>
+	<string>CA 簽發人</string>
+	<key>06 08 2B 06 01 05 05 07 30 03</key>
+	<string>時間戳記</string>
+	<key>06 08 2B 06 01 05 05 08 01 01</key>
+	<string>HMAC MD5</string>
+	<key>06 08 2B 06 01 05 05 08 01 02</key>
+	<string>HMAC SHA-1</string>
+	<key>06 08 2B 06 01 05 05 08 01 03</key>
+	<string>HMAC Tiger</string>
+	<key>06 08 2B 06 01 05 05 08 02 02</key>
+	<string>IKE 中繼</string>
+	<key>06 08 2B 0C 02 87 73 07 01 02</key>
+	<string>DEC DEA</string>
+	<key>06 08 2B 24 03 01 01 02 01 01</key>
+	<string>DES-CBC ISO Pad</string>
+	<key>06 08 2B 24 03 01 02 01 01 01</key>
+	<string>IDEA-ECB ISO Pad</string>
+	<key>06 08 2B 24 03 01 02 02 01 01</key>
+	<string>IDEA-CBC ISO Pad</string>
+	<key>06 08 2B 24 03 01 03 01 01 01</key>
+	<string>DES3-ECB ISO Pad</string>
+	<key>06 08 2B 24 03 01 03 02 01 01</key>
+	<string>DES3-CBC ISO Pad</string>
+	<key>06 08 60 86 48 01 65 03 02 01</key>
+	<string>GAK 規則識別碼</string>
+	<key>06 08 60 86 48 01 65 03 02 02</key>
+	<string>GAK</string>
+	<key>06 08 60 86 48 01 65 03 02 03</key>
+	<string>延伸功能</string>
+	<key>06 08 60 86 48 01 65 03 02 04</key>
+	<string>密鑰恢復架構</string>
+	<key>06 08 60 86 48 01 65 03 02 05</key>
+	<string>CSOR GAK 延伸功能</string>
+	<key>06 08 60 86 48 01 65 03 04 01</key>
+	<string>AES</string>
+	<key>06 08 60 86 48 01 65 03 04 02</key>
+	<string>SHA</string>
+	<key>06 08 60 86 48 01 86 F8 42 01</key>
+	<string>Netscape 憑證延伸功能</string>
+	<key>06 08 60 86 48 01 86 F8 42 02</key>
+	<string>Netscape 資料類型</string>
+	<key>06 08 60 86 48 01 86 F8 42 03</key>
+	<string>Netscape 目錄目標識別碼</string>
+	<key>06 08 60 86 48 01 86 F8 4D 02</key>
+	<string>Intel CDSA 安全性</string>
+	<key>06 09 02 82 06 01 0A 01 02 02 01</key>
+	<string>DES ECB</string>
+	<key>06 09 02 82 06 01 0A 01 02 02 02</key>
+	<string>DES CBC</string>
+	<key>06 09 02 82 06 01 0A 01 02 02 03</key>
+	<string>DES OFB</string>
+	<key>06 09 02 82 06 01 0A 01 02 02 04</key>
+	<string>DES CFB8</string>
+	<key>06 09 02 82 06 01 0A 01 02 02 05</key>
+	<string>DES CFB64</string>
+	<key>06 09 02 82 06 01 0A 01 02 03 01</key>
+	<string>3DES ECB</string>
+	<key>06 09 02 82 06 01 0A 01 02 03 02</key>
+	<string>3DES CBC</string>
+	<key>06 09 02 82 06 01 0A 01 02 03 03</key>
+	<string>3DES OFB</string>
+	<key>06 09 02 82 06 01 0A 01 02 03 04</key>
+	<string>3DES CFB8</string>
+	<key>06 09 02 82 06 01 0A 01 02 03 05</key>
+	<string>3DES CFB64</string>
+	<key>06 09 02 82 06 01 0A 01 02 05 01</key>
+	<string>IDEA ECB</string>
+	<key>06 09 02 82 06 01 0A 01 02 05 02</key>
+	<string>IDEA CBC</string>
+	<key>06 09 02 82 06 01 0A 01 02 05 03</key>
+	<string>IDEA OFB</string>
+	<key>06 09 02 82 06 01 0A 01 02 05 04</key>
+	<string>IDEA CFB8</string>
+	<key>06 09 02 82 06 01 0A 01 02 05 05</key>
+	<string>IDEA CFB64</string>
+	<key>06 09 2A 24 A0 F2 A0 7D 01 01 02</key>
+	<string>Signet Personal</string>
+	<key>06 09 2A 24 A0 F2 A0 7D 01 01 03</key>
+	<string>Signet Business</string>
+	<key>06 09 2A 24 A0 F2 A0 7D 01 01 04</key>
+	<string>Signet Legal</string>
+	<key>06 09 2A 24 A0 F2 A0 7D 01 01 0A</key>
+	<string>Signet Pilot</string>
+	<key>06 09 2A 24 A0 F2 A0 7D 01 01 0B</key>
+	<string>Signet IntraNet</string>
+	<key>06 09 2A 24 A0 F2 A0 7D 01 01 14</key>
+	<string>Signet 規則識別碼</string>
+	<key>06 09 2A 86 48 82 F7 12 01 02 02</key>
+	<string>Microsoft Kerberos</string>
+	<key>06 09 2A 86 48 86 F6 7D 07 41 00</key>
+	<string>Entrust 版本簡介</string>
+	<key>06 09 2A 86 48 86 F6 7D 07 42 03</key>
+	<string>CAST3-CBC</string>
+	<key>06 09 2A 86 48 86 F6 7D 07 42 0A</key>
+	<string>CAST5-CBC</string>
+	<key>06 09 2A 86 48 86 F6 7D 07 42 0B</key>
+	<string>CAST5-MAC</string>
+	<key>06 09 2A 86 48 86 F6 7D 07 42 0C</key>
+	<string>含 MD5 和 CAST5-CBC 的 PBE</string>
+	<key>06 09 2A 86 48 86 F6 7D 07 42 0D</key>
+	<string>密碼基準 MAC</string>
+	<key>06 09 2A 86 48 86 F6 7D 07 43 0C</key>
+	<string>Entrust 使用者</string>
+	<key>06 09 2A 86 48 86 F6 7D 07 44 00</key>
+	<string>Entrust CA 簡介</string>
+	<key>06 09 2A 86 48 86 F6 7D 07 44 0A</key>
+	<string>屬性憑證</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 01</key>
+	<string>RSA 加密</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 02</key>
+	<string>含 RSA 加密的 MD2</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 03</key>
+	<string>含 RSA 加密的 MD4</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 04</key>
+	<string>含 RSA 加密的 MD5</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 05</key>
+	<string>含 RSA 加密的 SHA-1</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 06</key>
+	<string>RSA-OAEP 加密（SET）</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 07</key>
+	<string>RSA-OAEP 加密</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 08</key>
+	<string>RSA-OAEP-MGF</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 09</key>
+	<string>指定的 RSA-OAEP 標籤</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 0A</key>
+	<string>RSA-PSS 簽名架構</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 0B</key>
+	<string>含 RSA 加密的 SHA-256</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 0C</key>
+	<string>含 RSA 加密的 SHA-384</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 0D</key>
+	<string>含 RSA 加密的 SHA-512</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 01 0E</key>
+	<string>含 RSA 加密的 SHA-224</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 03 01</key>
+	<string>Diffie-Hellman 密鑰協定</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 05 01</key>
+	<string>含 MD2 和 DES-CBC 的 PBE</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 05 03</key>
+	<string>含 MD5 和 DES-CBC 的 PBE</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 05 04</key>
+	<string>含 MD2 和 RC2-CBC 的 PBE</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 05 06</key>
+	<string>含 MD5 和 RC2-CBC 的 PBE</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 05 09</key>
+	<string>含 MD5 和 XOR 的 PBE</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 05 0A</key>
+	<string>含 SHA 和 DES-CBC 的 PBE</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 05 0C</key>
+	<string>PKCS-5 PBKDF2</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 05 0D</key>
+	<string>PKCS-5 PBES2</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 05 0E</key>
+	<string>PKCS-5 PBMAC1</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 07 01</key>
+	<string>資料</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 07 02</key>
+	<string>已簽名資料</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 07 03</key>
+	<string>封裝好的資料</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 07 04</key>
+	<string>已簽名封裝的資料</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 07 05</key>
+	<string>摘要資訊</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 07 06</key>
+	<string>加密的資料</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 07 07</key>
+	<string>含屬性的資料</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 07 08</key>
+	<string>加密的專用密鑰簡介</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 01</key>
+	<string>電子郵件位址</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 02</key>
+	<string>未架構的名稱</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 03</key>
+	<string>內容類型</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 04</key>
+	<string>訊息摘要</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 05</key>
+	<string>簽名時間</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 06</key>
+	<string>副署</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 07</key>
+	<string>詢問的密碼</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 08</key>
+	<string>未架構的地址</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 09</key>
+	<string>延伸的憑證屬性</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 0A</key>
+	<string>簽發人和序號</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 0B</key>
+	<string>密碼核對</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 0C</key>
+	<string>公用密鑰</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 0D</key>
+	<string>簽名描述</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 0E</key>
+	<string>延伸要求</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 0F</key>
+	<string>S/MIME 功能</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 10</key>
+	<string>S/MIME</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 14</key>
+	<string>較易讀取名稱（PKCS-12 適用）</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 15</key>
+	<string>本機密鑰識別碼（PKCS-12 適用）</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 16</key>
+	<string>憑證類型（PKCS-12 適用）</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 09 17</key>
+	<string>CRL 類型（PKCS-12 適用）</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 0C 01</key>
+	<string>PKCS-12 密碼基準加密識別碼</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 0C 02</key>
+	<string>PKCS-12 ESPVK 識別碼</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 0C 03</key>
+	<string>PKCS-12 Bag 識別碼</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 0C 04</key>
+	<string>PKCS-12 憑證 Bag 識別碼</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 0C 05</key>
+	<string>PKCS-12 OID</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 0C 0A</key>
+	<string>PKCS-12 版本 1</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 0F 01</key>
+	<string>PKCS-15 模組</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 0F 02</key>
+	<string>PKCS-15 屬性</string>
+	<key>06 09 2A 86 48 86 F7 0D 01 0F 03</key>
+	<string>PKCS-15 內容類型</string>
+	<key>06 09 2A 86 48 86 F7 12 01 02 02</key>
+	<string>MIT Kerberos V5</string>
+	<key>06 09 2A 86 48 86 F7 14 01 02 81 71</key>
+	<string>寄送機制</string>
+	<key>06 09 2A 86 48 86 F7 14 01 03 00</key>
+	<string>站台定址</string>
+	<key>06 09 2A 86 48 86 F7 14 01 03 0D</key>
+	<string>類比描述語言</string>
+	<key>06 09 2A 86 48 86 F7 14 01 03 0E</key>
+	<string>屬性描述語言</string>
+	<key>06 09 2A 86 48 86 F7 14 01 03 11</key>
+	<string>信箱代理程式</string>
+	<key>06 09 2A 86 48 86 F7 14 01 03 16</key>
+	<string>信箱</string>
+	<key>06 09 2A 86 48 86 F7 14 01 03 17</key>
+	<string>容器</string>
+	<key>06 09 2A 86 48 86 F7 14 01 03 2E</key>
+	<string>郵件收件人</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 01</key>
+	<string>Apple iSign 規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 02</key>
+	<string>Apple X.509 初級規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 03</key>
+	<string>Apple SSL 規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 04</key>
+	<string>Apple 本機憑證產生規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 05</key>
+	<string>Apple 本機 CSR 產生規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 06</key>
+	<string>Apple CRL 撤銷規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 07</key>
+	<string>Apple OCSP 撤銷規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 08</key>
+	<string>Apple S/MIME 規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 09</key>
+	<string>Apple 可延伸的認證規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 0A</key>
+	<string>Apple 軟體更新簽名規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 0B</key>
+	<string>Apple IPsec 規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 0C</key>
+	<string>Apple iChat 規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 0D</key>
+	<string>Apple 資源簽名規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 0E</key>
+	<string>Apple Kerberos 用戶端規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 0F</key>
+	<string>Apple Kerberos 伺服器規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 10</key>
+	<string>Apple 代碼簽名規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 01 11</key>
+	<string>Apple 套件簽名規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 02 01</key>
+	<string>FEE（Fast Elliptic Encryption）</string>
+	<key>06 09 2A 86 48 86 F7 63 64 02 02</key>
+	<string>Apple 安全壓縮（ASC）</string>
+	<key>06 09 2A 86 48 86 F7 63 64 02 03</key>
+	<string>含 MD5 簽名的 FEE</string>
+	<key>06 09 2A 86 48 86 F7 63 64 02 04</key>
+	<string>含 SHA-1 簽名的 FEE</string>
+	<key>06 09 2A 86 48 86 F7 63 64 02 05</key>
+	<string>Apple FEED 加密</string>
+	<key>06 09 2A 86 48 86 F7 63 64 02 06</key>
+	<string>Apple FEED（實驗）</string>
+	<key>06 09 2A 86 48 86 F7 63 64 02 07</key>
+	<string>含 ECDSA 簽名的 FEE</string>
+	<key>06 09 2A 86 48 86 F7 63 64 03 01</key>
+	<string>Apple .Mac 憑證要求</string>
+	<key>06 09 2A 86 48 86 F7 63 64 03 02</key>
+	<string>Apple .Mac 憑證延伸功能</string>
+	<key>06 09 2A 86 48 86 F7 63 64 03 03</key>
+	<string>Apple .Mac 憑證要求值</string>
+	<key>06 09 2A 86 48 86 F7 63 64 04 01</key>
+	<string>Apple 代碼簽名</string>
+	<key>06 09 2A 86 48 86 F7 63 64 04 02</key>
+	<string>Apple iChat 簽名</string>
+	<key>06 09 2A 86 48 86 F7 63 64 04 03</key>
+	<string>Apple iChat 加密</string>
+	<key>06 09 2A 86 48 86 F7 63 64 04 04</key>
+	<string>Apple 系統識別</string>
+	<key>06 09 2A 86 48 86 F7 63 64 05 01</key>
+	<string>Apple 憑證規則</string>
+	<key>06 09 2A 86 48 86 F7 63 64 05 02</key>
+	<string>Apple .Mac 憑證規則</string>
+	<key>06 09 2A 86 48 86 FA 65 01 06 01</key>
+	<string>Identrus 未知規則識別碼</string>
+	<key>06 09 2A 86 48 CE 3D 01 02 03</key>
+	<string>特徵二基準</string>
+	<key>06 09 2B 06 01 04 01 82 37 0A 01</key>
+	<string>憑證信任列表</string>
+	<key>06 09 2B 06 01 04 01 82 37 0A 02</key>
+	<string>下一個更新位置</string>
+	<key>06 09 2B 06 01 04 01 82 37 0A 03</key>
+	<string>增強的密鑰用途</string>
+	<key>06 09 2B 06 01 04 01 82 37 0A 04</key>
+	<string>屬性目標識別碼</string>
+	<key>06 09 2B 06 01 04 01 82 37 0D 01</key>
+	<string>更新的憑證</string>
+	<key>06 09 2B 06 01 04 01 82 37 10 04</key>
+	<string>Microsoft Outlook Express</string>
+	<key>06 09 2B 06 01 04 01 82 37 11 01</key>
+	<string>本機機器密鑰集</string>
+	<key>06 09 2B 06 01 04 01 82 37 14 01</key>
+	<string>自動登記 CTL 用途</string>
+	<key>06 09 2B 06 01 04 01 82 37 14 02</key>
+	<string>登記憑證類型</string>
+	<key>06 09 2B 06 01 04 01 82 37 15 01</key>
+	<string>Microsoft CA 更新的版本</string>
+	<key>06 09 2B 06 01 04 01 82 37 58 01</key>
+	<string>CAPICOM 版本</string>
+	<key>06 09 2B 06 01 04 01 82 37 58 02</key>
+	<string>CAPICOM 屬性</string>
+	<key>06 09 2B 06 01 04 01 82 37 58 03</key>
+	<string>加密的資料</string>
+	<key>06 09 2B 06 01 04 01 97 55 03 01</key>
+	<string>cryptlib 屬性</string>
+	<key>06 09 2B 06 01 04 01 97 55 04 01</key>
+	<string>cryptlib 內容</string>
+	<key>06 09 2B 06 01 04 01 AA 60 01 01</key>
+	<string>時間簽名系統 80</string>
+	<key>06 09 2B 06 01 04 01 AA 60 01 02</key>
+	<string>時間簽名系統 380</string>
+	<key>06 09 2B 06 01 04 01 AA 60 01 03</key>
+	<string>時間簽名系統 400</string>
+	<key>06 09 2B 06 01 04 01 AD 0A 00 03</key>
+	<string>次要實作</string>
+	<key>06 09 2B 06 01 04 01 AD 0A 00 04</key>
+	<string>診斷識別碼</string>
+	<key>06 09 2B 06 01 05 05 07 05 01 01</key>
+	<string>註冊代號</string>
+	<key>06 09 2B 06 01 05 05 07 05 01 02</key>
+	<string>認證者</string>
+	<key>06 09 2B 06 01 05 05 07 05 01 03</key>
+	<string>PKI 發佈簡介</string>
+	<key>06 09 2B 06 01 05 05 07 05 01 04</key>
+	<string>PKI 封存選項</string>
+	<key>06 09 2B 06 01 05 05 07 05 01 05</key>
+	<string>舊的憑證識別碼</string>
+	<key>06 09 2B 06 01 05 05 07 05 01 06</key>
+	<string>通訊協定加密密鑰</string>
+	<key>06 09 2B 06 01 05 05 07 05 01 07</key>
+	<string>交替憑證樣板</string>
+	<key>06 09 2B 06 01 05 05 07 05 01 08</key>
+	<string>WAP WTLS 樣板</string>
+	<key>06 09 2B 06 01 05 05 07 05 02 01</key>
+	<string>UTF-8 配對</string>
+	<key>06 09 2B 06 01 05 05 07 05 02 02</key>
+	<string>憑證要求</string>
+	<key>06 09 2B 06 01 05 05 07 30 01 01</key>
+	<string>OCSP 基本回應</string>
+	<key>06 09 2B 06 01 05 05 07 30 01 02</key>
+	<string>OCSP 現時延伸功能</string>
+	<key>06 09 2B 06 01 05 05 07 30 01 03</key>
+	<string>OCSP CRL 基準</string>
+	<key>06 09 2B 06 01 05 05 07 30 01 04</key>
+	<string>OCSP 回應</string>
+	<key>06 09 2B 06 01 05 05 07 30 01 05</key>
+	<string>OCSP 無撤銷核對</string>
+	<key>06 09 2B 06 01 05 05 07 30 01 06</key>
+	<string>OCSP 封存中斷</string>
+	<key>06 09 2B 06 01 05 05 07 30 01 07</key>
+	<string>OCSP 服務定位器</string>
+	<key>06 09 2B 24 03 03 01 01 84 00 02</key>
+	<string>含 SHA-1 512/L2 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 84 00 03</key>
+	<string>含 SHA-1 512/L3 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 84 00 05</key>
+	<string>含 SHA-1 512/L5 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 84 00 09</key>
+	<string>含 SHA-1 512/L9 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 84 00 11</key>
+	<string>含 SHA-1 512/L11 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 85 00 02</key>
+	<string>含 SHA-1 640/L2 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 85 00 03</key>
+	<string>含 SHA-1 640/L3 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 85 00 05</key>
+	<string>含 SHA-1 640/L5 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 85 00 09</key>
+	<string>含 SHA-1 640/L9 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 85 00 11</key>
+	<string>含 SHA-1 640/L11 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 86 00 02</key>
+	<string>含 SHA-1 768/L2 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 86 00 03</key>
+	<string>含 SHA-1 768/L3 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 86 00 05</key>
+	<string>含 SHA-1 768/L5 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 86 00 09</key>
+	<string>含 SHA-1 768/L9 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 86 00 11</key>
+	<string>含 SHA-1 768/L11 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 87 00 02</key>
+	<string>含 SHA-1 896/L2 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 87 00 03</key>
+	<string>含 SHA-1 896/L3 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 87 00 05</key>
+	<string>含 SHA-1 896/L5 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 87 00 09</key>
+	<string>含 SHA-1 896/L9 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 87 00 11</key>
+	<string>含 SHA-1 896/L11 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 88 00 02</key>
+	<string>含 SHA-1 1024/L2 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 88 00 03</key>
+	<string>含 SHA-1 1024/L3 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 88 00 05</key>
+	<string>含 SHA-1 1024/L5 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 88 00 09</key>
+	<string>含 SHA-1 1024/L9 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 01 88 00 11</key>
+	<string>含 SHA-1 1024/L11 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 84 00 02</key>
+	<string>含 RIPEMD-160 512/L2 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 84 00 03</key>
+	<string>含 RIPEMD-160 512/L3 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 84 00 05</key>
+	<string>含 RIPEMD-160 512/L5 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 84 00 09</key>
+	<string>含 RIPEMD-160 512/L9 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 84 00 11</key>
+	<string>含 RIPEMD-160 512/L11 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 85 00 02</key>
+	<string>含 RIPEMD-160 640/L2 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 85 00 03</key>
+	<string>含 RIPEMD-160 640/L3 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 85 00 05</key>
+	<string>含 RIPEMD-160 640/L5 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 85 00 09</key>
+	<string>含 RIPEMD-160 640/L9 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 85 00 11</key>
+	<string>含 RIPEMD-160 640/L11 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 86 00 02</key>
+	<string>含 RIPEMD-160 768/L2 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 86 00 03</key>
+	<string>含 RIPEMD-160 768/L3 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 86 00 05</key>
+	<string>含 RIPEMD-160 768/L5 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 86 00 09</key>
+	<string>含 RIPEMD-160 768/L9 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 86 00 11</key>
+	<string>含 RIPEMD-160 768/L11 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 87 00 02</key>
+	<string>含 RIPEMD-160 896/L2 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 87 00 03</key>
+	<string>含 RIPEMD-160 896/L3 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 87 00 05</key>
+	<string>含 RIPEMD-160 896/L5 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 87 00 09</key>
+	<string>含 RIPEMD-160 896/L9 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 87 00 11</key>
+	<string>含 RIPEMD-160 896/L11 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 88 00 02</key>
+	<string>含 RIPEMD-160 1024/L2 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 88 00 03</key>
+	<string>含 RIPEMD-160 1024/L3 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 88 00 05</key>
+	<string>含 RIPEMD-160 1024/L5 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 88 00 09</key>
+	<string>含 RIPEMD-160 1024/L9 的 RSA 簽名</string>
+	<key>06 09 2B 24 03 03 01 02 88 00 11</key>
+	<string>含 RIPEMD-160 1024/L11 的 RSA 簽名</string>
+	<key>06 09 60 86 48 01 65 02 01 01 01</key>
+	<string>SDNS 簽名演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 02</key>
+	<string>Fortezza 簽名演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 03</key>
+	<string>SDNS 機密演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 04</key>
+	<string>Fortezza 機密演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 05</key>
+	<string>SDNS 完整演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 06</key>
+	<string>Fortezza 完整演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 07</key>
+	<string>SDNS 代號保護演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 08</key>
+	<string>Fortezza 代號保護演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 09</key>
+	<string>SDNS 密鑰管理演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 0A</key>
+	<string>Fortezza 密鑰管理演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 0B</key>
+	<string>SDNS 密鑰管理和簽名演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 0C</key>
+	<string>Fortezza 密鑰管理和簽名演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 0D</key>
+	<string>Suite A 簽名演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 0E</key>
+	<string>Suite A 機密演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 0F</key>
+	<string>Suite A 完整演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 10</key>
+	<string>Suite A 代號保護演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 11</key>
+	<string>Suite A 密鑰管理演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 12</key>
+	<string>Suite A 密鑰管理和簽名演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 13</key>
+	<string>Fortezza 更新後的簽名演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 14</key>
+	<string>Fortezza 密鑰管理和更新後的簽名演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 15</key>
+	<string>Fortezza 更新後的完整演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 16</key>
+	<string>密鑰交換演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 17</key>
+	<string>Fortezza Wrap80 演算法</string>
+	<key>06 09 60 86 48 01 65 02 01 01 18</key>
+	<string>密鑰加密演算法（KEA）</string>
+	<key>06 09 60 86 48 01 65 02 01 02 01</key>
+	<string>RFC 822 訊息格式</string>
+	<key>06 09 60 86 48 01 65 02 01 02 02</key>
+	<string>沒有內容</string>
+	<key>06 09 60 86 48 01 65 02 01 02 03</key>
+	<string>CSP 內容類型</string>
+	<key>06 09 60 86 48 01 65 02 01 02 2A</key>
+	<string>MSP Rev 3 內容類型</string>
+	<key>06 09 60 86 48 01 65 02 01 02 30</key>
+	<string>MSP 內容類型</string>
+	<key>06 09 60 86 48 01 65 02 01 02 31</key>
+	<string>MSP Rekey 代理通訊協定</string>
+	<key>06 09 60 86 48 01 65 02 01 02 32</key>
+	<string>MSP MMP</string>
+	<key>06 09 60 86 48 01 65 02 01 02 42</key>
+	<string>MSP Rev 3.1 內容類型</string>
+	<key>06 09 60 86 48 01 65 02 01 02 48</key>
+	<string>轉發的 MSP 訊息正文部分</string>
+	<key>06 09 60 86 48 01 65 02 01 02 49</key>
+	<string>MSP 轉發的訊息參數</string>
+	<key>06 09 60 86 48 01 65 02 01 02 50</key>
+	<string>轉發的 CSP 訊息正文部分</string>
+	<key>06 09 60 86 48 01 65 02 01 02 51</key>
+	<string>CSP 轉發的訊息參數</string>
+	<key>06 09 60 86 48 01 65 02 01 02 52</key>
+	<string>MSP MMP2</string>
+	<key>06 09 60 86 48 01 65 02 01 03 01</key>
+	<string>SDNS 安全性規則</string>
+	<key>06 09 60 86 48 01 65 02 01 03 02</key>
+	<string>SDNS PRBAC</string>
+	<key>06 09 60 86 48 01 65 02 01 03 03</key>
+	<string>Mosaic PRBAC</string>
+	<key>06 09 60 86 48 01 65 02 01 03 0A</key>
+	<string>安全性規則</string>
+	<key>06 09 60 86 48 01 65 02 01 03 0B</key>
+	<string>genser</string>
+	<key>06 09 60 86 48 01 65 02 01 03 0C</key>
+	<string>預設安全性規則</string>
+	<key>06 09 60 86 48 01 65 02 01 03 0D</key>
+	<string>capcoMarkings</string>
+	<key>06 09 60 86 48 01 65 02 01 05 01</key>
+	<string>SDNS 密鑰管理憑證</string>
+	<key>06 09 60 86 48 01 65 02 01 05 02</key>
+	<string>SDNS 使用者簽名憑證</string>
+	<key>06 09 60 86 48 01 65 02 01 05 03</key>
+	<string>SDNS 密鑰管理和簽名憑證</string>
+	<key>06 09 60 86 48 01 65 02 01 05 04</key>
+	<string>Fortezza 密鑰管理憑證</string>
+	<key>06 09 60 86 48 01 65 02 01 05 05</key>
+	<string>Fortezza 密鑰管理和簽名憑證</string>
+	<key>06 09 60 86 48 01 65 02 01 05 06</key>
+	<string>Fortezza 使用者簽名憑證</string>
+	<key>06 09 60 86 48 01 65 02 01 05 07</key>
+	<string>Fortezza CA 簽名憑證</string>
+	<key>06 09 60 86 48 01 65 02 01 05 08</key>
+	<string>SDNS CA 簽名憑證</string>
+	<key>06 09 60 86 48 01 65 02 01 05 0A</key>
+	<string>輔助向量</string>
+	<key>06 09 60 86 48 01 65 02 01 05 0B</key>
+	<string>接受規則</string>
+	<key>06 09 60 86 48 01 65 02 01 05 0C</key>
+	<string>成員關係</string>
+	<key>06 09 60 86 48 01 65 02 01 05 0D</key>
+	<string>管理者</string>
+	<key>06 09 60 86 48 01 65 02 01 05 0E</key>
+	<string>alid</string>
+	<key>06 09 60 86 48 01 65 02 01 05 14</key>
+	<string>janUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 15</key>
+	<string>febUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 16</key>
+	<string>marUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 17</key>
+	<string>aprUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 18</key>
+	<string>mayUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 19</key>
+	<string>junUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 1A</key>
+	<string>julUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 1B</key>
+	<string>augUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 1C</key>
+	<string>sepUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 1D</key>
+	<string>octUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 1E</key>
+	<string>novUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 1F</key>
+	<string>decUKMs</string>
+	<key>06 09 60 86 48 01 65 02 01 05 28</key>
+	<string>元 SDNS CKL</string>
+	<key>06 09 60 86 48 01 65 02 01 05 29</key>
+	<string>SDNS CKL</string>
+	<key>06 09 60 86 48 01 65 02 01 05 2A</key>
+	<string>元 SDNS 簽名 CKL</string>
+	<key>06 09 60 86 48 01 65 02 01 05 2B</key>
+	<string>SDNS 簽名 CKL</string>
+	<key>06 09 60 86 48 01 65 02 01 05 2C</key>
+	<string>SDNS 憑證撤銷列表</string>
+	<key>06 09 60 86 48 01 65 02 01 05 2D</key>
+	<string>Fortezza 憑證撤銷列表</string>
+	<key>06 09 60 86 48 01 65 02 01 05 2E</key>
+	<string>Fortezza CKL</string>
+	<key>06 09 60 86 48 01 65 02 01 05 2F</key>
+	<string>免除的位址處理器</string>
+	<key>06 09 60 86 48 01 65 02 01 05 30</key>
+	<string>Guard</string>
+	<key>06 09 60 86 48 01 65 02 01 05 31</key>
+	<string>演算法支援</string>
+	<key>06 09 60 86 48 01 65 02 01 05 32</key>
+	<string>Suite A 密鑰管理憑證</string>
+	<key>06 09 60 86 48 01 65 02 01 05 33</key>
+	<string>Suite A 密鑰管理和簽名憑證</string>
+	<key>06 09 60 86 48 01 65 02 01 05 34</key>
+	<string>Suite A 使用者簽名憑證</string>
+	<key>06 09 60 86 48 01 65 02 01 05 35</key>
+	<string>PRBAC 簡介</string>
+	<key>06 09 60 86 48 01 65 02 01 05 36</key>
+	<string>PRBAC CA 限制</string>
+	<key>06 09 60 86 48 01 65 02 01 05 37</key>
+	<string>簽名或密鑰管理權限</string>
+	<key>06 09 60 86 48 01 65 02 01 05 38</key>
+	<string>一般權限</string>
+	<key>06 09 60 86 48 01 65 02 01 05 39</key>
+	<string>標注的屬性</string>
+	<key>06 09 60 86 48 01 65 02 01 05 3A</key>
+	<string>規則資訊檔案</string>
+	<key>06 09 60 86 48 01 65 02 01 05 3B</key>
+	<string>Sec 規則資訊檔案</string>
+	<key>06 09 60 86 48 01 65 02 01 05 3C</key>
+	<string>CA 清除限制</string>
+	<key>06 09 60 86 48 01 65 02 01 07 01</key>
+	<string>CSP 延伸功能</string>
+	<key>06 09 60 86 48 01 65 02 01 08 01</key>
+	<string>ISSI 安全性類別</string>
+	<key>06 09 60 86 48 01 65 02 01 08 02</key>
+	<string>標準安全性標籤權限</string>
+	<key>06 09 60 86 48 01 65 02 01 0A 01</key>
+	<string>簽名權限</string>
+	<key>06 09 60 86 48 01 65 02 01 0A 02</key>
+	<string>密鑰管理權限</string>
+	<key>06 09 60 86 48 01 65 02 01 0A 03</key>
+	<string>命名標記的設定權限</string>
+	<key>06 09 60 86 48 01 65 02 01 0B 01</key>
+	<string>UK 示範</string>
+	<key>06 09 60 86 48 01 65 02 01 0B 02</key>
+	<string>美國國防部類別 2</string>
+	<key>06 09 60 86 48 01 65 02 01 0B 03</key>
+	<string>美式中型控製器</string>
+	<key>06 09 60 86 48 01 65 02 01 0B 04</key>
+	<string>美國國防部類別 4</string>
+	<key>06 09 60 86 48 01 65 02 01 0B 05</key>
+	<string>美國國防部類別 3</string>
+	<key>06 09 60 86 48 01 65 02 01 0B 06</key>
+	<string>美國國防部類別 5</string>
+	<key>06 09 60 86 48 01 65 02 01 0B 09</key>
+	<string>美國國防部 PKI 類別 3</string>
+	<key>06 09 60 86 48 01 65 02 01 0C 00</key>
+	<string>測試安全性規則</string>
+	<key>06 09 60 86 48 01 65 02 01 0C 02</key>
+	<string>測試 CRL 輸入</string>
+	<key>06 09 60 86 48 01 65 03 02 02 01</key>
+	<string>KRA 密鑰</string>
+	<key>06 09 60 86 48 01 65 03 02 03 01</key>
+	<string>密鑰恢復技術</string>
+	<key>06 09 60 86 48 01 65 03 02 03 02</key>
+	<string>可以密鑰恢復</string>
+	<key>06 09 60 86 48 01 65 03 02 03 03</key>
+	<string>密鑰恢復</string>
+	<key>06 09 60 86 48 01 65 03 04 01 01</key>
+	<string>AES 128-ECB</string>
+	<key>06 09 60 86 48 01 65 03 04 01 02</key>
+	<string>AES 128-CBC</string>
+	<key>06 09 60 86 48 01 65 03 04 01 03</key>
+	<string>AES 128-OFB</string>
+	<key>06 09 60 86 48 01 65 03 04 01 04</key>
+	<string>AES 128-CFB</string>
+	<key>06 09 60 86 48 01 65 03 04 01 15</key>
+	<string>AES 192-ECB</string>
+	<key>06 09 60 86 48 01 65 03 04 01 16</key>
+	<string>AES 192-CBC</string>
+	<key>06 09 60 86 48 01 65 03 04 01 17</key>
+	<string>AES 192-OFB</string>
+	<key>06 09 60 86 48 01 65 03 04 01 18</key>
+	<string>AES 192-CFB</string>
+	<key>06 09 60 86 48 01 65 03 04 01 29</key>
+	<string>AES 256-ECB</string>
+	<key>06 09 60 86 48 01 65 03 04 01 2A</key>
+	<string>AES 256-CBC</string>
+	<key>06 09 60 86 48 01 65 03 04 01 2B</key>
+	<string>AES 256-OFB</string>
+	<key>06 09 60 86 48 01 65 03 04 01 2C</key>
+	<string>AES 256-CFB</string>
+	<key>06 09 60 86 48 01 65 03 04 02 01</key>
+	<string>SHA-256</string>
+	<key>06 09 60 86 48 01 65 03 04 02 02</key>
+	<string>SHA-384</string>
+	<key>06 09 60 86 48 01 65 03 04 02 03</key>
+	<string>SHA-512</string>
+	<key>06 09 60 86 48 01 65 03 04 02 04</key>
+	<string>SHA-224</string>
+	<key>06 09 60 86 48 01 86 F8 37 01 09</key>
+	<string>PKI</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 01</key>
+	<string>Netscape 憑證類型</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 02</key>
+	<string>Netscape 基本 URL</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 03</key>
+	<string>Netscape 撤銷 URL</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 04</key>
+	<string>Netscape CA 撤銷 URL</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 05</key>
+	<string>Netscape CRL 下載 URL</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 06</key>
+	<string>Netscape CA 憑證下載 URL</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 07</key>
+	<string>Netscape 憑證更新 URL</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 08</key>
+	<string>Netscape CA 規則 URL</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 09</key>
+	<string>Netscape 憑證首頁 URL</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 0A</key>
+	<string>Netscape 憑證的實體標誌</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 0B</key>
+	<string>Netscape 憑證的使用者圖片</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 0C</key>
+	<string>Netscape SSL 伺服器名稱</string>
+	<key>06 09 60 86 48 01 86 F8 42 01 0D</key>
+	<string>Netscape 憑證說明</string>
+	<key>06 09 60 86 48 01 86 F8 42 02 01</key>
+	<string>image/GIF</string>
+	<key>06 09 60 86 48 01 86 F8 42 02 02</key>
+	<string>image/JPEG</string>
+	<key>06 09 60 86 48 01 86 F8 42 02 03</key>
+	<string>URL</string>
+	<key>06 09 60 86 48 01 86 F8 42 02 04</key>
+	<string>text/HTML</string>
+	<key>06 09 60 86 48 01 86 F8 42 02 05</key>
+	<string>Netscape 憑證順序</string>
+	<key>06 09 60 86 48 01 86 F8 42 02 06</key>
+	<string>Netscape 憑證 URL</string>
+	<key>06 09 60 86 48 01 86 F8 42 03 01</key>
+	<string>LDAP 定義</string>
+	<key>06 09 60 86 48 01 86 F8 42 04 01</key>
+	<string>伺服器通道加密</string>
+	<key>06 09 60 86 48 01 86 F8 4D 02 01</key>
+	<string>Intel CDSA 安全性格式</string>
+	<key>06 0A 09 92 26 89 93 F2 2C 64 01 01</key>
+	<string>使用者識別碼</string>
+	<key>06 0A 09 92 26 89 93 F2 2C 64 01 03</key>
+	<string>RFC822 信箱</string>
+	<key>06 0A 09 92 26 89 93 F2 2C 64 01 19</key>
+	<string>網域組件</string>
+	<key>06 0A 2A 24 A4 97 A3 53 01 64 01 01</key>
+	<string>憑證的澳洲規則識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 0F 01</key>
+	<string>簽名資料優先</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 0F 02</key>
+	<string>不能再解密</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 0F 03</key>
+	<string>接受要求</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 0F 04</key>
+	<string>接受</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 0F 05</key>
+	<string>內容提示</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 0F 06</key>
+	<string>郵件列表擴充總覽</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 10 00</key>
+	<string>S/MIME 模組</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 10 01</key>
+	<string>S/MIME 內容類型</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 10 02</key>
+	<string>S/MIME 認證的屬性</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 10 03</key>
+	<string>S/MIME 演算法</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 10 04</key>
+	<string>S/MIME 憑證分配</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 10 05</key>
+	<string>S/MIME 簽名規則辨識符號</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 10 09</key>
+	<string>S/MIME 簽名類型識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 10 0B</key>
+	<string>S/MIME 功能</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 16 01</key>
+	<string>X.509 憑證（PKCS-12 適用）</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 16 02</key>
+	<string>SDSI 憑證（PKCS-12 適用）</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 09 17 01</key>
+	<string>X.509 CRL（PKCS-12 適用）</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 01 01</key>
+	<string>含 SHA-1 和 128 位元 RC4 的 PBE</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 01 02</key>
+	<string>含 SHA-1 和 40 位元 RC4 的 PBE</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 01 03</key>
+	<string>含 SHA-1 和 3-Key Triple DES-CBC 的 PBE</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 01 04</key>
+	<string>含 SHA-1 和 2-Key Triple DES-CBC 的 PBE</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 01 05</key>
+	<string>含 SHA-1 和 128 位元 RC2-CBC 的 PBE</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 01 06</key>
+	<string>含 SHA-1 和 40 位元 RC2-CBC 的 PBE</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 02 01</key>
+	<string>PKCS-12 PKCS-8 密鑰屏蔽</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 03 01</key>
+	<string>PKCS-12 密鑰 Bag 識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 03 02</key>
+	<string>PKCS-12 憑證和 CRL Bag 識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 03 03</key>
+	<string>PKCS-12 機密 Bag 識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 03 04</key>
+	<string>PKCS-12 安全內容識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 03 05</key>
+	<string>PKCS-12 PKCS-8 屏蔽密鑰 Bag 識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 04 01</key>
+	<string>PKCS-12 X.509 憑證和 CRL Bag 識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 04 02</key>
+	<string>PKCS-12 SDSI 憑證 Bag 識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 05 01</key>
+	<string>PKCS-12 密碼基準加密識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 05 02</key>
+	<string>PKCS-12 封裝識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 05 03</key>
+	<string>PKCS-12 簽名識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0C 0A 01</key>
+	<string>PKCS-12 Bag 識別碼</string>
+	<key>06 0A 2A 86 48 86 F7 0D 01 0F 03 01</key>
+	<string>PKCS-15 內容</string>
+	<key>06 0A 2A 86 48 86 F7 12 01 02 02 03</key>
+	<string>MIT 使用者對使用者 Kerberos</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 01 01</key>
+	<string>Apple .Mac 識別憑證要求</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 01 02</key>
+	<string>Apple .Mac 電子郵件簽名憑證要求</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 01 03</key>
+	<string>Apple .Mac 電子郵件加密憑證要求</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 01 04</key>
+	<string>Apple .Mac 封存列表要求</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 01 05</key>
+	<string>Apple .Mac 封存儲存要求</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 01 06</key>
+	<string>Apple .Mac 封存擷取要求</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 01 07</key>
+	<string>Apple .Mac 封存移除要求</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 02 01</key>
+	<string>Apple .Mac 識別</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 02 02</key>
+	<string>Apple .Mac 電子郵件簽名</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 02 03</key>
+	<string>Apple .Mac 電子郵件加密</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 03 01</key>
+	<string>使用者名稱</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 03 02</key>
+	<string>密碼</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 03 03</key>
+	<string>主機名稱</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 03 04</key>
+	<string>更新旗標</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 03 03 05</key>
+	<string>非同步旗標</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 04 01 01</key>
+	<string>Apple 代碼簽名（開發）</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 04 01 02</key>
+	<string>Apple 軟體更新簽名</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 04 01 03</key>
+	<string>Apple 代碼簽名（保留）</string>
+	<key>06 0A 2A 86 48 86 F7 63 64 04 01 04</key>
+	<string>Apple 資源簽名</string>
+	<key>06 0A 2A 86 48 CE 3D 01 02 03 01</key>
+	<string>Null 基準</string>
+	<key>06 0A 2A 86 48 CE 3D 01 02 03 02</key>
+	<string>三項式基準</string>
+	<key>06 0A 2A 86 48 CE 3D 01 02 03 03</key>
+	<string>五項式基準</string>
+	<key>06 0A 2B 06 01 04 01 81 3C 07 01 01</key>
+	<string>Ascom</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 04</key>
+	<string>SPC 間接資料環境</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 0A</key>
+	<string>SPC 代理簡介</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 0B</key>
+	<string>SPC 語句類型</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 0C</key>
+	<string>SPC Opus 簡介</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 0E</key>
+	<string>SPC 憑證延伸功能</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 0F</key>
+	<string>SPC PE 圖像資料</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 14</key>
+	<string>SPC 連結（類型 1）</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 15</key>
+	<string>單獨的代碼簽名</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 16</key>
+	<string>商業代碼簽名</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 19</key>
+	<string>SPC 連結（類型 2）</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 1A</key>
+	<string>SPC 最小標準</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 1B</key>
+	<string>SPC 金融標準</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 01 1C</key>
+	<string>SPC 連結（類型 3）</string>
+	<key>06 0A 2B 06 01 04 01 82 37 02 02 0A</key>
+	<string>NTLM 安全性支援供應商</string>
+	<key>06 0A 2B 06 01 04 01 82 37 03 02 01</key>
+	<string>時間戳記副署</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 01 01</key>
+	<string>分類的 CTL 延伸功能</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 01</key>
+	<string>憑證信任列表簽名</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 02</key>
+	<string>時間戳記簽名</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 03</key>
+	<string>伺服器通道加密</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 04</key>
+	<string>加密的檔案系統</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 05</key>
+	<string>Windows 硬體相容</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 06</key>
+	<string>NT5 簽名</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 07</key>
+	<string>Windows 硬體 OEM 簽名</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 08</key>
+	<string>嵌入的 NT 簽名</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 09</key>
+	<string>受信任的根列表簽名</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 0A</key>
+	<string>合格的從屬關係</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 0B</key>
+	<string>密鑰恢復</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 03 0C</key>
+	<string>文件簽名</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 04 01</key>
+	<string>是/否信任屬性</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 05 01</key>
+	<string>Microsoft 音樂 DRM</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 05 02</key>
+	<string>Microsoft DRM 差別</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 06 01</key>
+	<string>Microsoft 授權</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0A 06 02</key>
+	<string>Microsoft 授權伺服器</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0D 02 01</key>
+	<string>登記姓名/數值配對</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0D 02 02</key>
+	<string>登記 CSP</string>
+	<key>06 0A 2B 06 01 04 01 82 37 0D 02 03</key>
+	<string>OS 版本</string>
+	<key>06 0A 2B 06 01 04 01 82 37 14 02 01</key>
+	<string>登記代理程式</string>
+	<key>06 0A 2B 06 01 04 01 82 37 14 02 02</key>
+	<string>智慧卡登錄</string>
+	<key>06 0A 2B 06 01 04 01 82 37 14 02 03</key>
+	<string>NT 主要名稱</string>
+	<key>06 0A 2B 06 01 04 01 82 37 58 02 01</key>
+	<string>文件名稱</string>
+	<key>06 0A 2B 06 01 04 01 82 37 58 02 02</key>
+	<string>文件描述</string>
+	<key>06 0A 2B 06 01 04 01 82 37 58 03 01</key>
+	<string>加密內容</string>
+	<key>06 0A 2B 06 01 04 01 92 7C 0A 01 01</key>
+	<string>UNINETT 規則識別碼</string>
+	<key>06 0A 2B 06 01 04 01 95 62 01 01 01</key>
+	<string>ICE-TEL CA 規則識別碼</string>
+	<key>06 0A 2B 06 01 04 01 97 55 01 01 01</key>
+	<string>Blowfish-ECB</string>
+	<key>06 0A 2B 06 01 04 01 97 55 01 01 02</key>
+	<string>Blowfish-CBC</string>
+	<key>06 0A 2B 06 01 04 01 97 55 01 01 03</key>
+	<string>Blowfish-CFB</string>
+	<key>06 0A 2B 06 01 04 01 97 55 01 01 04</key>
+	<string>Blowfish-OFB</string>
+	<key>06 0A 2B 06 01 04 01 97 55 01 02 01</key>
+	<string>ElGamal</string>
+	<key>06 0A 2B 06 01 04 01 97 55 03 01 01</key>
+	<string>cryptlib 存在檢查</string>
+	<key>06 0A 2B 06 01 04 01 97 55 03 01 02</key>
+	<string>OCSP 回應 RTCS</string>
+	<key>06 0A 2B 06 01 04 01 97 55 03 01 03</key>
+	<string>延伸的 OCSP 回應 RTCS</string>
+	<key>06 0A 2B 06 01 04 01 97 55 03 01 04</key>
+	<string>CRL 延伸的原因</string>
+	<key>06 0A 2B 06 01 04 01 97 55 03 01 05</key>
+	<string>密鑰功能</string>
+	<key>06 0A 2B 06 01 04 01 97 55 03 01 06</key>
+	<string>PKI Boot</string>
+	<key>06 0A 2B 06 01 04 01 97 55 04 01 01</key>
+	<string>cryptlib 設定資料</string>
+	<key>06 0A 2B 06 01 04 01 97 55 04 01 02</key>
+	<string>cryptlib 使用者索引</string>
+	<key>06 0A 2B 06 01 04 01 97 55 04 01 03</key>
+	<string>cryptlib 使用者簡介</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 00</key>
+	<string>NASP</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 01</key>
+	<string>ELCO</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 02</key>
+	<string>TK</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 03</key>
+	<string>DSAP</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 04</key>
+	<string>SSSS</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 05</key>
+	<string>DNASP</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 06</key>
+	<string>BYEMAN</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 07</key>
+	<string>REL-US</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 08</key>
+	<string>REL-AUS</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 09</key>
+	<string>REL-CAN</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 0A</key>
+	<string>REL-UK</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 0B</key>
+	<string>REL-NZ</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0A 0C</key>
+	<string>一般</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0B 00</key>
+	<string>genserNations</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0B 01</key>
+	<string>genserComsec</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0B 02</key>
+	<string>genserAcquisition</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0B 03</key>
+	<string>genserSecurityCategories</string>
+	<key>06 0A 60 86 48 01 65 02 01 03 0D 00</key>
+	<string>capcoSecurityCategories</string>
+	<key>06 0A 60 86 48 01 65 02 01 07 01 00</key>
+	<string>cspCsExtn</string>
+	<key>06 0A 60 86 48 01 65 02 01 0C 00 01</key>
+	<string>TSP1</string>
+	<key>06 0A 60 86 48 01 65 02 01 0C 00 02</key>
+	<string>TSP2</string>
+	<key>06 0A 60 86 48 01 65 02 01 0C 00 03</key>
+	<string>Kafka</string>
+	<key>06 0A 60 86 48 01 65 02 01 0C 01 01</key>
+	<string>TCP1</string>
+	<key>06 0A 60 86 48 01 65 03 02 01 03 01</key>
+	<string>FBCA 基本級規則識別碼</string>
+	<key>06 0A 60 86 48 01 65 03 02 01 03 02</key>
+	<string>FBCA 初級規則識別碼</string>
+	<key>06 0A 60 86 48 01 65 03 02 01 03 03</key>
+	<string>FBCA 中級規則識別碼</string>
+	<key>06 0A 60 86 48 01 65 03 02 01 03 04</key>
+	<string>FBCA 高級規則識別碼</string>
+	<key>06 0A 60 86 48 01 86 F8 37 01 02 08</key>
+	<string>Novell 演算法</string>
+	<key>06 0A 60 86 48 01 86 F8 37 01 09 04</key>
+	<string>PKI 屬性類型</string>
+	<key>06 0A 60 86 48 01 86 F8 42 03 01 01</key>
+	<string>車牌</string>
+	<key>06 0A 60 86 48 01 86 F8 42 03 01 02</key>
+	<string>部門編號</string>
+	<key>06 0A 60 86 48 01 86 F8 42 03 01 03</key>
+	<string>雇員編號</string>
+	<key>06 0A 60 86 48 01 86 F8 42 03 01 04</key>
+	<string>雇員類型</string>
+	<key>06 0A 60 86 48 01 86 F8 42 03 02 02</key>
+	<string>Intranet 的組織個人</string>
+	<key>06 0A 60 86 48 01 86 F8 45 01 06 03</key>
+	<string>Verisign CZAG</string>
+	<key>06 0A 60 86 48 01 86 F8 45 01 06 06</key>
+	<string>Verisign 收件匣</string>
+	<key>06 0A 60 86 48 01 86 F8 45 01 06 0B</key>
+	<string>未知的 Verisign VPN 延伸功能</string>
+	<key>06 0A 60 86 48 01 86 F8 45 01 06 0D</key>
+	<string>未知的 Verisign VPN 延伸功能</string>
+	<key>06 0A 60 86 48 01 86 F8 45 01 08 01</key>
+	<string>Verisign SGC CA</string>
+	<key>06 0A 60 86 48 01 86 F8 4D 02 02 05</key>
+	<string>Intel CDSA 安全性演算法</string>
+	<key>06 0B 2A 83 08 8C 1A 4B 3D 01 01 01</key>
+	<string>對稱加密演算法</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 01</key>
+	<string>加解密訊息語法</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 02</key>
+	<string>增強的安全性服務</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 03</key>
+	<string>S/MIME 目標識別碼</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 04</key>
+	<string>S/MIME V3 訊息</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 05</key>
+	<string>ETS 電子簽名 88</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 06</key>
+	<string>ETS 電子簽名 97</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 07</key>
+	<string>ETS 電子簽名規則 88</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 08</key>
+	<string>ETS 電子簽名規則 97</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 09</key>
+	<string>id-mod-certdist</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 0A</key>
+	<string>id-mod-domsec</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 0B</key>
+	<string>id-mod-compress</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 0C</key>
+	<string>id-mod-symkeydist</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 0D</key>
+	<string>id-mod-cek-reuse</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 0E</key>
+	<string>id-mod-cms-2001</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 0F</key>
+	<string>id-mod-v1AttrCert</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 10</key>
+	<string>id-mod-cmsalg-2001</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 11</key>
+	<string>id-mod-cms-pwri-88</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 12</key>
+	<string>id-mod-cms-pwri-97</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 13</key>
+	<string>id-mod-cms-aes</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 14</key>
+	<string>id-mod-cms-rsaes-oaep</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 00 15</key>
+	<string>id-mod-msg-v3dot1</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 01</key>
+	<string>id-ct-receipt</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 02</key>
+	<string>id-ct-authData</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 03</key>
+	<string>id-ct-publishCert</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 04</key>
+	<string>id-ct-TSTInfo</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 05</key>
+	<string>id-ct-TDTInfo</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 06</key>
+	<string>id-ct-contentInfo</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 07</key>
+	<string>id-ct-DVCSRequestData</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 08</key>
+	<string>id-ct-DVCSResponseData</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 09</key>
+	<string>id-ct-compressedData</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 0A</key>
+	<string>id-ct-svcp-certValRequest</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 0B</key>
+	<string>id-ct-svcp-certValResponse</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 0C</key>
+	<string>id-ct-svcp-valPolRequest</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 0D</key>
+	<string>id-ct-svcp-valPolResponse</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 0E</key>
+	<string>id-ct-attrCertEncAttrs</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 01 0F</key>
+	<string>id-ct-TSReq</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 01</key>
+	<string>id-aa-receiptRequest</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 02</key>
+	<string>id-aa-securityLabel</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 03</key>
+	<string>id-aa-mlExpandHistory</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 04</key>
+	<string>id-aa-contentHint</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 05</key>
+	<string>id-aa-msgSigDigest</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 06</key>
+	<string>id-aa-encapContentType</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 07</key>
+	<string>id-aa-contentIdentifier</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 08</key>
+	<string>id-aa-macValue</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 09</key>
+	<string>id-aa-equivalentLabels</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 0A</key>
+	<string>id-aa-contentReference</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 0B</key>
+	<string>id-aa-encrypKeyPref</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 0C</key>
+	<string>id-aa-signingCertificate</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 0D</key>
+	<string>id-aa-smimeEncryptCerts</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 0E</key>
+	<string>id-aa-timeStampToken</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 0F</key>
+	<string>id-aa-ets-sigPolicyId</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 10</key>
+	<string>id-aa-ets-commitmentType</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 11</key>
+	<string>id-aa-ets-signerLocation</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 12</key>
+	<string>id-aa-ets-signerAttr</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 13</key>
+	<string>id-aa-ets-otherSigCert</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 14</key>
+	<string>id-aa-ets-contentTimestamp</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 15</key>
+	<string>id-aa-ets-CertificateRefs</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 16</key>
+	<string>id-aa-ets-RevocationRefs</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 17</key>
+	<string>id-aa-ets-certValues</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 18</key>
+	<string>id-aa-ets-revocationValues</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 19</key>
+	<string>id-aa-ets-escTimeStamp</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 1A</key>
+	<string>id-aa-ets-certCRLTimestamp</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 1B</key>
+	<string>id-aa-ets-archiveTimeStamp</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 1C</key>
+	<string>id-aa-signatureType</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 1D</key>
+	<string>id-aa-dvcs-dvc</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 1E</key>
+	<string>id-aa-CEKReference</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 1F</key>
+	<string>id-aa-maxCEKDecrypts</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 20</key>
+	<string>id-aa-KEKDerivationAlg</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 21</key>
+	<string>id-aa-intendedRecipients</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 02 22</key>
+	<string>id-aa-cmc-unsignedData</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 01</key>
+	<string>id-alg-ESDHwith3DES</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 02</key>
+	<string>id-alg-ESDHwithRC2</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 03</key>
+	<string>id-alg-3DESwrap</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 04</key>
+	<string>id-alg-RC2wrap</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 05</key>
+	<string>id-alg-ESDH</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 06</key>
+	<string>id-alg-CMS3DESwrap</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 07</key>
+	<string>id-alg-CMSRC2wrap</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 08</key>
+	<string>id-alg-zlib</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 09</key>
+	<string>id-alg-PWRI-KEK</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 0A</key>
+	<string>id-alg-SSDH</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 0B</key>
+	<string>id-alg-HMACwith3DESwrap</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 03 0C</key>
+	<string>id-alg-HMACwithAESwrap</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 04 01</key>
+	<string>LDAP 憑證分配</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 05 01</key>
+	<string>id-spq-ets-sqt-uri</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 05 02</key>
+	<string>id-spq-ets-sqt-unotice</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 06 01</key>
+	<string>id-cti-ets-proofOfOrigin</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 06 02</key>
+	<string>id-cti-ets-proofOfReceipt</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 06 03</key>
+	<string>id-cti-ets-proofOfDelivery</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 06 04</key>
+	<string>id-cti-ets-proofOfSender</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 06 05</key>
+	<string>id-cti-ets-proofOfApproval</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 06 06</key>
+	<string>id-cti-ets-proofOfCreation</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 09 01</key>
+	<string>創始人簽名</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 09 02</key>
+	<string>網域簽名</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 09 03</key>
+	<string>附加的屬性簽名</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 09 04</key>
+	<string>複查簽名</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 09 10 0B 01</key>
+	<string>內部優先二進位</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 05 01 01</key>
+	<string>含 SHA-1 和 128 位元 RC4 的 PKCS-12 PBE </string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 05 01 02</key>
+	<string>含 SHA-1 和 40 位元 RC4 的 PKCS-12 PBE</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 05 01 03</key>
+	<string>含 SHA-1 和 Triple DES-CBC 的 PKCS-12 PBE</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 05 01 04</key>
+	<string>含 SHA-1 和 128 位元 RC2-CBC 的 PKCS-12 PBE</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 05 01 05</key>
+	<string>含 SHA-1 和 40 位元 RC2-CBC 的 PKCS-12 PBE</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 05 01 06</key>
+	<string>含 SHA-1 和 RC4 的 PKCS-12 PBE </string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 05 01 07</key>
+	<string>含 SHA-1 和 RC2-CBC 的 PKCS-12 PBE</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 05 02 01</key>
+	<string>含 128 位元 RC4 的 PKCS-12 RSA 加密</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 05 02 02</key>
+	<string>含 40 位元 RC4 的 PKCS-12 RSA 加密</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 05 02 03</key>
+	<string>含 Triple DES 的 PKCS-12 RSA 加密</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 05 03 01</key>
+	<string>含 SHA-1 分類的 PKCS-12 RSA 簽名</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 0A 01 01</key>
+	<string>PKCS-12 密鑰 Bag</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 0A 01 02</key>
+	<string>PKCS-12 PKCS-8 屏蔽密鑰 Bag</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 0A 01 03</key>
+	<string>PKCS-12 憑證 Bag</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 0A 01 04</key>
+	<string>PKCS-12 CRL Bag</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 0A 01 05</key>
+	<string>PKCS-12 機密 Bag</string>
+	<key>06 0B 2A 86 48 86 F7 0D 01 0C 0A 01 06</key>
+	<string>PKCS-12 安全內容 Bag</string>
+	<key>06 0B 2B 06 01 04 01 81 3C 07 01 01 01</key>
+	<string>IDEA-ECB</string>
+	<key>06 0B 2B 06 01 04 01 81 3C 07 01 01 02</key>
+	<string>IDEA-CBC</string>
+	<key>06 0B 2B 06 01 04 01 81 3C 07 01 01 03</key>
+	<string>IDEA-CFB</string>
+	<key>06 0B 2B 06 01 04 01 81 3C 07 01 01 04</key>
+	<string>IDEA-OFB</string>
+	<key>06 0B 2B 06 01 04 01 82 37 0A 03 03 01</key>
+	<string>序列化加密</string>
+	<key>06 0B 2B 06 01 04 01 82 37 0A 03 04 01</key>
+	<string>加密的檔案系統恢復</string>
+	<key>06 0B 2B 06 01 04 01 97 55 01 02 01 01</key>
+	<string>含 SHA-1 的 ElGamal</string>
+	<key>06 0B 2B 06 01 04 01 97 55 01 02 01 02</key>
+	<string>含 RIPEMD-160 的 ElGamal</string>
+	<key>06 0B 2B 06 01 04 01 97 55 2A D7 24 01</key>
+	<string>MPEG-1</string>
+	<key>06 0B 60 86 48 01 65 02 01 03 0B 03 00</key>
+	<string>genserTagSetName</string>
+	<key>06 0B 60 86 48 01 65 02 01 03 0D 00 01</key>
+	<string>capcoTagSetName1</string>
+	<key>06 0B 60 86 48 01 65 02 01 03 0D 00 02</key>
+	<string>capcoTagSetName2</string>
+	<key>06 0B 60 86 48 01 65 02 01 03 0D 00 03</key>
+	<string>capcoTagSetName3</string>
+	<key>06 0B 60 86 48 01 65 02 01 03 0D 00 04</key>
+	<string>capcoTagSetName4</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 01 00</key>
+	<string>TSP1 SecurityCategories</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 01 00 00</key>
+	<string>TSP1 標記組 0</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 01 00 01</key>
+	<string>TSP1 標記組 1</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 01 00 02</key>
+	<string>TSP1 標記組 2</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 02 00</key>
+	<string>TSP2 安全性類別</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 02 00 00</key>
+	<string>TSP2 標記組 0</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 02 00 01</key>
+	<string>TSP2 標記組 1</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 02 00 02</key>
+	<string>TSP2 標記組 2</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 03 00</key>
+	<string>Kafka 安全性類別</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 03 00 01</key>
+	<string>Kafka 標記組名稱 1</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 03 00 02</key>
+	<string>Kafka 標記組名稱 2</string>
+	<key>06 0B 60 86 48 01 65 02 01 0C 00 03 00 03</key>
+	<string>Kafka 標記組名稱 3</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 16</key>
+	<string>DES-CBC IV8</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 17</key>
+	<string>DES-CBC Pad IV8</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 18</key>
+	<string>DES-EDE2-CBC IV8</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 19</key>
+	<string>DES-EDE2-CBC Pad IV8</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 1A</key>
+	<string>DES-EDE3-CBC IV8</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 1B</key>
+	<string>DES-EDE3-CBC Pad IV8</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 1C</key>
+	<string>RC5-CBC Pad</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 1D</key>
+	<string>含 RSA 加密 BSAFE1 的 MD2</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 1E</key>
+	<string>含 RSA 加密 BSAFE1 的 MD5</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 1F</key>
+	<string>含 RSA 加密 BSAFE1 的 SHA-1</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 20</key>
+	<string>LM 摘要</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 28</key>
+	<string>MD2</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 32</key>
+	<string>MD5</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 33</key>
+	<string>含 SHA1-RSA 的 IKE HMAC</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 34</key>
+	<string>含 MD5-RSA 的 IKE HMAC</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 45</key>
+	<string>RC2-CBC Pad</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 52</key>
+	<string>SHA-1</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 5C</key>
+	<string>RC2-CBC BSAFE1</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 5F</key>
+	<string>MD4</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 81 02</key>
+	<string>MD4 封包</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 02 08 81 05</key>
+	<string>Novell Obfuscate-1</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 09 04 01</key>
+	<string>安全性屬性</string>
+	<key>06 0B 60 86 48 01 86 F8 37 01 09 04 02</key>
+	<string>信賴限制</string>
+	<key>06 0B 60 86 48 01 86 F8 45 01 07 01 01</key>
+	<string>Verisign 規則識別碼</string>
+	<key>06 0B 60 86 48 01 86 F8 4D 02 01 01 01</key>
+	<string>X.509v3 憑證延伸功能</string>
+	<key>06 0B 60 86 48 01 86 F8 4D 02 02 05 51</key>
+	<string>含 ECDSA 的 SHA-1</string>
+	<key>06 0C 2A 83 08 8C 9A 4B 3D 01 01 01 01</key>
+	<string>MISTY1-CBC</string>
+	<key>06 0C 2B 06 01 04 01 97 55 58 59 5A 5A 59</key>
+	<string>XYZZY 規則識別碼</string>
+	<key>06 0C 60 86 48 01 86 F8 37 01 02 08 81 03</key>
+	<string>RSA 加密 BSAFE1</string>
+	<key>06 0C 60 86 48 01 86 F8 37 01 02 08 81 04</key>
+	<string>NW 密碼</string>
+	<key>06 0C 60 86 48 01 86 F8 45 01 07 01 01 01</key>
+	<string>Verisign CPS v1 通知</string>
+	<key>06 0C 60 86 48 01 86 F8 45 01 07 01 01 02</key>
+	<string>Verisign CPS v1 NSI</string>
+	<key>06 0C 60 86 48 01 86 F8 4D 02 01 01 01 32</key>
+	<string>X.509v3 專用憑證延伸功能</string>
+	<key>06 0D 60 86 48 01 86 F8 4D 02 01 01 01 32 01</key>
+	<string>主題簽名點陣</string>
+	<key>06 0D 60 86 48 01 86 F8 4D 02 01 01 01 32 02</key>
+	<string>主題圖片</string>
+	<key>06 0D 60 86 48 01 86 F8 4D 02 01 01 01 32 03</key>
+	<string>主題電子郵件位址</string>
+	<key>06 0D 60 86 48 01 86 F8 4D 02 01 01 01 32 04</key>
+	<string>使用免除</string>
+</dict>
+</plist>

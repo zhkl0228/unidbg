@@ -1,9 +1,11 @@
 #include <CommonCrypto/CommonCrypto.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CFNetwork/CFNetwork.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <libgen.h>
 #include <locale.h>
+#include <mach-o/dyld.h>
 #include <malloc/malloc.h>
 #include <notify.h>
 #include <objc/runtime.h>
@@ -565,5 +567,30 @@ API int core_foundation() {
   CFURLRef url = CFURLCreateWithFileSystemPath(NULL, CFSTR("/tmp"), kCFURLPOSIXPathStyle, true);
   CFURLStopAccessingSecurityScopedResource(url);
   CFRelease(url);
+  return 0;
+}
+
+extern const struct mach_header *_NSGetMachExecuteHeader();
+
+static const struct mach_header *first_image;
+static int image_count, program_count, other_slides;
+
+static void image_added(const struct mach_header *header, intptr_t slide) {
+  if (image_count++ == 0) {
+    first_image = header;
+  }
+  program_count += header->filetype == MH_EXECUTE;
+  for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+    other_slides += _dyld_get_image_header(i) == header && _dyld_get_image_vmaddr_slide(i) != slide;
+  }
+}
+
+API int images() {
+  CHECK(_dyld_get_image_header(0) == _NSGetMachExecuteHeader() && _dyld_get_image_header(0)->filetype == MH_EXECUTE);
+  CHECK(_dyld_get_image_header(1)->filetype == MH_DYLIB);
+  Dl_info info;
+  CHECK(dladdr(_dyld_get_image_header(0), &info) && info.dli_fbase == _dyld_get_image_header(0) && !strcmp(info.dli_fname, _dyld_get_image_name(0)));
+  _dyld_register_func_for_add_image(image_added);
+  CHECK(first_image == _dyld_get_image_header(0) && image_count == _dyld_image_count() && program_count == 1 && other_slides == 0);
   return 0;
 }

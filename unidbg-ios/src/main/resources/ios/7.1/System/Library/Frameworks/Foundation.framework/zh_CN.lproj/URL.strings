@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%.0f GB</key>
+	<string>%.0f GB</string>
+	<key>%.0f KB</key>
+	<string>%.0f KB</string>
+	<key>%.0f MB</key>
+	<string>%.0f MB</string>
+	<key>%.0f bytes</key>
+	<string>%.0f 字节</string>
+	<key>%.1f GB (1.0)</key>
+	<string>%.1f GB</string>
+	<key>%.1f GB (10.0)</key>
+	<string>%.1f GB</string>
+	<key>%.1f KB (0.1)</key>
+	<string>%.1f KB</string>
+	<key>%.1f KB (1.0)</key>
+	<string>%.1f KB</string>
+	<key>%.1f KB (10.0)</key>
+	<string>%.1f KB</string>
+	<key>%.1f MB (1.0)</key>
+	<string>%.1f MB</string>
+	<key>%.1f MB (10.0)</key>
+	<string>%.1f MB</string>
+	<key>%@ (%@)</key>
+	<string>%@（%@）</string>
+	<key>%@ of %@</key>
+	<string>%@ / %@</string>
+	<key>0 bytes</key>
+	<string>0 字节</string>
+	<key>1 byte</key>
+	<string>1 字节</string>
+	<key>Bad header received from server</key>
+	<string>从服务器接收到的坏标头</string>
+	<key>Can't connect to host %@ using port %d</key>
+	<string>不能使用端口 %2$d 连接到主机 %1$@</string>
+	<key>Can't determine IP address of host: %@</key>
+	<string>不能确定主机 %@ 的 IP 地址</string>
+	<key>Can't get a description of port %d</key>
+	<string>不能获得端口 %d 的描述</string>
+	<key>Could not connect to host %@</key>
+	<string>无法连接到主机 %@</string>
+	<key>Could not read from %@</key>
+	<string>无法从 %@ 中读取</string>
+	<key>Couldn't open data connection for URL path: %@</key>
+	<string>未能打开 URL 路径 %@ 的数据连接</string>
+	<key>Detected a redirection loop while attempting to load URL %@</key>
+	<string>在试图载入 URL %@ 时检测到重定向循环</string>
+	<key>Don't know how to load URL %@</key>
+	<string>不知道如何载入 URL %@</string>
+	<key>FTP command not recognized by host: %@</key>
+	<string>FTP 命令未被主机识别：%@</string>
+	<key>HTTP request failed for URL %@:%@</key>
+	<string>对 URL %@ 的 HTTP 请求失败：%@</string>
+	<key>Lost connection to host %@</key>
+	<string>与主机 %@ 的连接已断开</string>
+	<key>Object not available for specified URL: %@</key>
+	<string>用于特定 URL 的对象找不到：%@</string>
+	<key>Received unknown HTTP server response %@: %@</key>
+	<string>接收到未知的 HTTP 服务器响应 %@：%@</string>
+	<key>Service unavailable for host %@</key>
+	<string>用于主机“%@”的服务找不到</string>
+	<key>User login or password not recognized.</key>
+	<string>用户登录或密码未被识别。</string>
+	<key>Web form password</key>
+	<string>网络表单密码</string>
+	<key>accepted</key>
+	<string>已接受</string>
+	<key>bad gateway</key>
+	<string>错误的网关</string>
+	<key>bad request</key>
+	<string>错误的请求</string>
+	<key>client error</key>
+	<string>客户端错误</string>
+	<key>conflict</key>
+	<string>冲突</string>
+	<key>continue</key>
+	<string>继续</string>
+	<key>created</key>
+	<string>已创建</string>
+	<key>expectation failed</key>
+	<string>预期失败</string>
+	<key>forbidden</key>
+	<string>已禁止</string>
+	<key>found</key>
+	<string>已找到</string>
+	<key>gateway timed out</key>
+	<string>网关超时</string>
+	<key>informational</key>
+	<string>信息</string>
+	<key>internal server error</key>
+	<string>内部服务器错误</string>
+	<key>length required</key>
+	<string>需要的长度</string>
+	<key>method not allowed</key>
+	<string>不允许的方式</string>
+	<key>moved permanently</key>
+	<string>已永久移动</string>
+	<key>multiple choices</key>
+	<string>多个选择</string>
+	<key>needs proxy</key>
+	<string>需要代理</string>
+	<key>no content</key>
+	<string>无内容</string>
+	<key>no error</key>
+	<string>无错误</string>
+	<key>no longer exists</key>
+	<string>不再存在</string>
+	<key>non-authoritative information</key>
+	<string>无需授权的信息</string>
+	<key>not found</key>
+	<string>未找到</string>
+	<key>not modified</key>
+	<string>未修改</string>
+	<key>partial content</key>
+	<string>部分内容</string>
+	<key>payment required</key>
+	<string>需要付费</string>
+	<key>precondition failed</key>
+	<string>前提条件失败</string>
+	<key>proxy authentication required</key>
+	<string>需要代理鉴定</string>
+	<key>redirected</key>
+	<string>已重定向</string>
+	<key>request timed out</key>
+	<string>请求超时</string>
+	<key>request too large</key>
+	<string>请求太大</string>
+	<key>requested URL too long</key>
+	<string>请求的 URL 太长</string>
+	<key>requested range not satisfiable</key>
+	<string>不能满足请求的范围</string>
+	<key>reset content</key>
+	<string>还原内容</string>
+	<key>see other</key>
+	<string>查看其他</string>
+	<key>server error</key>
+	<string>服务器错误</string>
+	<key>service unavailable</key>
+	<string>服务不可用</string>
+	<key>success</key>
+	<string>成功</string>
+	<key>switching protocols</key>
+	<string>交换协议</string>
+	<key>temporarily redirected</key>
+	<string>暂时重定向</string>
+	<key>unacceptable</key>
+	<string>不可接受</string>
+	<key>unauthorized</key>
+	<string>未经授权</string>
+	<key>unimplemented</key>
+	<string>未实现</string>
+	<key>unknown</key>
+	<string>未知</string>
+	<key>unsupported media type</key>
+	<string>不被支持的媒体类型</string>
+	<key>unsupported version</key>
+	<string>不被支持的版本</string>
+</dict>
+</plist>

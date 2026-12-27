@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%@ is no longer participating in iCloud Keychain because it was reset by another device</key>
+	<string>此 %@ 已不再加入「iCloud 鑰匙圈」，因為已由其他裝置重置</string>
+	<key>%@ is no longer participating in iCloud Keychain.</key>
+	<string>此 %@ 已不再加入「iCloud 鑰匙圈」。</string>
+	<key>%@ is still waiting for approval from one of your other devices using iCloud Keychain. You can use your Security Code to turn on iCloud Keychain.%@</key>
+	<string>%1$@仍在等待其他使用「iCloud 鑰匙圈」的裝置進行許可。您可以使用安全碼來開啟「iCloud 鑰匙圈」。%2$@</string>
+	<key>%@ must be approved from one of your other devices using iCloud Keychain. If no other devices are available, reset iCloud Keychain in Settings.%@</key>
+	<string>必須從其他使用「iCloud 鑰匙圈」的裝置來許可 %1$@。若沒有其他可用的裝置，請重置「設定」中的「iCloud 鑰匙圈」。%2$@</string>
+	<key>Allow</key>
+	<string>允許</string>
+	<key>Allow “%@” to use your passwords?</key>
+	<string>要允許「%@」使用「iCloud 鑰匙圈」嗎？</string>
+	<key>Approve with Other Device</key>
+	<string>許可其他裝置</string>
+	<key>Don't Allow</key>
+	<string>不允許</string>
+	<key>Enter the Apple ID password for “%@” to allow %@ to use iCloud Keychain.</key>
+	<string>輸入「%1$@」的 Apple ID 密碼來允許 %2$@ 使用「iCloud 鑰匙圈」。</string>
+	<key>OK</key>
+	<string>好</string>
+	<key>Password</key>
+	<string>密碼</string>
+	<key>This device</key>
+	<string>這部裝置</string>
+	<key>This iPad</key>
+	<string>這部 iPad </string>
+	<key>This iPhone</key>
+	<string>這部 iPhone </string>
+	<key>This iPod</key>
+	<string>這部 iPod </string>
+	<key>Use Security Code</key>
+	<string>使用安全碼</string>
+	<key>Use Security Code to Turn On iCloud Keychain?</key>
+	<string>要使用「安全碼」來關閉「iCloud 鑰匙圈」嗎？</string>
+	<key>Waiting for Approval to Use iCloud Keychain</key>
+	<string>正在等待許可以使用「iCloud 鑰匙圈」</string>
+	<key>day</key>
+	<string>天</string>
+	<key>days</key>
+	<string>天</string>
+	<key>hours</key>
+	<string>小時</string>
+	<key>iCloud Keychain Reset</key>
+	<string>iCloud 鑰匙圈重置</string>
+	<key>iCloud Password incorrect, try again</key>
+	<string>iCloud 密碼錯誤，請重試一次</string>
+	<key>less then a second</key>
+	<string>少於 1 秒</string>
+	<key>minutes</key>
+	<string>分鐘</string>
+	<key>now</key>
+	<string>現在</string>
+	<key>seconds</key>
+	<string>秒</string>
+	<key>the future</key>
+	<string>未來</string>
+</dict>
+</plist>

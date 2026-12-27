@@ -141,11 +141,98 @@ static char encodedData;
 }
 @end
 
+/** Since iOS 9 it can be archived in the secure way, for which the old method does not say what the attributes can be. */
+@interface NSAttributedString (Newer) <NSSecureCoding>
+@end
+@implementation NSAttributedString (Newer)
+static NSUInteger next_number(const uint8_t **bytes) {
+  NSUInteger number = 0;
+  int shift = 0;
+  do {
+    number |= (NSUInteger) (**bytes & 0x7f) << shift;
+    shift += 7;
+  } while (*(*bytes)++ & 0x80);
+  return number;
+}
+static id decode_securely(NSAttributedString *empty, NSCoder *coder) {
+  NSMutableSet *classes = [NSMutableSet set];
+  for (NSString *name in @[@"NSString", @"NSNumber", @"NSValue", @"NSNull", @"NSData", @"NSDate", @"NSURL", @"NSUUID", @"NSArray", @"NSSet", @"NSDictionary",
+                           @"NSParagraphStyle", @"NSShadow", @"NSTextAttachment", @"UIFont", @"UIColor", @"UIImage"]) {
+    Class class = NSClassFromString(name);
+    if (class) {
+      [classes addObject:class];
+    }
+  }
+  NSString *string = [coder decodeObjectOfClass:NSString.class forKey:@"NSString"];
+  id attributes = [coder decodeObjectOfClasses:classes forKey:@"NSAttributes"];
+  // For several runs: pairs of a length and the index of the attributes
+  NSData *info = [coder decodeObjectOfClass:NSData.class forKey:@"NSAttributeInfo"];
+  if (!info) {
+    return [empty initWithString:string attributes:attributes];
+  }
+  NSMutableAttributedString *all = [[[NSMutableAttributedString alloc] initWithString:string] autorelease];
+  const uint8_t *bytes = info.bytes, *end = bytes + info.length;
+  for (NSUInteger location = 0; bytes < end; ) {
+    NSUInteger length = next_number(&bytes);
+    [all setAttributes:attributes[next_number(&bytes)] range:NSMakeRange(location, length)];
+    location += length;
+  }
+  return [empty initWithAttributedString:all];
+}
++ (void)load {
+  for (Class class in @[NSAttributedString.class, NSClassFromString(@"NSConcreteMutableAttributedString")]) {
+    Method method = class_getInstanceMethod(class, @selector(initWithCoder:));
+    id (*old)(id, SEL, NSCoder *) = (void *) method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^id(id empty, NSCoder *coder) {
+      return coder.requiresSecureCoding ? decode_securely(empty, coder) : old(empty, @selector(initWithCoder:), coder);
+    }));
+  }
+}
++ (BOOL)supportsSecureCoding {
+  return YES;
+}
+@end
+
 @implementation NSKeyedUnarchiver (Newer)
++ (void)load {
+  SEL selectors[] = { @selector(decodeObjectForKey:), @selector(decodeObjectOfClass:forKey:), @selector(decodeObjectOfClasses:forKey:) };
+  for (int i = 0; i < 3; i++) {
+    SEL new = NSSelectorFromString([@"unidbg_" stringByAppendingString:NSStringFromSelector(selectors[i])]);
+    method_exchangeImplementations(class_getInstanceMethod(self, selectors[i]), class_getInstanceMethod(self, new));
+  }
+}
+- (NSDecodingFailurePolicy)decodingFailurePolicy {
+  return [objc_getAssociatedObject(self, @selector(decodingFailurePolicy)) integerValue];
+}
+- (void)setDecodingFailurePolicy:(NSDecodingFailurePolicy)policy {
+  objc_setAssociatedObject(self, @selector(decodingFailurePolicy), @(policy), OBJC_ASSOCIATION_RETAIN);
+}
+/** With the other policy an exception becomes the error, after which nothing is decoded any more. */
+- (id)decode:(id (^)(void))decode {
+  if (self.decodingFailurePolicy == NSDecodingFailurePolicyRaiseException) {
+    return decode();
+  }
+  @try {
+    return self.error ? nil : decode();
+  } @catch (NSException *e) {
+    [self failWithError:coderError(NSCoderReadCorruptError, e)];
+    return nil;
+  }
+}
+- (id)unidbg_decodeObjectForKey:(NSString *)key {
+  return [self decode:^{ return [self unidbg_decodeObjectForKey:key]; }];
+}
+- (id)unidbg_decodeObjectOfClass:(Class)class forKey:(NSString *)key {
+  return [self decode:^{ return [self unidbg_decodeObjectOfClass:class forKey:key]; }];
+}
+- (id)unidbg_decodeObjectOfClasses:(NSSet *)classes forKey:(NSString *)key {
+  return [self decode:^{ return [self unidbg_decodeObjectOfClasses:classes forKey:key]; }];
+}
 - (instancetype)initForReadingFromData:(NSData *)data error:(NSError **)error {
   @try {
     if (self = [self initForReadingWithData:data]) {
       self.requiresSecureCoding = YES;
+      self.decodingFailurePolicy = NSDecodingFailurePolicySetErrorAndReturn;
     }
     return self;
   } @catch (NSException *e) {
@@ -158,6 +245,7 @@ static char encodedData;
 /** What a block decodes of the archive, or nil and the error when it raises an exception. */
 + (id)unarchive:(id (^)(NSKeyedUnarchiver *unarchiver))decode fromData:(NSData *)data error:(NSError **)error {
   NSKeyedUnarchiver *unarchiver = [[[self alloc] initForReadingFromData:data error:error] autorelease];
+  unarchiver.decodingFailurePolicy = NSDecodingFailurePolicyRaiseException;
   @try {
     id object = decode(unarchiver);
     [unarchiver finishDecoding];
@@ -261,8 +349,46 @@ static char encodedData;
 - (NSDecodingFailurePolicy)decodingFailurePolicy {
   return NSDecodingFailurePolicyRaiseException;
 }
+- (NSError *)error {
+  return objc_getAssociatedObject(self, @selector(error));
+}
+/** The first error is the one that counts. */
 - (void)failWithError:(NSError *)error {
-  [NSException raise:NSInvalidUnarchiveOperationException format:@"%@", error.userInfo[@"NSDebugDescription"] ?: error.localizedDescription];
+  if (self.decodingFailurePolicy == NSDecodingFailurePolicyRaiseException) {
+    [NSException raise:NSInvalidUnarchiveOperationException format:@"%@", error.userInfo[@"NSDebugDescription"] ?: error.localizedDescription];
+  }
+  if (!self.error) {
+    objc_setAssociatedObject(self, @selector(error), error, OBJC_ASSOCIATION_RETAIN);
+  }
+}
+- (void)failWithDescription:(NSString *)description {
+  [self failWithError:[NSError errorWithDomain:NSCocoaErrorDomain code:NSCoderReadCorruptError userInfo:@{@"NSDebugDescription": description}]];
+}
+- (void *)decodeBytesForKey:(NSString *)key minimumLength:(NSUInteger)minimum {
+  NSUInteger length = 0;
+  const uint8_t *bytes = [self decodeBytesForKey:key returnedLength:&length];
+  if (length < minimum) {
+    [self failWithDescription:[NSString stringWithFormat:@"decoded bytes for key %@ were not of required length", key]];
+    return NULL;
+  }
+  return (void *) bytes;
+}
+- (void *)decodeBytesWithMinimumLength:(NSUInteger)minimum {
+  NSUInteger length = 0;
+  void *bytes = [self decodeBytesWithReturnedLength:&length];
+  if (length < minimum) {
+    [self failWithDescription:@"decoded bytes were not of required length"];
+    return NULL;
+  }
+  return bytes;
+}
+- (void)decodeValueOfObjCType:(const char *)type at:(void *)data size:(NSUInteger)size {
+  NSUInteger needed;
+  NSGetSizeAndAlignment(type, &needed, NULL);
+  if (needed > size) {
+    [NSException raise:NSInvalidArgumentException format:@"A value of type %s takes %lu bytes and not %lu", type, (unsigned long) needed, (unsigned long) size];
+  }
+  [self decodeValueOfObjCType:type at:data];
 }
 @end
 
@@ -331,6 +457,9 @@ static NSString *componentOf(NSCalendarUnit unit) {
   return [[[NSCalendar alloc] initWithCalendarIdentifier:identifier] autorelease];
 }
 - (NSInteger)component:(NSCalendarUnit)unit fromDate:(NSDate *)date {
+  if (unit == NSCalendarUnitDayOfYear) {
+    return (NSInteger) [self ordinalityOfUnit:NSCalendarUnitDay inUnit:NSCalendarUnitYear forDate:date];
+  }
   return [[self components:unit fromDate:date] valueForComponent:unit];
 }
 - (NSDate *)startOfDayForDate:(NSDate *)date {
@@ -380,7 +509,7 @@ static NSString *componentOf(NSCalendarUnit unit) {
 
 @implementation NSLocale (Newer)
 - (NSString *)languageCode {
-  return [self objectForKey:NSLocaleLanguageCode];
+  return [self objectForKey:NSLocaleLanguageCode] ?: @"";
 }
 - (NSString *)scriptCode {
   return [self objectForKey:NSLocaleScriptCode];
@@ -402,6 +531,68 @@ static NSString *componentOf(NSCalendarUnit unit) {
 }
 - (BOOL)usesMetricSystem {
   return [[self objectForKey:NSLocaleUsesMetricSystem] boolValue];
+}
+- (NSString *)regionCode {
+  return self.countryCode;
+}
+- (NSString *)variantCode {
+  return [self objectForKey:NSLocaleVariantCode];
+}
+- (NSCalendarIdentifier)calendarIdentifier {
+  return [[self objectForKey:NSLocaleCalendar] calendarIdentifier];
+}
+- (NSString *)collationIdentifier {
+  return [self objectForKey:NSLocaleCollationIdentifier] ?: @"standard";
+}
+- (NSString *)collatorIdentifier {
+  return [self objectForKey:NSLocaleCollatorIdentifier];
+}
+- (NSString *)quotationBeginDelimiter {
+  return [self objectForKey:NSLocaleQuotationBeginDelimiterKey];
+}
+- (NSString *)quotationEndDelimiter {
+  return [self objectForKey:NSLocaleQuotationEndDelimiterKey];
+}
+- (NSString *)alternateQuotationBeginDelimiter {
+  return [self objectForKey:NSLocaleAlternateQuotationBeginDelimiterKey];
+}
+- (NSString *)alternateQuotationEndDelimiter {
+  return [self objectForKey:NSLocaleAlternateQuotationEndDelimiterKey];
+}
+- (NSCharacterSet *)exemplarCharacterSet {
+  return [self objectForKey:NSLocaleExemplarCharacterSet];
+}
+- (NSString *)languageIdentifier {
+  NSString *language = self.languageCode;
+  NSMutableArray *parts = [NSMutableArray arrayWithObject:language.length ? language : @"und"];
+  if (self.scriptCode) {
+    [parts addObject:self.scriptCode];
+  }
+  if (self.regionCode) {
+    [parts addObject:self.regionCode];
+  }
+  return [parts componentsJoinedByString:@"-"];
+}
+- (NSString *)localizedStringForLocaleIdentifier:(NSString *)identifier {
+  return [self displayNameForKey:NSLocaleIdentifier value:identifier];
+}
+- (NSString *)localizedStringForScriptCode:(NSString *)code {
+  return [self displayNameForKey:NSLocaleScriptCode value:code];
+}
+- (NSString *)localizedStringForVariantCode:(NSString *)code {
+  return [self displayNameForKey:NSLocaleVariantCode value:code];
+}
+- (NSString *)localizedStringForCalendarIdentifier:(NSString *)identifier {
+  return [(NSString *) CFLocaleCopyDisplayNameForPropertyValue((CFLocaleRef) self, kCFLocaleCalendarIdentifier, (CFStringRef) identifier) autorelease];
+}
+- (NSString *)localizedStringForCollationIdentifier:(NSString *)identifier {
+  return [self displayNameForKey:NSLocaleCollationIdentifier value:identifier];
+}
+- (NSString *)localizedStringForCollatorIdentifier:(NSString *)identifier {
+  return [self displayNameForKey:NSLocaleCollatorIdentifier value:identifier];
+}
+- (NSString *)localizedStringForCurrencyCode:(NSString *)code {
+  return [self displayNameForKey:NSLocaleCurrencyCode value:code];
 }
 - (NSString *)localizedStringForCountryCode:(NSString *)code {
   return [self displayNameForKey:NSLocaleCountryCode value:code];
@@ -475,27 +666,6 @@ static NSString *componentOf(NSCalendarUnit unit) {
   UniDbgBlockTarget *caller = [UniDbgBlockTarget targetWithBlock:handler];
   objc_setAssociatedObject(target, caller, caller, OBJC_ASSOCIATION_RETAIN); // for as long as the target lives, which is not kept
   [self registerUndoWithTarget:caller selector:@selector(call:) object:target];
-}
-@end
-
-/** iOS 7.1 only has these as the information for the user of a kind of progress. */
-#define USER_INFO(name, setter, key) \
-- (NSNumber *)name { \
-  return self.userInfo[key]; \
-} \
-- (void)setter:(NSNumber *)number { \
-  [self setUserInfoObject:number forKey:key]; \
-}
-
-@implementation NSProgress (Newer)
-USER_INFO(estimatedTimeRemaining, setEstimatedTimeRemaining, NSProgressEstimatedTimeRemainingKey)
-USER_INFO(throughput, setThroughput, NSProgressThroughputKey)
-USER_INFO(fileTotalCount, setFileTotalCount, NSProgressFileTotalCountKey)
-USER_INFO(fileCompletedCount, setFileCompletedCount, NSProgressFileCompletedCountKey)
-+ (NSProgress *)discreteProgressWithTotalUnitCount:(int64_t)count {
-  NSProgress *progress = [[[self alloc] initWithParent:nil userInfo:nil] autorelease];
-  progress.totalUnitCount = count;
-  return progress;
 }
 @end
 
@@ -608,27 +778,6 @@ static NSString *withoutPercentEncoding(NSString *text) {
                                                    value:[item.value stringByAddingPercentEncodingWithAllowedCharacters:allowed]]];
   }
   self.percentEncodedQueryItems = items ? encoded : nil;
-}
-@end
-
-@implementation NSError (Newer)
-+ (id (^)(NSError *, NSErrorUserInfoKey))userInfoValueProviderForDomain:(NSErrorDomain)errorDomain {
-  return nil;
-}
-+ (void)setUserInfoValueProviderForDomain:(NSErrorDomain)errorDomain
-                                 provider:(id (^)(NSError *err, NSErrorUserInfoKey userInfoKey))provider {
-}
-@end
-
-@implementation NSOperationQueue (Newer)
-- (void)setQualityOfService:(NSQualityOfService)qualityOfService {
-}
-- (void)setUnderlyingQueue:(dispatch_queue_t)queue {
-}
-@end
-
-@implementation NSOperation (Newer)
-- (void)setQualityOfService:(NSQualityOfService)qualityOfService {
 }
 @end
 

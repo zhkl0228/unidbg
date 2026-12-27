@@ -21,7 +21,7 @@ public class SQLiteTest extends AbstractNativeTest {
 
     @Test
     public void files() throws IOException {
-        check("journal", "write_ahead_log");
+        check("journal", "write_ahead_log", "truncated");
     }
 
     @Test

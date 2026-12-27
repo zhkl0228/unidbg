@@ -95,6 +95,9 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     final long bootTime = System.currentTimeMillis();
 
+    /** That of the version of the system. */
+    SystemRelease release;
+
     /**
      * sysctl hw.machine
      */
@@ -2150,8 +2153,11 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return "Darwin";
     }
 
+    /**
+     * @see MachOLoader#setSystemVersion(String)
+     */
     protected String getKernelOsRelease() {
-        return "14.0.0";
+        return release.kernel;
     }
 
     protected String getKernelVersion() {
@@ -2159,7 +2165,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     protected String getBuildVersion() {
-        return "11D257"; // of iOS 7.1.2, as in SystemVersion.plist
+        return release.build; // as in SystemVersion.plist
     }
 
     protected String getKernelHostName() {

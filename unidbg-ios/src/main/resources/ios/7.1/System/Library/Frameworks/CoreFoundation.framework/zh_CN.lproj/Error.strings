@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%@ %@</key>
+	<string>%1$@%2$@</string>
+	<key>BundleErr3584</key>
+	<string>未能加载软件包“%@”，因为其可执行文件不可加载。</string>
+	<key>BundleErr3584-C</key>
+	<string>该软件包的可执行文件不可加载。</string>
+	<key>BundleErr3584-R</key>
+	<string>请尝试重新安装软件包。</string>
+	<key>BundleErr3585</key>
+	<string>未能加载软件包“%@”，因为其版本不适用于当前架构。</string>
+	<key>BundleErr3585-C</key>
+	<string>该软件包的版本不适用于当前架构。</string>
+	<key>BundleErr3585-R</key>
+	<string>请尝试安装通用版本的软件包。</string>
+	<key>BundleErr3586</key>
+	<string>未能加载软件包“%@”，因为它与当前应用程序不兼容。</string>
+	<key>BundleErr3586-C</key>
+	<string>该软件包与此应用程序不兼容。</string>
+	<key>BundleErr3586-R</key>
+	<string>请尝试安装较新版本的软件包。</string>
+	<key>BundleErr3587</key>
+	<string>未能加载软件包“%@”，因为它已损坏或丢失必要的资源。</string>
+	<key>BundleErr3587-C</key>
+	<string>软件包已损坏或丢失必要的资源。</string>
+	<key>BundleErr3587-R</key>
+	<string>请尝试重新安装软件包。</string>
+	<key>BundleErr3588</key>
+	<string>未能加载软件包“%@”。</string>
+	<key>BundleErr3588-C</key>
+	<string>未能加载该软件包。</string>
+	<key>BundleErr3588-R</key>
+	<string>请尝试重新安装软件包。</string>
+	<key>BundleErr4</key>
+	<string>未能加载软件包“%@”，因为未能找到其可执行文件的位置。</string>
+	<key>BundleErr4-C</key>
+	<string>未能找到该软件包可执行文件的位置。</string>
+	<key>BundleErr4-R</key>
+	<string>请尝试重新安装软件包。</string>
+	<key>NSCocoaErrorDomain</key>
+	<string>Cocoa</string>
+	<key>NSCoreFoundationErrorDomain</key>
+	<string>Core Foundation</string>
+	<key>NSMachErrorDomain</key>
+	<string>Mach</string>
+	<key>NSOSStatusErrorDomain</key>
+	<string>OSStatus</string>
+	<key>NSPOSIXErrorDomain</key>
+	<string>POSIX</string>
+	<key>The operation couldn\U2019t be completed. %@</key>
+	<string>未能完成该操作。%@</string>
+	<key>The operation couldn\U2019t be completed. (%@ error %ld - %@)</key>
+	<string>未能完成操作。（%1$@错误%2$ld - %3$@）</string>
+	<key>The operation couldn\U2019t be completed. (%@ error %ld.)</key>
+	<string>未能完成操作。（%1$@错误%2$ld。）</string>
+</dict>
+</plist>

@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>6to4</key>
+	<string>6to4</string>
+	<key>AppleTV</key>
+	<string>Apple TV USB</string>
+	<key>Display Ethernet</key>
+	<string>显示器以太网</string>
+	<key>Display FireWire</key>
+	<string>显示器 FireWire</string>
+	<key>External Modem</key>
+	<string>外部调制解调器</string>
+	<key>Thunderbolt Ethernet</key>
+	<string>Thunderbolt 以太网</string>
+	<key>Thunderbolt FireWire</key>
+	<string>Thunderbolt FireWire</string>
+	<key>USB Ethernet</key>
+	<string>USB 以太网</string>
+	<key>USB Gigabit Ethernet</key>
+	<string>USB 千兆位以太网</string>
+	<key>X-airport</key>
+	<string>AirPort</string>
+	<key>X-bluetooth</key>
+	<string>蓝牙</string>
+	<key>X-ether</key>
+	<string>内建以太网</string>
+	<key>X-firewire</key>
+	<string>内建 FireWire</string>
+	<key>X-iPad</key>
+	<string>iPad</string>
+	<key>X-iPhone</key>
+	<string>iPhone</string>
+	<key>X-multiether</key>
+	<string>内建以太网“%@”</string>
+	<key>airport</key>
+	<string>Wi-Fi</string>
+	<key>bluetooth</key>
+	<string>蓝牙 DUN</string>
+	<key>bluetooth-modem</key>
+	<string>USB 蓝牙调制解调器适配器</string>
+	<key>bluetooth-modem-port</key>
+	<string>蓝牙调制解调器端口</string>
+	<key>bluetooth-pan-gn</key>
+	<string>蓝牙 PAN</string>
+	<key>bluetooth-pan-nap</key>
+	<string>蓝牙 PAN-NAP</string>
+	<key>bluetooth-pan-u</key>
+	<string>蓝牙 P2P</string>
+	<key>bond</key>
+	<string>以太网捆绑 (%@)</string>
+	<key>bridge</key>
+	<string>网桥 (%@)</string>
+	<key>ether</key>
+	<string>以太网</string>
+	<key>firewire</key>
+	<string>FireWire</string>
+	<key>generic-bluetooth-modem</key>
+	<string>蓝牙调制解调器（%@）</string>
+	<key>generic-ether</key>
+	<string>以太网适配器（%@）</string>
+	<key>generic-firewire</key>
+	<string>FireWire 适配器 (%@)</string>
+	<key>generic-usbmodem</key>
+	<string>USB 调制解调器 (%@)</string>
+	<key>generic-wireless</key>
+	<string>无线网络适配器 (%@)</string>
+	<key>iPad</key>
+	<string>iPad USB</string>
+	<key>iPhone</key>
+	<string>iPhone USB</string>
+	<key>iPod</key>
+	<string>iPod USB</string>
+	<key>ipsec</key>
+	<string>IPSec</string>
+	<key>ipv4</key>
+	<string>IPv4</string>
+	<key>irda</key>
+	<string>IrDA</string>
+	<key>irda-ircomm</key>
+	<string>USB IrDA 调制解调器适配器</string>
+	<key>irda-ircomm-port</key>
+	<string>IrDA 调制解调器端口</string>
+	<key>l2tp</key>
+	<string>L2TP</string>
+	<key>loopback</key>
+	<string>回环</string>
+	<key>modem</key>
+	<string>内置调制解调器</string>
+	<key>modem-port</key>
+	<string>调制解调器端口</string>
+	<key>modem-printer-port</key>
+	<string>调制解调器/打印机端口</string>
+	<key>multiether</key>
+	<string>以太网 %@</string>
+	<key>multithunderbolt</key>
+	<string>Thunderbolt %@</string>
+	<key>pci-ether</key>
+	<string>PCI 以太网插槽 %@</string>
+	<key>pci-firewire</key>
+	<string>PCI FireWire 插槽 %@</string>
+	<key>pci-multiether</key>
+	<string>PCI 以太网插槽 %@，端口 %@</string>
+	<key>pci-multifirewire</key>
+	<string>PCI FireWire 插槽 %@，端口 %@</string>
+	<key>pptp</key>
+	<string>PPTP</string>
+	<key>printer-port</key>
+	<string>打印机端口</string>
+	<key>serial-port</key>
+	<string>串行端口</string>
+	<key>thunderbolt</key>
+	<string>Thunderbolt</string>
+	<key>thunderbolt-bridge</key>
+	<string>Thunderbolt 网桥</string>
+	<key>thunderbolt-ether</key>
+	<string>Thunderbolt 以太网插槽 %@</string>
+	<key>thunderbolt-firewire</key>
+	<string>Thunderbolt FireWire 插槽 %@</string>
+	<key>thunderbolt-multiether</key>
+	<string>Thunderbolt 以太网插槽 %@，端口 %@</string>
+	<key>thunderbolt-multifirewire</key>
+	<string>Thunderbolt FireWire 插槽 %@，端口 %@</string>
+	<key>usb-ether</key>
+	<string>USB 以太网 (%@)</string>
+	<key>usbmodem</key>
+	<string>USB 调制解调器</string>
+	<key>vlan</key>
+	<string>VLAN (%@)</string>
+	<key>vpn</key>
+	<string>VPN (%@)</string>
+	<key>wwan</key>
+	<string>WWAN</string>
+</dict>
+</plist>

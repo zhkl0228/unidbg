@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%@ (%@)</key>
+	<string>%1$@（%2$@）</string>
+	<key>%@, %@</key>
+	<string>%1$@，%2$@</string>
+	<key>%@; %d %@; data = %@</key>
+	<string>%1$@；%2$d %3$@；資料 = %4$@</string>
+	<key>%d</key>
+	<string>%d</string>
+	<key>&lt;NULL&gt;</key>
+	<string>&lt;NULL&gt;</string>
+	<key>AA Compromise</key>
+	<string>AA 洩露</string>
+	<key>Access Location</key>
+	<string>存取位置</string>
+	<key>Access Method</key>
+	<string>存取方式</string>
+	<key>Affiliation Changed</key>
+	<string>聯繫更改</string>
+	<key>Algorithm</key>
+	<string>演算法</string>
+	<key>Authority Certificate Serial Number</key>
+	<string>憑證授權序號</string>
+	<key>Authority Information Access</key>
+	<string>授權資訊存取</string>
+	<key>Authority Key Identifier</key>
+	<string>授權密鑰識別碼</string>
+	<key>Basic Constraints</key>
+	<string>基本限制</string>
+	<key>Bit string</key>
+	<string>位元字串</string>
+	<key>Byte string</key>
+	<string>位元組字串</string>
+	<key>CA Compromise</key>
+	<string>CA 洩漏</string>
+	<key>CPS URI</key>
+	<string>CPS URI</string>
+	<key>CRL Distribution Points</key>
+	<string>CRL 分配點</string>
+	<key>CRL Issuer</key>
+	<string>CRL 簽發人</string>
+	<key>CRL Sign</key>
+	<string>CRL 簽名</string>
+	<key>Cert Sign</key>
+	<string>憑證簽名</string>
+	<key>Certificate Authority</key>
+	<string>憑證授權</string>
+	<key>Certificate Hold</key>
+	<string>憑證保留</string>
+	<key>Certificate Policies</key>
+	<string>憑證規則</string>
+	<key>Certificate Type</key>
+	<string>憑證類型</string>
+	<key>Cessation Of Operation</key>
+	<string>操作中斷</string>
+	<key>Critical</key>
+	<string>重要</string>
+	<key>DNS Name</key>
+	<string>DNS 名稱</string>
+	<key>Data</key>
+	<string>資料</string>
+	<key>Data Encipherment</key>
+	<string>資料加密</string>
+	<key>Decipher Only</key>
+	<string>僅解密</string>
+	<key>Digital Signature</key>
+	<string>數位簽名</string>
+	<key>Directory Name</key>
+	<string>目錄名稱</string>
+	<key>EDI Party Name</key>
+	<string>EDI 集合名稱</string>
+	<key>Email Address</key>
+	<string>電子郵件位址</string>
+	<key>Encipher Only</key>
+	<string>僅加密</string>
+	<key>Expired</key>
+	<string>已過期</string>
+	<key>Expires</key>
+	<string>到期日</string>
+	<key>Explicit Text</key>
+	<string>不適當文字</string>
+	<key>Extended Key Usage</key>
+	<string>延伸的密鑰用途</string>
+	<key>General Name</key>
+	<string>一般名稱</string>
+	<key>General Names</key>
+	<string>一般名稱</string>
+	<key>Hostname mismatch.</key>
+	<string>主機名稱不符。</string>
+	<key>IP Address</key>
+	<string>IP 位址</string>
+	<key>Inhibit Policy Mapping</key>
+	<string>禁止規則對應</string>
+	<key>Invalid %@</key>
+	<string>無效的%@</string>
+	<key>Invalid certificate chain linkage.</key>
+	<string>無效的憑證鑰匙圈連結。</string>
+	<key>Issued By</key>
+	<string>簽發人</string>
+	<key>Issuer Name</key>
+	<string>簽發人名稱</string>
+	<key>Issuer Summary</key>
+	<string>簽發人摘要</string>
+	<key>Issuer Unique ID</key>
+	<string>簽發人唯一識別碼</string>
+	<key>Key Agreement</key>
+	<string>密鑰協定</string>
+	<key>Key Compromise</key>
+	<string>密鑰洩漏</string>
+	<key>Key Encipherment</key>
+	<string>密鑰加密</string>
+	<key>Key Identifier</key>
+	<string>密鑰識別碼</string>
+	<key>Name Relative To CRL Issuer</key>
+	<string>與 CRL 簽發人相關的名稱</string>
+	<key>No</key>
+	<string>否</string>
+	<key>Non-Repudiation</key>
+	<string>不可否認</string>
+	<key>Not Valid After</key>
+	<string>下列時間後無效</string>
+	<key>Not Valid Before</key>
+	<string>下列時間前無效</string>
+	<key>Notice Numbers</key>
+	<string>通知編號</string>
+	<key>Object Signing</key>
+	<string>目標簽名</string>
+	<key>Object Signing CA</key>
+	<string>目標簽名 CA</string>
+	<key>Oid too long</key>
+	<string>OID 太長</string>
+	<key>One or more certificates have expired or are not valid yet.</key>
+	<string>一個或多個憑證已過期或尚未生效。</string>
+	<key>One or more unsupported critical extensions found.</key>
+	<string>找到一個或多個不支援的重要延伸功能。</string>
+	<key>Organization</key>
+	<string>組織</string>
+	<key>Other Name</key>
+	<string>其他名稱</string>
+	<key>Parameters</key>
+	<string>參數</string>
+	<key>Path Length Constraint</key>
+	<string>路徑長度限制</string>
+	<key>Policy Constraints</key>
+	<string>規則限制</string>
+	<key>Policy Identifier #%d</key>
+	<string>規則識別碼 %d</string>
+	<key>Policy Qualifier #%d</key>
+	<string>規則辨識符號 %d</string>
+	<key>Policy requirements not met.</key>
+	<string>不符合規則要求。</string>
+	<key>Private Key Usage Period</key>
+	<string>專用密鑰使用期間</string>
+	<key>Privilege Withdrawn</key>
+	<string>權限已撤銷</string>
+	<key>Public Key Algorithm</key>
+	<string>公用密鑰演算法</string>
+	<key>Public Key Data</key>
+	<string>公用密鑰資料</string>
+	<key>Purpose</key>
+	<string>目的</string>
+	<key>Qualifier</key>
+	<string>辨識符號</string>
+	<key>RDN</key>
+	<string>RDN</string>
+	<key>Reasons</key>
+	<string>原因</string>
+	<key>Registered ID</key>
+	<string>註冊識別碼</string>
+	<key>Require Explicit Policy</key>
+	<string>詳盡要求規則</string>
+	<key>Reserved</key>
+	<string>已保留</string>
+	<key>Root certificate is not trusted.</key>
+	<string>根憑證不受信任。</string>
+	<key>S/MIME</key>
+	<string>S/MIME</string>
+	<key>S/MIME CA</key>
+	<string>S/MIME CA</string>
+	<key>SSL CA</key>
+	<string>SSL CA</string>
+	<key>SSL client</key>
+	<string>SSL 用戶端</string>
+	<key>SSL server</key>
+	<string>SSL 伺服器</string>
+	<key>Sequence</key>
+	<string>順序</string>
+	<key>Serial Number</key>
+	<string>序號</string>
+	<key>Set</key>
+	<string>設定</string>
+	<key>Signature</key>
+	<string>簽名</string>
+	<key>Signature Algorithm</key>
+	<string>簽名演算法</string>
+	<key>Subject Key Identifier</key>
+	<string>主題密鑰識別碼</string>
+	<key>Subject Name</key>
+	<string>主題名稱</string>
+	<key>Subject Unique ID</key>
+	<string>主題唯一識別碼</string>
+	<key>Superseded</key>
+	<string>取代</string>
+	<key>This certificate has an issuer that has expired</key>
+	<string>此憑證的簽發人已過期</string>
+	<key>This certificate has an issuer that is not yet valid</key>
+	<string>此憑證的簽發人尚未生效</string>
+	<key>This certificate has expired</key>
+	<string>此憑證已過期</string>
+	<key>This certificate is not yet valid</key>
+	<string>此憑證尚未生效</string>
+	<key>This certificate is valid</key>
+	<string>此憑證是有效的</string>
+	<key>URI</key>
+	<string>URI</string>
+	<key>Unparsed %@</key>
+	<string>無法剖析的%@</string>
+	<key>Unused</key>
+	<string>未使用的</string>
+	<key>Usage</key>
+	<string>用途</string>
+	<key>Valid from</key>
+	<string>有效自</string>
+	<key>Version</key>
+	<string>版本</string>
+	<key>X.400 Address</key>
+	<string>X.400 位址</string>
+	<key>X.501 Name</key>
+	<string>X.501 名稱</string>
+	<key>X.509 version %d %scertificate</key>
+	<string>X.509 版本 %1$d %2$s 憑證</string>
+	<key>Yes</key>
+	<string>是</string>
+	<key>bits</key>
+	<string>bit</string>
+	<key>bytes</key>
+	<string>byte</string>
+	<key>none</key>
+	<string>無</string>
+	<key>not displayed (tag = %@; length %d)</key>
+	<string>沒有顯示（標記 = %1$@；長度 %2$d）</string>
+</dict>
+</plist>

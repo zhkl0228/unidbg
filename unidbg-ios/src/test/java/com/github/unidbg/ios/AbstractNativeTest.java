@@ -11,6 +11,7 @@ import com.github.unidbg.memory.Memory;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Locale;
 
 import static org.junit.Assert.assertEquals;
 
@@ -18,6 +19,10 @@ import static org.junit.Assert.assertEquals;
  * Tests that are written in C, in src/test/native: functions of a library that return 0 or the line of what was wrong.
  */
 abstract class AbstractNativeTest {
+
+    static {
+        Locale.setDefault(Locale.US); // the guest has the language and the region of the host, and the texts of errors go by them
+    }
 
     private final String libraryName;
 

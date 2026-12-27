@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Fell short of minimum</key>
+	<string>达不到最小数</string>
+	<key>Floating Point not allowed</key>
+	<string>不允许浮点数</string>
+	<key>Invalid date string</key>
+	<string>无效的日期字符串</string>
+	<key>Invalid number</key>
+	<string>无效的数字</string>
+	<key>Maximum exceeded</key>
+	<string>超出最大数</string>
+</dict>
+</plist>

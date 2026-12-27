@@ -595,3 +595,65 @@ public func types() -> Int32 {
     try expect(url.deletingPathExtension().appendingPathExtension(for: .png).lastPathComponent == "unidbg_types.png")
   }
 }
+
+/// The classes that Foundation got after iOS 7 have types of their own in Swift.
+@_cdecl("newer_formatters")
+public func formatters() -> Int32 {
+  run {
+    let length = Measurement(value: 5, unit: UnitLength.kilometers)
+    try expect(abs(length.converted(to: .miles).value - 3.10685596) < 1e-6)
+    try expect(length > Measurement(value: 4999, unit: UnitLength.meters))
+    try expect((length + Measurement(value: 500, unit: UnitLength.meters)).converted(to: .meters).value == 5500)
+    try expect(length == Measurement(value: 5000, unit: UnitLength.meters))
+    let data = try JSONEncoder().encode(length)
+    try expect(try JSONDecoder().decode(Measurement<UnitLength>.self, from: data) == length)
+    let measurements = MeasurementFormatter()
+    measurements.locale = Locale(identifier: "en_US")
+    measurements.unitOptions = .providedUnit
+    measurements.unitStyle = .long
+    try expect(measurements.string(from: length) == "5 kilometers")
+
+    var name = PersonNameComponents()
+    name.givenName = "Johnathan"
+    name.familyName = "Appleseed"
+    let names = PersonNameComponentsFormatter()
+    names.locale = Locale(identifier: "en_US")
+    try expect(names.string(from: name) == "Johnathan Appleseed")
+    try expect(names.personNameComponents(from: "Johnathan Appleseed") == name)
+    var other = name
+    other.givenName = "John"
+    try expect(name.givenName == "Johnathan" && other != name)
+
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let interval = DateInterval(start: start, duration: 3600)
+    try expect(interval.contains(start + 60) && interval.end == start + 3600)
+    let intervals = DateIntervalFormatter()
+    intervals.locale = Locale(identifier: "en_US")
+    intervals.timeZone = TimeZone(secondsFromGMT: 0)!
+    intervals.dateStyle = .medium
+    intervals.timeStyle = .none
+    try expect(intervals.string(from: interval) == "Nov 14, 2023")
+    let durations = DateComponentsFormatter()
+    durations.unitsStyle = .positional
+    try expect(durations.string(from: 3725) == "1:02:05")
+    let relative = RelativeDateTimeFormatter()
+    relative.locale = Locale(identifier: "en_US")
+    try expect(relative.localizedString(fromTimeInterval: -7200) == "2 hours ago")
+    let list = ListFormatter()
+    list.locale = Locale(identifier: "en_US")
+    try expect(list.string(from: ["a", "b", "c"]) == "a, b, and c")
+
+    let activity = NSUserActivity(activityType: "com.unidbg.reading")
+    activity.userInfo = ["page": 1]
+    try expect(activity.userInfo?["page"] as? Int == 1)
+    let provider = NSItemProvider(object: "text" as NSString)
+    try expect(provider.registeredTypeIdentifiers == ["public.utf8-plain-text"] && provider.canLoadObject(ofClass: String.self))
+    let done = DispatchSemaphore(value: 0)
+    let loaded = Box("")
+    _ = provider.loadObject(ofClass: String.self) { text, _ in
+      loaded.value = text ?? ""
+      done.signal()
+    }
+    try expect(done.wait(timeout: .now() + 20) == .success && loaded.value == "text")
+  }
+}

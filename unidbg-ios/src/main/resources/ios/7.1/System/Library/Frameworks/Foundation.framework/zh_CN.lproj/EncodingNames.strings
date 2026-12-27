@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Arabic (DOS)</key>
+	<string>阿拉伯文（DOS）</string>
+	<key>Arabic (ISO 8859-6)</key>
+	<string>阿拉伯文（ISO 8859-6）</string>
+	<key>Arabic (Mac OS)</key>
+	<string>阿拉伯文（Mac OS）</string>
+	<key>Arabic (Windows)</key>
+	<string>阿拉伯文（Windows）</string>
+	<key>Baltic (DOS)</key>
+	<string>波罗的海文 (DOS)</string>
+	<key>Baltic (ISO Latin 7)</key>
+	<string>波罗的海文 (ISO Latin 7)</string>
+	<key>Baltic (Windows)</key>
+	<string>波罗的海文 (Windows)</string>
+	<key>Canadian French (DOS)</key>
+	<string>加拿大法文 (DOS)</string>
+	<key>Celtic (ISO Latin 8)</key>
+	<string>凯尔特文（ISO Latin 8）</string>
+	<key>Celtic (Mac OS)</key>
+	<string>凯尔特文 (Mac OS)</string>
+	<key>Central European (DOS Latin 2)</key>
+	<string>中欧语系（DOS Latin 2）</string>
+	<key>Central European (ISO Latin 2)</key>
+	<string>中欧语系（ISO Latin 2）</string>
+	<key>Central European (ISO Latin 4)</key>
+	<string>中欧语系（ISO Latin 4）</string>
+	<key>Central European (Mac OS)</key>
+	<string>中欧语系（Mac OS）</string>
+	<key>Central European (Windows Latin 2)</key>
+	<string>中欧语系（Windows Latin 2）</string>
+	<key>Chinese (GB 18030)</key>
+	<string>中文（GB 18030）</string>
+	<key>Chinese (GBK)</key>
+	<string>中文（GBK）</string>
+	<key>Chinese (ISO 2022-CN)</key>
+	<string>中文 (ISO 2022-CN)</string>
+	<key>Croatian (Mac OS)</key>
+	<string>克罗地亚文（Mac OS）</string>
+	<key>Cyrillic (DOS)</key>
+	<string>西里尔文（DOS）</string>
+	<key>Cyrillic (ISO 8859-5)</key>
+	<string>西里尔文（ISO 8859-5）</string>
+	<key>Cyrillic (KOI8-R)</key>
+	<string>西里尔文（KOI8-R）</string>
+	<key>Cyrillic (Mac OS Ukrainian)</key>
+	<string>西里尔文（Mac OS Ukrainian）</string>
+	<key>Cyrillic (Mac OS)</key>
+	<string>西里尔文（Mac OS）</string>
+	<key>Cyrillic (Windows)</key>
+	<string>西里尔文（Windows）</string>
+	<key>Devanagari (Mac OS)</key>
+	<string>天城文（Mac OS）</string>
+	<key>Dingbats (Mac OS)</key>
+	<string>花饰（Mac OS）</string>
+	<key>Farsi (Mac OS)</key>
+	<string>波斯文 (Mac OS)</string>
+	<key>Gaelic (Mac OS)</key>
+	<string>盖尔文 (Mac OS)</string>
+	<key>Greek (DOS Greek 1)</key>
+	<string>希腊文 (DOS Greek 1)</string>
+	<key>Greek (DOS Greek 2)</key>
+	<string>希腊文 (DOS Greek 2)</string>
+	<key>Greek (DOS)</key>
+	<string>希腊文（DOS）</string>
+	<key>Greek (ISO 8859-7)</key>
+	<string>希腊文（ISO 8859-7）</string>
+	<key>Greek (Mac OS)</key>
+	<string>希腊文（Mac OS）</string>
+	<key>Greek (Windows)</key>
+	<string>希腊文（Windows）</string>
+	<key>Gujarati (Mac OS)</key>
+	<string>古吉拉特文（Mac OS）</string>
+	<key>Gurmukhi (Mac OS)</key>
+	<string>果鲁穆奇文（Mac OS）</string>
+	<key>Hebrew (DOS)</key>
+	<string>希伯来文 (DOS)</string>
+	<key>Hebrew (ISO 8859-8)</key>
+	<string>希伯来文（ISO 8859-8）</string>
+	<key>Hebrew (Mac OS)</key>
+	<string>希伯来文（Mac OS）</string>
+	<key>Hebrew (Windows)</key>
+	<string>希伯来文（Windows）</string>
+	<key>Icelandic (DOS)</key>
+	<string>冰岛文（DOS）</string>
+	<key>Icelandic (Mac OS)</key>
+	<string>冰岛文（Mac OS）</string>
+	<key>Inuit (Mac OS)</key>
+	<string>因纽特文 (Mac OS)</string>
+	<key>Japanese (Auto Detect)</key>
+	<string>日文（自动检测）</string>
+	<key>Japanese (EUC)</key>
+	<string>日文（EUC）</string>
+	<key>Japanese (ISO 2022-JP)</key>
+	<string>日文（ISO 2022-JP）</string>
+	<key>Japanese (ISO 2022-JP-1)</key>
+	<string>日文 (ISO 2022-JP-1)</string>
+	<key>Japanese (ISO 2022-JP-2)</key>
+	<string>日文 (ISO 2022-JP-2)</string>
+	<key>Japanese (Mac OS)</key>
+	<string>日文（Mac OS）</string>
+	<key>Japanese (Shift JIS X0213)</key>
+	<string>日文（Shift JIS X0213）</string>
+	<key>Japanese (Shift JIS)</key>
+	<string>日文（Shift JIS）</string>
+	<key>Japanese (Windows, DOS)</key>
+	<string>日文（Windows, DOS）</string>
+	<key>Keyboard Symbols (Mac OS)</key>
+	<string>键盘符号（Mac OS）</string>
+	<key>Korean (EUC)</key>
+	<string>韩文（EUC）</string>
+	<key>Korean (ISO 2022-KR)</key>
+	<string>韩文（ISO 2022-KR）</string>
+	<key>Korean (Mac OS)</key>
+	<string>韩文（Mac OS）</string>
+	<key>Korean (Windows, DOS)</key>
+	<string>韩文（Windows, DOS）</string>
+	<key>Latin-US (DOS)</key>
+	<string>美国拉丁文（DOS）</string>
+	<key>Non-lossy ASCII</key>
+	<string>无损 ASCII</string>
+	<key>Nordic (DOS)</key>
+	<string>北欧日耳曼文 (DOS)</string>
+	<key>Nordic (ISO Latin 6)</key>
+	<string>北日耳曼文（ISO Latin 6）</string>
+	<key>Portuguese (DOS)</key>
+	<string>葡萄牙文 (DOS)</string>
+	<key>Romanian (ISO Latin 10)</key>
+	<string>罗马尼亚文 (ISO Latin 10)</string>
+	<key>Romanian (Mac OS)</key>
+	<string>罗马尼亚文（Mac OS）</string>
+	<key>Russian (DOS)</key>
+	<string>俄文 (DOS)</string>
+	<key>Simplified Chinese (GB 2312)</key>
+	<string>简体中文 (GB 2312)</string>
+	<key>Simplified Chinese (HZ GB 2312)</key>
+	<string>简体中文（HZ GB 2312）</string>
+	<key>Simplified Chinese (Mac OS)</key>
+	<string>简体中文（Mac OS）</string>
+	<key>Simplified Chinese (Windows, DOS)</key>
+	<string>简体中文（Windows, DOS）</string>
+	<key>Symbol (Mac OS)</key>
+	<string>符号（Mac OS）</string>
+	<key>Thai (ISO 8859-11)</key>
+	<string>泰文（ISO 8859-11）</string>
+	<key>Thai (Mac OS)</key>
+	<string>泰文（Mac OS）</string>
+	<key>Thai (Windows, DOS)</key>
+	<string>泰文（Windows, DOS）</string>
+	<key>Tibetan (Mac OS)</key>
+	<string>藏文（Mac OS）</string>
+	<key>Traditional Chinese (Big 5 HKSCS)</key>
+	<string>繁体中文（Big 5 HKSCS）</string>
+	<key>Traditional Chinese (Big 5)</key>
+	<string>繁体中文（Big 5）</string>
+	<key>Traditional Chinese (Big 5-E)</key>
+	<string>繁体中文 (Big 5-E)</string>
+	<key>Traditional Chinese (EUC)</key>
+	<string>繁体中文（EUC）</string>
+	<key>Traditional Chinese (Mac OS)</key>
+	<string>繁体中文（Mac OS）</string>
+	<key>Traditional Chinese (Windows, DOS)</key>
+	<string>繁体中文（Windows, DOS）</string>
+	<key>Turkish (DOS)</key>
+	<string>土耳其文（DOS）</string>
+	<key>Turkish (ISO Latin 5)</key>
+	<string>土耳其文（ISO Latin 5）</string>
+	<key>Turkish (Mac OS)</key>
+	<string>土耳其文（Mac OS）</string>
+	<key>Turkish (Windows Latin 5)</key>
+	<string>土耳其文（Windows Latin 5）</string>
+	<key>Ukrainian (KOI8-U)</key>
+	<string>乌克兰文（KOI8-U）</string>
+	<key>Unicode (UTF-16)</key>
+	<string>Unicode (UTF-16)</string>
+	<key>Unicode (UTF-16BE)</key>
+	<string>Unicode (UTF-16BE)</string>
+	<key>Unicode (UTF-16LE)</key>
+	<string>Unicode (UTF-16LE)</string>
+	<key>Unicode (UTF-32)</key>
+	<string>Unicode (UTF-32)</string>
+	<key>Unicode (UTF-32BE)</key>
+	<string>Unicode (UTF-32BE)</string>
+	<key>Unicode (UTF-32LE)</key>
+	<string>Unicode (UTF-32LE)</string>
+	<key>Unicode (UTF-7)</key>
+	<string>Unicode (UTF-7)</string>
+	<key>Unicode (UTF-8)</key>
+	<string>Unicode (UTF-8)</string>
+	<key>Vietnamese (Windows)</key>
+	<string>越南文（Windows）</string>
+	<key>Western (ASCII)</key>
+	<string>西文（ASCII）</string>
+	<key>Western (DOS Latin 1)</key>
+	<string>西文（DOS Latin 1）</string>
+	<key>Western (EBCDIC Latin 1)</key>
+	<string>西文（EBCDIC Latin 1）</string>
+	<key>Western (EBCDIC Latin Core)</key>
+	<string>西文 (EBCDIC Latin Core)</string>
+	<key>Western (ISO Latin 1)</key>
+	<string>西文（ISO Latin 1）</string>
+	<key>Western (ISO Latin 3)</key>
+	<string>西文（ISO Latin 3）</string>
+	<key>Western (ISO Latin 9)</key>
+	<string>西文（ISO Latin 9）</string>
+	<key>Western (Mac Mail)</key>
+	<string>西文（Mac 邮件）</string>
+	<key>Western (Mac OS Roman)</key>
+	<string>西文（Mac OS Roman）</string>
+	<key>Western (NextStep)</key>
+	<string>西文（NextStep）</string>
+	<key>Western (Windows Latin 1)</key>
+	<string>西文（Windows Latin 1）</string>
+</dict>
+</plist>

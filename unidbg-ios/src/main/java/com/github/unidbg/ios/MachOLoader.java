@@ -80,6 +80,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     MachOLoader(Emulator<DarwinFileIO> emulator, UnixSyscallHandler<DarwinFileIO> syscallHandler, String[] envs) {
         super(emulator, syscallHandler);
+        setSystemVersion("7.1.2");
 
         stackSize = STACK_SIZE_OF_PAGE * emulator.getPageSize();
         backend.mem_map(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
@@ -117,15 +118,17 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         this.objcRuntime = objcRuntime;
     }
 
-    private String systemVersion = "7.1.2";
+    private String systemVersion;
 
     /**
      * The version of iOS that a 64-bit target is told, such as "16.6": by NSProcessInfo, UIDevice, SystemVersion.plist, the sysctl
      * kern.osproductversion, and by @available and #available, which decide with it whether to use what that version has. The
-     * libraries stay those of iOS 7.1. The initializers of the target ask too, so set it before it is loaded.
+     * number of the build, the release of the kernel and the User-Agent of NSURLSession go with it. The libraries stay those of iOS 7.1. The initializers
+     * of the target ask too, so set it before it is loaded.
      */
-    public void setSystemVersion(String systemVersion) {
+    public final void setSystemVersion(String systemVersion) {
         this.systemVersion = systemVersion;
+        ((DarwinSyscallHandler) syscallHandler).release = SystemRelease.of(systemVersion);
     }
 
     public String getSystemVersion() {
@@ -327,7 +330,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         if (checkBootstrap && !isExecutable) {
             boolean usesObjc = usesObjc(machO);
             if (executableModule == null) {
-                loadBootstrap(libraryFile, objcRuntime || usesObjc);
+                loadBootstrap(libraryFile, objcRuntime || usesObjc, getSdkVersion(machO));
             } else if (usesObjc && !modules.containsKey(FilenameUtils.getName(UI_KIT))) {
                 LibraryFile uiKit = resolveLibrary(libraryFile, UI_KIT, Collections.emptySet());
                 if (uiKit != null) { // the resolver can exclude it
@@ -392,7 +395,12 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         final List<NeedLibrary> lazyLoadNeededList = loadNeeded ? loadNeededLibraries(log, libraryFile, dyId, image.neededList, runPaths, neededLibraries) : image.neededList;
         String additions = ADDITIONS.get(layout.installPath);
         if (additions != null && emulator.is64Bit()) { // after the needed libraries, which it uses when it is initialized
-            exportModules.putAll(loadExportModules(log, libraryFile, dyId, Collections.singletonList(additions), runPaths));
+            Map<String, Module> added = loadExportModules(log, libraryFile, dyId, Collections.singletonList(additions), runPaths);
+            exportModules.putAll(added);
+            MachOModule network = FOUNDATION.equals(layout.installPath) ? modules.get("CFNetwork") : null;
+            if (network != null) { // where a program made for iOS 12 looks for the metrics of NSURLSession
+                network.exportModules.putAll(added);
+            }
         }
 
         for (Map.Entry<String, String> entry : swiftLibraries.entrySet()) {
@@ -499,6 +507,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      * What newer systems added to a library of iOS 7.1 is in one of its own, which the library exports as if it had it itself.
      */
     private static final Map<String, String> ADDITIONS = new HashMap<>();
+    private static final String FOUNDATION = "/System/Library/Frameworks/Foundation.framework/Foundation";
 
     static {
         ADDITIONS.put(LIB_SYSTEM, "/usr/lib/system/libsystem_additions.dylib");
@@ -506,7 +515,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         ADDITIONS.put("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", "/usr/lib/libcorefoundation_additions.dylib");
         ADDITIONS.put("/System/Library/Frameworks/CFNetwork.framework/CFNetwork", "/usr/lib/libcorefoundation_additions.dylib");
         ADDITIONS.put("/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration", "/usr/lib/libcorefoundation_additions.dylib");
-        ADDITIONS.put("/System/Library/Frameworks/Foundation.framework/Foundation", "/usr/lib/libfoundation_additions.dylib");
+        ADDITIONS.put(FOUNDATION, "/usr/lib/libfoundation_additions.dylib");
         ADDITIONS.put("/System/Library/Frameworks/Security.framework/Security", "/usr/lib/libsecurity_additions.dylib");
         ADDITIONS.put("/usr/lib/swift/libswiftFoundation.dylib", "/usr/lib/swift/libswiftFoundation_additions.dylib");
     }
@@ -563,13 +572,49 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return false;
     }
 
-    private void loadBootstrap(LibraryFile libraryFile, boolean objcRuntime) throws IOException {
+    /**
+     * @return the version of the SDK that the image was built with, as a load command has it, or 0 when it does not tell
+     */
+    private static int getSdkVersion(MachO machO) {
+        for (MachO.LoadCommand command : machO.loadCommands()) {
+            switch (command.type()) {
+                case VERSION_MIN_IPHONEOS:
+                    return encode(((MachO.VersionMinCommand) command.body()).sdk());
+                case BUILD_VERSION:
+                    return encode(((MachO.BuildVersionCommand) command.body()).sdk());
+                default:
+                    break;
+            }
+        }
+        return 0;
+    }
+
+    private static int encode(MachO.Version version) {
+        return version.major() << 16 | version.minor() << 8 | version.p1();
+    }
+
+    /**
+     * The libraries of the system keep to what a program for an older SDK knows. The program that a library is from is not
+     * here, so the one in its place says that it was built with the same SDK.
+     */
+    private void setProgramSdkVersion(MachOModule program, int version) {
+        Pointer command = UnidbgPointer.pointer(emulator, program.machHeader + 32); // behind mach_header_64
+        while (command.getInt(0) != (int) MachO.LoadCommandType.VERSION_MIN_IPHONEOS.id()) {
+            command = command.share(command.getInt(4));
+        }
+        command.setInt(12, version);
+    }
+
+    private void loadBootstrap(LibraryFile libraryFile, boolean objcRuntime, int sdkVersion) throws IOException {
         URL url = getClass().getResource(objcRuntime ? "/ios/bootstrap_objc" : "/ios/bootstrap");
         String path = "unidbg_bootstrap";
         if (libraryFile instanceof DarwinLibraryFile) {
             path = ((DarwinLibraryFile) libraryFile).resolveBootstrapPath();
         }
-        loadInternal(new URLibraryFile(url, path, null), false, false);
+        MachOModule bootstrap = loadInternal(new URLibraryFile(url, path, null), false, false);
+        if (emulator.is64Bit() && sdkVersion != 0) {
+            setProgramSdkVersion(bootstrap, sdkVersion);
+        }
     }
 
     /**
@@ -2261,10 +2306,15 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return new ArrayList<>(modules.values());
     }
 
+    /**
+     * @return the images that dyld tells of, the program first
+     */
     final List<Module> getLoadedModulesNoVirtual() {
         List<Module> list = new ArrayList<>(modules.size());
         for (MachOModule mm : modules.values()) {
-            if (!mm.isVirtual()) {
+            if (mm == executableModule) {
+                list.add(0, mm);
+            } else if (!mm.isVirtual()) {
                 list.add(mm);
             }
         }
@@ -2318,7 +2368,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         switch (state) {
             case Dyld.dyld_image_state_bound:
                 long slide = module.slide;
-                if (!module.executable) {
+                if (emulator.is64Bit() || !module.executable) {
                     for (UnidbgPointer callback : addImageCallbacks) {
                         if (module.addImageCallSet.add(callback)) {
                             if (log.isDebugEnabled()) {

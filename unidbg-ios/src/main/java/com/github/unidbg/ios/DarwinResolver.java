@@ -28,6 +28,7 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
@@ -100,10 +101,11 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
         if (path.endsWith("/Library/Preferences/.GlobalPreferences.plist")) {
             if (_GlobalPreferences == null) {
                 Locale locale = Locale.getDefault();
+                String region = locale.getCountry().isEmpty() ? "US" : locale.getCountry(); // a device always has one
                 Map<String, Object> map = new HashMap<>();
                 map.put("AppleICUForce24HourTime", true);
-                map.put("AppleLanguages", new String[] { locale.getLanguage() });
-                map.put("AppleLocale", locale.toString());
+                map.put("AppleLanguages", new String[] { getPreferredLanguage(locale, region, ((MachOLoader) emulator.getMemory()).getSystemVersion()) });
+                map.put("AppleLocale", locale.getLanguage() + "_" + region);
                 map.put("NSFileCoordinatorDoesNothing", true); // there is no filecoordinationd that could grant an access
                 NSDictionary root = (NSDictionary) NSDictionary.fromJavaObject(map);
                 ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
@@ -120,7 +122,12 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
         String iosResource = FilenameUtils.normalize("/ios/" + version + "/" + path, true);
         URL url = getClass().getResource(iosResource);
         if (path.endsWith("/System/Library/CoreServices/SystemVersion.plist") && url != null) {
-            return FileResult.<DarwinFileIO>fallback(new ByteArrayFileIO(oflags, path, systemVersionPlist(emulator, url)));
+            String build = ((DarwinSyscallHandler) emulator.getSyscallHandler()).getBuildVersion();
+            return FileResult.fallback(createPlist(url, path, oflags, "ProductVersion", ((MachOLoader) emulator.getMemory()).getSystemVersion(), "ProductBuildVersion", build));
+        }
+        if (path.endsWith("/System/Library/Frameworks/CFNetwork.framework/Info.plist") && url != null) {
+            SystemRelease release = SystemRelease.of(((MachOLoader) emulator.getMemory()).getSystemVersion());
+            return FileResult.fallback(createPlist(url, path, oflags, "CFBundleVersion", release.cfNetwork)); // which the User-Agent has
         }
         if (url != null) {
             return FileResult.fallback(createFileIO(url, path, oflags));
@@ -129,11 +136,28 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
         return null;
     }
 
-    private static byte[] systemVersionPlist(Emulator<DarwinFileIO> emulator, URL url) {
+    /**
+     * @return such as "zh-Hans", with the region since iOS 9: "zh-Hans-CN"
+     */
+    private static String getPreferredLanguage(Locale locale, String region, String systemVersion) {
+        String language = locale.getLanguage();
+        if ("zh".equals(language)) {
+            boolean traditional = "Hant".equals(locale.getScript()) || locale.getScript().isEmpty() && Arrays.asList("TW", "HK", "MO").contains(region);
+            language += traditional ? "-Hant" : "-Hans";
+        }
+        return new SystemVersion(systemVersion).major < 9 ? language : language + "-" + region;
+    }
+
+    /**
+     * @param changes the keys, each with its new value behind it
+     */
+    private static DarwinFileIO createPlist(URL url, String path, int oflags, String... changes) {
         try (InputStream inputStream = url.openStream()) {
             NSDictionary root = (NSDictionary) PropertyListParser.parse(inputStream);
-            root.put("ProductVersion", ((MachOLoader) emulator.getMemory()).getSystemVersion());
-            return root.toXMLPropertyList().getBytes(StandardCharsets.UTF_8);
+            for (int i = 0; i < changes.length; i += 2) {
+                root.put(changes[i], changes[i + 1]);
+            }
+            return new ByteArrayFileIO(oflags, path, root.toXMLPropertyList().getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             throw new IllegalStateException("read " + url, e);
         }

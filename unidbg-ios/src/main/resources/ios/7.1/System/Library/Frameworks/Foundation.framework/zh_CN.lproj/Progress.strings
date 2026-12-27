@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key> — %@ remaining</key>
+	<string> — 还剩 %@</string>
+	<key>%@ %@ file\U2026</key>
+	<string>%1$@ %2$@ 个文件…</string>
+	<key>%@ %@ files\U2026</key>
+	<string>%1$@ %2$@ 个文件…</string>
+	<key>%@ \U201C%@\U201D\U2026</key>
+	<string>%1$@“%2$@”…</string>
+	<key>%@ completed</key>
+	<string>已完成 %@</string>
+	<key>%@ files\U2026</key>
+	<string>%@文件…</string>
+	<key>%@ of %@</key>
+	<string>%1$@/%2$@</string>
+	<key>%@ of %@ (%@)</key>
+	<string>%1$@/%2$@ (%3$@)</string>
+	<key>%@ of %@ file</key>
+	<string>%1$@/%2$@ 个文件</string>
+	<key>%@ of %@ files</key>
+	<string>%1$@/%2$@ 个文件</string>
+	<key>%@ remaining (%@)</key>
+	<string>还剩 %1$@ (%2$@)</string>
+	<key>%@/sec</key>
+	<string>%@/秒</string>
+	<key>About %@ remaining</key>
+	<string>大约还剩 %@</string>
+	<key>Copying</key>
+	<string>正在拷贝</string>
+	<key>Decompressing</key>
+	<string>正在解压缩</string>
+	<key>Downloading</key>
+	<string>正在下载</string>
+	<key>Processing</key>
+	<string>正在处理</string>
+	<key>Receiving</key>
+	<string>正在接收</string>
+</dict>
+</plist>

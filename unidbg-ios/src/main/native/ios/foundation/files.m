@@ -228,4 +228,26 @@ typedef NS_ENUM(NSInteger, URLPart) { URLPartScheme, URLPartUser, URLPartPasswor
   }
   return nil;
 }
+- (BOOL)getRelationship:(NSURLRelationship *)relationship ofDirectoryAtURL:(NSURL *)directory toItemAtURL:(NSURL *)item error:(NSError **)error {
+  NSString *paths[2];
+  for (int i = 0; i < 2; i++) {
+    NSURL *url = i ? item : directory;
+    if (![url checkResourceIsReachableAndReturnError:error]) {
+      return NO;
+    }
+    paths[i] = url.URLByResolvingSymlinksInPath.path;
+  }
+  NSString *inside = [paths[0] isEqualToString:@"/"] ? @"/" : [paths[0] stringByAppendingString:@"/"];
+  BOOL isDirectory = NO;
+  [self fileExistsAtPath:paths[0] isDirectory:&isDirectory];
+  *relationship = !isDirectory ? NSURLRelationshipOther
+      : [paths[0] isEqualToString:paths[1]] ? NSURLRelationshipSame
+      : [paths[1] hasPrefix:inside] ? NSURLRelationshipContains : NSURLRelationshipOther;
+  return YES;
+}
+- (BOOL)getRelationship:(NSURLRelationship *)relationship ofDirectory:(NSSearchPathDirectory)directory inDomain:(NSSearchPathDomainMask)domain
+            toItemAtURL:(NSURL *)item error:(NSError **)error {
+  NSURL *url = [self URLForDirectory:directory inDomain:domain ?: NSAllDomainsMask appropriateForURL:nil create:NO error:error];
+  return url && [self getRelationship:relationship ofDirectoryAtURL:url toItemAtURL:item error:error];
+}
 @end

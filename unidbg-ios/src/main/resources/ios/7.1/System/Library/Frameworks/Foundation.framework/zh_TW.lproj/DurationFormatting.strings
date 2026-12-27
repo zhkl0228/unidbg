@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%@ day</key>
+	<string>%@ 天</string>
+	<key>%@ days</key>
+	<string>%@ 天</string>
+	<key>%@ hour</key>
+	<string>%@ 小時</string>
+	<key>%@ hours</key>
+	<string>%@ 小時</string>
+	<key>%@ minute</key>
+	<string>%@ 分鐘</string>
+	<key>%@ minutes</key>
+	<string>%@ 分鐘</string>
+	<key>%@ second</key>
+	<string>%@ 秒</string>
+	<key>%@ seconds</key>
+	<string>%@ 秒</string>
+</dict>
+</plist>

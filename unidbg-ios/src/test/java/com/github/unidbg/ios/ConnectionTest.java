@@ -17,8 +17,13 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.Collections;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
+import static org.junit.Assert.assertEquals;
 
 /**
  * Requests by HTTP and HTTPS, with NSURLConnection and NSURLSession. The functions are in src/test/native/connection.m.
@@ -30,6 +35,7 @@ public class ConnectionTest extends AbstractNativeTest {
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private HttpServer server;
     private HttpsServer secureServer;
+    private final Set<String> clients = ConcurrentHashMap.newKeySet(); // what the headers of the requests say of it
 
     public ConnectionTest() {
         super("libconnection.dylib");
@@ -43,7 +49,7 @@ public class ConnectionTest extends AbstractNativeTest {
         secureServer.setHttpsConfigurator(new HttpsConfigurator(createContext()));
         for (HttpServer each : new HttpServer[]{server, secureServer}) {
             each.setExecutor(executor);
-            each.createContext("/", ConnectionTest::answer);
+            each.createContext("/", this::answer);
             each.start();
         }
     }
@@ -67,7 +73,8 @@ public class ConnectionTest extends AbstractNativeTest {
         return context;
     }
 
-    private static void answer(HttpExchange exchange) throws IOException {
+    private void answer(HttpExchange exchange) throws IOException {
+        clients.add(exchange.getRequestHeaders().getFirst("User-Agent") + " " + exchange.getRequestHeaders().getFirst("Accept-Language"));
         byte[] body = IOUtils.toByteArray(exchange.getRequestBody());
         exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
         switch (exchange.getRequestURI().getPath()) {
@@ -109,6 +116,15 @@ public class ConnectionTest extends AbstractNativeTest {
     public void requests() throws IOException {
         arguments = new Object[]{server.getAddress().getPort()};
         check("connection_requests");
+        assertEquals(Collections.singleton("unidbg (unknown version) CFNetwork/672.1.15 Darwin/14.0.0 en-us"), clients);
+    }
+
+    @Test
+    public void requestsOfNewerSystem() throws IOException {
+        systemVersion = "17.4.1";
+        arguments = new Object[]{server.getAddress().getPort()};
+        check("connection_requests");
+        assertEquals(Collections.singleton("unidbg (unknown version) CFNetwork/1494.0.7 Darwin/23.4.0 en-US,en;q=0.9"), clients);
     }
 
     @Test

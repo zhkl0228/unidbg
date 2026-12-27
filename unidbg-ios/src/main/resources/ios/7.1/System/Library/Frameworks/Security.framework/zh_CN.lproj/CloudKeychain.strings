@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%@ is no longer participating in iCloud Keychain because it was reset by another device</key>
+	<string>“%@”不再加入 iCloud 钥匙串，因为它已被其他设备重设</string>
+	<key>%@ is no longer participating in iCloud Keychain.</key>
+	<string>“%@”不再加入 iCloud 钥匙串。</string>
+	<key>%@ is still waiting for approval from one of your other devices using iCloud Keychain. You can use your Security Code to turn on iCloud Keychain.%@</key>
+	<string>%1$@ 仍在等待您其他使用 iCloud 钥匙串的设备来批准。 您可以使用安全码打开 iCloud 钥匙串。%2$@</string>
+	<key>%@ must be approved from one of your other devices using iCloud Keychain. If no other devices are available, reset iCloud Keychain in Settings.%@</key>
+	<string>必须从其他使用 iCloud 钥匙串的设备批准%1$@。如果没有设备可用，请在“设置”中重设 iCloud 钥匙串。%2$@</string>
+	<key>Allow</key>
+	<string>允许</string>
+	<key>Allow “%@” to use your passwords?</key>
+	<string>要允许“%@”使用 iCloud 钥匙串吗？</string>
+	<key>Approve with Other Device</key>
+	<string>使用其他设备批准</string>
+	<key>Don't Allow</key>
+	<string>不允许</string>
+	<key>Enter the Apple ID password for “%@” to allow %@ to use iCloud Keychain.</key>
+	<string>输入“%1$@”的 Apple ID 密码来允许“%2$@”使用 iCloud 钥匙串。</string>
+	<key>OK</key>
+	<string>好</string>
+	<key>Password</key>
+	<string>密码</string>
+	<key>This device</key>
+	<string>此设备</string>
+	<key>This iPad</key>
+	<string>此 iPad</string>
+	<key>This iPhone</key>
+	<string>此 iPhone</string>
+	<key>This iPod</key>
+	<string>此 iPod</string>
+	<key>Use Security Code</key>
+	<string>使用安全码</string>
+	<key>Use Security Code to Turn On iCloud Keychain?</key>
+	<string>要使用安全码来打开 iCloud 钥匙串吗？</string>
+	<key>Waiting for Approval to Use iCloud Keychain</key>
+	<string>正在等待批准以使用 iCloud 钥匙串</string>
+	<key>day</key>
+	<string>天</string>
+	<key>days</key>
+	<string>天</string>
+	<key>hours</key>
+	<string>小时</string>
+	<key>iCloud Keychain Reset</key>
+	<string>iCloud 钥匙串重设</string>
+	<key>iCloud Password incorrect, try again</key>
+	<string>iCloud 密码不正确，请再试一次</string>
+	<key>less then a second</key>
+	<string>不到 1 秒钟</string>
+	<key>minutes</key>
+	<string>分钟</string>
+	<key>now</key>
+	<string>现在</string>
+	<key>seconds</key>
+	<string>秒钟</string>
+	<key>the future</key>
+	<string>以后</string>
+</dict>
+</plist>

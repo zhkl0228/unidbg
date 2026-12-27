@@ -1,0 +1,232 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Authentication for %@ proxy
+%@:%d</key>
+	<string>%@ 代理伺服器
+%@:%d 的認證</string>
+	<key>CONNECTION_DOWN</key>
+	<string>此電腦的 Internet 連線已斷開。</string>
+	<key>CONNECTION_INDETERMINATE</key>
+	<string>此電腦的 Internet 連線可能已斷開。</string>
+	<key>CONNECTION_UP</key>
+	<string>此電腦的 Internet 連線已連接。</string>
+	<key>Cancel</key>
+	<string>取消</string>
+	<key>Err-1000</key>
+	<string>不正確的 URL</string>
+	<key>Err-1001</key>
+	<string>要求逾時。</string>
+	<key>Err-1002</key>
+	<string>不支援的 URL</string>
+	<key>Err-1003</key>
+	<string>無法找到指定主機名稱的伺服器。</string>
+	<key>Err-1004</key>
+	<string>無法連接伺服器。</string>
+	<key>Err-1005</key>
+	<string>網路連線中斷。</string>
+	<key>Err-1006</key>
+	<string>DNS 查詢錯誤</string>
+	<key>Err-1007</key>
+	<string>太多 HTTP 轉址</string>
+	<key>Err-1008</key>
+	<string>無法取得資源</string>
+	<key>Err-1009</key>
+	<string>Internet 連線已斷開。</string>
+	<key>Err-1010</key>
+	<string>並未轉址到任何地方</string>
+	<key>Err-1011</key>
+	<string>從伺服器傳來錯誤的回應。</string>
+	<key>Err-1014</key>
+	<string>0 byte 資源</string>
+	<key>Err-1015</key>
+	<string>無法解碼原始資料</string>
+	<key>Err-1016</key>
+	<string>無法解碼內容資料</string>
+	<key>Err-1017</key>
+	<string>無法剖析回應</string>
+	<key>Err-1018</key>
+	<string>目前已關閉國際漫遊。</string>
+	<key>Err-1019</key>
+	<string>由於目前正在通話中，因此無法建立數據連線。</string>
+	<key>Err-1020</key>
+	<string>目前不允許數據連線。</string>
+	<key>Err-1021</key>
+	<string>要求內文串流用盡</string>
+	<key>Err-1100</key>
+	<string>在此伺服器上找不到要求的 URL。</string>
+	<key>Err-1101</key>
+	<string>檔案為目錄</string>
+	<key>Err-1102</key>
+	<string>您沒有權限存取所要求的資源。</string>
+	<key>Err-1103</key>
+	<string>資源大小超過最大值</string>
+	<key>Err-1200</key>
+	<string>發生 SSL 錯誤，無法建立與伺服器的安全連線。</string>
+	<key>Err-1201</key>
+	<string>伺服器的憑證已過期。</string>
+	<key>Err-1201.w</key>
+	<string>此伺服器的憑證已過期。您所連接的伺服器可能是冒用「%@」的網站，並且可能會對您的私密資訊造成風險。</string>
+	<key>Err-1202</key>
+	<string>此伺服器的憑證無效。</string>
+	<key>Err-1202.w</key>
+	<string>此伺服器的憑證無效。您所連接的伺服器可能是冒用「%@」的網站，並且可能會對您的私密資訊造成風險。</string>
+	<key>Err-1203</key>
+	<string>此伺服器的憑證是由未知的憑證授權所簽署。</string>
+	<key>Err-1203.w</key>
+	<string>此伺服器的憑證是由未知的憑證授權所簽署。您所連接的伺服器可能是冒用「%@」的網站，並且可能會對您的私密資訊造成風險。</string>
+	<key>Err-1204</key>
+	<string>此伺服器的憑證尚未生效。</string>
+	<key>Err-1204.w</key>
+	<string>此伺服器的憑證尚未生效。您所連接的伺服器可能是冒用「%@」的網站，並且可能會對您的私密資訊造成風險。</string>
+	<key>Err-1205</key>
+	<string>伺服器尚未接受憑證。</string>
+	<key>Err-1205.w</key>
+	<string>伺服器「%@」尚未接受憑證。</string>
+	<key>Err-1206</key>
+	<string>伺服器要求用戶端憑證。</string>
+	<key>Err-1206.w</key>
+	<string>伺服器「%@」要求用戶端憑證。</string>
+	<key>Err-2000</key>
+	<string>無法由網路載入</string>
+	<key>Err-3000</key>
+	<string>無法製作檔案</string>
+	<key>Err-3001</key>
+	<string>無法打開檔案</string>
+	<key>Err-3002</key>
+	<string>關閉檔案時發生錯誤</string>
+	<key>Err-3003</key>
+	<string>無法寫入檔案</string>
+	<key>Err-3004</key>
+	<string>無法移除檔案</string>
+	<key>Err-3005</key>
+	<string>無法移動檔案</string>
+	<key>Err-3006</key>
+	<string>下載解碼失敗</string>
+	<key>Err-3007</key>
+	<string>下載解碼失敗</string>
+	<key>Err-998</key>
+	<string>未知的錯誤</string>
+	<key>Err-999</key>
+	<string>已取消</string>
+	<key>Err306</key>
+	<string>與網頁代理伺服器（HTTP）通訊時發生問題。</string>
+	<key>Err310</key>
+	<string>與安全網頁代理伺服器（HTTPS）通訊時發生問題。</string>
+	<key>KEYCHAIN_LABEL_FORMAT</key>
+	<string>%@（%@）</string>
+	<key>KEYCHAIN_WEB_FORM_PASSWORD</key>
+	<string>網頁表單密碼</string>
+	<key>NAMELOOKUP_FAILED</key>
+	<string>DNS 伺服器無法找到伺服器名稱。</string>
+	<key>NAMESERVER_DOWN</key>
+	<string>此電腦的 DNS 伺服器沒有回應。</string>
+	<key>Password</key>
+	<string>密碼</string>
+	<key>Please check your proxy settings. For help with this problem, contact your system administrator.</key>
+	<string>請檢查您的代理伺服器設定。如需此問題的協助，請聯絡您的系統管理者。</string>
+	<key>Proxy Authentication Required</key>
+	<string>需要代理伺服器認證</string>
+	<key>ROUTER_DOWN</key>
+	<string>此電腦的路由器沒有回應。</string>
+	<key>SERVER_DOWN</key>
+	<string>此電腦嘗試連接的伺服器沒有回應。</string>
+	<key>SERVER_UP</key>
+	<string>此電腦的 Internet 連線已連接。</string>
+	<key>Username</key>
+	<string>使用者名稱</string>
+	<key>Would you like to connect to the server anyway?</key>
+	<string>您仍然要連接伺服器嗎？</string>
+	<key>accepted</key>
+	<string>已接受</string>
+	<key>bad gateway</key>
+	<string>不正確的閘道</string>
+	<key>bad request</key>
+	<string>不正確的要求</string>
+	<key>client error</key>
+	<string>用戶端錯誤</string>
+	<key>conflict</key>
+	<string>衝突</string>
+	<key>continue</key>
+	<string>繼續</string>
+	<key>created</key>
+	<string>已建立</string>
+	<key>expectation failed</key>
+	<string>與預期不符</string>
+	<key>forbidden</key>
+	<string>已禁止</string>
+	<key>found</key>
+	<string>已找到</string>
+	<key>gateway timed out</key>
+	<string>閘道已逾時</string>
+	<key>informational</key>
+	<string>資訊性</string>
+	<key>internal server error</key>
+	<string>內部伺服器錯誤</string>
+	<key>length required</key>
+	<string>需要定義 Content-Length</string>
+	<key>method not allowed</key>
+	<string>方法不被允許</string>
+	<key>moved permanently</key>
+	<string>永久地移動</string>
+	<key>multiple choices</key>
+	<string>多重選擇</string>
+	<key>needs proxy</key>
+	<string>需要代理伺服器</string>
+	<key>no content</key>
+	<string>無內容</string>
+	<key>no error</key>
+	<string>無錯誤</string>
+	<key>no longer exists</key>
+	<string>已不存在</string>
+	<key>non-authoritative information</key>
+	<string>非授權資訊</string>
+	<key>not found</key>
+	<string>找不到</string>
+	<key>not modified</key>
+	<string>未修改</string>
+	<key>partial content</key>
+	<string>部分內容</string>
+	<key>payment required</key>
+	<string>需要付費</string>
+	<key>precondition failed</key>
+	<string>先決條件失敗</string>
+	<key>proxy authentication required</key>
+	<string>需要代理伺服器認證</string>
+	<key>redirected</key>
+	<string>已轉址</string>
+	<key>request timed out</key>
+	<string>要求逾時</string>
+	<key>request too large</key>
+	<string>要求太大</string>
+	<key>requested URL too long</key>
+	<string>要求的 URL 太長</string>
+	<key>requested range not satisfiable</key>
+	<string>不符合要求範圍</string>
+	<key>reset content</key>
+	<string>重置內容</string>
+	<key>see other</key>
+	<string>請見其他</string>
+	<key>server error</key>
+	<string>伺服器錯誤</string>
+	<key>service unavailable</key>
+	<string>無法取得服務</string>
+	<key>success</key>
+	<string>成功</string>
+	<key>switching protocols</key>
+	<string>切換通訊協定</string>
+	<key>temporarily redirected</key>
+	<string>暫時性轉址</string>
+	<key>unacceptable</key>
+	<string>無法接受</string>
+	<key>unauthorized</key>
+	<string>未經授權的</string>
+	<key>unimplemented</key>
+	<string>未實行的</string>
+	<key>unsupported media type</key>
+	<string>不支援的媒體類型</string>
+	<key>unsupported version</key>
+	<string>不支援的版本</string>
+</dict>
+</plist>

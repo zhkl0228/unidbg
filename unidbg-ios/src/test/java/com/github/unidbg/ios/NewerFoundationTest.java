@@ -8,7 +8,7 @@ import java.io.IOException;
 
 /**
  * What newer systems added to Foundation and Security, and the literals that the compiler makes for an older or a newer iOS. The functions are
- * in src/test/native/newer_foundation.m.
+ * in src/test/native/newer_foundation.m, newer_foundation_methods.m and newer_foundation_classes.m.
  */
 @RunWith(Parameterized.class)
 public class NewerFoundationTest extends AbstractNativeTest {
@@ -53,13 +53,58 @@ public class NewerFoundationTest extends AbstractNativeTest {
     }
 
     @Test
+    public void calendarsAndLocales() throws IOException {
+        check("foundation_calendar_search", "foundation_locales");
+    }
+
+    @Test
+    public void collectionsAndData() throws IOException {
+        check("foundation_collections", "foundation_data");
+    }
+
+    @Test
+    public void operations() throws IOException {
+        check("foundation_operations", "foundation_progress");
+    }
+
+    @Test
+    public void requests() throws IOException {
+        check("foundation_requests");
+    }
+
+    @Test
+    public void singleMethods() throws IOException {
+        check("foundation_single_methods");
+    }
+
+    @Test
+    public void units() throws IOException {
+        check("foundation_units", "foundation_measurement_formats");
+    }
+
+    @Test
+    public void formatters() throws IOException {
+        check("foundation_lists_and_durations", "foundation_person_names");
+    }
+
+    @Test
+    public void providersAndActivities() throws IOException {
+        check("foundation_item_providers", "foundation_activities");
+    }
+
+    @Test
+    public void taskMetrics() throws IOException {
+        check("foundation_task_metrics");
+    }
+
+    @Test
     public void files() throws IOException {
         check("foundation_files", "foundation_handles", "foundation_more_urls");
     }
 
     @Test
     public void json() throws IOException {
-        check("foundation_json");
+        check("foundation_json", "foundation_json_reading");
     }
 
     @Test
@@ -75,7 +120,7 @@ public class NewerFoundationTest extends AbstractNativeTest {
     @Test
     public void newerVersion() throws IOException {
         systemVersion = "18.2";
-        check("foundation_version", "foundation_available", "foundation_version_of_18_2", "foundation_json");
+        check("foundation_version", "foundation_available", "foundation_version_of_18_2", "foundation_json", "foundation_json_reading", "foundation_errors", "foundation_descriptions");
     }
 
 }

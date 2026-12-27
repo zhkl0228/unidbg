@@ -165,6 +165,13 @@ API int connection_sessions(int port, int secure_port) {
     }] resume];
     CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) == 0 && [text isEqual:@"file: some text"]);
 
+    text = @"";
+    [[[NSURLSession sharedSession] dataTaskWithURL:url(NO, 1, @"/refused") completionHandler:^(NSData *data, NSURLResponse *answer, NSError *failure) {
+      text = data || answer || ![failure.domain isEqual:NSURLErrorDomain] ? nil : failure.localizedDescription;
+      dispatch_semaphore_signal(done);
+    }] resume];
+    CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) == 0 && [text isEqual:@"Could not connect to the server."]);
+
     Client *client = [Client new];
     NSURLSession *session = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration] delegate:client delegateQueue:[NSOperationQueue mainQueue]];
     [[session dataTaskWithURL:url(YES, secure_port, @"/text")] resume];

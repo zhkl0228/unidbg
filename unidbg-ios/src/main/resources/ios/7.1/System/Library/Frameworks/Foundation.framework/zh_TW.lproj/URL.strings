@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%.0f GB</key>
+	<string>%.0f GB</string>
+	<key>%.0f KB</key>
+	<string>%.0f KB</string>
+	<key>%.0f MB</key>
+	<string>%.0f MB</string>
+	<key>%.0f bytes</key>
+	<string>%.0f byte</string>
+	<key>%.1f GB (1.0)</key>
+	<string>%.1f GB</string>
+	<key>%.1f GB (10.0)</key>
+	<string>%.1f GB</string>
+	<key>%.1f KB (0.1)</key>
+	<string>%.1f KB</string>
+	<key>%.1f KB (1.0)</key>
+	<string>%.1f KB</string>
+	<key>%.1f KB (10.0)</key>
+	<string>%.1f KB</string>
+	<key>%.1f MB (1.0)</key>
+	<string>%.1f MB</string>
+	<key>%.1f MB (10.0)</key>
+	<string>%.1f MB</string>
+	<key>%@ (%@)</key>
+	<string>%@（%@）</string>
+	<key>%@ of %@</key>
+	<string>%@/%@</string>
+	<key>0 bytes</key>
+	<string>0 byte</string>
+	<key>1 byte</key>
+	<string>1 byte</string>
+	<key>Bad header received from server</key>
+	<string>自伺服器接收的標頭錯誤</string>
+	<key>Can't connect to host %@ using port %d</key>
+	<string>無法使用埠號 %2$d 連接主機「%1$@」</string>
+	<key>Can't determine IP address of host: %@</key>
+	<string>無法確認主機的 IP 位址：%@</string>
+	<key>Can't get a description of port %d</key>
+	<string>無法取得埠號 %d 的描述</string>
+	<key>Could not connect to host %@</key>
+	<string>無法連接主機「%@」</string>
+	<key>Could not read from %@</key>
+	<string>無法從「%@」讀取</string>
+	<key>Couldn't open data connection for URL path: %@</key>
+	<string>無法打開 URL 路徑「%@」的數據連線</string>
+	<key>Detected a redirection loop while attempting to load URL %@</key>
+	<string>嘗試載入 URL %@ 時，偵測到轉址循環的狀況</string>
+	<key>Don't know how to load URL %@</key>
+	<string>不知道如何載入 URL %@</string>
+	<key>FTP command not recognized by host: %@</key>
+	<string>主機「%@」無法辨識 FTP 指令</string>
+	<key>HTTP request failed for URL %@:%@</key>
+	<string>URL %@ 的 HTTP 要求失敗：%@</string>
+	<key>Lost connection to host %@</key>
+	<string>連接主機「%@」失敗</string>
+	<key>Object not available for specified URL: %@</key>
+	<string>指定的 URL「%@」無法取得物件</string>
+	<key>Received unknown HTTP server response %@: %@</key>
+	<string>接收到未知的 HTTP 伺服器回應 %@：%@</string>
+	<key>Service unavailable for host %@</key>
+	<string>無法取得主機「%@」的服務</string>
+	<key>User login or password not recognized.</key>
+	<string>無法辨識登入的使用者或密碼。</string>
+	<key>Web form password</key>
+	<string>網頁表單密碼</string>
+	<key>accepted</key>
+	<string>已接受</string>
+	<key>bad gateway</key>
+	<string>不正確的閘道</string>
+	<key>bad request</key>
+	<string>不正確的要求</string>
+	<key>client error</key>
+	<string>用戶端錯誤</string>
+	<key>conflict</key>
+	<string>衝突</string>
+	<key>continue</key>
+	<string>繼續</string>
+	<key>created</key>
+	<string>已建立</string>
+	<key>expectation failed</key>
+	<string>預期情況失敗</string>
+	<key>forbidden</key>
+	<string>已禁止</string>
+	<key>found</key>
+	<string>已找到</string>
+	<key>gateway timed out</key>
+	<string>閘道已逾時</string>
+	<key>informational</key>
+	<string>資訊性</string>
+	<key>internal server error</key>
+	<string>內部伺服器錯誤</string>
+	<key>length required</key>
+	<string>需要定義 Content-Length</string>
+	<key>method not allowed</key>
+	<string>方法不被允許</string>
+	<key>moved permanently</key>
+	<string>永久地移動</string>
+	<key>multiple choices</key>
+	<string>多重選擇</string>
+	<key>needs proxy</key>
+	<string>需要代理伺服器</string>
+	<key>no content</key>
+	<string>無內容</string>
+	<key>no error</key>
+	<string>無錯誤</string>
+	<key>no longer exists</key>
+	<string>已不存在</string>
+	<key>non-authoritative information</key>
+	<string>非授權資訊</string>
+	<key>not found</key>
+	<string>找不到</string>
+	<key>not modified</key>
+	<string>未修改</string>
+	<key>partial content</key>
+	<string>部分內容</string>
+	<key>payment required</key>
+	<string>需要付費</string>
+	<key>precondition failed</key>
+	<string>先決條件失敗</string>
+	<key>proxy authentication required</key>
+	<string>需要代理伺服器認證</string>
+	<key>redirected</key>
+	<string>已轉址</string>
+	<key>request timed out</key>
+	<string>要求逾時</string>
+	<key>request too large</key>
+	<string>要求太大</string>
+	<key>requested URL too long</key>
+	<string>要求的 URL 太長</string>
+	<key>requested range not satisfiable</key>
+	<string>不符合要求範圍</string>
+	<key>reset content</key>
+	<string>重置內容</string>
+	<key>see other</key>
+	<string>請見其他</string>
+	<key>server error</key>
+	<string>伺服器錯誤</string>
+	<key>service unavailable</key>
+	<string>無法取得服務</string>
+	<key>success</key>
+	<string>成功</string>
+	<key>switching protocols</key>
+	<string>切換通訊協定</string>
+	<key>temporarily redirected</key>
+	<string>暫時性轉址</string>
+	<key>unacceptable</key>
+	<string>無法接受</string>
+	<key>unauthorized</key>
+	<string>未經授權的</string>
+	<key>unimplemented</key>
+	<string>未實行的</string>
+	<key>unknown</key>
+	<string>未知</string>
+	<key>unsupported media type</key>
+	<string>不支援的媒體類型</string>
+	<key>unsupported version</key>
+	<string>不支援的版本</string>
+</dict>
+</plist>

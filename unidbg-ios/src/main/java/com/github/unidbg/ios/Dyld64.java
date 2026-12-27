@@ -192,16 +192,13 @@ public class Dyld64 extends Dyld {
                         for (Module md : modules) {
                             Logger log = LoggerFactory.getLogger("com.github.unidbg.ios." + md.name);
                             MachOModule mm = (MachOModule) md;
-                            if (mm.executable) {
-                                continue;
-                            }
                             mm.addImageCallSet.add(callback);
 
-                            // (headerType *mh, unsigned long	vmaddr_slide)
-                            pointer = pointer.share(-8);
-                            pointer.setLong(0, mm.machHeader);
+                            // (headerType *mh, unsigned long	vmaddr_slide), the first one is taken from the stack first
                             pointer = pointer.share(-8);
                             pointer.setLong(0, mm.slide);
+                            pointer = pointer.share(-8);
+                            pointer.setLong(0, mm.machHeader);
 
                             String msg = "[" + md.name + "]PushAddImageFunction: 0x" + Long.toHexString(mm.machHeader);
                             if (log.isDebugEnabled()) {

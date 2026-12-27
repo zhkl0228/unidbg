@@ -11,9 +11,10 @@ Mac with Xcode, out of the sources of SQLite. Apple does not publish its own.
 | Options | `options.h`, those that `pragma compile_options` tells on iOS 27.2 |
 | Change | `persistent_wal.patch`: the files of a write-ahead log stay when a database is closed, as on iOS |
 
-`apple.c` has what the library of iOS adds: the functions `uuid` and `ieee754` of SQL, which are extensions of SQLite, and some
-that iOS 7.1.2 exports for the frameworks of Apple. The branch `apple-osx` of <https://github.com/sqlite/sqlite> has what Apple
-changed up to 2020, among it the patch.
+`apple.c` has what the library of iOS adds: the functions `uuid` and `ieee754` of SQL, which are extensions of SQLite, some that
+iOS 7.1.2 exports for the frameworks of Apple, and the operation of `sqlite3_file_control` that empties a database, which `CFNetwork`
+uses for its cache. The branch `apple-osx` of <https://github.com/sqlite/sqlite> has what Apple changed up to 2020, among it the
+patch and that operation.
 
 ## Why
 

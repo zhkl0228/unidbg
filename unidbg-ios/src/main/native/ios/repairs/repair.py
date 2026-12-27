@@ -7,6 +7,8 @@ ARM64 = 0x100000c
 
 
 def arm64_part(library):
+    if library[:4] == bytes.fromhex('cffaedfe'):  # it has only this part
+        return 0
     for i in range(struct.unpack_from('>I', library, 4)[0]):
         cpu, _, offset, _, _ = struct.unpack_from('>5I', library, 8 + 20 * i)
         if cpu == ARM64:

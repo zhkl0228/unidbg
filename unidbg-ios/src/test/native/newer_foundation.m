@@ -752,6 +752,72 @@ API int foundation_json() {
   return 0;
 }
 
+/** What a text is read as, written again with its types, or the text and the place of the error. */
+static NSString *read_json(NSString *text, NSJSONReadingOptions options) {
+  NSError *error = nil;
+  id value = [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:options error:&error];
+  if (!value) {
+    BOOL right = [error.domain isEqual:NSCocoaErrorDomain] && error.code == NSPropertyListReadCorruptError;
+    return right ? [NSString stringWithFormat:@"%@ %@", error.userInfo[@"NSDebugDescription"], error.userInfo[@"NSJSONSerializationErrorIndex"]] : error.description;
+  }
+  NSMutableString *all = [NSMutableString string];
+  for (id item in [value isKindOfClass:NSDictionary.class] ? [[value allKeys] sortedArrayUsingSelector:@selector(compare:)] : value) {
+    id one = [value isKindOfClass:NSDictionary.class] ? value[item] : item;
+    NSString *kind = [one isKindOfClass:NSDecimalNumber.class] ? @"D" : [one isKindOfClass:NSNumber.class] ? @([one objCType]) : @"";
+    [all appendFormat:@"%@%@%@%@", all.length ? @" " : @"", one == item ? @"" : [item stringByAppendingString:@"="], kind, one];
+  }
+  return all;
+}
+
+// NSJSONSerialization reads as the one of a newer system does
+API int foundation_json_reading() {
+  @autoreleasepool {
+    BOOL newer = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 12;
+    NSJSONReadingOptions json5 = NSJSONReadingJSON5Allowed;
+    if (newer) {
+      CHECK([read_json(@"[1, -9223372036854775808, 18446744073709551615, 18446744073709551616, 1.5, 1e2, -0.0]", 0)
+          isEqual:@"q1 q-9223372036854775808 Q18446744073709551615 D18446744073709551616 d1.5 d100 d-0"]);
+      CHECK([read_json(@"[0.12345678901234567, 0.123456789012345678]", 0) hasSuffix:@" D0.123456789012345678"]);
+      CHECK([read_json(@"{\"b\": 1, \"a\": \"\\u00e9\\ud83d\\ude00\\n\", \"b\": 2,}", 0) isEqual:@"a=\u00e9\U0001f600\n b=q1"]);
+      CHECK([read_json(@"", 0) isEqual:@"Unable to parse empty data. (null)"]);
+      CHECK([read_json(@" ", 0) isEqual:@"JSON text did not have any content around line 1, column 1. 1"]);
+      CHECK([read_json(@"1", 0) isEqual:@"JSON text did not start with array or object and option to allow fragments not set. around line 1, column 0. 0"]);
+      CHECK([read_json(@"[1,\n 2 3]", 0) isEqual:@"Badly formed array around line 2, column 3. 7"]);
+      CHECK([read_json(@"[1]]", 0) isEqual:@"Garbage at end around line 1, column 3. 3"]);
+      CHECK([read_json(@"[01]", 0) isEqual:@"Number with leading zero around line 1, column 2. 2"]);
+      CHECK([read_json(@"[nul]", 0) isEqual:@"Something looked like a 'null' but wasn't around line 1, column 1. 1"]);
+      CHECK([read_json(@"[\"a", 0) isEqual:@"Unterminated string around line 1, column 1. 1"]);
+      CHECK([read_json(@"[\"\\ud83d\"]", 0) hasPrefix:@"Unexpected end of file during string parse (expected low-surrogate"]);
+      CHECK([read_json(@"{'a': 1}", 0) isEqual:@"No string key for value in object around line 1, column 1. 1"]);
+      NSString *deep = [@"" stringByPaddingToLength:514 withString:@"[" startingAtIndex:0];
+      CHECK([read_json(deep, 0) isEqual:@"Too many nested arrays or dictionaries around line 1, column 513. 513"]);
+      CHECK([[NSJSONSerialization JSONObjectWithData:[@"\"a\"" dataUsingEncoding:NSUTF8StringEncoding] options:NSJSONReadingFragmentsAllowed error:nil] isEqual:@"a"]);
+    }
+    CHECK([read_json(@"// of a person\n{name: 'O\\'Neil', $age_: 0x2A, \"c d\": [], é: +.5, /* what follows */ last: -Infinity,}", json5)
+        isEqual:@"$age_=q42 c d=(\n) é=d0.5 last=d-inf name=O'Neil"]);
+    CHECK([read_json(@"['\\x41', 5., NaN]", json5) isEqual:@"A q5 dnan"]);
+#if TARGET_OS_IPHONE // macOS 27.2 leaves the line break, does not know \v, and takes the two signs
+    CHECK([read_json(@"['a\\\nb', '\\v']", json5) isEqual:@"ab \v"]);
+    CHECK([read_json(@"[+-1]", json5) isEqual:@"Malformed number around line 1, column 2. 2"]);
+#endif
+    CHECK([read_json(@"{1a: 1}", json5) isEqual:@"Disallowed first character in JSON5 object key around line 1, column 1. 1"]);
+    CHECK([read_json(@"[1 /*]", json5) isEqual:@"Unterminated block comment around line 1, column 6. 6"]);
+    CHECK([read_json(@"[0x]", json5) isEqual:@"Hex number without next digit around line 1, column 3. 3"]);
+    CHECK([read_json(@"\"a\": 1, \"b\": true", NSJSONReadingTopLevelDictionaryAssumed) isEqual:@"a=q1 b=c1"]);
+    CHECK([read_json(@"a: 1", NSJSONReadingTopLevelDictionaryAssumed | json5) isEqual:@"a=q1"]);
+
+    NSData *data = [@"{\"a\": [1]}" dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
+    CHECK([[NSJSONSerialization JSONObjectWithData:data options:json5 error:nil] isEqual:@{@"a": @[@1]}]);
+    NSInputStream *stream = [NSInputStream inputStreamWithData:data];
+    [stream open];
+    NSMutableDictionary *mutable = [NSJSONSerialization JSONObjectWithStream:stream options:json5 | NSJSONReadingMutableContainers error:nil];
+    [mutable[@"a"] addObject:@2];
+    mutable[@"b"] = @3;
+    CHECK([mutable isEqual:@{@"a": @[@1, @2], @"b": @3}]);
+  }
+  return 0;
+}
+
 // Numbers that the compiler makes, which are of the classes NSConstantIntegerNumber, NSConstantFloatNumber and NSConstantDoubleNumber
 API int foundation_literals() {
   @autoreleasepool {
@@ -761,6 +827,10 @@ API int foundation_literals() {
     CHECK([@1.75 doubleValue] == 1.75 && [@1.75 intValue] == 1 && [@1.75f floatValue] == 1.75f && [@-2.5 longLongValue] == -2);
     CHECK([@18446744073709551615ULL unsignedLongLongValue] == 18446744073709551615ULL);
     CHECK(strcmp([@1.5 objCType], "d") == 0 && strcmp([@1.5f objCType], "f") == 0 && strcmp([@2 objCType], "i") == 0);
+    // those that are made while it runs have the type of what they are made of, also the small ones, of which there is only one each
+    CHECK(strcmp([@(atoll("5")) objCType], "q") == 0 && strcmp([@(atoi("5")) objCType], "i") == 0 && strcmp([@(atoll("5")) objCType], "q") == 0);
+    CHECK(strcmp([@((short) atoi("5")) objCType], "s") == 0 && strcmp([@((char) atoi("-1")) objCType], "c") == 0 && [@(atoll("5")) isEqual:@(atoi("5"))]);
+    CHECK([@(atoll("-1")) longLongValue] == -1 && [@((char) atoi("12")) charValue] == 12 && [@(atoll("0")) hash] == [@(atoi("0")) hash]);
     NSNumber *made = [NSNumber numberWithInt:atoi("2000")], *half = [NSNumber numberWithDouble:atof("1.5")];
     CHECK([@2000 isEqual:made] && [made isEqual:@2000] && [@2000 isEqualToNumber:made] && [@2000 hash] == [made hash]);
     CHECK([@1.5 isEqual:half] && [half isEqual:@1.5] && [@1.5 hash] == [half hash] && [@1.5f isEqual:half]);

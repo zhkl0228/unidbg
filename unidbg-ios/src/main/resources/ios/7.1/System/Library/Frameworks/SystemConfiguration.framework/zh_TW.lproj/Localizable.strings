@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>DEFAULT_SET_NAME</key>
+	<string>自動</string>
+	<key>KEYCHAIN_DESCRIPTION_EAPOL</key>
+	<string>網路連線</string>
+	<key>KEYCHAIN_DESCRIPTION_EAPOL_INTERFACE</key>
+	<string>網路連線 (%@)</string>
+	<key>KEYCHAIN_KIND_EAPOL</key>
+	<string>802.1X 密碼</string>
+	<key>KEYCHAIN_KIND_IPSEC_SHARED_SECRET</key>
+	<string>IPSec 共享密鑰</string>
+	<key>KEYCHAIN_KIND_IPSEC_XAUTH_PASSWORD</key>
+	<string>IPSec XAuth 密碼</string>
+	<key>KEYCHAIN_KIND_PPP_PASSWORD</key>
+	<string>PPP 密碼</string>
+	<key>KEYCHAIN_KIND_VPN_PASSWORD</key>
+	<string>VPN 密碼</string>
+</dict>
+</plist>

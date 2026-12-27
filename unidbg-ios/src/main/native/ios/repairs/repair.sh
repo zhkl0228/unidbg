@@ -5,9 +5,10 @@
 set -e
 cd "$(dirname "$0")"
 
-for name in libcorecrypto libcommonCrypto libdispatch libsystem_pthread; do
+for library in usr/lib/system/{libcorecrypto,libcommonCrypto,libdispatch,libsystem_pthread}.dylib \
+    System/Library/Frameworks/{CoreFoundation.framework/CoreFoundation,CFNetwork.framework/CFNetwork}; do
   object=$(mktemp)
-  xcrun -sdk iphoneos clang -target arm64-apple-ios12.0 -c -o "$object" "$name".s
-  python3 repair.py ../../../resources/ios/7.1/usr/lib/system/"$name".dylib "$object"
+  xcrun -sdk iphoneos clang -target arm64-apple-ios12.0 -c -o "$object" "$(basename "$library" .dylib)".s
+  python3 repair.py ../../../resources/ios/7.1/"$library" "$object"
   rm "$object"
 done

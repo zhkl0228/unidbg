@@ -30,6 +30,11 @@ public class NewerFunctionsTest extends AbstractNativeTest {
     }
 
     @Test
+    public void images() throws IOException {
+        check("images");
+    }
+
+    @Test
     public void messages() throws IOException {
         check("xpc_objects");
     }
