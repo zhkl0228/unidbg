@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds what the libSystem of 64-bit code has on top of that of iOS 7.1: functions of later versions, most of iOS 8 to 14
+# Builds what the libSystem of 64-bit code has on top of that of iOS 7.1: functions of later versions, most of iOS 8 to 18
 set -e
 cd "$(dirname "$0")"
 
@@ -7,7 +7,7 @@ TARGET=arm64-apple-ios12.0
 FLAGS=(-target "$TARGET" -O2 -Wno-unguarded-availability -Wno-availability)
 WORK="$(mktemp -d)"
 
-for source in files.c memory.c time.c threads.c simd.c dispatch.cpp; do
+for source in files.c streams.c text.c memory.c time.c threads.c locks.c log.c system.c xpc.c crypto.c simd.c dispatch.cpp objc.s; do
   options=("${FLAGS[@]}")
   [ "$source" = dispatch.cpp ] && options+=(-std=c++20 -fblocks -fno-exceptions -fno-rtti -fno-threadsafe-statics)
   xcrun -sdk iphoneos clang "${options[@]}" -c -o "$WORK/$source.o" "$source"

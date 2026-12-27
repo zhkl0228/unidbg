@@ -4,7 +4,6 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.Symbol;
 import com.github.unidbg.arm.Arm64Hook;
-import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.ArmHook;
 import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.arm.HookStatus;
@@ -59,6 +58,9 @@ public class SymbolResolver implements HookListener {
                     _dispatch_group_async = svcMemory.registerSvc(new Arm64Hook() {
                         @Override
                         protected HookStatus hook(Emulator<?> emulator) {
+                            if (emulator.getSyscallHandler().isThreadDispatcherEnabled()) {
+                                return HookStatus.RET(emulator, old); // the block runs on a thread of its queue
+                            }
                             EditableArm64RegisterContext context = emulator.getContext();
                             Pointer group = context.getPointerArg(0);
                             UnidbgPointer queue = context.getPointerArg(1);
@@ -87,74 +89,43 @@ public class SymbolResolver implements HookListener {
             }
             return _dispatch_group_async.peer;
         }
+        if (emulator.is64Bit()) {
+            return 0; // the libraries for 64-bit code have the rest
+        }
         if ("_dispatch_get_global_queue".equals(symbolName)) {
             if (_dispatch_get_global_queue == null) {
-                if (emulator.is64Bit()) {
-                    _dispatch_get_global_queue = svcMemory.registerSvc(new Arm64Hook() {
-                        @Override
-                        protected HookStatus hook(Emulator<?> emulator) {
-                            EditableArm64RegisterContext context = emulator.getContext();
-                            int identifier = context.getIntArg(0);
-                            int flags = context.getIntArg(1);
-                            if (log.isDebugEnabled()) {
-                                log.debug("dispatch_get_global_queue64 identifier=0x{}, flags=0x{}", Integer.toHexString(identifier), Integer.toHexString(flags));
-                            }
-                            int QOS_CLASS_USER_INTERACTIVE = 0x21;
-                            int QOS_CLASS_USER_INITIATED = 0x19;
-                            int QOS_CLASS_DEFAULT = 0x15;
-                            int QOS_CLASS_UTILITY = 0x11;
-                            int QOS_CLASS_BACKGROUND = 0x9;
-                            int DISPATCH_QUEUE_PRIORITY_DEFAULT = 0x0;
-                            if (identifier == QOS_CLASS_BACKGROUND ||
-                                    identifier == QOS_CLASS_DEFAULT ||
-                                    identifier == QOS_CLASS_USER_INITIATED ||
-                                    identifier == QOS_CLASS_UTILITY ||
-                                    identifier == QOS_CLASS_USER_INTERACTIVE) {
-                                context.setXLong(0, DISPATCH_QUEUE_PRIORITY_DEFAULT);
-                            }
-                            return HookStatus.RET(emulator, old);
+                _dispatch_get_global_queue = svcMemory.registerSvc(new ArmHook() {
+                    @Override
+                    protected HookStatus hook(Emulator<?> emulator) {
+                        EditableArm32RegisterContext context = emulator.getContext();
+                        int identifier = context.getIntArg(0);
+                        int flags = context.getIntArg(1);
+                        if (log.isDebugEnabled()) {
+                            log.debug("dispatch_get_global_queue identifier=0x{}, flags=0x{}", Integer.toHexString(identifier), Integer.toHexString(flags));
                         }
-                    });
-                } else {
-                    _dispatch_get_global_queue = svcMemory.registerSvc(new ArmHook() {
-                        @Override
-                        protected HookStatus hook(Emulator<?> emulator) {
-                            EditableArm32RegisterContext context = emulator.getContext();
-                            int identifier = context.getIntArg(0);
-                            int flags = context.getIntArg(1);
-                            if (log.isDebugEnabled()) {
-                                log.debug("dispatch_get_global_queue32 identifier=0x{}, flags=0x{}", Integer.toHexString(identifier), Integer.toHexString(flags));
-                            }
-                            int QOS_CLASS_USER_INTERACTIVE = 0x21;
-                            int QOS_CLASS_USER_INITIATED = 0x19;
-                            int QOS_CLASS_DEFAULT = 0x15;
-                            int QOS_CLASS_UTILITY = 0x11;
-                            int QOS_CLASS_BACKGROUND = 0x9;
-                            int DISPATCH_QUEUE_PRIORITY_DEFAULT = 0x0;
-                            if (identifier == QOS_CLASS_BACKGROUND ||
-                                    identifier == QOS_CLASS_DEFAULT ||
-                                    identifier == QOS_CLASS_USER_INITIATED ||
-                                    identifier == QOS_CLASS_UTILITY ||
-                                    identifier == QOS_CLASS_USER_INTERACTIVE) {
-                                context.setR0(DISPATCH_QUEUE_PRIORITY_DEFAULT);
-                            }
-                            return HookStatus.RET(emulator, old);
+                        int QOS_CLASS_USER_INTERACTIVE = 0x21;
+                        int QOS_CLASS_USER_INITIATED = 0x19;
+                        int QOS_CLASS_DEFAULT = 0x15;
+                        int QOS_CLASS_UTILITY = 0x11;
+                        int QOS_CLASS_BACKGROUND = 0x9;
+                        int DISPATCH_QUEUE_PRIORITY_DEFAULT = 0x0;
+                        if (identifier == QOS_CLASS_BACKGROUND ||
+                                identifier == QOS_CLASS_DEFAULT ||
+                                identifier == QOS_CLASS_USER_INITIATED ||
+                                identifier == QOS_CLASS_UTILITY ||
+                                identifier == QOS_CLASS_USER_INTERACTIVE) {
+                            context.setR0(DISPATCH_QUEUE_PRIORITY_DEFAULT);
                         }
-                    });
-                }
+                        return HookStatus.RET(emulator, old);
+                    }
+                });
             }
             return _dispatch_get_global_queue.peer;
         }
         switch (symbolName) {
             case "_objc_unsafeClaimAutoreleasedReturnValue":
                 if (_objc_unsafeClaimAutoreleasedReturnValue == null) {
-                    _objc_unsafeClaimAutoreleasedReturnValue = svcMemory.registerSvc(emulator.is64Bit() ? new Arm64Svc("objc_unsafeClaimAutoreleasedReturnValue") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            RegisterContext context = emulator.getContext();
-                            return context.getLongArg(0);
-                        }
-                    } : new ArmSvc() {
+                    _objc_unsafeClaimAutoreleasedReturnValue = svcMemory.registerSvc(new ArmSvc() {
                         @Override
                         public long handle(Emulator<?> emulator) {
                             RegisterContext context = emulator.getContext();
@@ -165,7 +136,7 @@ public class SymbolResolver implements HookListener {
                 return _objc_unsafeClaimAutoreleasedReturnValue.peer;
             case "_os_unfair_lock_lock":
                 if (_os_unfair_lock_lock == null) {
-                    _os_unfair_lock_lock = svcMemory.registerSvc(new ArmSvc() { // 64-bit code has UnfairLocks
+                    _os_unfair_lock_lock = svcMemory.registerSvc(new ArmSvc() {
                         @Override
                         public long handle(Emulator<?> emulator) {
                             return 0;
@@ -175,7 +146,7 @@ public class SymbolResolver implements HookListener {
                 return _os_unfair_lock_lock.peer;
             case "_os_unfair_lock_unlock":
                 if (_os_unfair_lock_unlock == null) {
-                    _os_unfair_lock_unlock = svcMemory.registerSvc(new ArmSvc() { // 64-bit code has UnfairLocks
+                    _os_unfair_lock_unlock = svcMemory.registerSvc(new ArmSvc() {
                         @Override
                         public long handle(Emulator<?> emulator) {
                             return 0;
@@ -185,25 +156,7 @@ public class SymbolResolver implements HookListener {
                 return _os_unfair_lock_unlock.peer;
             case "_objc_readClassPair":
                 if (_objc_readClassPair == null) {
-                    _objc_readClassPair = svcMemory.registerSvc(emulator.is64Bit() ? new Arm64Svc("objc_readClassPair") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            throw new UnsupportedOperationException();
-                        }
-
-                        @Override
-                        public UnidbgPointer onRegister(SvcMemory svcMemory, int svcNumber) {
-                            try (Keystone keystone = new Keystone(KeystoneArchitecture.Arm64, KeystoneMode.LittleEndian)) {
-                                KeystoneEncoded encoded = keystone.assemble(Arrays.asList(
-                                        "nop",
-                                        "ret"));
-                                byte[] code = encoded.getMachineCode();
-                                UnidbgPointer pointer = svcMemory.allocate(code.length, "objc_readClassPair");
-                                pointer.write(0, code, 0, code.length);
-                                return pointer;
-                            }
-                        }
-                    } : new ArmSvc() {
+                    _objc_readClassPair = svcMemory.registerSvc(new ArmSvc() {
                         @Override
                         public long handle(Emulator<?> emulator) {
                             throw new UnsupportedOperationException();

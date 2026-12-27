@@ -111,6 +111,27 @@ public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO {
     @SuppressWarnings("resource")
     @Override
     public int write(byte[] data) {
+        return write(data, openFile -> {
+            if ((oflags & IOConstants.O_APPEND) != 0) {
+                openFile.seek(openFile.length());
+            }
+            openFile.write(data, 0, data.length);
+        });
+    }
+
+    /**
+     * Unlike Linux Darwin writes at the offset even when the file was opened to append to it.
+     */
+    @Override
+    public int pwrite(byte[] data, long offset) {
+        return write(data, openFile -> openFile.write(data, 0, data.length, offset));
+    }
+
+    private interface Writer {
+        void write(OpenFile openFile) throws IOException;
+    }
+
+    private int write(byte[] data, Writer writer) {
         if (!isWritable()) {
             return -UnixEmulator.EBADF;
         }
@@ -124,11 +145,7 @@ public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO {
                 Inspector.inspect(data, "write");
             }
 
-            OpenFile openFile = checkOpenFile();
-            if ((oflags & IOConstants.O_APPEND) != 0) {
-                openFile.seek(openFile.length());
-            }
-            openFile.write(data, 0, data.length);
+            writer.write(checkOpenFile());
             return data.length;
         } catch (IOException e) {
             throw new IllegalStateException(e);

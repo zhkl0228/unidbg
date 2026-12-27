@@ -135,9 +135,20 @@ take out what gets done, and add what a change leaves open.
   the folder of the library.
 - A library with a strong symbol that no other library has is loaded, where a device does not load it. Its initializers do
   not run then, which the log warns of, unless `forceCallInit` is true. Those of one with chained fixups run in any case.
-- `libsystem_additions` (`src/main/native/ios/libsystem`) has the functions since iOS 8 that programs use most. Others are
-  missing: `fmemopen`, `open_memstream`, `renamex_np`, `os_sync_wait_on_address`, and those of CommonCrypto for GCM, ChaCha20
-  and HKDF.
+- `libsystem_additions` (`src/main/native/ios/libsystem`) has most of what the headers of the SDK declare in `libSystem` since
+  iOS 8. A function that is missing is 0, so a call of it jumps there:
+  - Those that need a server or a kernel object of their own: `xpc_session_*`, `xpc_listener_*` and `xpc_peer_requirement_*`,
+    `os_workgroup_*`, `mach_eventlink_*`, vouchers, corpses and snapshots of a volume.
+  - `DNSServiceAttribute*`, the `vis.h` functions that take a size (`strnvis`, `strsnvis`), those of `mach-o/arch.h`,
+    `mach-o/swap.h` and `mach-o/utils.h` for a slice, `backtrace_from_fp`, `backtrace_async` and `backtrace_image_offsets`,
+    `pthread_stack_frame_decode_np`, and the exact predicates of `simd` (`simd_orient`, `simd_incircle`, `simd_insphere`).
+  - `getattrlistbulk`, `fsgetpath`, `aio_readv`, and those of iOS 26 and 27: `dup3`, `pipe2`, `fdclosedir`, `scandirat`, `getumask`.
+  - Of ASL what works on an object of `asl_new` or `asl_open` alike, such as `asl_release` and `asl_append`: in iOS 7.1 a client
+    does not tell what it is.
+  - Of `libobjc` `objc_enumerateClasses` and `objc_copyImageHeaders`, and of CoreFoundation
+    `CFStringCreateStringWithValidatedFormat` and `CFBundleCopyLocalizedStringForLocalizations`.
+- `libsqlite3` is 3.7.13 of iOS 7.1, without the 100 functions of the header that came since then, such as `sqlite3_prepare_v3`,
+  `sqlite3_close_v2` and `sqlite3_errstr`. `libicucore` is ICU 51 and misses 290 functions of its headers.
 
 ### Swift
 
@@ -182,10 +193,7 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
   are sent to, and `task_threads` gives no threads.
 - What libdispatch has since iOS 8 is made with the functions of iOS 7.1: the assertions about the current queue do not check
   anything, a class of the quality of service changes nothing, a queue that should be inactive at first is active at once,
-  and a workloop is a serial queue. A source of the type `DISPATCH_SOURCE_TYPE_DATA_REPLACE` ends the program. The classes
-  that newer systems have for each kind of queue, such as `OS_dispatch_queue_serial`, are not there.
-- A mutex with the policy `PTHREAD_MUTEX_POLICY_FIRSTFIT` can wait for good when many threads want it: the libpthread of
-  iOS 7.1 spins in `___mtx_updatebits` until another thread takes the mutex.
+  and a workloop is a serial queue. A source of the type `DISPATCH_SOURCE_TYPE_DATA_REPLACE` ends the program.
 
 ### CFNetwork and Security
 

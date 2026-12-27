@@ -71,6 +71,89 @@ ALLOWED_CHARACTERS(Path)
 ALLOWED_CHARACTERS(Query)
 ALLOWED_CHARACTERS(Fragment)
 
+/** The text between two parts of a date, which is not there before the first one. */
+static void append(CFMutableStringRef pattern, CFStringRef separator, CFStringRef part) {
+  if (CFStringGetLength(pattern) > 0) {
+    CFStringAppend(pattern, separator);
+  }
+  CFStringAppend(pattern, part);
+}
+
+static CFStringRef copy_iso8601_pattern(CFISO8601DateFormatOptions options) {
+  CFMutableStringRef pattern = CFStringCreateMutable(NULL, 0);
+  if ((options & (options - 1)) == 0) { // a single part alone gives nothing
+    return pattern;
+  }
+  BOOL week = (options & kCFISO8601DateFormatWithWeekOfYear) != 0;
+  CFStringRef dash = options & kCFISO8601DateFormatWithDashSeparatorInDate ? CFSTR("-") : CFSTR("");
+  if (options & kCFISO8601DateFormatWithYear) {
+    CFStringAppend(pattern, week ? CFSTR("YYYY") : CFSTR("yyyy"));
+  }
+  if (options & kCFISO8601DateFormatWithMonth) {
+    append(pattern, dash, CFSTR("MM"));
+  }
+  if (week) {
+    append(pattern, dash, CFSTR("'W'ww"));
+  }
+  if (options & kCFISO8601DateFormatWithDay) {
+    append(pattern, dash, week ? CFSTR("ee") : options & kCFISO8601DateFormatWithMonth ? CFSTR("dd") : CFSTR("DDD"));
+  }
+  if (options & kCFISO8601DateFormatWithTime) {
+    append(pattern, options & kCFISO8601DateFormatWithSpaceBetweenDateAndTime ? CFSTR(" ") : CFSTR("'T'"),
+           options & kCFISO8601DateFormatWithColonSeparatorInTime ? CFSTR("HH:mm:ss") : CFSTR("HHmmss"));
+    if (options & kCFISO8601DateFormatWithFractionalSeconds) {
+      CFStringAppend(pattern, CFSTR(".SSS"));
+    }
+  }
+  if (options & kCFISO8601DateFormatWithTimeZone) {
+    CFStringAppend(pattern, options & kCFISO8601DateFormatWithColonSeparatorInTimeZone ? CFSTR("XXXXX") : CFSTR("XXXX"));
+  }
+  return pattern;
+}
+
+CFDateFormatterRef CFDateFormatterCreateISO8601Formatter(CFAllocatorRef allocator, CFISO8601DateFormatOptions options) {
+  CFLocaleRef locale = CFLocaleCreate(allocator, CFSTR("en_GB")); // where a week is that of the standard
+  CFDateFormatterRef formatter = CFDateFormatterCreate(allocator, locale, kCFDateFormatterNoStyle, kCFDateFormatterNoStyle);
+  CFStringRef pattern = copy_iso8601_pattern(options);
+  CFDateFormatterSetFormat(formatter, pattern);
+  CFRelease(pattern);
+  CFRelease(locale);
+  return formatter;
+}
+
+// The type of an allocation is only a hint, which the compiler gives for iOS 18
+
+void *CFAllocatorAllocateBytes(CFAllocatorRef allocator, CFIndex size, CFOptionFlags hint) {
+  return CFAllocatorAllocate(allocator, size, hint);
+}
+
+void *CFAllocatorAllocateTyped(CFAllocatorRef allocator, CFIndex size, CFAllocatorTypeID type, CFOptionFlags hint) {
+  return CFAllocatorAllocate(allocator, size, hint);
+}
+
+void *CFAllocatorReallocateBytes(CFAllocatorRef allocator, void *memory, CFIndex size, CFOptionFlags hint) {
+  return CFAllocatorReallocate(allocator, memory, size, hint);
+}
+
+void *CFAllocatorReallocateTyped(CFAllocatorRef allocator, void *memory, CFIndex size, CFAllocatorTypeID type, CFOptionFlags hint) {
+  return CFAllocatorReallocate(allocator, memory, size, hint);
+}
+
+Boolean CFURLStartAccessingSecurityScopedResource(CFURLRef url) {
+  return false; // no URL here has a security scope
+}
+
+void CFURLStopAccessingSecurityScopedResource(CFURLRef url) {
+}
+
+// Private ones, which some libraries of Swift call
+
+void _CFLogvEx3(void) {
+}
+
+void _CFNotificationCenterRegisterDependentNotificationList(void) {
+}
+
 @implementation NSMutableDictionary (NewerDictionary)
 + (void)load {
   method_exchangeImplementations(class_getInstanceMethod(self, @selector(setObject:forKeyedSubscript:)),

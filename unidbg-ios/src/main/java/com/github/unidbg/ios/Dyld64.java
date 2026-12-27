@@ -15,7 +15,6 @@ import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.pointer.UnidbgStructure;
-import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.struct.DlInfo64;
 import com.sun.jna.Pointer;
 import keystone.Keystone;
@@ -776,79 +775,12 @@ public class Dyld64 extends Dyld {
     private long _abort;
     private long _asl_open;
 
-    private long _dyld_program_sdk_at_least;
-    private long __os_feature_enabled_simple_impl;
     private long __dyld_objc_notify_register;
-    private long __dyld_get_shared_cache_range;
-    private long __dyld_get_objc_selector;
     private long __dyld_get_prog_image_header;
-    private long __dyld_for_each_objc_class;
-    private long __dyld_for_each_objc_protocol;
-    private long _os_variant_allows_internal_security_policies;
-    private long _abort_with_reason;
-    private long __dyld_is_memory_immutable;
-
-    private long _os_system_version_get_current_version;
-    private long _dyld_get_active_platform;
-    private long __os_log_set_nscf_formatter;
-    private long _dyld_has_inserted_or_interposing_libraries;
-    private long __pthread_setspecific_static;
-    private static final int STATIC_THREAD_KEYS = 256; // those that pthread_key_create does not give
-    private long _xpc_copy_entitlement_for_self;
-    private long _xpc_connection_activate;
-    private long __CFNotificationCenterRegisterDependentNotificationList;
-    private long __CFLogvEx3;
-    /**
-     * Functions that return NULL or false: there are no vouchers, and nothing is logged this way.
-     */
-    private static final List<String> NULL_FUNCTIONS = Arrays.asList("_voucher_copy", "_voucher_adopt",
-            "_os_log_create", "__os_log_create", "_os_log_type_enabled", "_os_log_shim_enabled", "_os_signpost_enabled");
-    private long nullFunction;
-    private long _os_signpost_id_make_with_pointer;
-    private long _os_signpost_id_generate;
-    private long signpostId;
-    private final UnfairLocks unfairLocks = new UnfairLocks();
     private long _dyld_image_header_containing_address;
 
     @Override
     public long hook(final SvcMemory svcMemory, String libraryName, String symbolName, final long old) {
-        long unfairLock = unfairLocks.hook(svcMemory, symbolName);
-        if (unfairLock != 0) {
-            return unfairLock;
-        }
-        if (NULL_FUNCTIONS.contains(symbolName)) {
-            if (nullFunction == 0) {
-                nullFunction = svcMemory.registerSvc(new Arm64Svc("null_function") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return nullFunction;
-        }
-        if ("_os_signpost_id_make_with_pointer".equals(symbolName)) {
-            if (_os_signpost_id_make_with_pointer == 0) {
-                _os_signpost_id_make_with_pointer = svcMemory.registerSvc(new Arm64Svc("os_signpost_id_make_with_pointer") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return emulator.getContext().getLongArg(1);
-                    }
-                }).peer;
-            }
-            return _os_signpost_id_make_with_pointer;
-        }
-        if ("_os_signpost_id_generate".equals(symbolName)) {
-            if (_os_signpost_id_generate == 0) {
-                _os_signpost_id_generate = svcMemory.registerSvc(new Arm64Svc("os_signpost_id_generate") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return ++signpostId;
-                    }
-                }).peer;
-            }
-            return _os_signpost_id_generate;
-        }
         if ("_dyld_image_header_containing_address".equals(symbolName)) {
             if (_dyld_image_header_containing_address == 0) {
                 _dyld_image_header_containing_address = svcMemory.registerSvc(new Arm64Svc("dyld_image_header_containing_address") {
@@ -863,248 +795,7 @@ public class Dyld64 extends Dyld {
             }
             return _dyld_image_header_containing_address;
         }
-        if ("__CFLogvEx3".equals(symbolName)) {
-            if (__CFLogvEx3 == 0) {
-                __CFLogvEx3 = svcMemory.registerSvc(new Arm64Svc("CFLogvEx3") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return __CFLogvEx3;
-        }
-        if ("__CFNotificationCenterRegisterDependentNotificationList".equals(symbolName)) {
-            if (__CFNotificationCenterRegisterDependentNotificationList == 0) {
-                __CFNotificationCenterRegisterDependentNotificationList = svcMemory.registerSvc(new Arm64Svc("CFNotificationCenterRegisterDependentNotificationList") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return __CFNotificationCenterRegisterDependentNotificationList;
-        }
-        if ("_xpc_connection_activate".equals(symbolName)) {
-            if (_xpc_connection_activate == 0) {
-                _xpc_connection_activate = svcMemory.registerSvc(new Arm64Svc("xpc_connection_activate") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return _xpc_connection_activate;
-        }
-        if ("_xpc_copy_entitlement_for_self".equals(symbolName)) {
-            if (_xpc_copy_entitlement_for_self == 0) {
-                _xpc_copy_entitlement_for_self = svcMemory.registerSvc(new Arm64Svc("xpc_copy_entitlement_for_self") {
-                    @Override
-                    public UnidbgPointer onRegister(SvcMemory svcMemory, int svcNumber) {
-                        try (Keystone keystone = new Keystone(KeystoneArchitecture.Arm64, KeystoneMode.LittleEndian)) {
-                            KeystoneEncoded encoded = keystone.assemble(Arrays.asList(
-                                    "sub sp, sp, #0x30",
-                                    "stp x29, x30, [sp, #0x20]",
-                                    "mov x1, sp",
-                                    "svc #0x" + Integer.toHexString(svcNumber),
-                                    "blr x13", // xpc_copy_entitlement_for_token(const char *name, audit_token_t *token)
-                                    "ldp x29, x30, [sp, #0x20]",
-                                    "add sp, sp, #0x30",
-                                    "ret"));
-                            byte[] code = encoded.getMachineCode();
-                            UnidbgPointer pointer = svcMemory.allocate(code.length, "xpc_copy_entitlement_for_self");
-                            pointer.write(0, code, 0, code.length);
-                            return pointer;
-                        }
-                    }
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        EditableArm64RegisterContext context = emulator.getContext();
-                        Pointer token = context.getPointerArg(1);
-                        token.setInt(0x14, emulator.getPid());
-                        token.setInt(0x1c, -1); // no version of the pid: only that counts
-                        Symbol forToken = loader.modules.get("libxpc.dylib").findSymbolByName("_xpc_copy_entitlement_for_token", false);
-                        context.setXLong(13, forToken.getAddress());
-                        return context.getLongArg(0);
-                    }
-                }).peer;
-            }
-            return _xpc_copy_entitlement_for_self;
-        }
-        if ("__pthread_setspecific_static".equals(symbolName)) {
-            if (__pthread_setspecific_static == 0) {
-                __pthread_setspecific_static = svcMemory.registerSvc(new Arm64Svc("pthread_setspecific_static") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        RegisterContext context = emulator.getContext();
-                        long key = context.getLongArg(0);
-                        long value = context.getLongArg(1);
-                        if (Long.compareUnsigned(key, STATIC_THREAD_KEYS) >= 0) {
-                            return UnixEmulator.EINVAL;
-                        }
-                        UnidbgPointer tsd = UnidbgPointer.register(emulator, Arm64Const.UC_ARM64_REG_TPIDRRO_EL0);
-                        tsd.setLong(key * 8, value);
-                        return 0;
-                    }
-                }).peer;
-            }
-            return __pthread_setspecific_static;
-        }
-        if ("_dyld_has_inserted_or_interposing_libraries".equals(symbolName)) {
-            if (_dyld_has_inserted_or_interposing_libraries == 0) {
-                _dyld_has_inserted_or_interposing_libraries = svcMemory.registerSvc(new Arm64Svc("dyld_has_inserted_or_interposing_libraries") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return _dyld_has_inserted_or_interposing_libraries;
-        }
-        if ("__os_log_set_nscf_formatter".equals(symbolName)) {
-            if (__os_log_set_nscf_formatter == 0) {
-                __os_log_set_nscf_formatter = svcMemory.registerSvc(new Arm64Svc("os_log_set_nscf_formatter") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return 0;
-                    }
-                }).peer;
-            }
-            return __os_log_set_nscf_formatter;
-        }
-        if ("_dyld_get_active_platform".equals(symbolName)) {
-            if (_dyld_get_active_platform == 0) {
-                _dyld_get_active_platform = svcMemory.registerSvc(new Arm64Svc("dyld_get_active_platform") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        return PLATFORM_IOS;
-                    }
-                }).peer;
-            }
-            return _dyld_get_active_platform;
-        }
-        if ("_dyld_program_sdk_at_least".equals(symbolName)) {
-            if (_dyld_program_sdk_at_least == 0) {
-                _dyld_program_sdk_at_least = svcMemory.registerSvc(new Arm64Svc("_dyld_program_sdk_at_least") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        RegisterContext context = emulator.getContext();
-                        long version = context.getLongArg(0);
-                        if (log.isDebugEnabled()) {
-                            log.debug("_dyld_program_sdk_at_least version=0x{}", Long.toHexString(version));
-                        }
-                        return 0;
-                    }
-                }).peer;
-            }
-            return _dyld_program_sdk_at_least;
-        }
-        if ("libswiftCore.dylib".equals(libraryName)) {
-            if ("_os_system_version_get_current_version".equals(symbolName)) {
-                if (_os_system_version_get_current_version == 0) {
-                    _os_system_version_get_current_version = svcMemory.registerSvc(new Arm64Svc("os_system_version_get_current_version") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            RegisterContext context = emulator.getContext();
-                            Pointer pointer = context.getPointerArg(0);
-                            SystemVersion systemVersion = new SystemVersion(loader.getSystemVersion());
-                            pointer.setInt(0, systemVersion.major);
-                            pointer.setInt(4, systemVersion.minor);
-                            pointer.setInt(8, systemVersion.patch);
-                            return 0;
-                        }
-                    }).peer;
-                }
-                return _os_system_version_get_current_version;
-            }
-        }
-        if ("__dyld_is_memory_immutable".equals(symbolName)) {
-            if (__dyld_is_memory_immutable == 0) {
-                __dyld_is_memory_immutable = svcMemory.registerSvc(new Arm64Svc("dyld_is_memory_immutable") {
-                    @Override
-                    public long handle(Emulator<?> emulator) {
-                        RegisterContext context = emulator.getContext();
-                        UnidbgPointer addr = context.getPointerArg(0);
-                        long length = context.getIntArg(1);
-                        if (log.isDebugEnabled()) {
-                            log.debug("dyld_is_memory_immutable addr={}, length={}", addr, length);
-                        }
-                        return 0;
-                    }
-                }).peer;
-            }
-            return __dyld_is_memory_immutable;
-        }
         if ("libobjc.A.dylib".equals(libraryName)) {
-            if ("_abort_with_reason".equals(symbolName)) {
-                if (_abort_with_reason == 0) {
-                    _abort_with_reason = svcMemory.registerSvc(new Arm64Svc("abort_with_reason") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            RegisterContext context = emulator.getContext();
-                            int reason_namespace = context.getIntArg(0);
-                            long reason_code = context.getLongArg(1);
-                            Pointer reason_string = context.getPointerArg(2);
-                            long reason_flags = context.getLongArg(3);
-                            String msg = "abort_with_reason namespace=" + reason_namespace + ", code=" + reason_code + ", string=" + reason_string.getString(0) + ", flags=0x" + Long.toHexString(reason_flags);
-                            System.err.println(msg);
-                            emulator.attach().debug(msg);
-                            return 0;
-                        }
-                    }).peer;
-                }
-                return _abort_with_reason;
-            }
-            if ("__dyld_for_each_objc_protocol".equals(symbolName)) {
-                if (__dyld_for_each_objc_protocol == 0) {
-                    __dyld_for_each_objc_protocol = svcMemory.registerSvc(new Arm64Svc("dyld_for_each_objc_protocol") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            RegisterContext context = emulator.getContext();
-                            Pointer protocolName = context.getPointerArg(0);
-                            Pointer callback = context.getPointerArg(1);
-                            if (log.isDebugEnabled()) {
-                                log.debug("dyld_for_each_objc_protocol protocolName={}, callback={}", protocolName.getString(0), callback);
-                            }
-                            return 0;
-                        }
-                    }).peer;
-                }
-                return __dyld_for_each_objc_protocol;
-            }
-            if ("__dyld_for_each_objc_class".equals(symbolName)) {
-                if (__dyld_for_each_objc_class == 0) {
-                    __dyld_for_each_objc_class = svcMemory.registerSvc(new Arm64Svc("dyld_for_each_objc_class") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            RegisterContext context = emulator.getContext();
-                            Pointer className = context.getPointerArg(0);
-                            Pointer callback = context.getPointerArg(1);
-                            if (log.isDebugEnabled()) {
-                                log.debug("dyld_for_each_objc_class className={}, callback={}", className.getString(0), callback);
-                            }
-                            return 0;
-                        }
-                    }).peer;
-                }
-                return __dyld_for_each_objc_class;
-            }
-            if ("_os_variant_allows_internal_security_policies".equals(symbolName)) {
-                if (_os_variant_allows_internal_security_policies == 0) {
-                    _os_variant_allows_internal_security_policies = svcMemory.registerSvc(new Arm64Svc("os_variant_allows_internal_security_policies") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            RegisterContext context = emulator.getContext();
-                            Pointer subsystem = context.getPointerArg(0);
-                            if (log.isDebugEnabled()) {
-                                log.debug("_os_variant_allows_internal_security_policies subsystem={}", subsystem.getString(0));
-                            }
-                            return 0;
-                        }
-                    }).peer;
-                }
-                return _os_variant_allows_internal_security_policies;
-            }
             if ("__dyld_get_prog_image_header".equals(symbolName)) {
                 if (__dyld_get_prog_image_header == 0) {
                     __dyld_get_prog_image_header = svcMemory.registerSvc(new Arm64Svc("dyld_get_prog_image_header") {
@@ -1120,33 +811,6 @@ public class Dyld64 extends Dyld {
                     }).peer;
                 }
                 return __dyld_get_prog_image_header;
-            }
-            if ("__dyld_get_objc_selector".equals(symbolName)) {
-                if (__dyld_get_objc_selector == 0) {
-                    __dyld_get_objc_selector = svcMemory.registerSvc(new Arm64Svc("dyld_get_objc_selector") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            EditableArm64RegisterContext context = emulator.getContext();
-                            long selName = context.getLongArg(0);
-                            if (log.isDebugEnabled()) {
-                                log.debug("dyld_get_objc_selector selName=0x{}", Long.toHexString(selName));
-                            }
-                            return 0;
-                        }
-                    }).peer;
-                }
-                return __dyld_get_objc_selector;
-            }
-            if ("__dyld_get_shared_cache_range".equals(symbolName)) {
-                if (__dyld_get_shared_cache_range == 0) {
-                    __dyld_get_shared_cache_range = svcMemory.registerSvc(new Arm64Svc("dyld_get_shared_cache_range") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            return 0;
-                        }
-                    }).peer;
-                }
-                return __dyld_get_shared_cache_range;
             }
             /*
              * Note: only for use by objc runtime
@@ -1279,24 +943,6 @@ public class Dyld64 extends Dyld {
                     }).peer;
                 }
                 return __dyld_objc_notify_register;
-            }
-            if ("__os_feature_enabled_simple_impl".equals(symbolName)) {
-                if (__os_feature_enabled_simple_impl == 0) {
-                    __os_feature_enabled_simple_impl = svcMemory.registerSvc(new Arm64Svc("os_feature_enabled_simple_impl") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            RegisterContext context = emulator.getContext();
-                            Pointer domain = context.getPointerArg(0);
-                            Pointer feature = context.getPointerArg(1);
-                            int status = context.getIntArg(2);
-                            if (log.isDebugEnabled()) {
-                                log.debug("__os_feature_enabled_simple_impl domain={}, feature={}, status={}", domain.getString(0), feature.getString(0), status);
-                            }
-                            return 0;
-                        }
-                    }).peer;
-                }
-                return __os_feature_enabled_simple_impl;
             }
         }
         if ("libsystem_c.dylib".equals(libraryName)) {

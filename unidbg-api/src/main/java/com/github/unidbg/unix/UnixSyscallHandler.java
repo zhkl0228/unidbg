@@ -703,9 +703,6 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return written;
     }
 
-    /**
-     * Writes without moving the position of the file.
-     */
     protected final int pwrite(Emulator<?> emulator, int fd, Pointer buffer, int count, long offset) {
         if (log.isDebugEnabled()) {
             log.debug("pwrite fd={}, buffer={}, count={}, offset={}, from={}", fd, buffer, count, offset, emulator.getContext().getLRPointer());
@@ -719,13 +716,12 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         if (offset < 0) {
             return -UnixEmulator.EINVAL;
         }
-        long position = file.lseek(0, FileIO.SEEK_CUR);
-        if (position < 0) {
-            return (int) position; // a pipe or a socket
-        }
-        file.lseek(offset, FileIO.SEEK_SET);
-        int written = write(emulator, fd, buffer, count);
-        file.lseek(position, FileIO.SEEK_SET);
+        return pwrite(emulator, file, buffer.getByteArray(0, count), offset);
+    }
+
+    protected int pwrite(Emulator<?> emulator, FileIO file, byte[] data, long offset) {
+        int written = file.pwrite(data, offset);
+        onWritten(emulator, file, data, written);
         return written;
     }
 
@@ -825,6 +821,11 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     @Override
     public void setEnableThreadDispatcher(boolean threadDispatcherEnabled) {
         this.threadDispatcherEnabled = threadDispatcherEnabled;
+    }
+
+    @Override
+    public boolean isThreadDispatcherEnabled() {
+        return threadDispatcherEnabled;
     }
 
     @Override

@@ -1,3 +1,4 @@
+#include <fenv.h>
 #include <arm_neon.h>
 #include <math.h>
 #include <simd/simd.h>
@@ -115,3 +116,5 @@ simd_float4 _simd_fma_f4(simd_float4 x, simd_float4 y, simd_float4 z) {
 simd_double2 _simd_fma_d2(simd_double2 x, simd_double2 y, simd_double2 z) {
   return vfmaq_f64(z, x, y);
 }
+
+const fenv_t _FE_DFL_DISABLE_DENORMS_ENV = {.__fpcr = 0x1000000};

@@ -50,6 +50,21 @@ int async_many(int count) {
   return atomic_load(&sum);
 }
 
+/* a block of a group that waits for the caller: 1 if it has run */
+int group_waits(void) {
+  static int result;
+  result = 0;
+  dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
+  dispatch_group_t group = dispatch_group_create();
+  dispatch_group_async(group, global_queue(), ^{
+    dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
+    result = 1;
+  });
+  dispatch_semaphore_signal(semaphore);
+  dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+  return result;
+}
+
 /* a block that waits for the one after it: 21 if both ran, in the order they can */
 int async_wait_for_each_other(void) {
   static int order;

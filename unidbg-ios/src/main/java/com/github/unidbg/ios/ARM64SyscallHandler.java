@@ -1366,11 +1366,13 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     }
 
     private static final int UL_COMPARE_AND_WAIT = 1;
+    private static final int UL_UNFAIR_LOCK = 2;
     private static final int UL_COMPARE_AND_WAIT64 = 5;
     private static final int ULF_WAKE_ALL = 0x100;
 
     /**
-     * Waits while a word has a value, until it is woken.
+     * Waits while a word has a value, until it is woken. That of an os_unfair_lock is the port of the thread that has it, and has
+     * its lowest bit cleared. When no other thread can run, the lock is as one whose thread has ended.
      */
     private int ulock_wait(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
@@ -1384,6 +1386,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         boolean same;
         switch (operation) {
             case UL_COMPARE_AND_WAIT:
+            case UL_UNFAIR_LOCK:
                 same = address.getInt(0) == (int) value;
                 break;
             case UL_COMPARE_AND_WAIT64:
@@ -1396,10 +1399,14 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             return 0;
         }
         if (!canWait(emulator)) {
+            if (operation == UL_UNFAIR_LOCK) {
+                log.warn("os_unfair_lock {} is taken from the thread with port 0x{}: no other thread runs meanwhile, LR={}", address, Long.toHexString(value | 1), context.getLRPointer());
+                return -EOWNERDEAD;
+            }
             log.warn("ulock_wait does not wait for {}: no other thread runs meanwhile, LR={}", address, context.getLRPointer());
             return -UnixEmulator.EINTR;
         }
-        return waitForGrant(emulator, locks.waitForWord(address.peer, getLockOwner(emulator), TimeUnit.MICROSECONDS.toNanos(Integer.toUnsignedLong(micros))));
+        return waitForGrant(emulator, locks.waitForWord(address.peer, operation, getLockOwner(emulator), TimeUnit.MICROSECONDS.toNanos(Integer.toUnsignedLong(micros))));
     }
 
     private int ulock_wake(Emulator<?> emulator) {
@@ -1409,10 +1416,12 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("ulock_wake operation=0x{}, address={}, value=0x{}, LR={}", Integer.toHexString(operation), address, Long.toHexString(context.getLongArg(2)), context.getLRPointer());
         }
-        switch (operation & ~ULF_WAKE_ALL) {
+        int waited = operation & ~ULF_WAKE_ALL;
+        switch (waited) {
             case UL_COMPARE_AND_WAIT:
+            case UL_UNFAIR_LOCK:
             case UL_COMPARE_AND_WAIT64:
-                return locks.wakeForWord(address.peer, (operation & ULF_WAKE_ALL) != 0) ? 0 : -UnixEmulator.ENOENT;
+                return locks.wakeForWord(address.peer, waited, operation != waited);
             default:
                 throw new UnsupportedOperationException("ulock_wake operation=0x" + Integer.toHexString(operation) + ", address=" + address);
         }

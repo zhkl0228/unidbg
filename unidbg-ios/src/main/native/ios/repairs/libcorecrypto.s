@@ -116,6 +116,31 @@ checked ccec_make_pub, x5
 checked ccec_x963_import_priv, x3
 checked ccec_x963_import_pub, x3
 
+// A context of GCM goes from its IV to the data that is authenticated only, and then to the text. A program that leaves one of them out
+// has got neither a text nor a tag, and no error.
+Lgcm_begin_text: // with the context in x22, and where to go on in x23, which the functions do not use yet
+  mov x0, x22
+  mov x1, #0
+  mov x2, #0
+  bl Lccmode_gcm_gmac
+  br x23
+
+Lgcm_begin_encrypt:
+  adr x23, Lgcm_encrypt_begins
+  b Lgcm_begin_text
+
+Lgcm_begin_decrypt:
+  adr x23, Lgcm_decrypt_begins
+  b Lgcm_begin_text
+
+Lgcm_finish_without_text:
+  mov x0, x22
+  mov x1, #0
+  mov x2, #0
+  mov x3, #0
+  bl Lccmode_gcm_encrypt
+  b Lgcm_finishes
+
 .org 0x11dc4
 Lccec_import_pub:
   b Lccec_import_pub_checked
@@ -141,6 +166,24 @@ Lccec_x963_import_priv:
 .org 0x13950
 Lccec_x963_import_pub:
   b Lccec_x963_import_pub_checked
+
+.org 0x15a08 // in ccmode_gcm_decrypt
+  b.ne Lgcm_begin_decrypt
+Lgcm_decrypt_begins:
+
+.org 0x15c4c
+Lccmode_gcm_encrypt:
+
+.org 0x15c8c
+  b.ne Lgcm_begin_encrypt
+Lgcm_encrypt_begins:
+
+.org 0x15ef0 // in ccmode_gcm_finalize
+  b.ne Lgcm_finish_without_text
+Lgcm_finishes:
+
+.org 0x163b0
+Lccmode_gcm_gmac:
 
 .org 0x16ef8
 Lccn_cmp:

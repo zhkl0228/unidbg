@@ -1,18 +1,12 @@
 #include <errno.h>
 #include <pthread.h>
 #include <pthread/qos.h>
+#include <stdbool.h>
+#include <stdlib.h>
 #include "kernel.h"
 
-int __ulock_wait(uint32_t operation, void *address, uint64_t value, uint32_t micros) {
-  return (int) call_kernel(515, operation, (uint64_t) address, value, micros);
-}
-
-int __ulock_wake(uint32_t operation, void *address, uint64_t value) {
-  return (int) call_kernel(516, operation, (uint64_t) address, value, 0);
-}
-
 uint64_t __thread_selfusage(void) {
-  return (uint64_t) call_kernel(482, 0, 0, 0, 0);
+  return (uint64_t) call_kernel(THREAD_SELFUSAGE, 0, 0, 0, 0);
 }
 
 // Called with the size of the frame in x9 or x10, and changes no register: a stack has all its pages here
@@ -65,6 +59,66 @@ int pthread_get_qos_class_np(pthread_t thread, qos_class_t *qos_class, int *prio
   return 0;
 }
 
+// The attributes of a thread have the class where iOS 7.1 uses nothing, with a mark as it does not clear that
+
+#define QOS_MARK 0x514f5351U
+
+struct attribute_qos {
+  uint32_t mark;
+  uint8_t qos_class;
+  int8_t priority;
+  uint16_t unused;
+};
+
+static struct attribute_qos *get_attribute_qos(const pthread_attr_t *attr) {
+  return (struct attribute_qos *) ((const char *) (attr + 1) - sizeof(struct attribute_qos));
+}
+
 int pthread_attr_set_qos_class_np(pthread_attr_t *attr, qos_class_t qos_class, int priority) {
+  *get_attribute_qos(attr) = (struct attribute_qos) {QOS_MARK, (uint8_t) qos_class, (int8_t) priority};
+  return 0;
+}
+
+int pthread_attr_get_qos_class_np(pthread_attr_t *attr, qos_class_t *qos_class, int *priority) {
+  struct attribute_qos qos = *get_attribute_qos(attr);
+  bool known = qos.mark == QOS_MARK;
+  if (qos_class) {
+    *qos_class = known ? qos.qos_class : QOS_CLASS_UNSPECIFIED;
+  }
+  if (priority) {
+    *priority = known ? qos.priority : 0;
+  }
+  return 0;
+}
+
+pthread_override_t pthread_override_qos_class_start_np(pthread_t thread, qos_class_t qos_class, int priority) {
+  return malloc(1);
+}
+
+int pthread_override_qos_class_end_np(pthread_override_t override) {
+  free(override);
+  return 0;
+}
+
+int pthread_cpu_number_np(size_t *number) {
+  *number = 0;
+  return 0;
+}
+
+int pthread_jit_write_protect_supported_np(void) {
+  return 0;
+}
+
+int pthread_create_from_mach_thread(pthread_t *thread, const pthread_attr_t *attr, void *(*start)(void *), void *argument) {
+  return pthread_create(thread, attr, start, argument);
+}
+
+// iOS 7.1 keeps the policy in three bits
+
+int pthread_mutexattr_getpolicy_np(const pthread_mutexattr_t *attr, int *policy) {
+  if (attr->__sig != 0x4d545841) { // that of an attribute that is initialized
+    return EINVAL;
+  }
+  *policy = *(const int *) (attr->__opaque + 4) >> 6 & 7;
   return 0;
 }

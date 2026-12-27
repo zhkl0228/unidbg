@@ -104,5 +104,6 @@ public interface DarwinSyscall {
     int ECONNREFUSED = 61; /* Connection refused */
     int ENOSYS = 78; /* Function not implemented */
     int EOPNOTSUPP = 102; /* Operation not supported on socket */
+    int EOWNERDEAD = 105; /* Previous owner died */
 
 }

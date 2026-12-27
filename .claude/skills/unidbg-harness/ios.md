@@ -64,7 +64,7 @@ public class FooHarness implements EmulatorConfigurator {
 - The app is found as the first `Payload/<name>.app/` in the IPA. The root directory is `rootDir/<CFBundleVersion>`; the bundle lives at `/var/containers/Bundle/Application/<UUID>/<name>.app` and the home directory at `/var/mobile/Containers/Data/Application/<UUID>`, with UUIDs derived from the bundle, so they stay the same from run to run.
 - `callEntry()` runs `main()`. The stub `UIApplicationMain` creates the app delegate, and calls `application:didFinishLaunchingWithOptions:` only after `ipa.setCallFinishLaunchingWithOptions(true)`. Skip `callEntry()` when the target does not depend on what launching sets up.
 - Device values the stub `UIDevice` reports reach the app through `callEntry`: `ipa.setSystemVersion("16.6")`, `setModel`, `setName`, `setIdentifierForVendor`, `setAdvertisingIdentifier`, `setCarrierName`, called before `callEntry()`.
-- The iOS version is 7.1.2 unless you set the device's: `((MachOLoader) emulator.getMemory()).setSystemVersion("16.6")` before the target is loaded, for an IPA in `EmulatorConfigurator.configure`, since initializers ask too (`ipa.setSystemVersion` is the same, but comes after them). `UIDevice`, `NSProcessInfo`, `SystemVersion.plist`, `sysctlbyname("kern.osproductversion")` and `@available` / `#available` all answer with it. The libraries stay those of iOS 7.1, except for `libobjc` (iOS 15.4), `libc++` (LLVM 23) and what was added of the C functions that came until iOS 14, such as `clock_gettime`, `openat` and `dispatch_block_create`, and of Foundation and Security: a target that is told a newer version takes the way that may call what they do not have.
+- The iOS version is 7.1.2 unless you set the device's: `((MachOLoader) emulator.getMemory()).setSystemVersion("16.6")` before the target is loaded, for an IPA in `EmulatorConfigurator.configure`, since initializers ask too (`ipa.setSystemVersion` is the same, but comes after them). `UIDevice`, `NSProcessInfo`, `SystemVersion.plist`, `sysctlbyname("kern.osproductversion")` and `@available` / `#available` all answer with it. The libraries stay those of iOS 7.1, except for `libobjc` (iOS 15.4), `libc++` (LLVM 23), `zlib` (1.2.12), and what was added of the C functions that came until iOS 18, such as `clock_gettime`, `openat`, `os_sync_wait_on_address` and `dispatch_block_create`, and of CoreFoundation, Foundation and Security: a target that is told a newer version takes the way that may call what they do not have.
 - A custom syscall handler needs a subclass of `IpaLoader64` overriding `createEmulator` (see "Syscalls and Mach traps").
 
 ## Scaffold: one binary
@@ -79,7 +79,7 @@ Memory memory = emulator.getMemory();
 memory.setLibraryResolver(new DarwinResolver());     // before anything loads
 emulator.getSyscallHandler().setEnableThreadDispatcher(true);
 emulator.getSyscallHandler().setVerbose(true);
-memory.addHookListener(new SymbolResolver(emulator)); // lets iOS 7.1 do what newer binaries expect, such as global queues by QoS class
+memory.addHookListener(new SymbolResolver(emulator)); // only without the thread dispatcher: runs the blocks of dispatch_group_async at once
 Module module = emulator.loadLibrary(new File("unidbg-ios/src/test/resources/com/example/libfoo.dylib"));
 ```
 

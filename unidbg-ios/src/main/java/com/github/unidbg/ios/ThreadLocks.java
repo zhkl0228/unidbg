@@ -1,6 +1,7 @@
 package com.github.unidbg.ios;
 
 import com.github.unidbg.ios.thread.SequenceWaiter;
+import com.github.unidbg.unix.UnixEmulator;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -264,14 +265,15 @@ final class ThreadLocks {
         lock.next = word + granted;
     }
 
-    private final Map<Long, List<SequenceWaiter>> words = new HashMap<>(); // those of __ulock_wait
+    private final Map<Long, List<SequenceWaiter>> words = new HashMap<>(); // those of __ulock_wait, with the operation as sequence
 
     /**
-     * @param nanos 0 to wait without a limit
+     * @param operation how the thread waits, which one that wakes it has to know
+     * @param nanos     0 to wait without a limit
      */
-    SequenceWaiter waitForWord(long address, int threadPort, long nanos) {
+    SequenceWaiter waitForWord(long address, int operation, int threadPort, long nanos) {
         List<SequenceWaiter> waiters = words.computeIfAbsent(address, key -> new ArrayList<>());
-        SequenceWaiter waiter = new SequenceWaiter(0, threadPort);
+        SequenceWaiter waiter = new SequenceWaiter(operation, threadPort);
         if (nanos != 0) {
             waiter.setTimeout(nanos, () -> {
                 waiters.remove(waiter);
@@ -283,19 +285,22 @@ final class ThreadLocks {
     }
 
     /**
-     * @return whether a thread waited
+     * @return 0, or the negative errno when no thread waits, or waits with another operation
      */
-    boolean wakeForWord(long address, boolean all) {
+    int wakeForWord(long address, int operation, boolean all) {
         List<SequenceWaiter> waiters = words.get(address);
         if (waiters == null) {
-            return false;
+            return -UnixEmulator.ENOENT;
+        }
+        if (waiters.get(0).getSequence() != operation) {
+            return -UnixEmulator.EDOM;
         }
         do {
             SequenceWaiter waiter = waiters.remove(0);
             waiter.grant(waiters.size()); // that is how many still wait
         } while (all && !waiters.isEmpty());
         removeWord(address, waiters);
-        return true;
+        return 0;
     }
 
     private void removeWord(long address, List<SequenceWaiter> waiters) {

@@ -13,7 +13,6 @@ import com.github.unidbg.ios.file.DirectoryFileIO;
 import com.github.unidbg.ios.file.SimpleFileIO;
 import com.github.unidbg.ios.ipa.IpaLoader;
 import com.github.unidbg.ios.patch.LibDispatchPatcher;
-import com.github.unidbg.ios.patch.LibObjcFunctions;
 import com.github.unidbg.ios.patch.LibObjcPatcher;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.spi.LibraryFile;
@@ -209,7 +208,6 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
         memory.addModuleListener(new LibDispatchPatcher());
         if (emulator.is64Bit()) {
             memory.addModuleListener(new LibObjcPatcher());
-            memory.addHookListener(new LibObjcFunctions(emulator));
         }
     }
 

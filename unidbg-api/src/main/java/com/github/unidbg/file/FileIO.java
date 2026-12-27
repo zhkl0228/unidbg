@@ -20,6 +20,20 @@ public interface FileIO {
 
     int pread(Backend backend, Pointer buffer, int count, long offset);
 
+    /**
+     * Writes without moving the position of the file.
+     */
+    default int pwrite(byte[] data, long offset) {
+        long position = lseek(0, SEEK_CUR);
+        if (position < 0) {
+            return (int) position; // a pipe or a socket
+        }
+        lseek(offset, SEEK_SET);
+        int written = write(data);
+        lseek(position, SEEK_SET);
+        return written;
+    }
+
     int fcntl(Emulator<?> emulator, int cmd, long arg);
 
     int ioctl(Emulator<?> emulator, long request, long argp);

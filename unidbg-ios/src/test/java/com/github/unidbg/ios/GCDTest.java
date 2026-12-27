@@ -6,6 +6,7 @@ import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.ios.ipa.SymbolResolver;
 import com.github.unidbg.memory.Memory;
 import org.junit.Test;
 
@@ -23,13 +24,18 @@ public class GCDTest {
     private Emulator<DarwinFileIO> emulator;
     private Module module;
 
+    private boolean threads = true, symbolResolver;
+
     private void check(Runnable check) throws IOException {
         for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
             try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
                 this.emulator = emulator;
                 Memory memory = emulator.getMemory();
                 memory.setLibraryResolver(new DarwinResolver());
-                emulator.getSyscallHandler().setEnableThreadDispatcher(true);
+                emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
+                if (symbolResolver) {
+                    memory.addHookListener(new SymbolResolver(emulator));
+                }
                 module = memory.load(new File("src/test/resources/example_binaries/libgcd.dylib"));
                 check.run();
             }
@@ -49,6 +55,21 @@ public class GCDTest {
             }
             assertEquals(5050, call("_async_many", 100));
         });
+    }
+
+    @Test(timeout = 60000)
+    public void group() throws IOException {
+        check(() -> assertEquals(1, call("_group_waits")));
+        symbolResolver = true;
+        check(() -> assertEquals(1, call("_group_waits")));
+    }
+
+    /** SymbolResolver has the blocks run at once then. */
+    @Test(timeout = 60000)
+    public void groupWithoutThreads() throws IOException {
+        threads = false;
+        symbolResolver = true;
+        check(() -> assertEquals(5050, call("_async_many", 100)));
     }
 
     @Test(timeout = 60000)

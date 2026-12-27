@@ -366,10 +366,6 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             image.neededList.add(new NeedLibrary(UI_KIT, false, false));
         }
         mapImage(image, machO);
-        String additions = ADDITIONS.get(layout.installPath);
-        if (additions != null && emulator.is64Bit()) {
-            image.exportDylibs.add(additions);
-        }
 
         Map<String, String> swiftLibraries = findSwiftLibraries(libraryFile, layout, image.neededList);
         for (String swiftLibrary : swiftLibraries.values()) {
@@ -394,6 +390,10 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         Map<String, Module> neededLibraries = new LinkedHashMap<>();
         Map<String, Module> upwardLibraries = new LinkedHashMap<>();
         final List<NeedLibrary> lazyLoadNeededList = loadNeeded ? loadNeededLibraries(log, libraryFile, dyId, image.neededList, runPaths, neededLibraries) : image.neededList;
+        String additions = ADDITIONS.get(layout.installPath);
+        if (additions != null && emulator.is64Bit()) { // after the needed libraries, which it uses when it is initialized
+            exportModules.putAll(loadExportModules(log, libraryFile, dyId, Collections.singletonList(additions), runPaths));
+        }
 
         for (Map.Entry<String, String> entry : swiftLibraries.entrySet()) {
             MachOModule framework = modules.get(entry.getKey());
@@ -502,7 +502,10 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     static {
         ADDITIONS.put(LIB_SYSTEM, "/usr/lib/system/libsystem_additions.dylib");
+        ADDITIONS.put("/usr/lib/libobjc.A.dylib", "/usr/lib/system/libsystem_additions.dylib");
         ADDITIONS.put("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", "/usr/lib/libcorefoundation_additions.dylib");
+        ADDITIONS.put("/System/Library/Frameworks/CFNetwork.framework/CFNetwork", "/usr/lib/libcorefoundation_additions.dylib");
+        ADDITIONS.put("/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration", "/usr/lib/libcorefoundation_additions.dylib");
         ADDITIONS.put("/System/Library/Frameworks/Foundation.framework/Foundation", "/usr/lib/libfoundation_additions.dylib");
         ADDITIONS.put("/System/Library/Frameworks/Security.framework/Security", "/usr/lib/libsecurity_additions.dylib");
         ADDITIONS.put("/usr/lib/swift/libswiftFoundation.dylib", "/usr/lib/swift/libswiftFoundation_additions.dylib");

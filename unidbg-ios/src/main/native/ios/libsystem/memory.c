@@ -3,6 +3,7 @@
 #include <string.h>
 #include <CommonCrypto/CommonCryptoError.h>
 #include <malloc/malloc.h>
+#include <sys/sysctl.h>
 
 int getentropy(void *buffer, size_t size) {
   if (size > 256) {
@@ -95,4 +96,24 @@ void *malloc_type_zone_valloc(malloc_zone_t *zone, size_t size, malloc_type_id_t
 
 void *malloc_type_zone_memalign(malloc_zone_t *zone, size_t alignment, size_t size, malloc_type_id_t type) {
   return malloc_zone_memalign(zone, alignment, size);
+}
+
+void *malloc_zone_malloc_with_options(malloc_zone_t *zone, size_t alignment, size_t size, malloc_zone_malloc_options_t options) {
+  if (!zone) {
+    zone = malloc_default_zone();
+  }
+  void *memory = alignment ? malloc_zone_memalign(zone, alignment, size) : malloc_zone_malloc(zone, size);
+  return memory && options & MALLOC_ZONE_MALLOC_OPTION_CLEAR ? memset(memory, 0, size) : memory;
+}
+
+void *malloc_type_zone_malloc_with_options(malloc_zone_t *zone, size_t alignment, size_t size, malloc_type_id_t type, malloc_zone_malloc_options_t options) {
+  return malloc_zone_malloc_with_options(zone, alignment, size, options);
+}
+
+/** What the process may still use before the system ends it, of which an app has about half of the memory. */
+size_t os_proc_available_memory(void) {
+  uint64_t memory;
+  size_t size = sizeof(memory);
+  sysctlbyname("hw.memsize", &memory, &size, NULL, 0);
+  return memory / 2;
 }

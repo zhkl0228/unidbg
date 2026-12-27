@@ -93,51 +93,9 @@ extern void ucal_close(void *calendar);
 }
 @end
 
-/** The text between two parts of a date, which is not there before the first one. */
-static void append(NSMutableString *pattern, NSString *separator, NSString *part) {
-  if (pattern.length > 0) {
-    [pattern appendString:separator];
-  }
-  [pattern appendString:part];
+@implementation NSISO8601DateFormatter {
+  CFDateFormatterRef _inner;
 }
-
-static NSString *patternOf(NSISO8601DateFormatOptions options) {
-  if ((options & (options - 1)) == 0) { // a single part alone gives nothing
-    return @"";
-  }
-  BOOL week = (options & NSISO8601DateFormatWithWeekOfYear) != 0;
-  NSString *dash = options & NSISO8601DateFormatWithDashSeparatorInDate ? @"-" : @"";
-  NSMutableString *pattern = [NSMutableString string];
-  if (options & NSISO8601DateFormatWithYear) {
-    [pattern appendString:week ? @"YYYY" : @"yyyy"];
-  }
-  if (options & NSISO8601DateFormatWithMonth) {
-    append(pattern, dash, @"MM");
-  }
-  if (week) {
-    append(pattern, dash, @"'W'ww");
-  }
-  if (options & NSISO8601DateFormatWithDay) {
-    append(pattern, dash, week ? @"ee" : options & NSISO8601DateFormatWithMonth ? @"dd" : @"DDD");
-  }
-  if (options & NSISO8601DateFormatWithTime) {
-    append(pattern, options & NSISO8601DateFormatWithSpaceBetweenDateAndTime ? @" " : @"'T'",
-           options & NSISO8601DateFormatWithColonSeparatorInTime ? @"HH:mm:ss" : @"HHmmss");
-    if (options & NSISO8601DateFormatWithFractionalSeconds) {
-      [pattern appendString:@".SSS"];
-    }
-  }
-  if (options & NSISO8601DateFormatWithTimeZone) {
-    [pattern appendString:options & NSISO8601DateFormatWithColonSeparatorInTimeZone ? @"XXXXX" : @"XXXX"];
-  }
-  return pattern;
-}
-
-@interface NSISO8601DateFormatter ()
-@property (retain) NSDateFormatter *inner;
-@end
-
-@implementation NSISO8601DateFormatter
 + (NSString *)stringFromDate:(NSDate *)date timeZone:(NSTimeZone *)timeZone
                formatOptions:(NSISO8601DateFormatOptions)formatOptions {
   NSISO8601DateFormatter *formatter = [[self new] autorelease];
@@ -147,16 +105,12 @@ static NSString *patternOf(NSISO8601DateFormatOptions options) {
 }
 - (instancetype)init {
   if (self = [super init]) {
-    self.inner = [[NSDateFormatter new] autorelease];
-    // Where a week is that of the standard. The formatter takes that from its locale, not from its calendar.
-    self.inner.locale = [[[NSLocale alloc] initWithLocaleIdentifier:@"en_GB"] autorelease];
-    self.timeZone = nil;
     self.formatOptions = NSISO8601DateFormatWithInternetDateTime;
   }
   return self;
 }
 - (void)dealloc {
-  [_inner release];
+  CFRelease(_inner);
   [super dealloc];
 }
 + (BOOL)supportsSecureCoding {
@@ -180,23 +134,28 @@ static NSString *patternOf(NSISO8601DateFormatOptions options) {
   return copy;
 }
 - (NSTimeZone *)timeZone {
-  return self.inner.timeZone;
+  return [(NSTimeZone *) CFDateFormatterCopyProperty(_inner, kCFDateFormatterTimeZone) autorelease];
 }
 - (void)setTimeZone:(NSTimeZone *)timeZone {
-  self.inner.timeZone = timeZone ?: [NSTimeZone timeZoneWithName:@"GMT"];
+  CFDateFormatterSetProperty(_inner, kCFDateFormatterTimeZone, timeZone ?: [NSTimeZone timeZoneWithName:@"GMT"]);
 }
 - (NSISO8601DateFormatOptions)formatOptions {
   return _formatOptions;
 }
 - (void)setFormatOptions:(NSISO8601DateFormatOptions)formatOptions {
   _formatOptions = formatOptions;
-  self.inner.dateFormat = patternOf(formatOptions);
+  NSTimeZone *timeZone = _inner ? self.timeZone : nil;
+  if (_inner) {
+    CFRelease(_inner);
+  }
+  _inner = CFDateFormatterCreateISO8601Formatter(NULL, (CFISO8601DateFormatOptions) formatOptions);
+  self.timeZone = timeZone;
 }
 - (NSString *)stringFromDate:(NSDate *)date {
-  return [self.inner stringFromDate:date];
+  return date ? [(NSString *) CFDateFormatterCreateStringWithDate(NULL, _inner, (CFDateRef) date) autorelease] : nil;
 }
 - (NSDate *)dateFromString:(NSString *)string {
-  return [self.inner dateFromString:string];
+  return string ? [(NSDate *) CFDateFormatterCreateDateFromString(NULL, _inner, (CFStringRef) string, NULL) autorelease] : nil;
 }
 - (NSString *)stringForObjectValue:(id)object {
   return [object isKindOfClass:[NSDate class]] ? [self stringFromDate:object] : nil;

@@ -1,13 +1,14 @@
 #include <os/lock.h>
 #include "io_test.h"
 
-// Locks of threads that take turns. libobjc and the Swift libraries have the recursive one, which no header tells of
+// Locks of threads that take turns. libobjc and the Swift libraries have those with options, which no header tells of
 
 typedef struct {
   os_unfair_lock lock;
   uint32_t count;
 } recursive_lock;
 
+extern void os_unfair_lock_lock_with_options(os_unfair_lock_t lock, uint32_t options);
 extern void os_unfair_recursive_lock_lock_with_options(recursive_lock *lock, uint32_t options);
 extern bool os_unfair_recursive_lock_trylock(recursive_lock *lock);
 extern void os_unfair_recursive_lock_unlock(recursive_lock *lock);
@@ -36,7 +37,16 @@ static void spin(int millis_to_spin) {
 
 static void *adds(void *arg) {
   for (int i = 0; i < 200; i++) {
-    os_unfair_lock_lock(&lock);
+    switch (i % 3) {
+      case 0:
+        os_unfair_lock_lock(&lock);
+        break;
+      case 1:
+        os_unfair_lock_lock_with_options(&lock, 0x10000); // OS_UNFAIR_LOCK_DATA_SYNCHRONIZATION
+        break;
+      default:
+        os_unfair_lock_lock_with_flags(&lock, OS_UNFAIR_LOCK_FLAG_ADAPTIVE_SPIN); // of iOS 18
+    }
     enter();
     long before = count;
     if (i % 20 == 0) {

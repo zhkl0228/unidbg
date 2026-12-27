@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 
-for name in libcorecrypto libcommonCrypto libdispatch; do
+for name in libcorecrypto libcommonCrypto libdispatch libsystem_pthread; do
   object=$(mktemp)
   xcrun -sdk iphoneos clang -target arm64-apple-ios12.0 -c -o "$object" "$name".s
   python3 repair.py ../../../resources/ios/7.1/usr/lib/system/"$name".dylib "$object"
