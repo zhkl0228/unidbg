@@ -28,11 +28,8 @@ final class DarwinLocks extends LockCalls<DarwinFileIO> {
 
     private static final int FLOCK_SIZE = 24; // where the time is that a struct flocktimeout has behind the struct flock
 
-    private final DarwinSyscallHandler handler;
-
     DarwinLocks(DarwinSyscallHandler handler, Emulator<DarwinFileIO> emulator) {
         super(handler, emulator);
-        this.handler = handler;
     }
 
     int flock(DarwinFileIO file, int operation) {
@@ -72,10 +69,10 @@ final class DarwinLocks extends LockCalls<DarwinFileIO> {
     }
 
     /**
-     * The kernel of iOS 7.1 does not have those of an open file. Its library passes on only the lower half of the pointer.
+     * The kernels up to iOS 8 do not have those of an open file. The library there passes on only the lower half of the pointer.
      */
     boolean isCommand(int cmd) {
-        return cmd >= F_GETLK && cmd <= F_SETLKWTIMEOUT || cmd >= F_OFD_SETLK && cmd <= F_OFD_SETLKWTIMEOUT && handler.hasNewerKernel();
+        return cmd >= F_GETLK && cmd <= F_SETLKWTIMEOUT || cmd >= F_OFD_SETLK && cmd <= F_OFD_SETLKWTIMEOUT && DarwinSyscallHandler.getKernelVersion(emulator) >= 9;
     }
 
     int fcntl(DarwinFileIO file, int cmd, Pointer pointer) {

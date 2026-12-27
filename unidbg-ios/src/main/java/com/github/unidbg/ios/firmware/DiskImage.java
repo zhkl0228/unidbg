@@ -61,9 +61,9 @@ final class DiskImage {
         this.storage = storage;
         ByteBuffer trailer = storage.read(storage.getLength() - TRAILER_SIZE, TRAILER_SIZE);
         if (trailer.getInt(0) != TRAILER_SIGNATURE) {
-            throw new IOException("No disk image: 0x" + Integer.toHexString(trailer.getInt(0)) + " at its end");
+            throw new IOException("No disk image, or one that is encrypted, as in an IPSW before iOS 10: 0x" + Integer.toHexString(trailer.getInt(0)) + " at its end");
         }
-        NSDictionary plist = (NSDictionary) Ipsw.parse(storage.read(trailer.getLong(216), (int) trailer.getLong(224)).array());
+        NSDictionary plist = PropertyList.parse(storage.read(trailer.getLong(216), (int) trailer.getLong(224)).array());
         ByteBuffer partition = findPartition((NSArray) ((NSDictionary) plist.get("resource-fork")).get("blkx"));
         if (partition.getInt(0) != PARTITION_SIGNATURE) {
             throw new IOException("No partition: 0x" + Integer.toHexString(partition.getInt(0)));

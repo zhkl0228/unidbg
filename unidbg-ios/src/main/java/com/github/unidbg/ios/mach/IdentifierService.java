@@ -3,6 +3,7 @@ package com.github.unidbg.ios.mach;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -26,6 +27,21 @@ public final class IdentifierService extends NsXpcService {
 
     public void setAdvertisingIdentifier(UUID advertising) {
         this.advertising = advertising;
+    }
+
+    /**
+     * @return the text that lsd has for it before iOS 10
+     */
+    String getIdentifierForVendor() {
+        return toText(vendor);
+    }
+
+    String getAdvertisingIdentifier() {
+        return toText(advertising);
+    }
+
+    private static String toText(UUID uuid) {
+        return uuid.toString().toUpperCase(Locale.ROOT);
     }
 
     @Override

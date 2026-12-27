@@ -41,16 +41,28 @@ public final class CommCenterServer extends XpcService {
                 return null;
             case "kRegisterNotification": // nothing changes that it would tell of
                 return Collections.emptyMap();
+            case "kRegistrationGetProperty": // iOS 7 has one request for all of them, and names the one that it is about
+                if (request.containsKey("kRegistrationProviderName")) {
+                    return getCarrierName();
+                }
+                if (request.containsKey("kRegistrationIsoCountryCode")) {
+                    return getCountry();
+                }
+                if (request.containsKey("kRegistrationDataMode")) {
+                    return getRadioAccessTechnology();
+                }
+                break;
+            case "kRegistrationGetPublicProperty":
+                if (request.containsKey("kRegistrationSignalStrength")) {
+                    return Collections.singletonMap("kRegistrationSignalStrengthGraded", SIGNAL_STRENGTH);
+                }
+                break;
             case "kRegistrationProviderName":
-                return Collections.singletonMap("kRegistrationProviderName", telephony.getCarrierName());
-            case "kRegistrationIsoCountryCode": {
-                Map<String, Object> reply = new HashMap<>();
-                reply.put("kRegistrationMCC", telephony.getMobileCountryCode());
-                reply.put("kRegistrationIsoCountryCode", telephony.getIsoCountryCode());
-                return reply;
-            }
+                return getCarrierName();
+            case "kRegistrationIsoCountryCode":
+                return getCountry();
             case "kRegistrationDataMode":
-                return Collections.singletonMap("kRegistrationDataMode", RADIO_ACCESS_TECHNOLOGIES.indexOf(telephony.getRadioAccessTechnology()) + 1L);
+                return getRadioAccessTechnology();
             case "kRegistrationGetPublicSignalStrength":
                 return Collections.singletonMap("kRegistrationSignalStrength", SIGNAL_STRENGTH);
             case "kSettingsModelGetProperty":
@@ -85,6 +97,21 @@ public final class CommCenterServer extends XpcService {
         }
         log.warn("CommCenter has nothing for an unknown request: {}", request);
         return Collections.emptyMap();
+    }
+
+    private Map<String, Object> getCarrierName() {
+        return Collections.singletonMap("kRegistrationProviderName", telephony.getCarrierName());
+    }
+
+    private Map<String, Object> getCountry() {
+        Map<String, Object> country = new HashMap<>();
+        country.put("kRegistrationMCC", telephony.getMobileCountryCode());
+        country.put("kRegistrationIsoCountryCode", telephony.getIsoCountryCode());
+        return country;
+    }
+
+    private Map<String, Object> getRadioAccessTechnology() {
+        return Collections.singletonMap("kRegistrationDataMode", RADIO_ACCESS_TECHNOLOGIES.indexOf(telephony.getRadioAccessTechnology()) + 1L);
     }
 
     private static Map<String, Object> createCapabilities() {

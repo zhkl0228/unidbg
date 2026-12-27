@@ -3,13 +3,7 @@ package com.github.unidbg.ios.mach;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Deque;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.function.LongSupplier;
 import java.util.stream.Collectors;
 
@@ -185,6 +179,13 @@ public final class PortSpace implements Mach {
      * @throws UnsupportedOperationException for a recipe that is not known
      */
     public int createVoucher(byte[] recipes) {
+        return copyOut(makeVoucher(recipes));
+    }
+
+    /**
+     * @throws UnsupportedOperationException for a recipe that is not known
+     */
+    PortRight makeVoucher(byte[] recipes) {
         VoucherPort voucher = VoucherPort.create(recipes, this);
         for (PortEntry entry : entries.values()) {
             if (entry.port instanceof VoucherPort && voucher.isSame((VoucherPort) entry.port)) {
@@ -192,7 +193,7 @@ public final class PortSpace implements Mach {
                 break;
             }
         }
-        return copyOut(voucher.makeSend());
+        return voucher.makeSend();
     }
 
     /**
@@ -577,9 +578,9 @@ public final class PortSpace implements Mach {
             return result;
         }
         MachPort port = getPort(member);
-        port.leaveSets();
+        Objects.requireNonNull(port).leaveSets();
         if (after != MACH_PORT_NULL) {
-            getSet(after).add(port);
+            Objects.requireNonNull(getSet(after)).add(port);
         }
         return KERN_SUCCESS;
     }
@@ -597,10 +598,10 @@ public final class PortSpace implements Mach {
         if (result != KERN_SUCCESS) {
             return result;
         }
-        if (getSet(set).contains(getPort(name))) {
+        if (Objects.requireNonNull(getSet(set)).contains(getPort(name))) {
             return KERN_ALREADY_IN_SET;
         }
-        getSet(set).add(getPort(name));
+        Objects.requireNonNull(getSet(set)).add(getPort(name));
         return KERN_SUCCESS;
     }
 
@@ -613,10 +614,10 @@ public final class PortSpace implements Mach {
             return result;
         }
         MachPort port = getPort(name);
-        if (!port.getSets().remove(getSet(set))) {
+        if (!Objects.requireNonNull(port).getSets().remove(getSet(set))) {
             return KERN_NOT_IN_SET;
         }
-        getSet(set).remove(port);
+        Objects.requireNonNull(getSet(set)).remove(port);
         return KERN_SUCCESS;
     }
 
@@ -687,7 +688,7 @@ public final class PortSpace implements Mach {
             return result;
         }
         MachPort port = getPort(name);
-        if (port.context != 0) {
+        if (Objects.requireNonNull(port).context != 0) {
             return KERN_INVALID_ARGUMENT;
         }
         port.context = guard;
@@ -752,7 +753,7 @@ public final class PortSpace implements Mach {
         }
         int name = createPort();
         MachPort port = getPort(name);
-        port.context = context;
+        Objects.requireNonNull(port).context = context;
         if ((flags & MPO_CONTEXT_AS_GUARD) != 0) {
             port.guarded = true;
             port.strictGuard = (flags & MPO_STRICT) != 0;

@@ -22,25 +22,55 @@ public final class AuthenticationService extends NsXpcService {
 
     private static final byte[] FINGERS_HASH = new byte[32]; // is another one when the fingers are
 
+    private final int systemVersion;
+
+    public AuthenticationService(int systemVersion) {
+        this.systemVersion = systemVersion;
+    }
+
     @Override
     protected List<?> invoke(String selector, List<?> arguments) {
-        return "connectToExistingContext:callback:reply:".equals(selector) ? Arrays.asList(export(this::invokeContext), null) : null;
+        switch (selector) {
+            case "connectToContext:uiDelegate:callback:reply:": // up to iOS 9
+            case "connectToExistingContext:callback:reply:":
+                return Arrays.asList(export(this::invokeContext), null);
+            default:
+                return null;
+        }
     }
 
     private List<?> invokeContext(String selector, List<?> arguments) {
-        if (!"evaluatePolicy:options:uiDelegate:reply:".equals(selector)) {
-            return null;
+        switch (selector) {
+            case "evaluatePolicy:options:reply:": // up to iOS 9
+            case "evaluatePolicy:options:uiDelegate:reply:":
+                return evaluatePolicy(arguments);
+            default:
+                return null;
         }
+    }
+
+    private List<?> evaluatePolicy(List<?> arguments) {
         Map<?, ?> options = (Map<?, ?>) arguments.get(1);
         if (((List<?>) options.get("NS.keys")).contains((long) NOT_INTERACTIVE)) {
             Map<String, Object> info = new LinkedHashMap<>();
-            info.put("BiometryType", TOUCH_ID);
-            info.put("FingerDatabaseHash", FINGERS_HASH);
+            if (tellsFingers()) {
+                info.put("BiometryType", TOUCH_ID);
+                info.put("FingerDatabaseHash", FINGERS_HASH);
+            }
             return Arrays.asList(null, createError(ERROR_DOMAIN, NEEDS_INTERACTION, createDictionary(info)));
         }
         Map<Object, Object> result = new LinkedHashMap<>();
-        result.put(FINGERS, FINGERS_HASH);
+        if (tellsFingers()) {
+            result.put(FINGERS, FINGERS_HASH);
+        }
         return Arrays.asList(createDictionary(result), null);
+    }
+
+    /**
+     * iOS 8 takes no data in the result.
+     */
+    private boolean tellsFingers() {
+        return systemVersion >= 9;
     }
 
 }

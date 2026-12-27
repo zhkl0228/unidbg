@@ -40,11 +40,11 @@ class EventQueue {
     private static final short EVFILT_MACHPORT = -8; /* Mach portsets */
     private static final short EVFILT_FS = -9; /* Filesystem events */
     private static final short EVFILT_USER = -10; /* User events */
-    private static final short EVFILT_UNUSED = -11; // which iOS 7 has nothing for
+    private static final short EVFILT_UNUSED = -11; // which no kernel has anything for
     private static final short EVFILT_VM = -12; /* Virtual memory events */
     static final short EVFILT_SOCK = -13; /* Socket events */
     private static final short EVFILT_MEMORYSTATUS = -14; /* Memorystatus events */
-    private static final int OLDER_FILTERS = 14; // of iOS 7
+    private static final int OLDER_FILTERS = 14; // up to iOS 9
     static final short EVFILT_WORKLOOP = -17; /* Workloop events */
     private static final int LATER_FILTERS = 17;
 
@@ -77,7 +77,7 @@ class EventQueue {
     /**
      * @param files     the open files of the process: one that is closed is no longer watched
      * @param messenger receives the messages for it
-     * @param later     whether the kernel is newer than that of iOS 7
+     * @param later     whether the kernel is that of iOS 10 or newer
      */
     EventQueue(Emulator<?> emulator, Map<Integer, DarwinFileIO> files, MachMessenger messenger, boolean later) {
         this.emulator = emulator;
@@ -116,11 +116,7 @@ class EventQueue {
      * What is watched may be gone: nothing more is told of a file then, unless the guest asks to be told just that.
      */
     private void checkSources() {
-        for (Knote note : new ArrayList<>(notes)) {
-            if (note.isSourceGone(files) && !note.vanish() && note instanceof FileKnote) {
-                notes.remove(note);
-            }
-        }
+        notes.removeIf(note -> note.isSourceGone(files) && !note.vanish() && note instanceof FileKnote);
     }
 
     /**

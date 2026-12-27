@@ -385,7 +385,7 @@ public final class LocalSocket extends SocketIO {
         });
         if (ret == -UnixEmulator.ENOENT && !messages && NAME_SERVICE.equals(getPath(addr.getByteArray(0, addrlen)))) {
             LocalSocket connection = new LocalSocket(emulator, false);
-            connection.service = new NameService(connection);
+            connection.service = new NameService(connection, ((DarwinSyscallHandler) emulator.getSyscallHandler())::getPrimaryInterface);
             connectTo(connection);
             return 0;
         }

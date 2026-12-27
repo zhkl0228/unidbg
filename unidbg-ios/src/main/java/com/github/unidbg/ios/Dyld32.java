@@ -13,7 +13,6 @@ import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.github.unidbg.pointer.UnidbgStructure;
 import com.github.unidbg.spi.InitFunction;
 import com.github.unidbg.unix.struct.DlInfo32;
 import com.sun.jna.Pointer;
@@ -241,15 +240,8 @@ public class Dyld32 extends Dyld {
             @Override
             public long handle(Emulator<?> emulator) {
                 Backend backend = emulator.getBackend();
-                int state = backend.reg_read(ArmConst.UC_ARM_REG_R0).intValue();
-                int batch = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue();
-                UnidbgPointer handler = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R2);
-                UnidbgStructure[] imageInfos;
-                if (batch == 1) {
-                    imageInfos = registerImageStateBatchChangeHandler(loader, state, handler, emulator);
-                } else {
-                    imageInfos = registerImageStateSingleChangeHandler(loader, state, handler, emulator);
-                }
+                RegisterContext context = emulator.getContext();
+                List<long[]> calls = loader.imageStates.register(context.getIntArg(0), context.getIntArg(1) != 0, context.getPointerArg(2), loader.modules.values());
 
                 Pointer pointer = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_SP);
                 try {
@@ -259,20 +251,11 @@ public class Dyld32 extends Dyld {
                     pointer = pointer.share(-4); // NULL-terminated
                     pointer.setInt(0, 0);
 
-                    if (handler != null && imageInfos != null) {
-                        // (*dyld_image_state_change_handler)(enum dyld_image_states state, uint32_t infoCount, const struct dyld_image_info info[])
-                        pointer = pointer.share(-4);
-                        pointer.setPointer(0, imageInfos.length == 0 ? null : imageInfos[0].getPointer());
-                        pointer = pointer.share(-4);
-                        pointer.setInt(0, imageInfos.length);
-                        pointer = pointer.share(-4);
-                        pointer.setInt(0, state);
-
-                        if (log.isDebugEnabled()) {
-                            log.debug("PushImageHandlerFunction: {}, imageSize={}, batch={}", handler, imageInfos.length, batch);
+                    for (long[] call : calls) {
+                        for (int i = call.length - 1; i >= 0; i--) { // the handler is the last one that is pushed
+                            pointer = pointer.share(-4);
+                            pointer.setInt(0, (int) call[i]);
                         }
-                        pointer = pointer.share(-4); // handler
-                        pointer.setPointer(0, handler);
                     }
 
                     return 0;

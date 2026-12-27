@@ -135,8 +135,8 @@ public final class MachMessenger implements Mach {
         return buffer.getByteArray(0, size);
     }
 
-    private static boolean isSend(int disposition) {
-        return disposition >= MACH_MSG_TYPE_MOVE_SEND && disposition <= MACH_MSG_TYPE_MAKE_SEND_ONCE;
+    private static boolean isNoSend(int disposition) {
+        return disposition < MACH_MSG_TYPE_MOVE_SEND || disposition > MACH_MSG_TYPE_MAKE_SEND_ONCE;
     }
 
     /**
@@ -153,8 +153,8 @@ public final class MachMessenger implements Mach {
         int replyDisposition = bits >> 8 & 0xff;
         int voucher = header.getInt(VOUCHER_PORT_OFFSET);
         int voucherDisposition = bits >> 16 & 0xff;
-        if ((bits & ~(MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS_PORTS)) != 0 || !isSend(destinationDisposition) ||
-                (replyDisposition == 0 ? reply != MACH_PORT_NULL : !isSend(replyDisposition))) {
+        if ((bits & ~(MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS_PORTS)) != 0 || isNoSend(destinationDisposition) ||
+                (replyDisposition == 0 ? reply != MACH_PORT_NULL : isNoSend(replyDisposition))) {
             throw new MachException(MACH_SEND_INVALID_HEADER);
         }
         if (voucherDisposition != 0 && !ports.canCopyInVoucher(voucher, voucherDisposition)) {
@@ -301,7 +301,7 @@ public final class MachMessenger implements Mach {
      * @return null when the server knows the message
      */
     private MachMessage askKernel(MachPort port, MachMessage request) {
-        MachMessage reply = port == task ? portRequests.handle(request) : null;
+        MachMessage reply = port == task || request.id == PortRequests.HOST_CREATE_MACH_VOUCHER ? portRequests.handle(request) : null;
         return reply == null && taskRequests != null ? taskRequests.handle(request) : reply;
     }
 

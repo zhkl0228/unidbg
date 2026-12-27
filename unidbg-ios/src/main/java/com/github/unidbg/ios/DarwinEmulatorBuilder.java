@@ -47,7 +47,8 @@ public class DarwinEmulatorBuilder extends EmulatorBuilder<ARMEmulator<DarwinFil
     /**
      * Like {@link #setFirmware(Firmware)} without a download.
      *
-     * @param file an IPSW of one of the systems that {@link Firmware} knows, which is unpacked once, or a directory with its files
+     * @param file an IPSW of one of the systems that {@link Firmware} knows, or before iOS 10 the ZIP file of the update to it, which
+     *             is unpacked once, or a directory with its files
      */
     public DarwinEmulatorBuilder setFirmware(File file) {
         return setFirmware(() -> Firmware.getFiles(file));

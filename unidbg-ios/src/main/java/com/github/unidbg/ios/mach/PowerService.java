@@ -19,6 +19,7 @@ public final class PowerService implements MachService {
 
     private static final int COPY_POWER_SOURCES = 73022;
     private static final int COPY_POWER_SOURCES_11 = 73023; // before iOS 12, which has lost a request
+    private static final int COPY_POWER_SOURCES_9 = 73024; // before iOS 10, which has lost another one
 
     private final Supplier<Registry> registry;
     private final int copyPowerSources;
@@ -28,7 +29,7 @@ public final class PowerService implements MachService {
      */
     public PowerService(Supplier<Registry> registry, int systemVersion) {
         this.registry = registry;
-        this.copyPowerSources = systemVersion < 12 ? COPY_POWER_SOURCES_11 : COPY_POWER_SOURCES;
+        this.copyPowerSources = systemVersion < 10 ? COPY_POWER_SOURCES_9 : systemVersion < 12 ? COPY_POWER_SOURCES_11 : COPY_POWER_SOURCES;
     }
 
     @Override

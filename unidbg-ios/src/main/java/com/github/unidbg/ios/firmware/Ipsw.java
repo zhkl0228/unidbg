@@ -2,21 +2,19 @@ package com.github.unidbg.ios.firmware;
 
 import com.dd.plist.NSArray;
 import com.dd.plist.NSDictionary;
-import com.dd.plist.NSObject;
-import com.dd.plist.PropertyListParser;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.CRC32;
 import java.util.zip.Inflater;
@@ -24,115 +22,44 @@ import java.util.zip.InflaterInputStream;
 import java.util.zip.ZipException;
 
 /**
- * The firmware of a device as Apple offers it: a ZIP file. Since iOS 11.3 the image of the system is not compressed in it, so its
- * parts can be read without the rest, from a server too.
+ * The firmware of a device as Apple offers it for a restore, which has an image of the system: since iOS 10 one that is not
+ * encrypted. Since iOS 11.3 it is not compressed, so its parts can be read without the rest, from a server too.
  */
-final class Ipsw {
+final class Ipsw implements SystemPackage {
 
-    private static final int END_SIGNATURE = 0x06054b50;
-    private static final int END_SIZE = 22; // without a comment, which none has
-    private static final int ENTRY_SIGNATURE = 0x02014b50;
-    private static final int ENTRY_SIZE = 46;
-    private static final int LOCAL_SIGNATURE = 0x04034b50;
-    private static final int LOCAL_SIZE = 30;
-
-    private static final int STORED = 0;
-    private static final int DEFLATED = 8;
+    static final String MANIFEST = "BuildManifest.plist";
 
     private static final int BLOCK_SIZE = 1 << 20;
 
-    private static final class Entry {
-        private final int method;
-        private final long packedSize;
-        private final long size;
-        private final long offset;
-        private final int checksum;
-        private Entry(int method, int checksum, long packedSize, long size, long offset) {
-            this.method = method;
-            this.packedSize = packedSize;
-            this.size = size;
-            this.offset = offset;
-            this.checksum = checksum;
-        }
-    }
-
-    private final Storage storage;
-    private final Map<String, Entry> entries = new HashMap<>();
+    private final ZipArchive archive;
     private final NSDictionary manifest;
 
-    Ipsw(Storage storage) throws IOException {
-        this.storage = storage;
-        ByteBuffer end = read(storage.getLength() - END_SIZE, END_SIZE, END_SIGNATURE);
-        int count = end.getShort(10) & 0xffff;
-        ByteBuffer directory = storage.read(Integer.toUnsignedLong(end.getInt(16)), end.getInt(12)).order(ByteOrder.LITTLE_ENDIAN);
-        for (int i = 0; i < count; i++) {
-            int start = directory.position();
-            if (directory.getInt(start) != ENTRY_SIGNATURE) {
-                throw new IOException("No entry " + i + " of " + count + " at " + start + " in the directory of " + storage);
-            }
-            byte[] name = new byte[directory.getShort(start + 28) & 0xffff];
-            directory.position(start + ENTRY_SIZE);
-            directory.get(name);
-            entries.put(new String(name, StandardCharsets.UTF_8), new Entry(directory.getShort(start + 10), directory.getInt(start + 16), Integer.toUnsignedLong(directory.getInt(start + 20)),
-                    Integer.toUnsignedLong(directory.getInt(start + 24)), Integer.toUnsignedLong(directory.getInt(start + 42))));
-            directory.position(directory.position() + (directory.getShort(start + 30) & 0xffff) + (directory.getShort(start + 32) & 0xffff));
-        }
-        this.manifest = (NSDictionary) parse(read("BuildManifest.plist"));
+    Ipsw(ZipArchive archive) throws IOException {
+        this.archive = archive;
+        this.manifest = PropertyList.parse(archive.read(MANIFEST));
     }
 
-    private ByteBuffer read(long position, int length, int signature) throws IOException {
-        ByteBuffer buffer = storage.read(position, length).order(ByteOrder.LITTLE_ENDIAN);
-        if (buffer.getInt(0) != signature) {
-            throw new IOException("Not the ZIP file of a firmware: " + storage + " has 0x" + Integer.toHexString(buffer.getInt(0)) + " at " + position + ", not 0x" + Integer.toHexString(signature));
-        }
-        return buffer;
-    }
-
-    static NSObject parse(byte[] plist) throws IOException {
-        try {
-            return PropertyListParser.parse(plist);
-        } catch (IOException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IOException("Not a property list: " + new String(plist, 0, Math.min(plist.length, 256), StandardCharsets.ISO_8859_1), e);
-        }
-    }
-
-    private long getDataPosition(Entry entry) throws IOException {
-        ByteBuffer header = read(entry.offset, LOCAL_SIZE, LOCAL_SIGNATURE);
-        return entry.offset + LOCAL_SIZE + (header.getShort(26) & 0xffff) + (header.getShort(28) & 0xffff);
-    }
-
-    private byte[] read(String name) throws IOException {
-        Entry entry = entries.get(name);
-        if (entry.method != DEFLATED) {
-            throw new IOException(name + " of " + storage + " has the compression method " + entry.method);
-        }
-        return Packed.inflate(storage.read(getDataPosition(entry), (int) entry.packedSize).array(), 0, (int) entry.packedSize, (int) entry.size, true);
-    }
-
-    String getVersion() {
+    @Override
+    public String getVersion() {
         return manifest.get("ProductVersion").toString();
     }
 
-    String getBuild() {
+    @Override
+    public String getBuild() {
         return manifest.get("ProductBuildVersion").toString();
     }
 
     /**
      * The disk image of the system, which is the same for all devices of an IPSW.
      *
-     * @param file where one that is compressed is unpacked to. It stays there, as the caller may go on with it another time.
+     * @param file where one that is compressed is unpacked to
      */
     Storage openSystem(File file) throws IOException {
         NSDictionary identity = (NSDictionary) ((NSArray) manifest.get("BuildIdentities")).objectAtIndex(0);
         String path = ((NSDictionary) ((NSDictionary) ((NSDictionary) identity.get("Manifest")).get("OS")).get("Info")).get("Path").toString();
-        Entry entry = entries.get(path);
-        if (entry.method == STORED) {
-            return new StoragePart(storage, getDataPosition(entry), entry.size);
-        }
-        if (entry.method != DEFLATED) {
-            throw new IOException(path + " of " + storage + " has the compression method " + entry.method);
+        ZipArchive.Entry entry = archive.find(path);
+        if (!entry.isDeflated()) {
+            return archive.open(entry);
         }
         if (!file.exists()) {
             unpack(entry, file);
@@ -140,39 +67,18 @@ final class Ipsw {
         return new FileStorage(file);
     }
 
-    private void unpack(Entry entry, File file) throws IOException {
-        Storage packed = new StoragePart(storage, getDataPosition(entry), entry.packedSize);
-        if (storage instanceof FileStorage) {
-            inflate(packed, entry, file);
-            return;
-        }
+    private void unpack(ZipArchive.Entry entry, File file) throws IOException {
         File download = new File(file.getPath() + ".deflated"); // to go on with it after an interruption, which is not possible with what is unpacked
-        copy(packed, download);
-        try (Storage downloaded = new FileStorage(download)) {
-            inflate(downloaded, entry, file);
+        try (Storage packed = archive.openLocally(entry, download)) {
+            inflate(packed, entry, file);
         } catch (ZipException e) {
-            Files.delete(download.toPath());
+            Files.deleteIfExists(download.toPath());
             throw e;
         }
-        Files.delete(download.toPath());
+        Files.deleteIfExists(download.toPath());
     }
 
-    private static void copy(Storage source, File file) throws IOException {
-        try (FileChannel channel = FileChannel.open(file.toPath(), StandardOpenOption.CREATE, StandardOpenOption.APPEND)) {
-            long start = channel.size(), size = source.getLength();
-            Progress progress = new Progress("Downloading", size - start);
-            for (long position = start; position < size; position = channel.size()) {
-                ByteBuffer block = source.read(position, (int) Math.min(BLOCK_SIZE, size - position));
-                while (block.hasRemaining()) {
-                    channel.write(block);
-                }
-                progress.show(position - start);
-            }
-            progress.finish("The compressed image of the system with " + Progress.toMegabytes(size) + " is downloaded");
-        }
-    }
-
-    private static void inflate(Storage packed, Entry entry, File file) throws IOException {
+    private static void inflate(Storage packed, ZipArchive.Entry entry, File file) throws IOException {
         Path part = new File(file.getPath() + ".part").toPath();
         StorageStream stream = new StorageStream(packed);
         Progress progress = new Progress("Decompressing", packed.getLength());
@@ -188,11 +94,66 @@ final class Ipsw {
         } finally {
             inflater.end();
         }
-        if ((int) checksum.getValue() != entry.checksum) {
-            throw new ZipException("The compressed image of the system is damaged: its CRC is 0x" + Long.toHexString(checksum.getValue()) + ", not 0x" + Integer.toHexString(entry.checksum));
-        }
+        entry.check(checksum.getValue());
         Files.move(part, file.toPath());
         progress.finish("The image of the system with " + Progress.toMegabytes(entry.size) + " is decompressed");
+    }
+
+    @Override
+    public void copy(Path directory, File image, String action) throws IOException {
+        try (Storage system = openSystem(image)) {
+            copy(new ApfsVolume(new DiskImage(system)), directory, image.exists() ? "Unpacking" : action);
+        }
+    }
+
+    private static final class FileCopy {
+        private final ApfsVolume.Inode file;
+        private final Path target;
+        private final long size;
+        private final long start; // what an attempt before has written
+        private final long position;
+        private FileCopy(ApfsVolume volume, ApfsVolume.Inode file, Path target) throws IOException {
+            this.file = file;
+            this.target = target;
+            this.size = volume.getSize(file);
+            this.start = Files.exists(target) && !file.isCompressed() ? Files.size(target) : 0;
+            this.position = volume.plan(file, start);
+        }
+    }
+
+    private static void copy(ApfsVolume volume, Path directory, String action) throws IOException {
+        List<FileCopy> files = new ArrayList<>();
+        for (Map.Entry<String, String> source : new Selection().getSources().entrySet()) {
+            addFiles(volume, source.getValue(), directory.resolve(source.getKey()), files);
+        }
+        files.sort(Comparator.comparingLong(file -> file.position));
+        long size = files.stream().mapToLong(file -> file.size - file.start).sum();
+        long total = volume.getPlannedSize();
+        Progress progress = new Progress(action, total);
+        for (FileCopy file : files) {
+            Files.createDirectories(file.target.getParent());
+            try (FileChannel channel = FileChannel.open(file.target, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+                channel.position(file.start);
+                volume.write(file.file, file.start, Channels.newOutputStream(channel), () -> progress.show(total - volume.getPlannedSize()));
+            }
+        }
+        progress.finish(files.size() + " files with " + Progress.toMegabytes(size) + " are unpacked");
+    }
+
+    private static void addFiles(ApfsVolume volume, String path, Path target, List<FileCopy> files) throws IOException {
+        ApfsVolume.Inode file = volume.find(path);
+        if (file == null) {
+            return; // a link to a library, which is in the cache
+        }
+        if (!file.isDirectory()) {
+            if (!Files.exists(target) || Files.size(target) != volume.getSize(file)) {
+                files.add(new FileCopy(volume, file, target));
+            }
+            return;
+        }
+        for (String name : volume.list(file)) {
+            addFiles(volume, path + "/" + name, target.resolve(name), files);
+        }
     }
 
 }

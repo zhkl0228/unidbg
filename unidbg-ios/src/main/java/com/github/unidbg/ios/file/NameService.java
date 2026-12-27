@@ -14,6 +14,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntSupplier;
 
 /**
  * What mDNSResponder answers at /var/run/mDNSResponder, where the libraries resolve the names of hosts: its dnssd_ipc.h
@@ -58,11 +59,16 @@ final class NameService {
     private static final byte[] NO_DATA = new byte[0];
 
     private final LocalSocket connection; // the end of the service
+    private final IntSupplier primaryInterface;
     private boolean shared; // for several requests, each with another socket for the result
     private LocalSocket resultSocket;
 
-    NameService(LocalSocket connection) {
+    /**
+     * @param primaryInterface the index of the one with the servers that the host asks
+     */
+    NameService(LocalSocket connection, IntSupplier primaryInterface) {
         this.connection = connection;
+        this.primaryInterface = primaryInterface;
     }
 
     /**
@@ -131,8 +137,8 @@ final class NameService {
             throw unknown(request);
         }
         int flags = request.getInt();
-        int interfaceIndex = request.getInt();
-        if ((flags & ~KNOWN_FLAGS) != 0 || interfaceIndex != 0) {
+        int interfaceIndex = request.getInt(); // that of the primary one when iOS 9 looks for NAT64 with ipv4only.arpa
+        if ((flags & ~KNOWN_FLAGS) != 0 || interfaceIndex != 0 && interfaceIndex != primaryInterface.getAsInt()) {
             throw unknown(request);
         }
         String name;

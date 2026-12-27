@@ -1,5 +1,7 @@
 #include <dns_sd.h>
+#include <ifaddrs.h>
 #include <mach/mach.h>
+#include <net/if.h>
 #include <netdb.h>
 #include <stdlib.h>
 
@@ -181,6 +183,33 @@ API int name_queries() {
   DNSServiceRef ref = NULL;
   memset(&answer, 0, sizeof(answer));
   CHECK(DNSServiceGetAddrInfo(&ref, kDNSServiceFlagsTimeout, 0, kDNSServiceProtocol_IPv4, "localhost", on_address, &answer) == 0);
+  CHECK(next_answer(ref, &answer));
+  CHECK(answer.error == 0 && strcmp(answer.name, "localhost.") == 0 && is_loopback((struct sockaddr *) &answer.address, 0));
+  DNSServiceRefDeallocate(ref);
+  return 0;
+}
+
+static uint32_t find_primary_interface() {
+  uint32_t index = 0;
+  struct ifaddrs *addresses = NULL;
+  getifaddrs(&addresses);
+  for (struct ifaddrs *each = addresses; each && !index; each = each->ifa_next) {
+    if (each->ifa_addr->sa_family == AF_INET && strncmp(each->ifa_name, "en", 2) == 0) {
+      index = if_nametoindex(each->ifa_name);
+    }
+  }
+  freeifaddrs(addresses);
+  return index;
+}
+
+// As iOS 9 looks for an address of ipv4only.arpa behind the interface that it sends with
+API int name_with_interface() {
+  struct answer answer = {0};
+  uint32_t interface = find_primary_interface();
+  DNSServiceRef ref = NULL;
+  DNSServiceFlags flags = kDNSServiceFlagsTimeout | kDNSServiceFlagsReturnIntermediates;
+  CHECK(interface != 0);
+  CHECK(DNSServiceGetAddrInfo(&ref, flags, interface, kDNSServiceProtocol_IPv4, "localhost", on_address, &answer) == 0);
   CHECK(next_answer(ref, &answer));
   CHECK(answer.error == 0 && strcmp(answer.name, "localhost.") == 0 && is_loopback((struct sockaddr *) &answer.address, 0));
   DNSServiceRefDeallocate(ref);

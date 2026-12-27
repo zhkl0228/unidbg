@@ -88,8 +88,8 @@ final class TaskSource implements TaskRequests.Source {
     }
 
     @Override
-    public boolean hasNewerKernel() {
-        return handler.hasNewerKernel();
+    public int getKernelVersion() {
+        return DarwinSyscallHandler.getKernelVersion(emulator);
     }
 
 }

@@ -26,11 +26,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.text.ParseException;
-import java.util.Collection;
-import java.util.Collections;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 /**
  * Has the libraries of the system from the dyld shared cache of a device, in place of those of iOS 7.1.
@@ -43,10 +39,13 @@ final class SharedCacheLoader extends MachOLoader {
     private final SystemVersion version;
 
     SharedCacheLoader(Emulator<DarwinFileIO> emulator, UnixSyscallHandler<DarwinFileIO> syscallHandler, String[] envs, File firmware) throws IOException {
-        super(emulator, syscallHandler, envs, firmware);
+        this(emulator, syscallHandler, envs, firmware, readSystemVersion(firmware));
+    }
+
+    private SharedCacheLoader(Emulator<DarwinFileIO> emulator, UnixSyscallHandler<DarwinFileIO> syscallHandler, String[] envs, File firmware, String systemVersion) throws IOException {
+        super(emulator, syscallHandler, addDefaults(envs, new SystemVersion(systemVersion)), firmware);
         this.cache = new DyldSharedCache(new File(firmware, DyldSharedCache.PATH));
-        String systemVersion = readSystemVersion();
-        version = new SystemVersion(systemVersion);
+        this.version = new SystemVersion(systemVersion);
         setSystemVersion(systemVersion);
 
         for (DyldSharedCache.Mapping mapping : cache.mappings) {
@@ -65,10 +64,10 @@ final class SharedCacheLoader extends MachOLoader {
     void mapCommPage() {
         long address;
         if (version.major < 11) {
-            address = OLDER_COMM_PAGE;
+            address = version.major < 10 ? COMM_PAGE : COMM_PAGE_10;
             backend.mem_map(address, emulator.getPageSize(), UnicornConst.UC_PROT_READ); // no memory of the process, which has lower addresses
         } else {
-            address = COMM_PAGE;
+            address = COMM_PAGE_11;
             mapMemory(address, emulator.getPageSize(), UnicornConst.UC_PROT_READ);
         }
         ByteBuffer page = ByteBuffer.allocate(0x180).order(ByteOrder.LITTLE_ENDIAN);
@@ -83,8 +82,8 @@ final class SharedCacheLoader extends MachOLoader {
         backend.mem_write(address, page.array());
     }
 
-    private static final long COMM_PAGE = 0xfffffc000L;
-    private static final long OLDER_COMM_PAGE = 0xfffffff0001fc000L; // among the addresses of the kernel
+    private static final long COMM_PAGE_10 = 0xfffffff0001fc000L; // among the addresses of the kernel as well
+    private static final long COMM_PAGE_11 = 0xfffffc000L; // since iOS 11
     /** Those of an A7: kHasARMv8Crypto, one CPU, kUP, kHasFMA, kHasEvent, kHasVfp, kHasNeonHPFP, kHasNeon, kFastThreadLocalStorage, kCache64. */
     private static final int CPU_CAPABILITIES = 0x1000000 | 1 << 16 | 0x8000 | 0x2000 | 0x1000 | 0x400 | 0x200 | 0x100 | 0x80 | 0x20;
     private static final int CPU_FAMILY = 0x37a09642;
@@ -93,6 +92,13 @@ final class SharedCacheLoader extends MachOLoader {
     @Override
     int getLibraryVersion() {
         return version.major;
+    }
+
+    /**
+     * @return the addresses of what a library of the cache does not export
+     */
+    Map<String, Long> getLocalSymbols(String path) {
+        return cache.getLocalSymbols(cache.getImage(path));
     }
 
     long getCacheAddress() {
@@ -124,7 +130,20 @@ final class SharedCacheLoader extends MachOLoader {
         return emulator;
     }
 
-    private String readSystemVersion() throws IOException {
+    /**
+     * SystemConfiguration has the network looked at by configd up to iOS 8. It can do so itself, but without configd the first
+     * SCNetworkReachabilityGetFlags for a name fails.
+     */
+    private static String[] addDefaults(String[] envs, SystemVersion version) {
+        if (version.major >= 9) {
+            return envs;
+        }
+        String[] all = Arrays.copyOf(envs, envs.length + 1);
+        all[envs.length] = "REACH_SERVER_BYPASS=1";
+        return all;
+    }
+
+    private static String readSystemVersion(File firmware) throws IOException {
         try {
             NSDictionary plist = (NSDictionary) PropertyListParser.parse(new File(firmware, DarwinResolver.SYSTEM_VERSION));
             return plist.get("ProductVersion").toString();
@@ -150,7 +169,7 @@ final class SharedCacheLoader extends MachOLoader {
             Number string = coreFoundation.callFunction(emulator, "_CFStringCreateWithFileSystemRepresentation", 0, argument);
             coreFoundation.callFunction(emulator, "_CFArrayAppendValue", array, string.longValue());
         }
-        UnidbgPointer.pointer(emulator, coreFoundation.findSymbolByName("___CFArgStuff", false).getAddress()).setLong(0, array);
+        Objects.requireNonNull(UnidbgPointer.pointer(emulator, coreFoundation.findSymbolByName("___CFArgStuff", false).getAddress())).setLong(0, array);
     }
 
     @Override

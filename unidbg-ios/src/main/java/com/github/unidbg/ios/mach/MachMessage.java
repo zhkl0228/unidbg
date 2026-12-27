@@ -136,6 +136,19 @@ public final class MachMessage implements Mach {
     }
 
     /**
+     * Reads a c_string[n], which always has that size.
+     */
+    static String readString(ByteBuffer arguments, int size) {
+        byte[] text = new byte[size];
+        arguments.get(text);
+        int length = 0;
+        while (text[length] != 0) {
+            length++;
+        }
+        return new String(text, 0, length, StandardCharsets.UTF_8);
+    }
+
+    /**
      * @return the memory of a descriptor
      */
     byte[] getMemory(int index) {

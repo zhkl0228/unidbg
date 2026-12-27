@@ -47,6 +47,10 @@ public class FirmwareTest extends AbstractNativeTest {
         build = system.get("ProductBuildVersion").toString();
     }
 
+    private int getMajorVersion() {
+        return new SystemVersion(systemVersion).major;
+    }
+
     @Override
     Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
         return new DarwinARM64Emulator(processName, null, Collections.singletonList(factory), DarwinARM64Emulator.FIRMWARE_ENV + directory) {
@@ -89,11 +93,13 @@ public class FirmwareTest extends AbstractNativeTest {
 
     @Test
     public void network() throws IOException {
-        arguments = new Object[]{systemVersion.startsWith("12.") ? 0 : 1}; // before that it takes no entitlement
+        arguments = new Object[]{getMajorVersion() >= 12 ? 0 : 1}; // before that it takes no entitlement
         check("wifi");
         entitled = true;
         arguments = new Object[]{1};
         check("wifi");
+        arguments = new Object[]{getMajorVersion()};
+        check("name_servers");
     }
 
     @Test
@@ -126,7 +132,10 @@ public class FirmwareTest extends AbstractNativeTest {
     @Test
     public void files() throws IOException {
         libraryName = "libfile_locks.dylib";
-        check("locks_of_files", "locks_of_ranges", "locks_of_process", "locks_of_both_kinds", "locks_waited_for", "locks_of_ranges_waited_for");
+        check("locks_of_files", "locks_of_both_kinds", "locks_waited_for");
+        if (getMajorVersion() >= 9) { // which brought the locks of an open file
+            check("locks_of_ranges", "locks_of_process", "locks_of_ranges_waited_for");
+        }
     }
 
     @Test

@@ -75,9 +75,9 @@ public final class TaskRequests implements Mach {
         long toTicks(long nanos);
 
         /**
-         * @return whether it is the one of a firmware, which has more to tell than that of iOS 7
+         * @return the major version of the iOS that it is of
          */
-        boolean hasNewerKernel();
+        int getKernelVersion();
 
     }
 
@@ -87,6 +87,7 @@ public final class TaskRequests implements Mach {
     private static final int HOST_STATISTICS64 = 219;
     private static final int TASK_THREADS = 3402;
     private static final int TASK_INFO = 3405;
+    private static final int TASK_SET_INFO = 3406;
     private static final int THREAD_GET_STATE = 3603;
     private static final int THREAD_SUSPEND = 3605;
     private static final int THREAD_RESUME = 3606;
@@ -120,6 +121,8 @@ public final class TaskRequests implements Mach {
                 return getThreads(request);
             case TASK_INFO:
                 return reply(request, KERN_INVALID_ARGUMENT, getTaskInfo(request.getArgument(0), request.getArgument(1)));
+            case TASK_SET_INFO:
+                return request.createReply(setTaskInfo(request, request.getArgument(0)));
             case THREAD_GET_STATE:
                 return reply(request, KERN_INVALID_ARGUMENT, getThreadState(request, request.getArgument(0), request.getArgument(1)));
             case THREAD_SUSPEND:
@@ -208,7 +211,7 @@ public final class TaskRequests implements Mach {
 
     private MachMessage getHostInfo(MachMessage request) {
         int flavor = request.getArgument(0), count = request.getArgument(1);
-        if (flavor >= HOST_CAN_HAS_DEBUGGER && !source.hasNewerKernel()) {
+        if (flavor >= HOST_CAN_HAS_DEBUGGER && source.getKernelVersion() < 10) {
             return request.createReply(KERN_INVALID_ARGUMENT);
         }
         int[] values;
@@ -465,6 +468,16 @@ public final class TaskRequests implements Mach {
 
     private static final int POLICY_TIMESHARE = 1;
 
+    private static final int TASK_TRACE_MEMORY_INFO = 24;
+
+    private static int setTaskInfo(MachMessage request, int flavor) {
+        if (flavor == TASK_TRACE_MEMORY_INFO) { // libdispatch of iOS 8 and 9 has a buffer for activities only when the kernel collects them
+            return KERN_NOT_SUPPORTED;
+        }
+        log.warn("Unknown flavor of task_set_info: {}", request);
+        return KERN_INVALID_ARGUMENT;
+    }
+
     private int[] getTaskInfo(int flavor, int count) {
         ThreadDispatcher dispatcher = emulator.getThreadDispatcher();
         long total = dispatcher.getRunNanos();
@@ -535,10 +548,9 @@ public final class TaskRequests implements Mach {
                 .addLongs(0, 0, 0) // compressed
                 .addLongs(usage.internal) // phys_footprint, what the limit of an app is about
                 .addLongs(emulator.getPageSize(), MAX_ADDRESS).toArray();
-        if (!source.hasNewerKernel() || count < VM_INFO_FOOTPRINT_COUNT) {
-            return Arrays.copyOf(values, VM_INFO_FIRST_COUNT);
-        }
-        return Arrays.copyOf(values, count < VM_INFO_COUNT ? VM_INFO_FOOTPRINT_COUNT : VM_INFO_COUNT);
+        int version = source.getKernelVersion();
+        int known = version < 9 ? VM_INFO_FIRST_COUNT : version < 10 ? VM_INFO_FOOTPRINT_COUNT : VM_INFO_COUNT;
+        return Arrays.copyOf(values, count >= known ? known : count < VM_INFO_FOOTPRINT_COUNT ? VM_INFO_FIRST_COUNT : VM_INFO_FOOTPRINT_COUNT);
     }
 
     /**
@@ -596,7 +608,7 @@ public final class TaskRequests implements Mach {
                 return new Fields().addLongs(thread.isMainThread() ? emulator.getPid() : thread.getId(), data, data == 0 ? 0 : data + source.getDispatchQueueOffset()).toArray(count);
             }
             case THREAD_EXTENDED_INFO:
-                if (source.hasNewerKernel()) {
+                if (source.getKernelVersion() >= 9) {
                     byte[] name = Arrays.copyOf(source.getThreadPort(getThreadId(thread)).getThreadName().getBytes(StandardCharsets.UTF_8), NAME_SIZE);
                     return new Fields().addLongs(nanos, 0).addInts(usage, POLICY_TIMESHARE, state, 0, 0, PRIORITY, PRIORITY, MAX_PRIORITY).addBytes(name).toArray(count);
                 }

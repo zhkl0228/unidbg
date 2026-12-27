@@ -58,6 +58,7 @@ final class XpcDictionary {
     private static final int UINT64 = 0x4000;
     private static final int DOUBLE = 0x5000;
     private static final int DATA = 0x8000;
+    private static final int INLINE_SIZE = 0x4000; // larger data is memory to map, whose port goes with the message
     private static final int STRING = 0x9000;
     private static final int UUID = 0xa000;
     private static final int MACH_SEND = 0xd000;
@@ -244,7 +245,11 @@ final class XpcDictionary {
                 byte[] data = (byte[]) value;
                 putInt(DATA);
                 putInt(data.length);
-                putBytes(data);
+                if (data.length > INLINE_SIZE) {
+                    rights.add(new MemoryEntry(data).makeSend());
+                } else {
+                    putBytes(data);
+                }
             } else if (value instanceof String) {
                 byte[] text = toBytes((String) value);
                 putInt(STRING);

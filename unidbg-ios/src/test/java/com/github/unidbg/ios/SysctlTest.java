@@ -28,4 +28,9 @@ public class SysctlTest extends AbstractNativeTest {
         check("host_basic");
     }
 
+    @Test
+    public void commPage() throws IOException {
+        check("comm_page_reads");
+    }
+
 }

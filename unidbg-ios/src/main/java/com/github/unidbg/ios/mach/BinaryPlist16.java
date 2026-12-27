@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * How Foundation writes what goes through an NSXPCConnection since iOS 10. A value has a byte with its kind and size before it,
+ * How Foundation writes what goes through an NSXPCConnection. A value has a byte with its kind and size before it,
  * and a container the offset of its last byte. An object is a dictionary with the name of its class as {@link #CLASS}. A value
  * may have null for its key: those are a list under {@link #WITHOUT_KEY}.
  */

@@ -137,15 +137,20 @@ API int info_of_memory() {
   memset(&vm, 0x55, sizeof(vm));
   count = TASK_VM_INFO_COUNT;
   SUCCESS(get_task(TASK_VM_INFO, &vm, &count));
-  CHECK(count == TASK_VM_INFO_REV0_COUNT || count == TASK_VM_INFO_REV2_COUNT); // iOS 7 ends before the footprint, iOS 12 with the addresses
+  // iOS 7 and 8 end before the footprint, iOS 9 with it, and the later ones with the addresses
+  CHECK(count == TASK_VM_INFO_REV0_COUNT || count == TASK_VM_INFO_REV1_COUNT || count == TASK_VM_INFO_REV2_COUNT);
   CHECK(vm.page_size == vm_page_size && vm.region_count > 0 && vm.region_count < 10000);
   CHECK(vm.resident_size >= 8 * MB && vm.resident_size <= vm.resident_size_peak && vm.internal >= 8 * MB);
   CHECK(vm.internal + vm.external == vm.resident_size);
-  if (count == TASK_VM_INFO_REV2_COUNT) {
+  if (count == TASK_VM_INFO_REV0_COUNT) {
+    CHECK(vm.phys_footprint == 0x5555555555555555);
+  } else {
     CHECK(vm.phys_footprint >= vm.internal && vm.phys_footprint <= vm.resident_size);
+  }
+  if (count == TASK_VM_INFO_REV2_COUNT) {
     CHECK(vm.min_address <= memory && vm.max_address > (uint64_t) &vm);
   } else {
-    CHECK(vm.phys_footprint == 0x5555555555555555);
+    CHECK(vm.min_address == 0x5555555555555555);
   }
   count = TASK_VM_INFO_REV0_COUNT - 1;
   CHECK(get_task(TASK_VM_INFO, &vm, &count) == KERN_INVALID_ARGUMENT);

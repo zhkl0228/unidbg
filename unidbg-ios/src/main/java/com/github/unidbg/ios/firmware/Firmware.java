@@ -7,22 +7,31 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URL;
-import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
-import java.util.List;
 
 /**
  * The systems that unidbg was tested with, whose libraries can take the place of those of iOS 7.1.
  * <p>They belong to Apple, so unidbg does not have them: they come from the firmware that Apple offers for the device.
  */
 public enum Firmware {
+
+    /**
+     * Of the package that a device takes for an update 1.3 GB are downloaded, which need that much on the disk until they are
+     * unpacked, and 0.9 GB are kept.
+     */
+    IOS_8_4_1("8.4.1", "12H321", "iPhone6,2",
+            "https://secure-appldnld.apple.com/ios8.4.1/031-31060-20150812-907F8D84-3D00-11E5-871A-012E3A53DB92/com_apple_MobileAsset_SoftwareUpdate/aa22c984dfe66e24bfdafc6ac3a058f5591bf3af.zip"),
+
+    /**
+     * As much as of {@link #IOS_8_4_1}.
+     */
+    IOS_9_3_5("9.3.5", "13G36", "iPhone6,2",
+            "https://secure-appldnld.apple.com/iOS9.3.5/031-73177-20160825-DD4A042E-671A-11E6-9A94-6D4134D2D062/com_apple_MobileAsset_SoftwareUpdate/40d9f73f480b6756c26561c808910a3e51fa5e13.zip"),
 
     /**
      * Of its IPSW 2.4 GB are downloaded, as the image of the system is compressed in it. That takes 4.8 GB on the disk until it is
@@ -43,29 +52,7 @@ public enum Firmware {
     IOS_12_5_8("12.5.8", "16H88", "iPhone6,2",
             "https://updates.cdn-apple.com/2026WinterFCS/fullrestores/047-28551/FB7714DB-6E9C-4750-8012-082B09341569/iPhone_4.0_64bit_12.5.8_16H88_Restore.ipsw");
 
-    private static final String SYSTEM_VERSION = "System/Library/CoreServices/SystemVersion.plist";
-
-    /**
-     * What the emulator reads: the libraries, which all are in the first one, and their resources. A link on the way to a file is
-     * followed, as Windows has none for everybody.
-     */
-    private static final String[] PATHS = {
-            "System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64",
-            SYSTEM_VERSION,
-            "System/Library/CoreServices/MobileCoreTypes.bundle",
-            "System/Library/Frameworks",
-            "System/Library/Security",
-            "System/Library/SystemConfiguration",
-            "etc",
-            "usr/share",
-    };
-
-    private static final String TIME_ZONES = "usr/share/zoneinfo.default";
-
-    /**
-     * Where a device looks for the time zones: an update of them would be there.
-     */
-    private static final String[] TIME_ZONE_PATHS = {"usr/share/zoneinfo", "var/db/timezone/zoneinfo"};
+    static final String SYSTEM_VERSION = "System/Library/CoreServices/SystemVersion.plist";
 
     private final String version;
     private final String build;
@@ -87,12 +74,12 @@ public enum Firmware {
     private static Firmware identify(File file) {
         try {
             if (file.isDirectory()) {
-                NSDictionary system = (NSDictionary) Ipsw.parse(Files.readAllBytes(new File(file, SYSTEM_VERSION).toPath()));
+                NSDictionary system = PropertyList.parse(Files.readAllBytes(new File(file, SYSTEM_VERSION).toPath()));
                 return find(system.get("ProductVersion").toString(), system.get("ProductBuildVersion").toString(), file);
             }
             try (Storage storage = new FileStorage(file)) {
-                Ipsw ipsw = new Ipsw(storage);
-                return find(ipsw.getVersion(), ipsw.getBuild(), file);
+                SystemPackage system = SystemPackage.open(storage);
+                return find(system.getVersion(), system.getBuild(), file);
             }
         } catch (IOException e) {
             throw new UncheckedIOException("Read the version of the firmware " + file, e);
@@ -127,7 +114,7 @@ public enum Firmware {
     }
 
     /**
-     * @param file an IPSW, or a directory that has the files of a system already
+     * @param file an IPSW, or before iOS 10 the ZIP file of an update, or a directory that has the files of a system already
      * @return the directory with the files, which are unpacked when they are not there yet
      */
     public static File getFiles(File file) {
@@ -159,10 +146,10 @@ public enum Firmware {
                 }
                 Progress.print(action + " " + this + " to " + directory + ", which is only done once");
                 Path part = new File(directory.getPath() + ".part").toPath();
-                File image = new File(directory.getPath() + ".dmg");
-                try (Storage storage = source.open(); Storage system = new Ipsw(storage).openSystem(image)) {
+                File image = new File(directory.getPath() + ".image");
+                try (Storage storage = source.open()) {
                     Progress.print("Read the list of files of " + storage);
-                    copy(new ApfsVolume(new DiskImage(system)), part, image.exists() ? "Unpacking" : action);
+                    SystemPackage.open(storage).copy(part, image, action);
                 }
                 Files.move(part, directory.toPath());
                 Files.deleteIfExists(image.toPath());
@@ -179,59 +166,6 @@ public enum Firmware {
             lock = channel.lock();
         }
         return lock;
-    }
-
-    private static final class FileCopy {
-        private final ApfsVolume.Inode file;
-        private final Path target;
-        private final long size;
-        private final long start; // what an attempt before has written
-        private final long position;
-        private FileCopy(ApfsVolume volume, ApfsVolume.Inode file, Path target) throws IOException {
-            this.file = file;
-            this.target = target;
-            this.size = volume.getSize(file);
-            this.start = Files.exists(target) && !file.isCompressed() ? Files.size(target) : 0;
-            this.position = volume.plan(file, start);
-        }
-    }
-
-    private static void copy(ApfsVolume volume, Path directory, String action) throws IOException {
-        List<FileCopy> files = new ArrayList<>();
-        for (String path : PATHS) {
-            addFiles(volume, path, directory.resolve(path), files);
-        }
-        for (String path : TIME_ZONE_PATHS) {
-            addFiles(volume, TIME_ZONES, directory.resolve(path), files);
-        }
-        files.sort(Comparator.comparingLong(file -> file.position));
-        long size = files.stream().mapToLong(file -> file.size - file.start).sum();
-        long total = volume.getPlannedSize();
-        Progress progress = new Progress(action, total);
-        for (FileCopy file : files) {
-            Files.createDirectories(file.target.getParent());
-            try (FileChannel channel = FileChannel.open(file.target, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
-                channel.position(file.start);
-                volume.write(file.file, file.start, Channels.newOutputStream(channel), () -> progress.show(total - volume.getPlannedSize()));
-            }
-        }
-        progress.finish(files.size() + " files with " + Progress.toMegabytes(size) + " are unpacked");
-    }
-
-    private static void addFiles(ApfsVolume volume, String path, Path target, List<FileCopy> files) throws IOException {
-        ApfsVolume.Inode file = volume.find(path);
-        if (file == null) {
-            return; // a link to a library, which is in the cache
-        }
-        if (!file.isDirectory()) {
-            if (!Files.exists(target) || Files.size(target) != volume.getSize(file)) {
-                files.add(new FileCopy(volume, file, target));
-            }
-            return;
-        }
-        for (String name : volume.list(file)) {
-            addFiles(volume, path + "/" + name, target.resolve(name), files);
-        }
     }
 
 }

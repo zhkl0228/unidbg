@@ -11,6 +11,7 @@ import com.github.unidbg.ios.iokit.IOReturn;
 import com.github.unidbg.ios.iokit.Plane;
 import com.github.unidbg.ios.iokit.Registry;
 import com.github.unidbg.ios.iokit.RegistryEntry;
+import com.github.unidbg.ios.iokit.XmlProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -26,8 +27,9 @@ import java.util.function.Supplier;
 
 /**
  * The part of the kernel that the IOKit of a firmware talks to, IOUserClient.cpp: the port for the registry, and one for each
- * object that the process has a name of. The messages are those of device/device.defs that there are since iOS 8. Nothing
- * changes in the registry, no driver lets anybody open it, and no notification ever comes.
+ * object that the process has a name of. The messages are those of device/device.defs. Those of iOS 7 have properties as
+ * XML, and a short dictionary to look for as a string; later ones have all of it binary. Nothing changes in the registry, no driver
+ * lets anybody open it, and no notification ever comes.
  */
 public final class IOKitServer implements MachService, IOReturn, Mach {
 
@@ -61,6 +63,8 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
         }
         ByteBuffer arguments = request.getArguments();
         switch (request.id) {
+            case 2804: // io_service_get_matching_services
+                return request.createReply(getServices(readString(arguments)));
             case 2806: { // io_registry_create_iterator
                 Plane plane = Plane.of(MachMessage.readString(arguments));
                 return plane == null ? request.createReply(kIOReturnBadArgument) : request.createReply(iterate(registry.getRoot(), plane, arguments.getInt()));
@@ -79,8 +83,14 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
                 String superclass = registry.getSuperclass(MachMessage.readString(arguments));
                 return superclass == null ? request.createReply(kIOReturnNotFound) : createReply(request, superclass);
             }
+            case 2868: // io_service_add_notification
+                return request.createReply(notify(MachMessage.readString(arguments), readString(arguments), request.getRight(0)));
             case 2870: // io_service_add_notification_ool
                 return request.createReply(notify(MachMessage.readString(arguments), request.getMemory(0), request.getRight(1)), KERN_SUCCESS);
+            case 2873: { // io_service_get_matching_service
+                RegistryEntry service = findService(readString(arguments));
+                return service == null ? request.createReply(kIOReturnNotFound) : request.createReply(getRight(service));
+            }
             case 2874: { // io_service_get_matching_service_ool
                 RegistryEntry service = findService(request.getMemory(0));
                 return request.createReply(getRight(service), service == null ? kIOReturnNotFound : KERN_SUCCESS);
@@ -107,6 +117,10 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
 
     private static UnsupportedOperationException createException(MachMessage request, Object target) {
         return new UnsupportedOperationException("Unknown request for " + target + ": " + request + ", body=" + Arrays.toString(request.getBody()));
+    }
+
+    private static byte[] readString(ByteBuffer arguments) {
+        return MachMessage.readString(arguments).getBytes(StandardCharsets.UTF_8);
     }
 
     private static byte[] readData(ByteBuffer arguments) {
@@ -143,8 +157,19 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
     }
 
     private static MachMessage createReply(MachMessage request, NSObject properties) {
-        byte[] data = BinaryProperties.write(properties);
-        return request.createReply(new byte[][]{data}, data.length);
+        return createReply(request, BinaryProperties.write(properties));
+    }
+
+    private static MachMessage createXmlReply(MachMessage request, NSObject properties) {
+        return properties == null ? request.createReply(kIOReturnNotFound) : createReply(request, XmlProperties.write(properties));
+    }
+
+    private static MachMessage createReply(MachMessage request, byte[] properties) {
+        return request.createReply(new byte[][]{properties}, properties.length);
+    }
+
+    private static NSDictionary readMatching(byte[] matching) {
+        return (NSDictionary) (matching[0] == '<' ? XmlProperties.read(matching) : BinaryProperties.read(matching));
     }
 
     /**
@@ -173,7 +198,7 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
     }
 
     private List<RegistryEntry> findServices(byte[] matching) {
-        NSDictionary dictionary = (NSDictionary) BinaryProperties.read(matching);
+        NSDictionary dictionary = readMatching(matching);
         List<RegistryEntry> services = registry.findServices(dictionary);
         if (log.isDebugEnabled()) {
             log.debug("findServices matching={}, services={}", dictionary.toXMLPropertyList(), services);
@@ -296,8 +321,12 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
         MachMessage handleOther(MachMessage request) {
             ByteBuffer arguments = request.getArguments();
             switch (request.id) {
+                case 2805: // io_registry_entry_get_property
+                    return createXmlReply(request, entry.getProperty(MachMessage.readString(arguments)));
                 case 2810: // io_registry_entry_get_name
                     return createReply(request, entry.getName());
+                case 2811: // io_registry_entry_get_properties
+                    return createXmlReply(request, entry.getProperties());
                 case 2812: // io_registry_entry_get_property_bytes
                     return getPropertyBytes(request, MachMessage.readString(arguments), arguments.getInt());
                 case 2813: // io_registry_entry_get_child_iterator
@@ -326,10 +355,16 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
                 }
                 case 2843: // io_registry_entry_get_name_in_plane
                     return createReply(request, entry.getName(Plane.of(MachMessage.readString(arguments))));
+                case 2844: // io_service_match_property_table
+                    return request.createReply(KERN_SUCCESS, matches(readString(arguments)));
                 case 2854: { // io_registry_entry_get_location_in_plane
                     Plane plane = Plane.of(MachMessage.readString(arguments));
                     String location = entry.getLocation(plane == null ? Plane.SERVICE : plane);
                     return location == null ? request.createReply(kIOReturnNotFound) : createReply(request, location);
+                }
+                case 2855: { // io_registry_entry_get_property_recursively
+                    Plane plane = Plane.of(MachMessage.readString(arguments));
+                    return createXmlReply(request, findProperty(plane, MachMessage.readString(arguments), arguments.getInt()));
                 }
                 case 2858: // io_service_match_property_table_ool
                     return request.createReply(KERN_SUCCESS, KERN_SUCCESS, matches(request.getMemory(0)));
@@ -378,7 +413,7 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
         }
 
         private int matches(byte[] matching) {
-            return registry.matches(entry, (NSDictionary) BinaryProperties.read(matching)) ? 1 : 0;
+            return registry.matches(entry, readMatching(matching)) ? 1 : 0;
         }
 
         private NSObject findProperty(Plane plane, String name, int options) {

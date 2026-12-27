@@ -111,6 +111,32 @@ API int sysctl_process() {
   return 0;
 }
 
+// The page that the kernel shares with every process, by the instructions that the libraries of iOS 7 to 9 read it with. A backend
+// that cannot map it for the guest does each of them itself. Since iOS 10 it is somewhere else.
+#define COMM_PAGE 0xffffff80001fc000ULL
+#define READ(instruction, address) ({ uint64_t value; \
+    __asm__ volatile(instruction : "=r"(value) : "r"(address)); value; })
+
+API int comm_page_reads() {
+  char release[32];
+  size_t size = sizeof(release);
+  CHECK(!sysctlbyname("kern.osrelease", release, &size, NULL, 0));
+  if (atoi(release) > 15) {
+    return 0;
+  }
+  uint64_t cpus = 0; // active, physical and logical ones, and a byte behind them
+  for (int i = 0; i < 4; i++) {
+    cpus |= READ("ldrb %w0, [%1, #0x34]", COMM_PAGE + i) << i * 8;
+  }
+  CHECK((cpus & 0xff) >= 1 && (cpus >> 8 & 0xff) >= 1 && (cpus >> 16 & 0xff) >= 1);
+  CHECK(READ("ldrh %w0, [%1, #0x34]", COMM_PAGE) == (cpus & 0xffff) && READ("ldr %w0, [%1, #0x34]", COMM_PAGE) == cpus);
+  uint64_t value = READ("ldr %0, [%1, #0x30]", COMM_PAGE);
+  CHECK(value >> 32 == cpus);
+  CHECK(READ("ldur %0, [%1, #14]", COMM_PAGE + 0x22) == value && READ("ldur %0, [%1, #-16]", COMM_PAGE + 0x40) == value);
+  CHECK((uint32_t) READ("ldur %0, [%1, #18]", COMM_PAGE + 0x22) == cpus);
+  return 0;
+}
+
 API int host_basic() {
   struct host_basic_info info;
   mach_msg_type_number_t count = HOST_BASIC_INFO_COUNT;

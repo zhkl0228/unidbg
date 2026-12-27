@@ -42,6 +42,8 @@ import com.github.unidbg.ios.mach.IOKitServer;
 import com.github.unidbg.ios.mach.IdentifierService;
 import com.github.unidbg.ios.mach.Launchd;
 import com.github.unidbg.ios.mach.LocationService;
+import com.github.unidbg.ios.mach.LsdServer;
+import com.github.unidbg.ios.mach.LsdService;
 import com.github.unidbg.ios.mach.MachMessage;
 import com.github.unidbg.ios.mach.MachMessenger;
 import com.github.unidbg.ios.mach.MachPort;
@@ -49,6 +51,7 @@ import com.github.unidbg.ios.mach.NotificationCenter;
 import com.github.unidbg.ios.mach.Telephony;
 import com.github.unidbg.ios.mach.TypeService;
 import com.github.unidbg.ios.mach.PortSpace;
+import com.github.unidbg.ios.mach.NameServerService;
 import com.github.unidbg.ios.mach.PowerService;
 import com.github.unidbg.ios.mach.RenderServer;
 import com.github.unidbg.ios.mach.SemaphorePort;
@@ -974,7 +977,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (file != null && locks.isCommand(cmd)) {
             return locks.fcntl(file, cmd, UnidbgPointer.pointer(emulator, arg));
         }
-        if (file != null && hasNewerKernel()) {
+        if (file != null && getKernelVersion(emulator) >= 9) {
             switch (cmd) {
                 case DarwinFileIO.F_SETCONFINED:
                     return guards.confine(file, (int) arg != 0);
@@ -1688,10 +1691,26 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     /**
+     * @return the index of the interface with the way to other networks, and with the servers for names
+     */
+    public final int getPrimaryInterface() {
+        NSDictionary network = (NSDictionary) getDynamicStore().get("State:/Network/Global/IPv4");
+        return getInterfaceIndex(network.get("PrimaryInterface").toString());
+    }
+
+    private int getInterfaceIndex(String name) {
+        try {
+            return getNetworkInterfaces().stream().filter(networkInterface -> networkInterface.name.equals(name)).findFirst().orElseThrow(() -> new IllegalStateException(name)).index;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
      * @return a service of launchd, null when there is none of the name
      */
     private MachPort findService(Emulator<?> emulator, String name) {
-        int systemVersion = ((MachOLoader) emulator.getMemory()).getLibraryVersion();
+        int systemVersion = getKernelVersion(emulator);
         switch (name) {
             case LOGGER:
                 return new MachPort(name);
@@ -1703,20 +1722,24 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
                 return new MachPort(name, new TrustService(systemVersion));
             case DynamicStore.SERVICE_NAME:
                 return new MachPort(name, getDynamicStore());
+            case NameServerService.SERVICE_NAME:
+                return new MachPort(name, new NameServerService(getDynamicStore(), this::getInterfaceIndex, systemVersion));
             case CommCenterService.SERVICE_NAME: // only the libraries of a firmware ask this one and those below
                 return new MachPort(name, new CommCenterService(telephony, registrySupplier));
             case CommCenterServer.SERVICE_NAME:
                 return new MachPort(name, new CommCenterServer(telephony));
+            case LsdServer.SERVICE_NAME:
+                return new MachPort(name, new LsdServer(identifiers, typeDatabaseSupplier, systemVersion));
             case IdentifierService.SERVICE_NAME:
-                return new MachPort(name, identifiers);
+                return new MachPort(name, systemVersion < 10 ? new LsdService(identifiers, typeDatabaseSupplier) : identifiers);
             case CaptiveService.SERVICE_NAME:
                 return new MachPort(name, new CaptiveService());
             case RenderServer.SERVICE_NAME:
                 return new MachPort(name, new RenderServer(systemVersion));
             case TypeService.SERVICE_NAME:
-                return new MachPort(name, typeServiceSupplier.get());
+                return new MachPort(name, systemVersion < 10 ? new LsdService(identifiers, typeDatabaseSupplier) : typeServiceSupplier.get());
             case AuthenticationService.SERVICE_NAME:
-                return new MachPort(name, new AuthenticationService());
+                return new MachPort(name, new AuthenticationService(systemVersion));
             case LocationService.SERVICE_NAME:
                 return new MachPort(name, new LocationService(systemVersion));
             case PowerService.SERVICE_NAME:
@@ -1778,16 +1801,25 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     final void startServices(Emulator<DarwinFileIO> emulator) {
         servicePorts.put(BOOTSTRAP_NAME, new MachPort(BOOTSTRAP_NAME, new Launchd(name -> lookUpService(emulator, name))));
         registrySupplier = () -> getRegistry(emulator);
-        typeServiceSupplier = () -> createTypeService(emulator);
+        typeServiceSupplier = () -> new TypeService(getApp(emulator), path -> readFile(emulator, path), path -> getMode(emulator, path));
+        typeDatabaseSupplier = () -> createTypeDatabase(emulator);
         servicePorts.put(IOKitServer.PORT_NAME, new MachPort(IOKitServer.PORT_NAME, new IOKitServer(registrySupplier)));
     }
 
-    private Supplier<TypeService> typeServiceSupplier; // null without a firmware, as the next one
+    private Supplier<TypeService> typeServiceSupplier; // null without a firmware, as the next ones
+    private Supplier<byte[]> typeDatabaseSupplier;
 
-    private TypeService createTypeService(Emulator<DarwinFileIO> emulator) {
+    /**
+     * @return the bundle of the program, null when it is not an app
+     */
+    private String getApp(Emulator<DarwinFileIO> emulator) {
         String program = emulator.getProcessName(), folder = program.substring(0, program.lastIndexOf('/') + 1);
-        boolean app = lookup(emulator, folder + "Info.plist").isSuccess();
-        return new TypeService(app ? folder.substring(0, folder.length() - 1) : null, path -> readFile(emulator, path), path -> getMode(emulator, path));
+        return folder.endsWith(".app/") && lookup(emulator, folder + "Info.plist").isSuccess() ? folder.substring(0, folder.length() - 1) : null;
+    }
+
+    private byte[] createTypeDatabase(Emulator<DarwinFileIO> emulator) {
+        String app = getApp(emulator);
+        return TypeDatabase.create(((MachOLoader) emulator.getMemory()).firmware, app, app == null ? null : readFile(emulator, app + "/Info.plist"));
     }
 
     /**
@@ -2375,16 +2407,16 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     protected final int kqueue(Emulator<?> emulator) {
-        KQueue queue = new KQueue(emulator, fdMap, getMessenger(emulator), hasNewerKernel());
+        KQueue queue = new KQueue(emulator, fdMap, getMessenger(emulator), getKernelVersion(emulator) >= 10);
         log.debug("kqueue {}", queue);
         return addFileIO(queue);
     }
 
     /**
-     * @return whether the kernel is the one of a firmware, and not that of iOS 7.1
+     * @return the major version of the iOS whose kernel it is: that of the libraries, whatever version the target is told
      */
-    public final boolean hasNewerKernel() {
-        return registration != null;
+    public static int getKernelVersion(Emulator<?> emulator) {
+        return ((MachOLoader) emulator.getMemory()).getLibraryVersion();
     }
 
     /**
@@ -2402,14 +2434,15 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             long nanos = timeout.toNanos();
             waitMillis = TimeUnit.NANOSECONDS.toMillis(nanos) + (nanos % 1000000 == 0 ? 0 : 1);
         }
-        return kevent(emulator, kq, changelist, nchanges, eventlist, nevents, format, null, waitMillis);
+        return kevent(emulator, kq, changelist, nchanges, eventlist, nevents, format, null, false, waitMillis);
     }
 
     /**
      * @param area       where the messages go that come with events, null when these cannot have any without a buffer
+     * @param errorsOnly whether only the changes that failed are to be told
      * @param waitMillis negative to wait without a limit
      */
-    final int kevent(Emulator<?> emulator, int kq, Pointer changelist, int nchanges, Pointer eventlist, int nevents, KEventFormat format, MessageArea area, long waitMillis) {
+    final int kevent(Emulator<?> emulator, int kq, Pointer changelist, int nchanges, Pointer eventlist, int nevents, KEventFormat format, MessageArea area, boolean errorsOnly, long waitMillis) {
         DarwinFileIO file = fdMap.get(kq);
         if (!(file instanceof KQueue)) {
             return -UnixEmulator.EBADF;
@@ -2419,7 +2452,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             return -UnixEmulator.EINVAL;
         }
         int ret = queue.change(changelist, nchanges, eventlist, nevents);
-        if (ret != 0 || nevents == 0) {
+        if (ret != 0 || nevents == 0 || errorsOnly) {
             return ret;
         }
         return waitForFiles(emulator, "kevent", () -> queue.isClosed() || queue.canRead(),
@@ -2444,7 +2477,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * @return where a thread has its data, from its pthread_t on
      */
     private int getTsdOffset(Emulator<?> emulator) {
-        return registration == null ? Pthread.getTsdOffset(emulator) : registration.tsd_offset;
+        return registration == null ? Pthread.getTsdOffset(emulator) : registration.getTsdOffset(emulator);
     }
 
     final WorkqueueThread createWorkqueueThread(Emulator<?> emulator, WorkqueueThread.WorkSource source, UnidbgPointer start) {

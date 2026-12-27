@@ -16,42 +16,44 @@ final class Invocation {
      * Up to iOS 10 it is an object. Its class is NSInvocation, and its arguments are the values without a key.
      */
     private static final String OBJECT = "inv";
+    private static final String OLDER_OBJECT = "in"; // of iOS 7
     private static final String SELECTOR = "se";
     private static final String TYPES = "ty";
     private static final String REPLY = "rb"; // that it is of a block
 
     final String selector;
     final List<?> arguments;
-    private final boolean object; // else an array of the selector, the types and the arguments
+    private final String key; // of the object, null for an array of the selector, the types and the arguments
 
-    private Invocation(String selector, List<?> arguments, boolean object) {
+    private Invocation(String selector, List<?> arguments, String key) {
         this.selector = selector;
         this.arguments = arguments;
-        this.object = object;
+        this.key = key;
     }
 
     static Invocation read(byte[] data) {
         Object root = BinaryPlist16.read(data);
         if (root instanceof Map) {
-            Map<?, ?> invocation = (Map<?, ?>) ((Map<?, ?>) root).get(OBJECT);
-            return new Invocation((String) invocation.get(SELECTOR), (List<?>) invocation.get(BinaryPlist16.WITHOUT_KEY), true);
+            String key = ((Map<?, ?>) root).containsKey(OLDER_OBJECT) ? OLDER_OBJECT : OBJECT;
+            Map<?, ?> invocation = (Map<?, ?>) ((Map<?, ?>) root).get(key);
+            return new Invocation((String) invocation.get(SELECTOR), (List<?>) invocation.get(BinaryPlist16.WITHOUT_KEY), key);
         }
         List<?> invocation = (List<?>) root;
-        return new Invocation((String) invocation.get(0), (List<?>) invocation.get(2), false);
+        return new Invocation((String) invocation.get(0), (List<?>) invocation.get(2), null);
     }
 
     /**
      * @param types of the block that takes the reply
      */
     byte[] createReply(String types, List<?> arguments) {
-        if (!object) {
+        if (key == null) {
             return BinaryPlist16.write(Arrays.asList(null, new CString(types), arguments));
         }
         Map<String, Object> invocation = NsXpcService.createObject("NSInvocation");
         invocation.put(TYPES, new CString(types));
         invocation.put(REPLY, true);
         invocation.put(BinaryPlist16.WITHOUT_KEY, arguments);
-        return BinaryPlist16.write(Collections.singletonMap(OBJECT, invocation));
+        return BinaryPlist16.write(Collections.singletonMap(key, invocation));
     }
 
     @Override

@@ -491,7 +491,8 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R1, 0);
                     return;
                 case 381:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, sandbox_ms(emulator));
+                    sandbox_ms(emulator);
+                    returnResult(emulator, 0);
                     return;
                 case 3:
                 case 396:
@@ -1184,7 +1185,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         }
     }
 
-    private int sandbox_ms(Emulator<?> emulator) {
+    private void sandbox_ms(Emulator<?> emulator) {
         Backend backend = emulator.getBackend();
         Pointer policyName = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R0);
         int call = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue();
@@ -1192,7 +1193,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("sandbox_ms policyName={}, call={}, args={}", policyName.getString(0), call, args);
         }
-        return 0;
     }
 
     private int issetugid() {

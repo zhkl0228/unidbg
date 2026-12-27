@@ -27,7 +27,8 @@ import java.util.UUID;
 /**
  * What necp_open gives, for the "Network Extension Control Policies" since iOS 10: libnetwork describes a connection that it is
  * about to make, and is told of the path that it would take, as bsd/net/necp_client.c of xnu has it. There are no policies and
- * no network agents here, such as those of a VPN, so the path is the route to the address.
+ * no network agents here, such as those of a VPN, so the path is the route to the address. In iOS 8 and 9 it asks for the policy
+ * itself, with some of the same parameters.
  */
 final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
 
@@ -116,6 +117,11 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
         }
     }
 
+    static final int MAX_MATCH_SIZE = 1024;
+    private static final int MATCH_SIZE = 208; // struct necp_aggregate_result of iOS 9
+    private static final int OLDER_MATCH_SIZE = 40; // of iOS 8, which ends before the interface
+    private static final int MATCH_INTERFACE_OFFSET = 40;
+
     private final List<DarwinInterface> interfaces;
     private final Map<ByteBuffer, Client> clients = new LinkedHashMap<>(); // by their id
     private final Map<ByteBuffer, Client> flows = new LinkedHashMap<>(); // the client of each
@@ -123,6 +129,21 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     NetworkPolicyFile(List<DarwinInterface> interfaces) {
         super(IOConstants.O_RDONLY);
         this.interfaces = interfaces;
+    }
+
+    /**
+     * What necp_match_policy gives: no policy, and in iOS 9 the interface that the route goes through.
+     */
+    byte[] match(byte[] data, int version) {
+        ByteBuffer result = ByteBuffer.allocate(version == 8 ? OLDER_MATCH_SIZE : MATCH_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        Parameters parameters = readParameters(data, version == 8);
+        DarwinInterface scope = findInterface(parameters.boundInterface);
+        RouteMessages.Route route = findRoute(parameters.remote, scope);
+        if (version != 8 && route != null) {
+            result.putInt(MATCH_INTERFACE_OFFSET, (scope == null ? route.networkInterface : scope).index);
+        }
+        log.debug("The policy for {} on {} is none, route={}", parameters.remote, scope, route);
+        return result.array();
     }
 
     /**
@@ -226,6 +247,21 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
         return interfaces.stream().filter(networkInterface -> networkInterface.index == index).findFirst().orElse(null);
     }
 
+    /**
+     * @param name may be null
+     */
+    private DarwinInterface findInterface(String name) {
+        return interfaces.stream().filter(networkInterface -> networkInterface.name.equals(name)).findFirst().orElse(null);
+    }
+
+    private static Parameters readParameters(byte[] data, boolean longSizes) {
+        try {
+            return new Parameters(data, longSizes);
+        } catch (BufferUnderflowException | IndexOutOfBoundsException e) {
+            throw new IllegalArgumentException(Inspector.inspectString(data, "The parameters for the path of a connection"), e);
+        }
+    }
+
     private static final class Parameters {
         InetAddress local, remote;
         String boundInterface;
@@ -237,12 +273,14 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
 
         /**
          * Each has its type in a byte, the size in the next four, and then the value.
+         *
+         * @param longSizes when it takes eight for the size, as in iOS 8
          */
-        Parameters(byte[] parameters) {
+        Parameters(byte[] parameters, boolean longSizes) {
             ByteBuffer buffer = ByteBuffer.wrap(parameters).order(ByteOrder.LITTLE_ENDIAN);
             while (buffer.hasRemaining()) {
                 int type = buffer.get() & 0xff;
-                byte[] value = new byte[buffer.getInt()];
+                byte[] value = new byte[longSizes ? (int) buffer.getLong() : buffer.getInt()];
                 buffer.get(value);
                 add(type, value);
             }
@@ -357,17 +395,12 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
      * Without an interface that serves, the path is not satisfied.
      */
     private byte[] createResult(byte[] id, byte[] data) {
-        Parameters parameters;
-        try {
-            parameters = new Parameters(data);
-        } catch (BufferUnderflowException | IndexOutOfBoundsException e) {
-            throw new IllegalArgumentException(Inspector.inspectString(data, "The parameters for the path of a connection"), e);
-        }
+        Parameters parameters = readParameters(data, false);
         DarwinInterface scope = null, path = null;
         int flags = 0;
         boolean possible = !parameters.needsAgent;
         if (parameters.boundInterface != null) {
-            scope = interfaces.stream().filter(networkInterface -> networkInterface.name.equals(parameters.boundInterface)).findFirst().orElse(null);
+            scope = findInterface(parameters.boundInterface);
         } else if (parameters.isScoped() || !parameters.prohibitedTypes.isEmpty() || !parameters.prohibitedInterfaces.isEmpty()) {
             DarwinInterface match = findMatch(parameters);
             possible &= match != null;
@@ -414,8 +447,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     }
 
     private boolean hasRoute(InetAddress destination, DarwinInterface networkInterface) {
-        RouteMessages.Route route = RouteMessages.findRoute(destination, interfaces);
-        return route != null && route.networkInterface == networkInterface;
+        return RouteMessages.findRoute(destination, interfaces, networkInterface.index) != null;
     }
 
     /**
@@ -424,8 +456,8 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
      */
     private RouteMessages.Route findRoute(InetAddress destination, DarwinInterface scope) {
         for (InetAddress address : destination == null ? ANY : new InetAddress[]{destination}) {
-            RouteMessages.Route route = RouteMessages.findRoute(address, interfaces);
-            if (route != null && (scope == null || route.networkInterface == scope || route.networkInterface.isLoopback())) {
+            RouteMessages.Route route = RouteMessages.findRoute(address, interfaces, scope == null ? RouteMessages.ANY_SCOPE : scope.index);
+            if (route != null) {
                 return route;
             }
         }

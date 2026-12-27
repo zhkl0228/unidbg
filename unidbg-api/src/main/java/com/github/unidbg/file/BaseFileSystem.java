@@ -67,6 +67,10 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
      */
     private final Map<File, I> hostInodes = new HashMap<>();
     /**
+     * The paths of the guest for those of them that are outside of the root directory, as a resolver gives them.
+     */
+    private final Map<File, String> outerPaths = new HashMap<>();
+    /**
      * Of those that are in memory only, by the path of the guest.
      */
     private final Map<String, I> memoryInodes = new HashMap<>();
@@ -101,7 +105,11 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
      */
     public final I getInode(File file, String path) {
         try {
-            return hostInodes.computeIfAbsent(getRealFile(file), key -> createHostInode(key, path));
+            File realFile = getRealFile(file);
+            if (path != null && !realFile.toPath().startsWith(realRoot)) {
+                outerPaths.putIfAbsent(realFile, path);
+            }
+            return hostInodes.computeIfAbsent(realFile, key -> createHostInode(key, path));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -150,13 +158,14 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
 
     /**
      * @return the path of the guest, null when it has not asked about a file with that number, or when the host does not have
-     * it in the root directory
+     * it any more
      */
     protected final String findPath(long number) {
         for (Map.Entry<File, I> entry : hostInodes.entrySet()) {
-            Path path = entry.getKey().toPath();
-            if (entry.getValue().getNumber() == number && path.startsWith(realRoot) && Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
-                return getGuestPath(realRoot, entry.getKey());
+            File file = entry.getKey();
+            Path path = file.toPath();
+            if (entry.getValue().getNumber() == number && Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                return path.startsWith(realRoot) ? getGuestPath(realRoot, file) : outerPaths.get(file);
             }
         }
         for (Map.Entry<String, I> entry : memoryInodes.entrySet()) {

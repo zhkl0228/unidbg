@@ -27,6 +27,18 @@ public abstract class NsXpcService extends XpcService {
 
     private static final Set<String> KEYS = new HashSet<>(Arrays.asList("expectsReply", "f", ROOT, PROXY_NUMBER, REPLY_TYPES, "sequence"));
 
+    /*
+     * How iOS 7 calls them. A request wants no reply there, which is a message of its own with the same sequence.
+     */
+    private static final String OLDER_SEQUENCE = "s";
+    private static final String OLDER_CONTENT = "d"; // a dictionary with only the invocation
+    private static final String OLDER_ROOT = "r";
+    private static final String OLDER_PROXY_NUMBER = "n";
+    private static final String OLDER_REPLY_TYPES = "g";
+    private static final String OLDER_REPLY = "r"; // that it is one
+
+    private static final Set<String> OLDER_KEYS = new HashSet<>(Arrays.asList(OLDER_SEQUENCE, OLDER_CONTENT, OLDER_PROXY_NUMBER, OLDER_REPLY_TYPES));
+
     private static final long EXPORTED_OBJECT = 1;
 
     /**
@@ -61,19 +73,52 @@ public abstract class NsXpcService extends XpcService {
 
     @Override
     protected final Map<String, Object> answer(Map<String, Object> request) {
-        Invocation invocation = Invocation.read((byte[]) request.get(ROOT));
-        Long number = (Long) request.get(PROXY_NUMBER);
-        Methods object = number == EXPORTED_OBJECT ? this::invoke : objects.get(number);
-        if (!KEYS.containsAll(request.keySet()) || object == null) {
-            throw new UnsupportedOperationException("Unknown invocation " + invocation + ": " + request);
+        if (request.containsKey(OLDER_CONTENT)) {
+            return null;
         }
-        String types = (String) request.get(REPLY_TYPES);
+        if (!KEYS.containsAll(request.keySet())) {
+            throw new UnsupportedOperationException("Unknown request: " + request);
+        }
+        byte[] reply = invoke((byte[]) request.get(ROOT), (Long) request.get(PROXY_NUMBER), (String) request.get(REPLY_TYPES));
+        return reply == null ? null : Collections.singletonMap(ROOT, reply);
+    }
+
+    @Override
+    protected final Map<String, Object> createEvent(Map<String, Object> request) {
+        Map<?, ?> content = (Map<?, ?>) request.get(OLDER_CONTENT);
+        if (content == null) {
+            return null;
+        }
+        if (!OLDER_KEYS.containsAll(request.keySet()) || !content.keySet().equals(Collections.singleton(OLDER_ROOT))) {
+            throw new UnsupportedOperationException("Unknown request: " + request);
+        }
+        byte[] reply = invoke((byte[]) content.get(OLDER_ROOT), (Long) request.get(OLDER_PROXY_NUMBER), (String) request.get(OLDER_REPLY_TYPES));
+        if (reply == null) {
+            return null;
+        }
+        Map<String, Object> message = new LinkedHashMap<>();
+        message.put(OLDER_CONTENT, Collections.singletonMap(OLDER_ROOT, reply));
+        message.put(OLDER_SEQUENCE, new XpcDictionary.Unsigned((Long) request.get(OLDER_SEQUENCE)));
+        message.put(OLDER_REPLY, true);
+        return message;
+    }
+
+    /**
+     * @param types those of the block for the reply, null when the method has none
+     * @return the invocation of the block, null without one
+     */
+    private byte[] invoke(byte[] data, long number, String types) {
+        Invocation invocation = Invocation.read(data);
+        Methods object = number == EXPORTED_OBJECT ? this::invoke : objects.get(number);
+        if (object == null) {
+            throw new UnsupportedOperationException("Unknown object " + number + " for " + invocation);
+        }
         List<?> reply = object.invoke(invocation.selector, invocation.arguments);
         if (reply == null) {
             log.warn("{} fails for an unknown method: {}, reply={}", getClass().getSimpleName(), invocation, types);
             reply = types == null ? Collections.emptyList() : createFailure(withoutOffsets(types));
         }
-        return types == null ? null : Collections.singletonMap(ROOT, invocation.createReply(withoutOffsets(types), reply));
+        return types == null ? null : invocation.createReply(withoutOffsets(types), reply);
     }
 
     /**

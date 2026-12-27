@@ -14,7 +14,6 @@ import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.github.unidbg.pointer.UnidbgStructure;
 import com.github.unidbg.unix.struct.DlInfo64;
 import com.sun.jna.Pointer;
 import keystone.Keystone;
@@ -218,83 +217,12 @@ public class Dyld64 extends Dyld {
                 }
             }
         });
-        __dyld_dyld_register_image_state_change_handler = svcMemory.registerSvc(new Arm64Svc("dyld_dyld_register_image_state_change_handler") {
-            @Override
-            public UnidbgPointer onRegister(SvcMemory svcMemory, int svcNumber) {
-                try (Keystone keystone = new Keystone(KeystoneArchitecture.Arm64, KeystoneMode.LittleEndian)) {
-                    KeystoneEncoded encoded = keystone.assemble(Arrays.asList(
-                            "sub sp, sp, #0x10",
-                            "stp x29, x30, [sp]",
-                            "svc #0x" + Integer.toHexString(svcNumber),
-
-                            "ldr x13, [sp]",
-                            "add sp, sp, #0x8", // manipulated stack in dyld_image_state_change_handler
-                            "cmp x13, #0",
-                            "b.eq #0x40",
-                            "adr lr, #-0xf", // jump to ldr x13, [sp]
-                            "bic lr, lr, #0x1",
-
-                            "ldr x0, [sp]",
-                            "add sp, sp, #0x8",
-                            "ldr x1, [sp]",
-                            "add sp, sp, #0x8",
-                            "ldr x2, [sp]",
-                            "add sp, sp, #0x8",
-                            "br x13", // call (*dyld_image_state_change_handler)(enum dyld_image_states state, uint32_t infoCount, const struct dyld_image_info info[])
-
-                            "ldr x0, [sp]", // with return address
-                            "add sp, sp, #0x8",
-
-                            "ldp x29, x30, [sp]",
-                            "add sp, sp, #0x10",
-                            "ret"));
-                    byte[] code = encoded.getMachineCode();
-                    UnidbgPointer pointer = svcMemory.allocate(code.length, "dyld_image_state_change_handler");
-                    pointer.write(0, code, 0, code.length);
-                    return pointer;
-                }
-            }
+        __dyld_dyld_register_image_state_change_handler = svcMemory.registerSvc(new CallingSvc("dyld_register_image_state_change_handler") {
             @Override
             public long handle(Emulator<?> emulator) {
-                EditableArm64RegisterContext context = emulator.getContext();
-                int state = context.getIntArg(0);
-                int batch = context.getIntArg(1);
-                UnidbgPointer handler = context.getPointerArg(2);
-                UnidbgStructure[] imageInfos;
-                if (batch == 1) {
-                    imageInfos = registerImageStateBatchChangeHandler(loader, state, handler, emulator);
-                } else {
-                    imageInfos = registerImageStateSingleChangeHandler(loader, state, handler, emulator);
-                }
-
-                Pointer pointer = context.getStackPointer();
-                try {
-                    pointer = pointer.share(-8); // return value
-                    pointer.setLong(0, 0);
-
-                    pointer = pointer.share(-8); // NULL-terminated
-                    pointer.setLong(0, 0);
-
-                    if (handler != null && imageInfos != null) {
-                        // (*dyld_image_state_change_handler)(enum dyld_image_states state, uint32_t infoCount, const struct dyld_image_info info[])
-                        pointer = pointer.share(-8);
-                        pointer.setPointer(0, imageInfos.length == 0 ? null : imageInfos[0].getPointer());
-                        pointer = pointer.share(-8);
-                        pointer.setLong(0, imageInfos.length);
-                        pointer = pointer.share(-8);
-                        pointer.setLong(0, state);
-
-                        if (log.isDebugEnabled()) {
-                            log.debug("PushImageHandlerFunction: {}, imageSize={}, batch={}", handler, imageInfos.length, batch);
-                        }
-                        pointer = pointer.share(-8); // handler
-                        pointer.setPointer(0, handler);
-                    }
-
-                    return 0;
-                } finally {
-                    context.setStackPointer(pointer);
-                }
+                RegisterContext context = emulator.getContext();
+                pushCalls(emulator, loader.imageStates.register(context.getIntArg(0), context.getIntArg(1) != 0, context.getPointerArg(2), loader.modules.values()), 0);
+                return 0;
             }
         });
         __dyld_image_path_containing_address = svcMemory.registerSvc(new Arm64Svc("dyld_image_path_containing_address") {
@@ -661,7 +589,7 @@ public class Dyld64 extends Dyld {
                 log.debug("dlopen path={}, added={}", path, added);
             }
             calls = getCallsForAdded(emulator, added);
-            ((MachOModule) module).checkInitialized();
+            added.stream().filter(module::equals).forEach(MachOModule::checkInitialized); // another one may be about to be initialized
             ret = ((MachOModule) module).machHeader;
         } else {
             calls = Collections.emptyList();
@@ -762,6 +690,7 @@ public class Dyld64 extends Dyld {
         if (loader._objcNotifyMapped != null && !added.isEmpty()) {
             calls.add(mapForObjc(emulator.getSvcMemory(), added));
         }
+        calls.addAll(loader.imageStates.getBoundCalls(added));
         for (MachOModule mm : added) {
             if (mm.symbolNotBound.isEmpty()) {
                 mm.initialize(module -> {
@@ -804,6 +733,7 @@ public class Dyld64 extends Dyld {
             calls.add(new long[]{loader._objcNotifyInit.peer, UnidbgPointer.nativeValue(module.createPathMemory(emulator.getSvcMemory())), module.machHeader});
             module.objcNotifyInit = true;
         }
+        calls.addAll(loader.imageStates.getInitializedCalls(module));
     }
 
     // void (*_dyld_objc_notify_mapped)(unsigned count, const char* const paths[], const struct mach_header* const mh[])

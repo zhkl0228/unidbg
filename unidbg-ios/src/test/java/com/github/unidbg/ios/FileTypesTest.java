@@ -20,7 +20,7 @@ import static org.junit.Assume.assumeFalse;
  */
 public class FileTypesTest extends AbstractNativeTest {
 
-    static final String PROCESS_NAME = "/app/types";
+    static final String PROCESS_NAME = "/types.app/types";
 
     public FileTypesTest() {
         super("libfile_types.dylib");
@@ -58,9 +58,9 @@ public class FileTypesTest extends AbstractNativeTest {
 
     static FileResult<DarwinFileIO> resolve(Emulator<DarwinFileIO> emulator, String path, int oflags) {
         switch (path) {
-            case "/app":
+            case "/types.app":
                 return FileResult.success(new DirectoryFileIO(oflags, path, new DirectoryEntry(true, "Info.plist")));
-            case "/app/Info.plist":
+            case "/types.app/Info.plist":
                 return FileResult.success(new SimpleFileIO(oflags, new File("src/test/native/file_types.plist"), path));
             default:
                 return null;

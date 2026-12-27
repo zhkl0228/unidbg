@@ -171,8 +171,7 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
             int state = getState();
             InetSocketAddress local = getLocalSocketAddress();
             DarwinInterface networkInterface = state > TcpStatistics.STATE_LISTEN ? getInterface(local.getAddress()) : null;
-            boolean newer = ((DarwinSyscallHandler) emulator.getSyscallHandler()).hasNewerKernel();
-            return writeOption(statistics.toStruct(state, networkInterface, local, getRemoteSocketAddress(), getReceiveBufferSize(), newer), optval, optlen);
+            return writeOption(statistics.toStruct(state, networkInterface, local, getRemoteSocketAddress(), getReceiveBufferSize(), DarwinSyscallHandler.getKernelVersion(emulator)), optval, optlen);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

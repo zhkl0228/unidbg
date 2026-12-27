@@ -1203,7 +1203,9 @@ static bool kernel_pages_read(JNIEnv *env, t_kvm kvm, t_kvm_cpu cpu, uint64_t el
   uint64_t offset = far - kvm->kernel_pages;
   size_t size = 1ULL << (insn >> 30);
   // LDRB, LDRH or LDR of a general register, unsigned offset: size 111 0 01 01 imm12 Rn Rt
-  if((insn & 0x3fc00000) != 0x39400000 || offset + size > kvm->kernel_pages_size) {
+  // LDUR of 64 bits: 11 111 0 00 01 0 imm9 00 Rn Rt, which malloc of iOS 8 and 9 has
+  bool known = (insn & 0x3fc00000) == 0x39400000 || (insn & 0xffe00c00) == 0xf8400000;
+  if(!known || offset + size > kvm->kernel_pages_size) {
     char msg[192];
     snprintf(msg, sizeof(msg), "Read of a page of the kernel by an instruction not decoded yet: pc=0x%llx, address=0x%llx, insn=0x%08x", elr, far, insn);
     (*env)->ThrowNew(env, cKvmException, msg);

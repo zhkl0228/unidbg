@@ -26,13 +26,11 @@ class TcpStatistics {
     private static final int SEGMENT_SIZE = 1448; // of an MTU of 1500, with timestamps
     private static final int SLOW_START_THRESHOLD = 0x3fffc000; // as nothing was lost
 
-    private static final int SIZE = 208; // of iOS 7.1
-    private static final int NEWER_SIZE = 292; // of iOS 12
-    private static final int NEWER_FLAGS_OFFSET = 246;
-    private static final int LOCAL_PEER = 0x20;
-    private static final int INTERFACE_CELLULAR = 0x40;
-    private static final int INTERFACE_WIFI = 0x80;
-    private static final int INTERFACE_WIFI_INFRASTRUCTURE = 0x200; // and not one of devices among themselves
+    private static final int FLAGS_OFFSET = 244; // since iOS 9, where they begin with those of fast open, more in each version
+    private static final int LOCAL_PEER = 1;
+    private static final int INTERFACE_CELLULAR = 1 << 1;
+    private static final int INTERFACE_WIFI = 1 << 2;
+    private static final int INTERFACE_WIFI_INFRASTRUCTURE = 1 << 4; // and not one of devices among themselves, since iOS 11
 
     private long packetsSent, bytesSent, packetsReceived, bytesReceived;
 
@@ -55,10 +53,10 @@ class TcpStatistics {
 
     /**
      * @param networkInterface the one that the connection goes through, null without a connection
-     * @param newer whether to give what iOS 12 has in addition
+     * @param version the major one of the iOS that the kernel is of, each of which added something at the end
      */
-    ByteBuffer toStruct(int state, DarwinInterface networkInterface, InetSocketAddress local, InetSocketAddress remote, int window, boolean newer) {
-        ByteBuffer buffer = ByteBuffer.allocate(newer ? NEWER_SIZE : SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    ByteBuffer toStruct(int state, DarwinInterface networkInterface, InetSocketAddress local, InetSocketAddress remote, int window, int version) {
+        ByteBuffer buffer = ByteBuffer.allocate(getSize(version)).order(ByteOrder.LITTLE_ENDIAN);
         buffer.put((byte) state);
         if (networkInterface == null) {
             return buffer;
@@ -82,10 +80,24 @@ class TcpStatistics {
         buffer.putInt(0); // attempts to connect again
         putTraffic(buffer, cellular);
         putTraffic(buffer, !cellular && !loopback);
-        if (newer) {
-            buffer.putShort(NEWER_FLAGS_OFFSET, (short) (loopback ? LOCAL_PEER : cellular ? INTERFACE_CELLULAR : INTERFACE_WIFI | INTERFACE_WIFI_INFRASTRUCTURE));
+        if (version >= 9) {
+            int flags = loopback ? LOCAL_PEER : cellular ? INTERFACE_CELLULAR : version < 11 ? INTERFACE_WIFI : INTERFACE_WIFI | INTERFACE_WIFI_INFRASTRUCTURE;
+            buffer.putInt(FLAGS_OFFSET, flags << (version == 9 ? 14 : version == 10 ? 19 : 20));
         }
         return buffer;
+    }
+
+    private static int getSize(int version) {
+        switch (version) {
+            case 7:
+                return 208;
+            case 8:
+                return 240;
+            case 9:
+                return 284;
+            default:
+                return 292;
+        }
     }
 
     /**

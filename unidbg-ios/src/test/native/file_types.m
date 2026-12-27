@@ -31,7 +31,9 @@ int type_functions(void) {
   IS(@"public.plain-text", type_for(MIME, @"text/plain", nil));
   IS(@"jpeg", COPY(UTTypeCopyPreferredTagWithClass(CFSTR("public.jpeg"), EXTENSION)));
   IS(@"image/jpeg", COPY(UTTypeCopyPreferredTagWithClass(CFSTR("public.jpeg"), MIME)));
-  IS((@[@"jpeg", @"jpg", @"jpe"]), COPY(UTTypeCopyAllTagsWithClass(CFSTR("public.jpeg"), EXTENSION)));
+  if (@available(iOS 8, macOS 10.10, *)) {
+    IS((@[@"jpeg", @"jpg", @"jpe"]), COPY(UTTypeCopyAllTagsWithClass(CFSTR("public.jpeg"), EXTENSION)));
+  }
   CHECK(UTTypeConformsTo(CFSTR("public.jpeg"), CFSTR("public.image")));
   CHECK(UTTypeConformsTo(CFSTR("public.jpeg"), CFSTR("public.data")));
   CHECK(!UTTypeConformsTo(CFSTR("public.jpeg"), CFSTR("public.text")));
@@ -50,14 +52,16 @@ int dynamic_types(void) {
   NSString *type = type_for(EXTENSION, @"unidbg", nil);
   IS(@"dyn.age81n5xmqvvgs", type);
   IS(@"unidbg", COPY(UTTypeCopyPreferredTagWithClass((__bridge CFStringRef) type, EXTENSION)));
-  CHECK(UTTypeIsDynamic((__bridge CFStringRef) type));
-  CHECK(!UTTypeIsDeclared((__bridge CFStringRef) type));
   CHECK(!UTTypeConformsTo((__bridge CFStringRef) type, CFSTR("public.data")));
   NSString *file = type_for(EXTENSION, @"unidbg", @"public.data");
   IS(@"dyn.ah62d4rv4ge81n5xmqvvgs", file);
   CHECK(UTTypeConformsTo((__bridge CFStringRef) file, CFSTR("public.data")));
-  CHECK(!UTTypeIsDynamic(CFSTR("public.data")));
-  CHECK(UTTypeIsDeclared(CFSTR("public.data")));
+  if (@available(iOS 8, macOS 10.10, *)) {
+    CHECK(UTTypeIsDynamic((__bridge CFStringRef) type));
+    CHECK(!UTTypeIsDeclared((__bridge CFStringRef) type));
+    CHECK(!UTTypeIsDynamic(CFSTR("public.data")));
+    CHECK(UTTypeIsDeclared(CFSTR("public.data")));
+  }
   return 0;
 }
 
@@ -126,13 +130,15 @@ static int check_files(void) {
   IS(@"JPEG image", value(file(@"a.jpg", 0644), NSURLLocalizedTypeDescriptionKey));
   IS(@NO, value(file(@"a.app", 0644), NSURLIsPackageKey));
   IS(@"public.folder", value(directory(@"dir"), NSURLTypeIdentifierKey));
-  IS(@"Folder", value(directory(@"dir"), NSURLLocalizedTypeDescriptionKey));
+  IS(@"Folder", [value(directory(@"dir"), NSURLLocalizedTypeDescriptionKey) capitalizedString]); // "folder" before iOS 10
   IS(@"public.folder", value(directory(@"dir.unidbg"), NSURLTypeIdentifierKey));
   IS(@NO, value(directory(@"dir"), NSURLIsPackageKey));
   NSURL *app = directory(@"Some.app");
   IS(@"com.apple.application-bundle", value(app, NSURLTypeIdentifierKey));
   IS(@YES, value(app, NSURLIsPackageKey));
-  IS(@YES, value(app, NSURLIsApplicationKey));
+  if (@available(iOS 9, macOS 10.11, *)) {
+    IS(@YES, value(app, NSURLIsApplicationKey));
+  }
   IS(@YES, value(directory(@"a.bundle"), NSURLIsPackageKey));
   CHECK([value(directory(@"dir.framework"), NSURLTypeIdentifierKey) isEqual:@"com.apple.framework"]);
   IS(@"a.txt", value(file(@"a.txt", 0644), NSURLLocalizedNameKey));
@@ -187,7 +193,7 @@ int newer_values(void) {
 /** Of a file that only its owner may run, which has no extension. */
 static int check_mode(void) {
   IS(@"public.unix-executable", value(file(@"run", 0755), NSURLTypeIdentifierKey));
-  IS(@"Unix Executable File", value(file(@"run", 0755), NSURLLocalizedTypeDescriptionKey));
+  CHECK([[value(file(@"run", 0755), NSURLLocalizedTypeDescriptionKey) lowercaseString] hasPrefix:@"unix executable"]); // "file" since iOS 10
   NSURL *link = [NSURL fileURLWithPath:[folder stringByAppendingPathComponent:@"link.txt"]];
   CHECK(symlink("a.txt", link.path.fileSystemRepresentation) == 0);
   IS(@"public.symlink", value(link, NSURLTypeIdentifierKey));

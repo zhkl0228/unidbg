@@ -167,10 +167,10 @@ API int connection_sessions(int port, int secure_port) {
 
     text = @"";
     [[[NSURLSession sharedSession] dataTaskWithURL:url(NO, 1, @"/refused") completionHandler:^(NSData *data, NSURLResponse *answer, NSError *failure) {
-      text = data || answer || ![failure.domain isEqual:NSURLErrorDomain] ? nil : failure.localizedDescription;
+      text = data.length || answer || ![failure.domain isEqual:NSURLErrorDomain] ? nil : failure.localizedDescription;
       dispatch_semaphore_signal(done);
     }] resume];
-    CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) == 0 && [text isEqual:@"Could not connect to the server."]);
+    CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)) == 0 && [text isEqual:@"Could not connect to the server."]); // iOS 7 gives empty data with it
 
     Client *client = [Client new];
     NSURLSession *session = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration ephemeralSessionConfiguration] delegate:client delegateQueue:[NSOperationQueue mainQueue]];

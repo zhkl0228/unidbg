@@ -25,7 +25,7 @@ public class NameServiceTest extends AbstractNativeTest {
 
     @Test
     public void queries() throws IOException {
-        check("name_queries", "name_shared_connection");
+        check("name_queries", "name_with_interface", "name_shared_connection");
     }
 
     @Test

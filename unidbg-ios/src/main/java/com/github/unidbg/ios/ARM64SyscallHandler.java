@@ -35,6 +35,7 @@ import com.github.unidbg.ios.kevent.WorkloopKnote;
 import com.github.unidbg.ios.mach.Mach;
 import com.github.unidbg.ios.mach.MachMessage;
 import com.github.unidbg.ios.mach.MachPort;
+import com.github.unidbg.ios.mach.MemoryEntry;
 import com.github.unidbg.ios.mach.MessageCall;
 import com.github.unidbg.ios.mach.SemaphorePort;
 import com.github.unidbg.ios.mach.ThreadPort;
@@ -112,6 +113,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 import static com.github.unidbg.ios.file.SocketIO.*;
@@ -142,7 +144,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         checkSyscall(emulator, backend, intno, pc);
 
         int NR = backend.reg_read(Arm64Const.UC_ARM64_REG_X16).intValue();
-        Throwable exception = null;
+        Throwable exception;
         long[] arguments = null; // those of syscall(number, ...), which come after the number
         try {
             if (swi == 0 && NR == Svc.POST_CALLBACK_SYSCALL_NUMBER && backend.reg_read(Arm64Const.UC_ARM64_REG_X8).intValue() == 0) { // postCallback
@@ -708,7 +710,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, kevent_id(emulator));
                     return;
                 case 381:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, sandbox_ms(emulator));
+                    sandbox_ms(emulator);
+                    returnResult(emulator, 0);
                     return;
                 case 3:
                 case 396:
@@ -770,6 +773,14 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 475:
                     returnResult(emulator, mkdirat(emulator));
                     return;
+                case 460: {
+                    int version = getKernelVersion(emulator);
+                    if (version == 8 || version == 9) { // iOS 7 does not have it, and the libraries of the later ones have necp_open instead
+                        returnResult(emulator, necp_match_policy(emulator, version));
+                        return;
+                    }
+                    break;
+                }
                 case 476:
                     returnResult(emulator, getattrlistat(emulator));
                     return;
@@ -1126,7 +1137,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int result = checkTimer(name);
         log.debug("_mk_timer_arm name=0x{}, time={}, result={}", Integer.toHexString(name), time, result);
         if (result == Mach.KERN_SUCCESS) {
-            ((TimerPort) ports.getPort(name)).arm(time);
+            ((TimerPort) Objects.requireNonNull(ports.getPort(name))).arm(time);
         }
         return result;
     }
@@ -1138,7 +1149,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int result = checkTimer(name);
         log.debug("_mk_timer_cancel name=0x{}, result_time={}, result={}", Integer.toHexString(name), result_time, result);
         if (result == Mach.KERN_SUCCESS) {
-            long time = ((TimerPort) ports.getPort(name)).cancel();
+            long time = ((TimerPort) Objects.requireNonNull(ports.getPort(name))).cancel();
             if (result_time != null) {
                 result_time.setLong(0, time);
             }
@@ -1172,13 +1183,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int result = signalSemaphore(semaphore);
         if (log.isDebugEnabled()) {
             log.debug("_os_semaphore_signal semaphore=0x{}, result={}", Integer.toHexString(semaphore), result);
-        }
-        Logger log = ARM64SyscallHandler.log;
-        if (!log.isDebugEnabled()) {
-            log = LoggerFactory.getLogger(AbstractEmulator.class);
-        }
-        if (log.isDebugEnabled()) {
-            createBreaker(emulator).debug("_os_semaphore_signal");
         }
         return result;
     }
@@ -1766,9 +1770,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
     private static final int SANDBOX_CHECK = 2;
     private static final int SANDBOX_CONTAINER_PATH = 4;
+    private static final int SANDBOX_ISSUE_EXTENSION = 5;
     private static final int SANDBOX_FILTER_PATH = 1;
 
-    private int sandbox_ms(Emulator<?> emulator) {
+    private void sandbox_ms(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         String policyName = context.getPointerArg(0).getString(0);
         int call = context.getIntArg(1);
@@ -1784,16 +1789,18 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 if (verbose) {
                     System.out.printf("sandbox_check operation=%s, filter=%d, path=%s from %s%n", operation == null ? null : operation.getString(0), args.getInt(0x18), path == null ? null : path.getString(0), context.getLRPointer());
                 }
-                boolean allowed = path != null && operation.getString(0).startsWith("file-") && DarwinFileSystem.isIn(path.getString(0), homeDirectory);
+                boolean allowed = path != null && Objects.requireNonNull(operation).getString(0).startsWith("file-") && DarwinFileSystem.isIn(path.getString(0), homeDirectory);
                 args.getPointer(0).setLong(0, isSandboxed() && !allowed ? 1 : 0);
-                return 0;
+                break;
             }
             case SANDBOX_CONTAINER_PATH: // the process, the buffer, its size
                 args.getPointer(8).setString(0, isSandboxed() ? homeDirectory : "");
-                return 0;
+                break;
+            case SANDBOX_ISSUE_EXTENSION: // its class, the type, a path, flags, the buffer for the token
+                args.getPointer(0x20).setString(0, "invalid"); // what libsandbox makes itself for one that gives nothing: nobody here could use it
+                break;
             default:
                 log.warn("sandbox_ms policyName={}, call={} is unknown: args={}, LR={}", policyName, call, Hex.encodeHexString(args.getByteArray(0, 0x40)), context.getLRPointer());
-                return 0;
         }
     }
 
@@ -1814,11 +1821,28 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int PTHREAD_FEATURE_BSDTHREADCTL = 0x04; /* is the bsdthread_ctl syscall available */
     private static final int PTHREAD_FEATURE_SETSELF = 0x08; /* is the BSDTHREAD_CTL_SET_SELF command of bsdthread_ctl available */
     private static final int PTHREAD_FEATURE_QOS_MAINTENANCE = 0x10; /* is QOS_CLASS_MAINTENANCE available */
+    private static final int PTHREAD_FEATURE_KEVENT_9 = 0x20; /* that of iOS 9 */
     private static final int PTHREAD_FEATURE_KEVENT = 0x40; /* supports direct kevent delivery */
     private static final int PTHREAD_FEATURE_WORKLOOP = 0x80; /* supports workloops */
     private static final int PTHREAD_FEATURE_QOS_DEFAULT = 0x40000000; /* the kernel supports QOS_CLASS_DEFAULT */
     private static final int PTHREAD_FEATURES = PTHREAD_FEATURE_DISPATCHFUNC | PTHREAD_FEATURE_FINEPRIO | PTHREAD_FEATURE_BSDTHREADCTL | PTHREAD_FEATURE_SETSELF |
-            PTHREAD_FEATURE_QOS_MAINTENANCE | PTHREAD_FEATURE_KEVENT | PTHREAD_FEATURE_WORKLOOP | PTHREAD_FEATURE_QOS_DEFAULT;
+            PTHREAD_FEATURE_QOS_MAINTENANCE | PTHREAD_FEATURE_QOS_DEFAULT;
+
+    /**
+     * @param version of iOS
+     */
+    private static int getPthreadFeatures(int version) {
+        switch (version) {
+            case 8:
+                return PTHREAD_FEATURES;
+            case 9:
+                return PTHREAD_FEATURES | PTHREAD_FEATURE_KEVENT_9;
+            case 10:
+                return PTHREAD_FEATURES | PTHREAD_FEATURE_KEVENT;
+            default:
+                return PTHREAD_FEATURES | PTHREAD_FEATURE_KEVENT | PTHREAD_FEATURE_WORKLOOP;
+        }
+    }
 
     private static final int PRIORITY_USER_INTERACTIVE = 0x20ff; // that of the main thread of an app
 
@@ -1847,7 +1871,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         dispatchQueueOffset = registration.dispatch_queue_offset;
         registration.main_qos = PRIORITY_USER_INTERACTIVE;
         registration.pack();
-        return ((MachOLoader) emulator.getMemory()).getLibraryVersion() < 11 ? PTHREAD_FEATURES & ~PTHREAD_FEATURE_WORKLOOP : PTHREAD_FEATURES;
+        return getPthreadFeatures(getKernelVersion(emulator));
     }
 
     private int munmap(Emulator<?> emulator) {
@@ -1879,7 +1903,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
         byte[] value;
         if (isName) {
-            String name = new String(set0.getByteArray(0, set1), StandardCharsets.UTF_8);
+            String name = new String(Objects.requireNonNull(set0).getByteArray(0, set1), StandardCharsets.UTF_8);
             msg += ", name=" + name;
             if ("unidbg.debug".equals(name)) {
                 return verbose || LoggerFactory.getLogger("com.github.unidbg.ios.debug").isDebugEnabled() ? 1 : 0;
@@ -2298,10 +2322,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             }
             return workqueue.getEvents().change(changelist, nchanges, eventlist, nevents);
         }
-        if (errorsOnly || dataAvailable != null) {
+        if (dataAvailable != null) {
             throw new UnsupportedOperationException(msg);
         }
-        return kevent(emulator, kq, changelist, nchanges, eventlist, nevents, KEventFormat.KEVENT_QOS, createMessageArea(dataOut, null, flags), (flags & KEVENT_FLAG_IMMEDIATE) != 0 ? 0 : -1);
+        return kevent(emulator, kq, changelist, nchanges, eventlist, nevents, KEventFormat.KEVENT_QOS, createMessageArea(dataOut, null, flags), errorsOnly, (flags & KEVENT_FLAG_IMMEDIATE) != 0 ? 0 : -1);
     }
 
     /**
@@ -2924,7 +2948,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     if (args.mask != 0) {
                         pointer = UnidbgPointer.pointer(emulator, loader.allocate(args.size, args.mask));
                     } else {
-                        pointer = loader.mmap((int) args.size, args.cur_protection);
+                        pointer = loader.mmap((int) args.size, args.cur_protection & UnicornConst.UC_PROT_ALL); // without VM_PROT_IS_MASK
+                    }
+                    if (args.object != 0) {
+                        pointer.write(((MemoryEntry) ports.getPort(args.object)).getContent(args.offset, args.size));
                     }
                     reply.address = UnidbgPointer.nativeValue(pointer);
                 }
@@ -2943,8 +2970,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
                 header.toReply(true, reply.size());
 
+                byte[] content = (args.permission & MemoryEntry.NEW_MEMORY) != 0 ? new byte[(int) args.size] : backend.mem_read(args.offset, args.size);
                 reply.status = 1;
-                reply.object_handle = 0;
+                reply.object_handle = ports.copyOut(new MemoryEntry(content).makeSend());
                 reply.retCode = 0;
                 reply.flags = 0x110000;
                 reply.NDR = args.NDR;
@@ -3362,6 +3390,22 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             log.debug(msg);
         }
         return base;
+    }
+
+    private int necp_match_policy(Emulator<?> emulator, int version) {
+        RegisterContext context = emulator.getContext();
+        Pointer parameters = context.getPointerArg(0), result = context.getPointerArg(2);
+        long size = context.getLongArg(1);
+        if (parameters == null || size <= 0 || size > NetworkPolicyFile.MAX_MATCH_SIZE || result == null) {
+            return -UnixEmulator.EINVAL;
+        }
+        try {
+            byte[] match = new NetworkPolicyFile(getNetworkInterfaces()).match(parameters.getByteArray(0, (int) size), version);
+            result.write(0, match, 0, match.length);
+            return 0;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private int necp_open(Emulator<?> emulator) {

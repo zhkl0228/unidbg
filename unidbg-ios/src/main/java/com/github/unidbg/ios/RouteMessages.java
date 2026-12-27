@@ -15,6 +15,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * The messages that the kernel has about interfaces and routes, as net/route.h and net/if.h define them. The values are those of
@@ -54,6 +55,8 @@ public final class RouteMessages {
 
     private static final byte IFT_ETHER = 6;
     private static final byte IFT_LOOP = 24;
+
+    static final int ANY_SCOPE = 0;
 
     private RouteMessages() {
     }
@@ -114,16 +117,17 @@ public final class RouteMessages {
     /**
      * Looks up the route to an address, as SCNetworkReachability does.
      *
-     * @param request an rt_msghdr with the destination and an empty sockaddr_dl
+     * @param request an rt_msghdr with the destination and an empty sockaddr_dl, and perhaps with an interface as the scope
      * @return the message that comes back
      */
     public static byte[] getRoute(byte[] request, List<DarwinInterface> interfaces) {
         ByteBuffer header = ByteBuffer.wrap(request).order(ByteOrder.LITTLE_ENDIAN);
         // for a RTM_GET the answer goes to all sockets
-        if (request[2] != RTM_VERSION || request[3] != RTM_GET_SILENT || header.getInt(12) != (RTA_DST | RTA_IFP) || (header.getInt(8) & RTF_IFSCOPE) != 0) {
+        if (request[2] != RTM_VERSION || request[3] != RTM_GET_SILENT || header.getInt(12) != (RTA_DST | RTA_IFP)) {
             throw new UnsupportedOperationException(Inspector.inspectString(request, "Unknown message for a route"));
         }
-        Route route = findRoute(getAddress(request, SIZE_OF_RT_MSGHDR), interfaces);
+        int scope = (header.getInt(8) & RTF_IFSCOPE) == 0 ? ANY_SCOPE : header.getShort(4);
+        Route route = findRoute(getAddress(request, SIZE_OF_RT_MSGHDR), interfaces, scope);
         if (route == null) {
             byte[] answer = request.clone();
             answer[3] = RTM_GET;
@@ -151,11 +155,13 @@ public final class RouteMessages {
     }
 
     /**
+     * @param scope the index of the interface that it has to go through, unless it is one to an address of the device
      * @return null when there is none
      */
-    static Route findRoute(InetAddress destination, List<DarwinInterface> interfaces) {
+    static Route findRoute(InetAddress destination, List<DarwinInterface> interfaces, int scope) {
+        List<DarwinInterface> usable = interfaces.stream().filter(i -> scope == ANY_SCOPE || i.index == scope || i.isLoopback()).collect(Collectors.toList());
         DarwinInterface loopback = null, outside = null;
-        for (DarwinInterface networkInterface : interfaces) {
+        for (DarwinInterface networkInterface : usable) {
             if (networkInterface.isLoopback()) {
                 loopback = networkInterface;
             } else if (outside == null && networkInterface.getAddress(destination.getClass()) != null) {
@@ -171,7 +177,7 @@ public final class RouteMessages {
                 }
             }
         }
-        for (DarwinInterface networkInterface : interfaces) {
+        for (DarwinInterface networkInterface : usable) {
             for (Address address : networkInterface.addresses) {
                 if (address.isNear(destination)) {
                     byte[] gateway = networkInterface == loopback ? toSockaddr(address.ip) : toLink(networkInterface, "", new byte[0]);

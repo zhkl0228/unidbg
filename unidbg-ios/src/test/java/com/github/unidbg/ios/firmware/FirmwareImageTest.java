@@ -6,8 +6,12 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.tukaani.xz.LZMA2Options;
+import org.tukaani.xz.XZ;
+import org.tukaani.xz.XZOutputStream;
 
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -15,10 +19,17 @@ import java.net.InetSocketAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
@@ -33,7 +44,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * An IPSW with the tiny system image that src/test/native/build_system_image.sh makes.
+ * An IPSW with the tiny system image that src/test/native/build_system_image.sh makes, and packages of updates.
  */
 public class FirmwareImageTest {
 
@@ -112,7 +123,7 @@ public class FirmwareImageTest {
             Files.delete(getImage().toPath());
             Files.write(packed.toPath(), new byte[1000]); // so it does not fit
             try (Storage storage = open()) {
-                assertThrows(ZipException.class, () -> new Ipsw(storage).openSystem(getImage()));
+                assertThrows(ZipException.class, () -> openIpsw(storage).openSystem(getImage()));
                 assertFalse(packed.exists() || getImage().exists());
                 checkFiles(storage);
             }
@@ -157,8 +168,12 @@ public class FirmwareImageTest {
         }
     }
 
+    private static Ipsw openIpsw(Storage storage) throws IOException {
+        return (Ipsw) SystemPackage.open(storage);
+    }
+
     private void checkFiles(Storage storage) throws Exception {
-        Ipsw ipsw = new Ipsw(storage);
+        Ipsw ipsw = openIpsw(storage);
         assertEquals("1.2.3", ipsw.getVersion());
         assertEquals("4A5", ipsw.getBuild());
         try (Storage system = ipsw.openSystem(getImage())) {
@@ -211,11 +226,172 @@ public class FirmwareImageTest {
         return out.toByteArray();
     }
 
+    private static final byte[] VERSION = "version".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] TIME_ZONE = new byte[]{1, 2, 3};
+    private static final byte[] ICU_DATA = repeat("the data of ICU\n", 1000); // in several chunks
+
+    private static Map<String, byte[]> getSystemFiles() {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put("System/Library/CoreServices/SystemVersion.plist", VERSION);
+        files.put("System/Library/CoreServices/SystemVersion.plist.other", VERSION);
+        files.put("private/etc/empty", new byte[0]);
+        files.put("usr/lib/libother.dylib", new byte[5000]);
+        files.put("usr/share/icu/icudt.dat", ICU_DATA);
+        files.put("usr/share/zoneinfo.default/Africa/Abidjan", TIME_ZONE);
+        return files;
+    }
+
+    private static Map<String, byte[]> getUnpackedFiles() {
+        Map<String, byte[]> files = new TreeMap<>();
+        files.put("System/Library/CoreServices/SystemVersion.plist", VERSION);
+        files.put("etc/empty", new byte[0]);
+        files.put("usr/share/icu/icudt.dat", ICU_DATA);
+        files.put("var/db/icu/icudt.dat", ICU_DATA);
+        for (String path : new String[]{"usr/share/zoneinfo.default", "usr/share/zoneinfo", "var/db/timezone/zoneinfo"}) {
+            files.put(path + "/Africa/Abidjan", TIME_ZONE);
+            files.put(path + "/Africa/Bamako", TIME_ZONE);
+        }
+        return files;
+    }
+
+    private void createUpdate(Map<String, byte[]> entries) throws IOException {
+        ipsw = new File(folder.getRoot(), "update.zip");
+        try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(ipsw.toPath()))) {
+            out.putNextEntry(new ZipEntry("Info.plist"));
+            out.write(("<plist version=\"1.0\"><dict><key>MobileAssetProperties</key><dict><key>OSVersion</key><string>1.2.3</string><key>Build</key><string>4A5</string>"
+                    + "</dict></dict></plist>").getBytes(StandardCharsets.UTF_8));
+            for (Map.Entry<String, byte[]> each : entries.entrySet()) {
+                ZipEntry entry = new ZipEntry(each.getKey());
+                if (each.getKey().endsWith("/payload")) {
+                    CRC32 crc = new CRC32();
+                    crc.update(each.getValue());
+                    entry.setMethod(ZipEntry.STORED);
+                    entry.setSize(each.getValue().length);
+                    entry.setCrc(crc.getValue());
+                }
+                out.putNextEntry(entry);
+                out.write(each.getValue());
+            }
+        }
+    }
+
+    private void checkUpdate(Storage storage, Path directory) throws IOException {
+        SystemPackage update = SystemPackage.open(storage);
+        assertEquals("1.2.3", update.getVersion());
+        assertEquals("4A5", update.getBuild());
+        update.copy(directory, getImage(), "Unpacking");
+        List<Path> paths;
+        try (Stream<Path> stream = Files.walk(directory)) {
+            paths = stream.filter(Files::isRegularFile).collect(Collectors.toList());
+        }
+        Map<String, byte[]> expected = getUnpackedFiles();
+        for (Path path : paths) {
+            String name = directory.relativize(path).toString().replace(File.separatorChar, '/');
+            assertArrayEquals(name, expected.remove(name), Files.readAllBytes(path));
+        }
+        assertEquals(Collections.emptySet(), expected.keySet());
+    }
+
+    /**
+     * As for iOS 7, which has each file in the ZIP file.
+     */
+    @Test
+    public void updateOfFiles() throws Exception {
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        entries.put("AssetData/payload/replace/usr/", new byte[0]);
+        getSystemFiles().forEach((name, content) -> entries.put("AssetData/payload/replace/" + name, content));
+        entries.put("AssetData/payload/replace/usr/share/zoneinfo.default/Africa/Bamako", TIME_ZONE);
+        createUpdate(entries);
+        Path directory = folder.newFolder().toPath();
+        try (Storage storage = new FileStorage(ipsw)) {
+            checkUpdate(storage, directory);
+        }
+        Files.write(directory.resolve("var/db/icu/icudt.dat"), new byte[10]); // as after an interruption
+        download(content -> {
+            try (Storage storage = open()) {
+                checkUpdate(storage, directory);
+                checkUpdate(storage, folder.newFolder().toPath());
+            }
+        });
+        assertFalse(getImage().exists());
+    }
+
+    /**
+     * As for iOS 8 and 9, which have all files in a payload, but a hard link only in a list.
+     */
+    @Test
+    public void updateWithPayload() throws Exception {
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        entries.put("AssetData/payloadv2/payload", createPayload());
+        entries.put("AssetData/payloadv2/links.txt", "=usr/libexec/a\n+usr/libexec/b\n=usr/share/zoneinfo.default/Africa/Abidjan\n+usr/share/zoneinfo.default/Africa/Bamako\n".getBytes(StandardCharsets.UTF_8));
+        createUpdate(entries);
+        try (Storage storage = new FileStorage(ipsw)) {
+            checkUpdate(storage, folder.newFolder().toPath());
+        }
+        assertFalse(getImage().exists());
+        download(content -> {
+            byte[] payload = createPayload();
+            Files.write(getImage().toPath(), Arrays.copyOf(payload, payload.length / 2)); // which another attempt has left
+            try (Storage storage = open()) {
+                checkUpdate(storage, folder.newFolder().toPath());
+            }
+            assertArrayEquals(payload, Files.readAllBytes(getImage().toPath()));
+
+            Files.write(getImage().toPath(), new byte[payload.length / 2]); // so it does not fit
+            try (Storage storage = open()) {
+                assertThrows(ZipException.class, () -> SystemPackage.open(storage).copy(folder.newFolder().toPath(), getImage(), "Unpacking"));
+                assertFalse(getImage().exists());
+            }
+        });
+    }
+
+    private static byte[] createPayload() throws IOException {
+        ByteArrayOutputStream files = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(files);
+        write(out, 0x1002, "usr", new byte[0]);
+        write(out, 0x1003, "usr/share/zoneinfo", "/var/db/timezone/zoneinfo".getBytes(StandardCharsets.UTF_8));
+        for (Map.Entry<String, byte[]> file : getSystemFiles().entrySet()) {
+            write(out, 0x1001, file.getKey(), file.getValue());
+        }
+        ByteArrayOutputStream payload = new ByteArrayOutputStream();
+        int chunkSize = files.size() / 5; // so the last one is as large as the others, or very small
+        out = new DataOutputStream(payload);
+        out.writeBytes("pbzx");
+        out.writeLong(chunkSize);
+        for (int start = 0; start < files.size(); start += chunkSize) {
+            byte[] chunk = Arrays.copyOfRange(files.toByteArray(), start, Math.min(start + chunkSize, files.size()));
+            ByteArrayOutputStream packed = new ByteArrayOutputStream();
+            try (XZOutputStream xz = new XZOutputStream(packed, new LZMA2Options(), XZ.CHECK_NONE)) {
+                xz.write(chunk);
+            }
+            out.writeLong(chunk.length);
+            out.writeLong(packed.size());
+            packed.writeTo(out);
+        }
+        return payload.toByteArray();
+    }
+
+    private static void write(DataOutputStream out, int kind, String name, byte[] content) throws IOException {
+        byte[] bytes = name.getBytes(StandardCharsets.UTF_8);
+        out.writeShort(kind);
+        out.writeLong(content.length);
+        out.writeLong(1471910400); // the time
+        out.writeInt(0); // flags
+        out.writeShort(bytes.length);
+        out.writeShort(0); // user
+        out.writeShort(0); // group
+        out.writeShort(0644);
+        out.write(bytes);
+        out.write(content);
+    }
+
     /**
      * Only those of the enum can be set.
      */
     @Test
     public void testedVersions() throws IOException {
+        checkRejected(ipsw);
+        createUpdate(Collections.emptyMap());
         checkRejected(ipsw);
         File directory = folder.newFolder();
         FileUtils.writeStringToFile(new File(directory, "System/Library/CoreServices/SystemVersion.plist"),
@@ -237,7 +413,7 @@ public class FirmwareImageTest {
         byte[] content = Files.readAllBytes(ipsw.toPath());
         Files.write(ipsw.toPath(), Arrays.copyOf(content, content.length - 100));
         try (Storage storage = new FileStorage(ipsw)) {
-            new Ipsw(storage);
+            SystemPackage.open(storage);
             fail();
         } catch (IOException e) {
             assertTrue(e.getMessage(), e.getMessage().startsWith("Not the ZIP file of a firmware"));

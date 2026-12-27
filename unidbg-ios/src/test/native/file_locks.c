@@ -3,7 +3,7 @@
 #include "io_test.h"
 
 // The locks of files, for FileLocksTest. A function returns 0, or the line of what was wrong. What is expected follows from
-// bsd/kern/kern_lockf.c and kern_descrip.c of xnu-4903. Locks with F_OFD_SETLK came after iOS 7.1.
+// bsd/kern/kern_lockf.c and kern_descrip.c of xnu-4903. Locks with F_OFD_SETLK came with iOS 9.
 
 // From the private part of sys/fcntl.h
 #undef F_SETLKWTIMEOUT

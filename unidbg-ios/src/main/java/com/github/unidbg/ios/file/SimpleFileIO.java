@@ -64,7 +64,7 @@ public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO, Sha
     @Override
     public DarwinInode getInode(Emulator<?> emulator) {
         if (inode == null) {
-            inode = ((DarwinFileSystem) emulator.getFileSystem()).getInode(file);
+            inode = ((DarwinFileSystem) emulator.getFileSystem()).getInode(file, path);
         }
         return inode;
     }

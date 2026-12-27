@@ -931,9 +931,6 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     final long[] createLoadCall(UnidbgPointer callback) {
         return new long[]{callback.peer, machHeader, UnidbgPointer.nativeValue(createPathMemory(emulator.getSvcMemory())), 0};
     }
-    final Set<UnidbgPointer> boundCallSet = new HashSet<>();
-    final Set<UnidbgPointer> dependentsInitializedCallSet = new HashSet<>();
-    final Set<UnidbgPointer> initializedCallSet = new HashSet<>();
 
     boolean objcNotifyMapped;
     boolean objcNotifyInit;

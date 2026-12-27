@@ -9,13 +9,14 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
  * The dyld shared cache of a device: the libraries of its system in one file, each at its own address and bound to the others
- * already. This reads those of iOS 10 to 12, a single file for arm64 whose pointers are described by slide info of version 2.
+ * already. This reads those of iOS 7 to 12, a single file for arm64 whose pointers are described by slide info of version 1 or 2.
  */
 final class DyldSharedCache {
 
@@ -66,11 +67,18 @@ final class DyldSharedCache {
         }
         slideInfo = Math.toIntExact(buffer.getLong(0x38));
         int version = buffer.getInt(slideInfo);
-        if (version != 2) {
-            throw new UnsupportedOperationException("slide info of version " + version);
+        switch (version) {
+            case 1: // up to iOS 9 it only tells where the pointers are, which are as they are used
+                deltaMask = 0;
+                valueAdd = 0;
+                break;
+            case 2:
+                deltaMask = buffer.getLong(slideInfo + 24);
+                valueAdd = buffer.getLong(slideInfo + 32);
+                break;
+            default:
+                throw new UnsupportedOperationException("slide info of version " + version);
         }
-        deltaMask = buffer.getLong(slideInfo + 24);
-        valueAdd = buffer.getLong(slideInfo + 32);
     }
 
     private String readString(int offset) {
@@ -99,6 +107,30 @@ final class DyldSharedCache {
     SharedCacheImage getImage(String path) {
         return images.get(path);
     }
+
+    /**
+     * The images have only the symbols that they export. The other ones are at the end of the file.
+     *
+     * @return the addresses of the functions and the data that the image does not export
+     */
+    Map<String, Long> getLocalSymbols(SharedCacheImage image) {
+        int info = Math.toIntExact(buffer.getLong(0x48)); // dyld_cache_local_symbols_info
+        int symbols = info + buffer.getInt(info), strings = info + buffer.getInt(info + 8), entries = info + buffer.getInt(info + 16);
+        int imageOffset = getOffset(image.address);
+        for (int entry = entries; entry < entries + buffer.getInt(info + 20) * 12; entry += 12) {
+            if (buffer.getInt(entry) == imageOffset) {
+                Map<String, Long> addresses = new HashMap<>();
+                int first = symbols + buffer.getInt(entry + 4) * NLIST_SIZE;
+                for (int symbol = first; symbol < first + buffer.getInt(entry + 8) * NLIST_SIZE; symbol += NLIST_SIZE) {
+                    addresses.put(readString(strings + buffer.getInt(symbol)), buffer.getLong(symbol + 8));
+                }
+                return addresses;
+            }
+        }
+        throw new IllegalArgumentException(image.getPath() + " has no local symbols");
+    }
+
+    private static final int NLIST_SIZE = 16;
 
     boolean contains(long address) {
         return mappings.stream().anyMatch(mapping -> mapping.contains(address));
@@ -135,7 +167,7 @@ final class DyldSharedCache {
                 ByteBuffer source = buffer.duplicate();
                 source.position((int) (mapping.offset + offset));
                 source.get(content);
-                if (mapping == mappings.get(1)) {
+                if (deltaMask != 0 && mapping == mappings.get(1)) {
                     decodePointers(ByteBuffer.wrap(content).order(ByteOrder.LITTLE_ENDIAN), offset);
                 }
                 backend.mem_write(mapping.address + offset, content);

@@ -5,9 +5,12 @@
 #import <CoreTelephony/CTTelephonyNetworkInfo.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <SystemConfiguration/CaptiveNetwork.h>
+#import <SystemConfiguration/SystemConfiguration.h>
 #import <UIKit/UIKit.h>
 
 #include "io_test.h"
+#include <net/if.h>
+#include <sys/socket.h>
 
 // What the frameworks of a firmware ask the daemons for, for FirmwareTest, which sets what is not the default.
 // A function returns 0, or the line of what was wrong.
@@ -16,24 +19,34 @@
 
 API int system_version(const char *expected, const char *build) {
   IS(@(expected), UIDevice.currentDevice.systemVersion);
-  NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
-  NSString *numbers = [NSString stringWithFormat:@"%ld.%ld.%ld", (long) version.majorVersion, (long) version.minorVersion, (long) version.patchVersion];
-  IS(@(expected), numbers);
+  if (@available(iOS 8, *)) {
+    NSOperatingSystemVersion version = NSProcessInfo.processInfo.operatingSystemVersion;
+    NSString *numbers = [NSString stringWithFormat:@"%ld.%ld.%ld", (long) version.majorVersion, (long) version.minorVersion, (long) version.patchVersion];
+    IS(@(expected), numbers);
+  }
   NSString *text = [NSString stringWithFormat:@"Version %s (Build %s)", expected, build];
   IS(text, NSProcessInfo.processInfo.operatingSystemVersionString);
+  extern Boolean _CFExecutableLinkedOnOrAfter(long);
+  CHECK(_CFExecutableLinkedOnOrAfter(1010)); // iOS 5, as CFNetwork asks before it takes TLS 1.2
   return 0;
 }
 
 API int device() {
   UIDevice *device = UIDevice.currentDevice;
   IS(@"iPhone", device.model);
-  IS(@"iOS", device.systemName);
+  if (@available(iOS 10, *)) {
+    IS(@"iOS", device.systemName);
+  } else {
+    IS(@"iPhone OS", device.systemName);
+  }
   CHECK(device.name.length > 0 && device.userInterfaceIdiom == UIUserInterfaceIdiomPhone);
   device.batteryMonitoringEnabled = YES;
   CHECK(device.batteryLevel > 0 && device.batteryLevel <= 1 && device.batteryState != UIDeviceBatteryStateUnknown);
   UIScreen *screen = UIScreen.mainScreen;
-  CHECK(CGRectEqualToRect(screen.bounds, CGRectMake(0, 0, 320, 568)) && screen.scale == 2 && screen.nativeScale == 2);
-  CHECK(CGRectEqualToRect(screen.nativeBounds, CGRectMake(0, 0, 640, 1136)));
+  CHECK(CGRectEqualToRect(screen.bounds, CGRectMake(0, 0, 320, 568)) && screen.scale == 2);
+  if (@available(iOS 8, *)) {
+    CHECK(CGRectEqualToRect(screen.nativeBounds, CGRectMake(0, 0, 640, 1136)) && screen.nativeScale == 2);
+  }
   return 0;
 }
 
@@ -58,15 +71,17 @@ API int telephony() {
 }
 
 API int cellular_data() {
-  CTCellularData *data = [CTCellularData new];
-  __block CTCellularDataRestrictedState state = kCTCellularDataRestrictedStateUnknown;
-  dispatch_semaphore_t told = dispatch_semaphore_create(0);
-  data.cellularDataRestrictionDidUpdateNotifier = ^(CTCellularDataRestrictedState now) {
-    state = now;
-    dispatch_semaphore_signal(told);
-  };
-  CHECK(dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0);
-  CHECK(state == kCTCellularDataNotRestricted);
+  if (@available(iOS 9, *)) {
+    CTCellularData *data = [CTCellularData new];
+    __block CTCellularDataRestrictedState state = kCTCellularDataRestrictedStateUnknown;
+    dispatch_semaphore_t told = dispatch_semaphore_create(0);
+    data.cellularDataRestrictionDidUpdateNotifier = ^(CTCellularDataRestrictedState now) {
+      state = now;
+      dispatch_semaphore_signal(told);
+    };
+    CHECK(dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0);
+    CHECK(state == kCTCellularDataNotRestricted);
+  }
   return 0;
 }
 
@@ -78,20 +93,24 @@ API int location() {
 
 // The finger is always the right one
 API int touch() {
-  LAContext *context = [LAContext new];
-  NSError *error = nil;
-  CHECK([context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:&error] && error == nil);
-  CHECK(context.evaluatedPolicyDomainState.length == 32);
-  if (@available(iOS 11, *)) {
-    CHECK(context.biometryType == LABiometryTypeTouchID);
+  if (@available(iOS 8, *)) {
+    LAContext *context = [LAContext new];
+    NSError *error = nil;
+    CHECK([context canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:&error] && error == nil);
+    if (@available(iOS 9, *)) {
+      CHECK(context.evaluatedPolicyDomainState.length == 32);
+    }
+    if (@available(iOS 11, *)) {
+      CHECK(context.biometryType == LABiometryTypeTouchID);
+    }
+    dispatch_semaphore_t told = dispatch_semaphore_create(0);
+    __block BOOL agreed = NO;
+    [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics localizedReason:@"a test" reply:^(BOOL success, NSError *failure) {
+      agreed = success && failure == nil;
+      dispatch_semaphore_signal(told);
+    }];
+    CHECK(dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0 && agreed);
   }
-  dispatch_semaphore_t told = dispatch_semaphore_create(0);
-  __block BOOL agreed = NO;
-  [context evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics localizedReason:@"a test" reply:^(BOOL success, NSError *failure) {
-    agreed = success && failure == nil;
-    dispatch_semaphore_signal(told);
-  }];
-  CHECK(dispatch_semaphore_wait(told, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0 && agreed);
   return 0;
 }
 
@@ -105,5 +124,58 @@ API int wifi(int entitled) {
     return 0;
   }
   CHECK([network[(__bridge id) kCNNetworkInfoKeySSID] length] > 0 && [network[(__bridge id) kCNNetworkInfoKeyBSSID] length] > 0);
+  return 0;
+}
+
+#pragma pack(4)
+#define POINTER(type, name) union { type *name; uint64_t name##_value; }
+typedef struct { // dns_resolver_t of dnsinfo.h
+  POINTER(char, domain);
+  int32_t n_nameserver;
+  POINTER(struct sockaddr *, nameserver);
+  uint16_t port;
+  int32_t n_search;
+  POINTER(char *, search);
+  int32_t n_sortaddr;
+  POINTER(void, sortaddr);
+  POINTER(char, options);
+  uint32_t timeout, search_order, if_index, flags, reach_flags, service_identifier;
+  POINTER(char, cid); // since iOS 9
+  POINTER(char, if_name); // since iOS 11
+} resolver_t;
+typedef struct { // dns_config_t
+  int32_t n_resolver;
+  POINTER(resolver_t *, resolver);
+  int32_t n_scoped_resolver;
+  POINTER(resolver_t *, scoped_resolver);
+  uint64_t generation;
+  int32_t n_service_specific_resolver;
+  POINTER(void, service_specific_resolver);
+} config_t;
+#pragma pack()
+extern config_t *dns_configuration_copy(void) __attribute__((weak_import));
+extern void dns_configuration_free(config_t *) __attribute__((weak_import));
+
+// Each question about a name goes to the router of the network, and those for .local to all
+API int name_servers(int version) {
+  @autoreleasepool {
+    config_t *config = dns_configuration_copy();
+    CHECK(config && config->n_resolver == 7 && config->n_scoped_resolver == 1 && !config->n_service_specific_resolver);
+    resolver_t *first = config->resolver[0], *local = config->resolver[1], *scoped = config->scoped_resolver[0];
+    CHECK(!first->domain && first->n_nameserver == 1 && first->nameserver[0]->sa_family == AF_INET && first->flags == 2 && first->reach_flags == 0x20002);
+    CHECK(first->if_index == if_nametoindex("en0") && !first->options && !first->timeout && !first->search_order);
+    CHECK(!strcmp(local->domain, "local") && !strcmp(local->options, "mdns") && local->timeout == 5 && local->search_order == 300000 && !local->n_nameserver);
+    CHECK(!strcmp(config->resolver[6]->domain, "b.e.f.ip6.arpa") && config->resolver[6]->search_order == 301000);
+    CHECK(scoped->n_nameserver == 1 && scoped->flags == (version < 10 ? 3 : 0x1002) && scoped->if_index == first->if_index);
+    CHECK(version < 9 || (!strcmp(first->cid, "Default: 0") && !strcmp(local->cid, "Multicast DNS: 0") && !strncmp(scoped->cid, "Scoped: ", 8)));
+    CHECK(version < 11 || !strcmp(scoped->if_name, "en0"));
+    dns_configuration_free(config);
+
+    SCNetworkReachabilityRef name = SCNetworkReachabilityCreateWithName(NULL, "localhost");
+    SCNetworkReachabilityFlags flags = 0;
+    CHECK(SCNetworkReachabilityGetFlags(name, &flags)); // since iOS 8 it is direct as well, and that of iOS 9 marks only addresses as local
+    CHECK((flags & ~kSCNetworkReachabilityFlagsIsDirect) == (kSCNetworkReachabilityFlagsReachable | (version == 9 ? 0 : kSCNetworkReachabilityFlagsIsLocalAddress)));
+    CFRelease(name);
+  }
   return 0;
 }

@@ -78,6 +78,14 @@ public final class DynamicStore implements MachService {
         }
     }
 
+    /**
+     * @return null when there is none
+     */
+    public NSObject get(String key) {
+        byte[] value = values.get(key);
+        return value == null ? null : parse(value);
+    }
+
     private void put(String key, byte[] value) {
         values.put(key, value);
         onChange(key);

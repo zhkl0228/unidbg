@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
 
 /**
  * backboardd in its role for QuartzCore of a firmware. It knows the screen, but does not draw.
@@ -19,13 +20,12 @@ public final class RenderServer implements MachService {
 
     public static final String SERVICE_NAME = "com.apple.CARenderServer";
 
-    private static final int GET_DISPLAYS = 40231;
-    private static final int GET_DISPLAYS_11 = 40225; // before iOS 12
-    private static final int DISPLAY_OFFSET = 1; // from there to the request for one display
+    private static final int DISPLAY_OFFSET = 1; // from the request for the displays to the one for one display
 
     private static final int DISPLAY_ID = 1;
 
     private static final long PANEL_MODE = -1; // of a display that has one mode only
+    private static final int PANEL_MODE_9 = 1; // up to iOS 9, where a mode is a number
 
     private final int systemVersion;
 
@@ -36,9 +36,25 @@ public final class RenderServer implements MachService {
         this.systemVersion = systemVersion;
     }
 
+    private int getDisplaysId() {
+        switch (systemVersion) {
+            case 7:
+                return 40218;
+            case 8:
+                return 40223;
+            case 9:
+                return 40226;
+            case 10:
+            case 11:
+                return 40225;
+            default:
+                return 40231;
+        }
+    }
+
     @Override
     public MachMessage handle(MachMessage request) {
-        switch (request.id - (systemVersion < 12 ? GET_DISPLAYS_11 : GET_DISPLAYS)) {
+        switch (request.id - getDisplaysId()) {
             case 0: {
                 byte[] displays = new NSArray(describeDisplay()).toXMLPropertyList().getBytes(StandardCharsets.UTF_8);
                 return request.createReply(new byte[][]{displays}, displays.length);
@@ -65,6 +81,9 @@ public final class RenderServer implements MachService {
     private MachMessage describe(MachMessage request) {
         if (request.getArgument(0) != DISPLAY_ID) {
             throw new UnsupportedOperationException("display=" + request.getArgument(0));
+        }
+        if (systemVersion < 10) {
+            return describeInMessage(request);
         }
         byte[] modes = MachMessage.allocate(8).putLong(PANEL_MODE).array();
         int modesOffset = MachMessage.COUNT_SIZE, stateOffset = modesOffset + MessageDescriptor.Memory.SIZE, offset = stateOffset + MessageDescriptor.Right.SIZE;
@@ -94,6 +113,30 @@ public final class RenderServer implements MachService {
         return request.createReply(true, body.array(), Arrays.asList(
                 new MessageDescriptor.Memory(modesOffset, modes, Mach.MACH_MSG_VIRTUAL_COPY),
                 new MessageDescriptor.Right(stateOffset, PortRight.createInvalid(Mach.MACH_MSG_TYPE_MOVE_SEND, Mach.MACH_PORT_NULL))));
+    }
+
+    /**
+     * Up to iOS 9 it takes no memory besides the message.
+     */
+    private MachMessage describeInMessage(MachMessage request) {
+        ByteBuffer body = MachMessage.allocate(systemVersion < 8 ? 96 : systemVersion < 9 ? 112 : 120);
+        MachMessage.putNdr(body).putInt(Mach.KERN_SUCCESS);
+        body.putInt(1).putInt(0); // how often it has changed, and the connection
+        body.putInt(0).putInt(1).putInt(0); // an empty identifier
+        body.putInt(1 << PANEL_MODE_9).putInt(PANEL_MODE_9).putInt(PANEL_MODE_9); // the modes, the current one and the preferred one
+        body.putInt(0); // the color mode
+        for (int i = 0; i < (systemVersion < 8 ? 1 : 2); i++) {
+            body.putInt(0).putInt(0).putInt(Screen.WIDTH).putInt(Screen.HEIGHT); // the bounds and the frame
+        }
+        body.putInt(0).putInt(0); // the size of a virtual mode
+        body.putInt(0); // external, overscanned, can be cloned, is cloned, allows virtual modes
+        body.putInt(0); // a tag
+        if (systemVersion >= 9) {
+            body.putInt(0).putFloat(1); // the process it is for, and how much of the width is seen
+        }
+        body.putFloat(1).putInt(1); // how much of it is seen, without an adjustment
+        body.putDouble(Screen.FRAME_DURATION);
+        return request.createReply(false, body.array(), Collections.emptyList());
     }
 
 }

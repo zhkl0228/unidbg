@@ -4,12 +4,15 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
- * The calls of mach_port.defs that a library makes with a message to the task, since the kernel has no trap for them.
+ * The calls of mach_port.defs that a library makes with a message to the task, since the kernel has no trap for them. Up to
+ * iOS 9 a voucher is made with a message to the host as well.
  */
 final class PortRequests implements Mach {
 
+    static final int HOST_CREATE_MACH_VOUCHER = 222;
     private static final int NAMES = 3200;
     private static final int TYPE = 3201;
     private static final int RENAME = 3202;
@@ -43,6 +46,13 @@ final class PortRequests implements Mach {
      */
     MachMessage handle(MachMessage request) {
         switch (request.id) {
+            case HOST_CREATE_MACH_VOUCHER: {
+                byte[] recipes = new byte[request.getArgument(0)];
+                ByteBuffer arguments = request.getArguments();
+                arguments.getInt(); // the size
+                arguments.get(recipes);
+                return request.createReply(ports.makeVoucher(recipes));
+            }
             case NAMES:
                 return getNames(request);
             case RENAME:
@@ -141,7 +151,7 @@ final class PortRequests implements Mach {
             return request.createReply(result);
         }
         List<Integer> members = new ArrayList<>();
-        ports.getSet(name).getMembers().forEach(port -> members.add(port.getName()));
+        Objects.requireNonNull(ports.getSet(name)).getMembers().forEach(port -> members.add(port.getName()));
         return request.createReply(new byte[][]{toBytes(members)}, members.size());
     }
 
@@ -186,14 +196,14 @@ final class PortRequests implements Mach {
             case MACH_NOTIFY_PORT_DESTROYED:
                 result = sync == 0 ? ports.checkReceive(name) : KERN_INVALID_VALUE;
                 if (result == KERN_SUCCESS) {
-                    previous = port.destroyedRequest;
+                    previous = Objects.requireNonNull(port).destroyedRequest;
                     port.destroyedRequest = notify.port;
                 }
                 break;
             case MACH_NOTIFY_NO_SENDERS:
                 result = ports.checkReceive(name);
                 if (result == KERN_SUCCESS) {
-                    previous = port.requestNoSenders(notify.port, sync);
+                    previous = Objects.requireNonNull(port).requestNoSenders(notify.port, sync);
                 }
                 break;
             case MACH_NOTIFY_SEND_POSSIBLE:

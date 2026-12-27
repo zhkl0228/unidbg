@@ -16,7 +16,7 @@ public class ReachabilityTest extends AbstractNativeTest {
 
     @Test
     public void flags() throws IOException {
-        check("reach_interfaces", "reach_flags", "reach_errors", "reach_objects");
+        check("reach_errors", "reach_interfaces", "reach_flags", "reach_objects");
     }
 
     @Test

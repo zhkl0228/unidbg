@@ -64,13 +64,15 @@ One binary:
 
 **The iOS version** is 7.1.2 unless `app.setSystemVersion` sets the device's, before the target is loaded, since initializers ask too. `UIDevice`, `NSProcessInfo`, `SystemVersion.plist`, `sysctlbyname("kern.osproductversion")` and `@available` / `#available` all answer with it, and what newer systems do differently is done from that version on, such as the `description` of `NSData`. The libraries stay those of iOS 7.1, except for `libobjc` (iOS 15.4), `libc++` (LLVM 23), `zlib` (1.2.12), `sqlite` (3.54.0), and what was added of the C functions that came until iOS 18, such as `clock_gettime`, `openat`, `os_sync_wait_on_address` and `dispatch_block_create`, and of CoreFoundation, Foundation and Security: a target that is told a newer version takes the way that may call what they do not have.
 
-**The libraries of a real iOS 10, 11 or 12** take the place of those of iOS 7.1.2 and of the stubs when the harness names a firmware: the real `UIKit`, `CoreTelephony`, `CoreLocation`, `LocalAuthentication`, TLS and Foundation of that system. Choose them when a target needs what the stubs do not have, or wants the behavior of a system that is not that old: iOS 12.5.8, the last system of the iPhone 5s, unless the target wants another. They belong to Apple, so they are not in the repository: the first run takes the files that it needs out of the IPSW on the server of Apple, shows on the console how far that is, and keeps them in `~/.unidbg/firmware` for all harnesses.
+**The libraries of a real iOS 8 to 12** take the place of those of iOS 7.1.2 and of the stubs when the harness names a firmware: the real `UIKit`, `CoreTelephony`, `CoreLocation`, `LocalAuthentication`, TLS and Foundation of that system. Choose them when a target needs what the stubs do not have, or wants the behavior of a system that is not that old: iOS 12.5.8, the last system of the iPhone 5s, unless the target wants another. They belong to Apple, so they are not in the repository: the first run takes the files that it needs out of the firmware on the server of Apple, shows on the console how far that is, and keeps them in `~/.unidbg/firmware` for all harnesses.
 
 | `Firmware` | downloaded | kept |
 |---|---|---|
 | `IOS_12_5_8` | 0.8 GB | 1.7 GB |
 | `IOS_11_4_1` | 0.7 GB | 1.5 GB |
 | `IOS_10_3_3` | 2.4 GB, which take 4.8 GB on the disk until they are unpacked | 1.1 GB |
+| `IOS_9_3_5` | 1.3 GB, which stay on the disk until they are unpacked | 0.9 GB |
+| `IOS_8_4_1` | 1.3 GB, which stay on the disk until they are unpacked | 0.9 GB |
 
 ```java
 DarwinApp app = DarwinApp.builder(new File("Foo.ipa")).setFirmware(Firmware.IOS_12_5_8).open();
@@ -79,7 +81,7 @@ handler.getTelephony().setCarrierName("...");   // the SIM and its network
 handler.getIdentifiers().setIdentifierForVendor(UUID.fromString("..."));   // and setAdvertisingIdentifier
 ```
 
-- `setFirmware(new File("iPhone_4.0_64bit_12.5.8_16H88_Restore.ipsw"))` takes an IPSW that is there already, and also a directory with its files, for a host without a network. Only the systems in the enum `Firmware`, which unidbg was tested with, can be set. An interrupted download goes on with the next run.
+- `setFirmware(new File("iPhone_4.0_64bit_12.5.8_16H88_Restore.ipsw"))` takes an IPSW that is there already, and also a directory with its files, for a host without a network. That of iOS 8 or 9 is encrypted: take the ZIP file of the update for it, whose address is in `Firmware`. Only the systems in the enum `Firmware`, which unidbg was tested with, can be set. An interrupted download goes on with the next run.
 - The system says that it is the version of the firmware, so leave out `setSystemVersion`. The device is still the iPhone 5s of the registry below, whose two files can be replaced here too.
 - A binary whose minimum version is newer than the firmware may not run: relative method lists, constant arrays and dictionaries, and functions added since are not there. A WARN tells of it when it is loaded. Take the libraries of 7.1.2 for it.
 - `app.run()` of an app fails, as the real `UIApplicationMain` wants the screen of a device. `app.load()` and calls work.

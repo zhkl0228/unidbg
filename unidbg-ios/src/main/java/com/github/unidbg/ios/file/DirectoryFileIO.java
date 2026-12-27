@@ -69,9 +69,13 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
     public DarwinInode getInode(Emulator<?> emulator) {
         if (inode == null) {
             fileSystem = (DarwinFileSystem) emulator.getFileSystem();
-            inode = dir == null ? fileSystem.getInode(path) : fileSystem.getInode(dir);
+            inode = dir == null ? fileSystem.getInode(path) : fileSystem.getInode(dir, path);
         }
         return inode;
+    }
+
+    private String getEntryPath(DirectoryEntry entry) {
+        return FilenameUtils.normalizeNoEndSeparator(path + "/" + entry.name, true);
     }
 
     /**
@@ -79,9 +83,9 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
      */
     private long getInodeNumber(DirectoryEntry entry) {
         if (entry.file == null) {
-            return fileSystem.getInode(FilenameUtils.normalizeNoEndSeparator(path + "/" + entry.name, true)).getNumber();
+            return fileSystem.getInode(getEntryPath(entry)).getNumber();
         }
-        return (entry.type == Dirent.DT_LNK ? fileSystem.getLinkInode(entry.file) : fileSystem.getInode(entry.file)).getNumber();
+        return (entry.type == Dirent.DT_LNK ? fileSystem.getLinkInode(entry.file) : fileSystem.getInode(entry.file, getEntryPath(entry))).getNumber();
     }
 
     /**
@@ -89,7 +93,7 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
      */
     private byte getEntryType(DirectoryEntry entry) {
         boolean file = entry.type == Dirent.DT_REG && entry.file != null && entry.file.exists();
-        return file ? fileSystem.getInode(entry.file).getDirentType() : entry.type;
+        return file ? fileSystem.getInode(entry.file, getEntryPath(entry)).getDirentType() : entry.type;
     }
 
     public DirectoryFileIO(int oflags, String path, File dir) {
@@ -117,7 +121,7 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
             list.get(0).file = dir;
             list.get(1).file = new File(dir, "..");
         }
-        Collections.addAll(list, given == null ? createEntries(dir) : given);
+        Collections.addAll(list, given == null ? createEntries(Objects.requireNonNull(dir)) : given);
         return list;
     }
 
@@ -194,7 +198,7 @@ public class DirectoryFileIO extends BaseDarwinFileIO {
             dirent.d_namlen = (short) (data.length);
             dirent.d_name = Arrays.copyOf(data, data.length + 1);
             dirent.pack();
-            offset += d_reclen;
+            offset = (int) (offset + d_reclen);
         }
 
         return offset;

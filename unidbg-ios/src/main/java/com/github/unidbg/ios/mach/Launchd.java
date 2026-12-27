@@ -9,15 +9,19 @@ import java.util.Map;
 import java.util.function.Function;
 
 /**
- * What the bootstrap port leads to since iOS 8: libxpc sends launchd dictionaries, which have the numbers of a subsystem and
- * of a routine. Up to iOS 7 they are mig routines.
+ * What the bootstrap port leads to. Since iOS 8 libxpc sends launchd dictionaries, which have the numbers of a subsystem and of
+ * a routine. Up to iOS 7 they are mig routines, of which there is only the one for bootstrap_look_up.
  */
 public final class Launchd implements MachService {
 
     private static final Logger log = LoggerFactory.getLogger(Launchd.class);
 
+    private static final int LOOK_UP_7 = 404; // job_mig_look_up2
+
     private static final int REQUEST = 0x10000000;
     private static final int REPLY = 0x20000000;
+
+    private static final int SERVICE_NAME_SIZE = 128;
 
     /**
      * What the trailer of its messages tells: it is the process 1, which libxpc makes sure of.
@@ -51,9 +55,19 @@ public final class Launchd implements MachService {
 
     @Override
     public MachMessage handle(MachMessage request) {
-        if (request.id != REQUEST) {
-            throw new UnsupportedOperationException("Unknown message to launchd: " + request);
+        switch (request.id) {
+            case LOOK_UP_7: {
+                MachPort service = services.apply(MachMessage.readString(request.getArguments(), SERVICE_NAME_SIZE));
+                return service == null ? request.createReply((int) BOOTSTRAP_UNKNOWN_SERVICE) : request.createReply(service.makeSend());
+            }
+            case REQUEST:
+                return answer(request);
+            default:
+                throw new UnsupportedOperationException("Unknown message to launchd: " + request);
         }
+    }
+
+    private MachMessage answer(MachMessage request) {
         Map<String, Object> arguments = XpcDictionary.parse(request.body);
         log.debug("handle request={}, arguments={}", request, arguments);
         Map<String, Object> reply = new HashMap<>();

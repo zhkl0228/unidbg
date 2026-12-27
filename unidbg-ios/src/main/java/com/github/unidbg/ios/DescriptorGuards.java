@@ -129,7 +129,7 @@ final class DescriptorGuards {
      * @param guard an id of 64 bits
      */
     private boolean isInvalid(Pointer guard, int flags) {
-        int known = GUARD_ALL | (handler.hasNewerKernel() ? GUARD_WRITE : 0);
+        int known = GUARD_ALL | (DarwinSyscallHandler.getKernelVersion(emulator) >= 8 ? GUARD_WRITE : 0);
         return guard.getLong(0) == 0 || (flags & GUARD_DUP) == 0 || (flags & ~known) != 0;
     }
 
