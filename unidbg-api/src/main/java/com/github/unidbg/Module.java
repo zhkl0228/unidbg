@@ -66,7 +66,7 @@ public abstract class Module {
         return base;
     }
 
-    public final boolean contains(long address) {
+    public boolean contains(long address) {
         return address >= getBaseHeader() && address < base + size;
     }
 

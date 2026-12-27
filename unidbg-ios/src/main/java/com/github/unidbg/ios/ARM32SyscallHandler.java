@@ -24,6 +24,7 @@ import com.github.unidbg.ios.file.DriverFileIO;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.file.TcpSocket;
 import com.github.unidbg.ios.file.UdpSocket;
+import com.github.unidbg.ios.kevent.KEventFormat;
 import com.github.unidbg.ios.mach.MachMessage;
 import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.ios.struct.kernel.AslServerMessageRequest;
@@ -515,9 +516,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 case 428:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, audit_session_self());
                     return;
-                case 443:
-                    returnResult(emulator, guarded_kqueue_np(emulator));
-                    return;
                 case 0x80000000:
                     NR = backend.reg_read(ArmConst.UC_ARM_REG_R3).intValue();
                     if(handleMachineDependentSyscall(emulator, NR)) {
@@ -842,7 +840,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         Pointer eventlist = context.getR3Pointer();
         int nevents = context.getR4Int();
         Pointer timeout = context.getR6Pointer();
-        return kevent(emulator, kq, changelist, nchanges, eventlist, nevents, true, TimeSpec.createTimeSpec(emulator, timeout));
+        return kevent(emulator, kq, changelist, nchanges, eventlist, nevents, KEventFormat.KEVENT64, TimeSpec.createTimeSpec(emulator, timeout));
     }
 
     private int _kernelrpc_mach_port_allocate_trap(Emulator<?> emulator) {

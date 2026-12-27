@@ -3,6 +3,7 @@ package com.github.unidbg.ios.file;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.ios.DarwinErrno;
 import com.github.unidbg.ios.DarwinInterface;
+import com.github.unidbg.ios.DarwinSyscallHandler;
 import com.github.unidbg.ios.struct.kernel.ConnectionInfoRequest;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixEmulator;
@@ -136,7 +137,8 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
         if (!boundByConnect) {
             info.flags |= CIF_BOUND;
         }
-        info.ifindex = remote == null ? 0 : getInterfaceIndex(getLocalSocketAddress().getAddress());
+        DarwinInterface networkInterface = remote == null ? null : getInterface(getLocalSocketAddress().getAddress());
+        info.ifindex = networkInterface == null ? 0 : networkInterface.getIndex();
         info.error = DarwinErrno.fromLinux(channel.getError());
         info.src_len = copyOut(toSockaddr(getLocalSocketAddress()), info.src, info.src_len);
         info.dst_len = copyOut(toSockaddr(remote == null ? new InetSocketAddress(0) : remote), info.dst, info.dst_len);
@@ -145,15 +147,51 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     }
 
     /**
-     * @return 0 when no interface has the address
+     * @return null when no interface has the address
      */
-    private int getInterfaceIndex(InetAddress local) {
+    private DarwinInterface getInterface(InetAddress local) {
         for (DarwinInterface networkInterface : getNetworkInterfaces(emulator)) {
             if (networkInterface.hasAddress(local)) {
-                return networkInterface.getIndex();
+                return networkInterface;
             }
         }
-        return 0;
+        return null;
+    }
+
+    private static final int TCP_INFO = 0x200;
+
+    private final TcpStatistics statistics = new TcpStatistics();
+
+    @Override
+    public int getsockopt(int level, int optname, Pointer optval, Pointer optlen) {
+        if (level != IPPROTO_TCP || optname != TCP_INFO) {
+            return super.getsockopt(level, optname, optval, optlen);
+        }
+        try {
+            int state = getState();
+            InetSocketAddress local = getLocalSocketAddress();
+            DarwinInterface networkInterface = state > TcpStatistics.STATE_LISTEN ? getInterface(local.getAddress()) : null;
+            boolean newer = ((DarwinSyscallHandler) emulator.getSyscallHandler()).hasNewerKernel();
+            return writeOption(statistics.toStruct(state, networkInterface, local, getRemoteSocketAddress(), getReceiveBufferSize(), newer), optval, optlen);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * @return the state of the protocol
+     */
+    private int getState() {
+        if (channel.isListening()) {
+            return TcpStatistics.STATE_LISTEN;
+        }
+        if (channel.isConnecting()) {
+            return TcpStatistics.STATE_SYN_SENT;
+        }
+        if (!channel.isConnected()) {
+            return TcpStatistics.STATE_CLOSED;
+        }
+        return channel.isEndedByPeer() ? TcpStatistics.STATE_CLOSE_WAIT : channel.isOutputEnded() ? TcpStatistics.STATE_FIN_WAIT_2 : TcpStatistics.STATE_ESTABLISHED;
     }
 
     /**
@@ -205,7 +243,11 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
 
     @Override
     protected int send(byte[] data, boolean dontWait, Pointer dest_addr, int addrlen) {
-        return channel.write(data, dontWait, getSendTimeout()); // the address means nothing for a connection
+        int count = channel.write(data, dontWait, getSendTimeout()); // the address means nothing for a connection
+        if (count > 0) {
+            statistics.onSent(count);
+        }
+        return count;
     }
 
     @Override
@@ -216,6 +258,9 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     @Override
     protected int receive(Pointer buf, int len, boolean peek, Pointer src_addr, Pointer addrlen) {
         int count = len == 0 && channel.isConnected() ? 0 : channel.receive(buf, len, peek, isNonBlock(), getReceiveTimeout());
+        if (count > 0 && !peek) {
+            statistics.onReceived(count);
+        }
         if (count >= 0 && addrlen != null) {
             addrlen.setInt(0, 0); // a connection does not tell where the data is from
         }

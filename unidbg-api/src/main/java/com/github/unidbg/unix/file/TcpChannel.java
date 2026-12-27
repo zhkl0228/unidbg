@@ -614,6 +614,14 @@ public class TcpChannel {
         return readShutdown;
     }
 
+    /**
+     * @return whether the peer has sent its last
+     */
+    public final boolean isEndedByPeer() {
+        update();
+        return inputEnded;
+    }
+
     public final boolean isOutputEnded() {
         update();
         return writeShutdown;

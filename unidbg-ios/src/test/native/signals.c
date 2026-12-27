@@ -1,4 +1,6 @@
 #include <dispatch/dispatch.h>
+#include <setjmp.h>
+#include <stdlib.h>
 #include <sys/select.h>
 
 #include "io_test.h"
@@ -375,5 +377,25 @@ API int masked_selects() {
   CHECK(FD_ISSET(fds[0], &input) && recorded(1, MAIN(SIGUSR2), 0) && mask_of_thread() == 0);
   finish(&action);
   close_both(fds);
+  return 0;
+}
+
+static sigjmp_buf before_abort;
+
+static void leave_abort(int signum) {
+  record(signum);
+  siglongjmp(before_abort, 1);
+}
+
+// abort calls the handler, which is the way to survive it
+API int handled_abort() {
+  begin();
+  set_action(SIGABRT, leave_abort, 0, 0);
+  if (sigsetjmp(before_abort, 1) == 0) {
+    abort();
+  }
+  CHECK(recorded(1, MAIN(SIGABRT), 0));
+  CHECK((mask_of_thread() & sigmask(SIGABRT)) == 0);
+  set_action(SIGABRT, SIG_DFL, 0, 0);
   return 0;
 }

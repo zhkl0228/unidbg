@@ -213,20 +213,11 @@ final class PortRequests implements Mach {
     }
 
     private static MachMessage getAttributes(MachMessage request, MachPort port, int flavor) {
-        switch (flavor) {
-            case MACH_PORT_LIMITS_INFO:
-                return request.createReply(KERN_SUCCESS, 1, port.limit);
-            case MACH_PORT_RECEIVE_STATUS: { // mach_port_status_t
-                int flags = (port.temporaryOwner ? MACH_PORT_STATUS_FLAG_TEMPOWNER | MACH_PORT_STATUS_FLAG_IMP_DONATION : 0) |
-                        (port.guarded ? MACH_PORT_STATUS_FLAG_GUARDED : 0) |
-                        (port.strictGuard ? MACH_PORT_STATUS_FLAG_STRICT_GUARD : 0);
-                port.refresh();
-                return request.createReply(KERN_SUCCESS, 10, port.getSets().size(), port.sequence, port.makeSendCount, port.limit, port.getMessageCount(), port.sendOnceRights,
-                        port.sendRights > 0 ? 1 : 0, port.destroyedRequest == null ? 0 : 1, port.noSendersRequest == null ? 0 : 1, flags);
-            }
-            default:
-                throw new UnsupportedOperationException("mach_port_get_attributes flavor=" + flavor + ", port=" + port);
-        }
+        int[] attributes = port.getAttributes(flavor);
+        int[] values = new int[1 + attributes.length];
+        values[0] = attributes.length;
+        System.arraycopy(attributes, 0, values, 1, attributes.length);
+        return request.createReply(KERN_SUCCESS, values);
     }
 
     /**

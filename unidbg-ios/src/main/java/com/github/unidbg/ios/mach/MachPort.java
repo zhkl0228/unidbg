@@ -232,6 +232,26 @@ public class MachPort implements MessageSource, Mach {
         guarded = strictGuard = false;
     }
 
+    /**
+     * @return what mach_port_get_attributes tells of a port that the process receives from
+     */
+    public final int[] getAttributes(int flavor) {
+        switch (flavor) {
+            case MACH_PORT_LIMITS_INFO:
+                return new int[]{limit};
+            case MACH_PORT_RECEIVE_STATUS: { // mach_port_status_t
+                int flags = (temporaryOwner ? MACH_PORT_STATUS_FLAG_TEMPOWNER | MACH_PORT_STATUS_FLAG_IMP_DONATION : 0) |
+                        (guarded ? MACH_PORT_STATUS_FLAG_GUARDED : 0) |
+                        (strictGuard ? MACH_PORT_STATUS_FLAG_STRICT_GUARD : 0);
+                refresh();
+                return new int[]{sets.size(), sequence, makeSendCount, limit, getMessageCount(), sendOnceRights,
+                        sendRights > 0 ? 1 : 0, destroyedRequest == null ? 0 : 1, noSendersRequest == null ? 0 : 1, flags};
+            }
+            default:
+                throw new UnsupportedOperationException("mach_port_get_attributes flavor=" + flavor + ", port=" + this);
+        }
+    }
+
     private List<PortEntry> getSenders() {
         List<PortEntry> senders = new ArrayList<>(sendOnceEntries);
         if (entry != null) {

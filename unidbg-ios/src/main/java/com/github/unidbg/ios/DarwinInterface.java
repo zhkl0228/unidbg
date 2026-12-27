@@ -86,6 +86,9 @@ public class DarwinInterface {
     public static final int IFF_SIMPLEX = 0x800;
     public static final int IFF_MULTICAST = 0x8000;
 
+    private static final int IFRTYPE_FUNCTIONAL_LOOPBACK = 1;
+    private static final int IFRTYPE_FUNCTIONAL_WIFI_INFRA = 3;
+
     final String name;
     final int index;
     final int flags;
@@ -145,6 +148,13 @@ public class DarwinInterface {
 
     final boolean isLoopback() {
         return (flags & IFF_LOOPBACK) != 0;
+    }
+
+    /**
+     * @return what if_functional_type of the kernel tells: every other interface than the loopback counts as WiFi
+     */
+    final int getFunctionalType() {
+        return isLoopback() ? IFRTYPE_FUNCTIONAL_LOOPBACK : IFRTYPE_FUNCTIONAL_WIFI_INFRA;
     }
 
     public final String getName() {

@@ -14,6 +14,8 @@ public final class SigAction implements SignalAction {
     private static final int SA_RESETHAND = 0x0004; /* reset to SIG_DFL when taking signal */
     private static final int SA_NODEFER = 0x0010; /* don't mask the signal we're delivering */
     private static final int SA_SIGINFO = 0x0040; /* signal handler with SA_SIGINFO args */
+    /** Has the kernel check who calls sigreturn. libsystem_platform sets it since iOS 11, and no caller of sigaction sees it. */
+    private static final int SA_VALIDATE_SIGRETURN_FROM_SIGTRAMP = 0x0400;
 
     private static final int SIG_DFL = 0;
     private static final int SIG_IGN = 1;
@@ -29,7 +31,7 @@ public final class SigAction implements SignalAction {
     public SigAction(Emulator<?> emulator, Pointer act) {
         this.handler = emulator.is64Bit() ? act.getLong(0) : act.getInt(0) & 0xffffffffL;
         this.mask = act.getInt(emulator.getPointerSize() * 2L);
-        this.flags = act.getInt(emulator.getPointerSize() * 2L + 4);
+        this.flags = act.getInt(emulator.getPointerSize() * 2L + 4) & ~SA_VALIDATE_SIGRETURN_FROM_SIGTRAMP;
     }
 
     /**

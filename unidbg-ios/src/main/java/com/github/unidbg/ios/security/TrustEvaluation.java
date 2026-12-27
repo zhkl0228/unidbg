@@ -10,9 +10,12 @@ import javax.net.ssl.X509TrustManager;
 import java.io.ByteArrayInputStream;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.PublicKey;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.security.interfaces.ECKey;
+import java.security.interfaces.RSAKey;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -24,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Whether a chain of certificates is trusted: what SecTrustEvaluate asks securityd. The system trusts here what Java does. It
@@ -35,6 +39,7 @@ final class TrustEvaluation {
 
     private static final long kSecTrustResultUnspecified = 4; // trusted, without the user having said so
     private static final long kSecTrustResultRecoverableTrustFailure = 5;
+    private static final long kSecTrustResultFatalTrustFailure = 6;
 
     private static final long REFERENCE_DATE = Instant.parse("2001-01-01T00:00:00Z").toEpochMilli();
 
@@ -47,10 +52,18 @@ final class TrustEvaluation {
     private static final Collection<String> KNOWN_EXTENSIONS = Arrays.asList(
             "2.5.29.15", "2.5.29.17", "2.5.29.19", "2.5.29.32", "2.5.29.36", "2.5.29.37", "2.5.29.54");
 
+    /**
+     * What makes a chain fail for good, while the user may accept one with any other failure.
+     */
+    private static final Collection<String> FATAL_CHECKS = Arrays.asList("WeakKeySize", "WeakSignature");
+
+    private static final Collection<String> BROKEN_HASHES = Arrays.asList("MD2", "MD4", "MD5");
+
     private static Set<X509Certificate> systemAnchors;
 
     private final List<X509Certificate> certificates;
     private final Set<X509Certificate> anchors;
+    private final boolean anchorsOnly;
     private final List<?> policies;
     private final Date date;
 
@@ -61,7 +74,8 @@ final class TrustEvaluation {
     TrustEvaluation(Map<String, Object> request) {
         this.certificates = parse((List<?>) request.get("certificates"));
         this.anchors = new HashSet<>(parse((List<?>) request.getOrDefault("anchors", Collections.emptyList())));
-        if (request.get("anchorsOnly") != Boolean.TRUE) {
+        this.anchorsOnly = request.get("anchorsOnly") == Boolean.TRUE;
+        if (!anchorsOnly) {
             this.anchors.addAll(getSystemAnchors());
         }
         this.policies = (List<?>) request.get("policies");
@@ -136,9 +150,13 @@ final class TrustEvaluation {
         }
     }
 
-    Map<String, Object> evaluate() {
+    /**
+     * @param noIssuer what fails for a chain that ends at a certificate whose issuer is not known
+     */
+    Map<String, Object> evaluate(String noIssuer) {
         if (!trusted) {
-            fail("AnchorTrusted", chain.size() - 1);
+            int last = chain.size() - 1;
+            fail(isSelfSigned(chain.get(last)) ? "AnchorTrusted" : noIssuer, last);
         }
         for (int i = 1; i < getIssuerCount(); i++) {
             boolean[] usage = chain.get(i).getKeyUsage();
@@ -163,9 +181,21 @@ final class TrustEvaluation {
         reply.put("chain", encoded);
         reply.put("info", DerPropertyList.encode(Collections.emptyMap()));
         reply.put("details", DerPropertyList.encode(details));
-        reply.put("result", details.stream().allMatch(Map::isEmpty) ? kSecTrustResultUnspecified : kSecTrustResultRecoverableTrustFailure);
+        reply.put("result", getResult());
         log.debug("evaluate chain={}, details={}", chain, details);
         return reply;
+    }
+
+    private long getResult() {
+        if (details.stream().allMatch(Map::isEmpty)) {
+            return kSecTrustResultUnspecified;
+        }
+        boolean fatal = details.stream().anyMatch(failed -> !Collections.disjoint(failed.keySet(), FATAL_CHECKS));
+        return fatal ? kSecTrustResultFatalTrustFailure : kSecTrustResultRecoverableTrustFailure;
+    }
+
+    private static boolean isSelfSigned(X509Certificate certificate) {
+        return certificate.getSubjectX500Principal().equals(certificate.getIssuerX500Principal()) && isSignedBy(certificate, certificate);
     }
 
     /**
@@ -209,7 +239,27 @@ final class TrustEvaluation {
             case "ValidRoot":
                 checkValidity(name, last, last);
                 break;
-            case "BasicContraints": // as it is written there
+            case "TemporalValidity": // which is one check for all of them later
+                checkValidity(name, 0, last);
+                break;
+            case "WeakKeySize":
+                failIf(name, chain.size(), certificate -> !hasKeyOf(certificate, 1024, 160));
+                break;
+            case "WeakSignature":
+                failIf(name, chain.size(), certificate -> isHashedWith(certificate, BROKEN_HASHES) && !isSelfSigned(certificate));
+                break;
+            case "SystemTrustedWeakHash":
+                if (isTrustedBySystem()) {
+                    failIf(name, last, certificate -> isHashedWith(certificate, BROKEN_HASHES) || isHashedWith(certificate, Collections.singleton("SHA1")));
+                }
+                break;
+            case "SystemTrustedWeakKey":
+                if (isTrustedBySystem()) {
+                    failIf(name, last, certificate -> !hasKeyOf(certificate, 2048, 224));
+                }
+                break;
+            case "BasicConstraints":
+            case "BasicContraints": // as it is written up to iOS 7
                 checkConstraints(name);
                 break;
             case "IdLinkage":
@@ -231,10 +281,41 @@ final class TrustEvaluation {
             case "GrayListedLeaf":
             case "QualifiedCertStatements":
             case "NoNetworkAccess": // to look for a revocation
+            case "SystemTrustedCTRequired": // which only counts for a device that has a current list of the logs
                 break;
             default:
                 throw new UnsupportedOperationException("Unknown option of a policy: " + name + "=" + value);
         }
+    }
+
+    /**
+     * @param end of the certificates to look at
+     */
+    private void failIf(String name, int end, Predicate<X509Certificate> failure) {
+        for (int i = 0; i < end; i++) {
+            if (failure.test(chain.get(i))) {
+                fail(name, i);
+            }
+        }
+    }
+
+    private boolean isTrustedBySystem() {
+        return trusted && !anchorsOnly && getSystemAnchors().contains(chain.get(chain.size() - 1));
+    }
+
+    private static boolean isHashedWith(X509Certificate certificate, Collection<String> hashes) {
+        return hashes.stream().anyMatch(certificate.getSigAlgName()::startsWith);
+    }
+
+    /**
+     * @return whether its key has as many bits as one of its kind needs: there are RSA and elliptic curves
+     */
+    private static boolean hasKeyOf(X509Certificate certificate, int rsa, int curve) {
+        PublicKey key = certificate.getPublicKey();
+        if (key instanceof RSAKey) {
+            return ((RSAKey) key).getModulus().bitLength() >= rsa;
+        }
+        return key instanceof ECKey && ((ECKey) key).getParams().getOrder().bitLength() >= curve;
     }
 
     private void checkValidity(String name, int from, int to) {

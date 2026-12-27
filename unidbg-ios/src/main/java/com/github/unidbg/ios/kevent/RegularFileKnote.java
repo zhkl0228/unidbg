@@ -32,7 +32,7 @@ class RegularFileKnote extends FileKnote {
      * @return less than 0 for an offset behind the end
      */
     private long getData() {
-        return filter == KQueue.EVFILT_READ ? file.getLength() - file.lseek(0, FileIO.SEEK_CUR) : 1;
+        return filter == EventQueue.EVFILT_READ ? file.getLength() - file.lseek(0, FileIO.SEEK_CUR) : 1;
     }
 
     /**
@@ -44,7 +44,7 @@ class RegularFileKnote extends FileKnote {
     }
 
     @Override
-    void report(KEvent kev) {
+    void report(KEvent kev, MessageArea area) {
         kev.fflags = 0;
         kev.data = getData();
         reported = inode.getEventCount();

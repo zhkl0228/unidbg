@@ -25,6 +25,21 @@ public interface Task extends SignalOps, RunnableTask {
 
     void removeSignalTask(SignalTask task);
 
+    /**
+     * Stops the thread until it was resumed as often.
+     */
+    void suspend();
+
+    /**
+     * @return whether it was suspended
+     */
+    boolean resume();
+
+    /**
+     * @return how often it is still to be resumed
+     */
+    int getSuspensions();
+
     boolean setErrno(Emulator<?> emulator, int errno);
 
 }

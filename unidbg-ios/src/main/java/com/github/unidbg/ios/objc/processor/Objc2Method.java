@@ -18,6 +18,7 @@ final class Objc2Method {
         List<Objc2Method> methods = new ArrayList<>(count);
         switch (entsizeAndFlags) {
             case 24: // method_t: the selector name, the types and the imp
+            case 24 | 3: // the same, which the builder of a dyld shared cache has made unique and sorted
                 for (int i = 0; i < count; i++) {
                     long method = list + 8 + 24L * i;
                     methods.add(new Objc2Method(image.readCString(image.readRebase(method)), image.readRebase(method + 16)));

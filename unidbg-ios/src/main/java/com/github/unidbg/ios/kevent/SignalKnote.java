@@ -30,7 +30,7 @@ class SignalKnote extends Knote {
     }
 
     @Override
-    void report(KEvent kev) {
+    void report(KEvent kev, MessageArea area) {
         kev.fflags = 0;
         kev.data = count;
         count = 0;

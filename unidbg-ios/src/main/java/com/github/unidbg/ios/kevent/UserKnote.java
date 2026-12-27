@@ -51,7 +51,7 @@ class UserKnote extends Knote {
     }
 
     @Override
-    void report(KEvent kev) {
+    void report(KEvent kev, MessageArea area) {
         kev.fflags = fflags;
         kev.data = data;
         if ((flags & EV_CLEAR) != 0) {

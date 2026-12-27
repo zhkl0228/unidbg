@@ -10,9 +10,18 @@ public class ExportSymbol extends Symbol implements MachO {
     private final MachOModule module;
     private final long other;
     private final int flags;
+    private final String importName;
 
     public ExportSymbol(String name, long address, Module module, long other, int flags) {
+        this(name, address, module, other, flags, null);
+    }
+
+    /**
+     * @param importName what the library that a symbol is exported from again calls it, empty for the same name
+     */
+    ExportSymbol(String name, long address, Module module, long other, int flags, String importName) {
         super(name);
+        this.importName = importName;
         this.address = address;
         this.module = (MachOModule) module;
         this.other = other;
@@ -23,8 +32,12 @@ public class ExportSymbol extends Symbol implements MachO {
         return (flags & EXPORT_SYMBOL_FLAGS_REEXPORT) != 0;
     }
 
+    String getImportName() {
+        return importName.isEmpty() ? getName() : importName;
+    }
+
     public long getOtherWithBase() {
-        return module.base + other;
+        return module.machHeader + other;
     }
 
     @Override

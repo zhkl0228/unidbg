@@ -1,6 +1,8 @@
 #import <CoreServices/CoreServices.h>
 #import <Foundation/Foundation.h>
+#if __IPHONE_OS_VERSION_MIN_REQUIRED >= 140000 // else it is for FirmwareTest, on a system before UTType
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#endif
 #include <TargetConditionals.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -59,6 +61,7 @@ int dynamic_types(void) {
   return 0;
 }
 
+#if __IPHONE_OS_VERSION_MIN_REQUIRED >= 140000
 int type_objects(void) {
   IS(@"public.jpeg", UTTypeJPEG.identifier);
   IS(UTTypeJPEG, [UTType typeWithFilenameExtension:@"jpg"]);
@@ -90,6 +93,7 @@ int type_objects(void) {
   IS(@"file.png", [[NSURL fileURLWithPath:@"/tmp/file"] URLByAppendingPathExtensionForType:UTTypePNG].lastPathComponent);
   return 0;
 }
+#endif
 
 static NSString *folder;
 
@@ -113,7 +117,9 @@ static id value(NSURL *url, NSURLResourceKey key) {
 
 static int check_files(void) {
   IS(@"public.plain-text", value(file(@"a.txt", 0644), NSURLTypeIdentifierKey));
+#if __IPHONE_OS_VERSION_MIN_REQUIRED >= 140000
   IS(UTTypePlainText, value(file(@"a.txt", 0644), NSURLContentTypeKey));
+#endif
   IS(@"public.data", value(file(@"plain", 0644), NSURLTypeIdentifierKey));
   IS(@"Document", value(file(@"plain", 0644), NSURLLocalizedTypeDescriptionKey));
   IS(@"dyn.ah62d4rv4ge81n5xmqvvgs", value(file(@"a.unidbg", 0644), NSURLTypeIdentifierKey));
@@ -135,6 +141,7 @@ static int check_files(void) {
   return 0;
 }
 
+#if __IPHONE_OS_VERSION_MIN_REQUIRED >= 140000
 static int check_newer_values(void) {
   NSURL *text = file(@"b.txt", 0644);
   struct stat status;
@@ -157,6 +164,7 @@ static int check_newer_values(void) {
   CHECK(![nothing getResourceValue:&number forKey:NSURLFileIdentifierKey error:&error]);
   return 0;
 }
+#endif
 
 static int with_folder(int (*function)(void)) {
   folder = [NSTemporaryDirectory() stringByAppendingPathComponent:@"unidbg_types"];
@@ -170,9 +178,11 @@ int types_of_files(void) {
   return with_folder(check_files);
 }
 
+#if __IPHONE_OS_VERSION_MIN_REQUIRED >= 140000
 int newer_values(void) {
   return with_folder(check_newer_values);
 }
+#endif
 
 /** Of a file that only its owner may run, which has no extension. */
 static int check_mode(void) {
@@ -197,11 +207,13 @@ int own_types(void) {
   CHECK(UTTypeConformsTo(CFSTR("unidbg.mine"), CFSTR("public.data")));
   CHECK(UTTypeConformsTo(CFSTR("unidbg.mine"), CFSTR("public.content"))); // by unidbg.base
   IS(@"My type", COPY(UTTypeCopyDescription(CFSTR("unidbg.mine"))));
+#if __IPHONE_OS_VERSION_MIN_REQUIRED >= 140000
   UTType *mine = [UTType typeWithFilenameExtension:@"mine"];
   IS(@"unidbg.mine", mine.identifier);
   IS(@3, mine.version);
   CHECK([mine conformsToType:UTTypeContent] && mine.declared && !mine.publicType);
   IS(mine, [UTType exportedTypeWithIdentifier:@"unidbg.mine"]);
   IS(@"PNG image", [UTType typeWithIdentifier:@"public.png"].localizedDescription); // it cannot declare it again
+#endif
   return 0;
 }

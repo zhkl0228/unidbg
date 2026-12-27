@@ -123,15 +123,16 @@ public final class RouteMessages {
         if (request[2] != RTM_VERSION || request[3] != RTM_GET_SILENT || header.getInt(12) != (RTA_DST | RTA_IFP) || (header.getInt(8) & RTF_IFSCOPE) != 0) {
             throw new UnsupportedOperationException(Inspector.inspectString(request, "Unknown message for a route"));
         }
-        byte[] route = findRoute(getAddress(request, SIZE_OF_RT_MSGHDR), interfaces);
+        Route route = findRoute(getAddress(request, SIZE_OF_RT_MSGHDR), interfaces);
         if (route == null) {
-            route = request.clone();
-            route[3] = RTM_GET;
-            ByteBuffer.wrap(route).order(ByteOrder.LITTLE_ENDIAN).putInt(24, UnixEmulator.ESRCH);
-            return route;
+            byte[] answer = request.clone();
+            answer[3] = RTM_GET;
+            ByteBuffer.wrap(answer).order(ByteOrder.LITTLE_ENDIAN).putInt(24, UnixEmulator.ESRCH);
+            return answer;
         }
-        System.arraycopy(request, 16, route, 16, 8); // the pid and the number of the message
-        return route;
+        byte[] answer = route.toMessage();
+        System.arraycopy(request, 16, answer, 16, 8); // the pid and the number of the message
+        return answer;
     }
 
     private static InetAddress getAddress(byte[] data, int offset) {
@@ -152,7 +153,7 @@ public final class RouteMessages {
     /**
      * @return null when there is none
      */
-    private static byte[] findRoute(InetAddress destination, List<DarwinInterface> interfaces) {
+    static Route findRoute(InetAddress destination, List<DarwinInterface> interfaces) {
         DarwinInterface loopback = null, outside = null;
         for (DarwinInterface networkInterface : interfaces) {
             if (networkInterface.isLoopback()) {
@@ -166,7 +167,7 @@ public final class RouteMessages {
                 if (address.ip.equals(destination)) {
                     int flags = networkInterface != loopback ? RTF_STATIC : destination instanceof Inet4Address ? RTF_LOCAL : RTF_LOCAL | RTF_LLINFO;
                     byte[] gateway = toSockaddr(loopback.getAddress(destination.getClass()).ip);
-                    return routeMessage(loopback, flags | RTF_HOST, toSockaddr(destination), gateway, new byte[0], address);
+                    return new Route(loopback, flags | RTF_HOST, toSockaddr(destination), gateway, new byte[0], address);
                 }
             }
         }
@@ -174,7 +175,7 @@ public final class RouteMessages {
             for (Address address : networkInterface.addresses) {
                 if (address.isNear(destination)) {
                     byte[] gateway = networkInterface == loopback ? toSockaddr(address.ip) : toLink(networkInterface, "", new byte[0]);
-                    return routeMessage(networkInterface, RTF_STATIC | RTF_CLONING, toSockaddr(address.getNetwork()), gateway, toNetmask(address, (byte) -1, (byte) -1), address);
+                    return new Route(networkInterface, RTF_STATIC | RTF_CLONING, toSockaddr(address.getNetwork()), gateway, toNetmask(address, (byte) -1, (byte) -1), address);
                 }
             }
         }
@@ -184,27 +185,58 @@ public final class RouteMessages {
         Address source = outside.getAddress(destination.getClass());
         if (destination.isLinkLocalAddress()) {
             Address nearby = new Address(destination, 16);
-            return routeMessage(outside, RTF_STATIC | RTF_CLONING, toSockaddr(nearby.getNetwork()), toLink(outside, "", new byte[0]), toNetmask(nearby, (byte) -1, (byte) -1), source);
+            return new Route(outside, RTF_STATIC | RTF_CLONING, toSockaddr(nearby.getNetwork()), toLink(outside, "", new byte[0]), toNetmask(nearby, (byte) -1, (byte) -1), source);
         }
         byte[] everywhere = toSockaddr(source.ip);
         Arrays.fill(everywhere, 2, everywhere.length, (byte) 0);
-        return routeMessage(outside, RTF_GATEWAY | RTF_STATIC | RTF_PRCLONING, everywhere, toSockaddr(source.getRouter()), new byte[4], source);
+        return new Route(outside, RTF_GATEWAY | RTF_STATIC | RTF_PRCLONING, everywhere, toSockaddr(source.getRouter()), new byte[4], source);
     }
 
-    /**
-     * An rt_msghdr and the addresses.
-     *
-     * @param netmask empty for the route to one address
-     */
-    private static byte[] routeMessage(DarwinInterface networkInterface, int flags, byte[] destination, byte[] gateway, byte[] netmask, Address source) {
-        byte[] addresses = join(destination, gateway, netmask, toLink(networkInterface, networkInterface.name, networkInterface.mac), toSockaddr(source.ip));
-        ByteBuffer message = ByteBuffer.allocate(SIZE_OF_RT_MSGHDR + addresses.length).order(ByteOrder.LITTLE_ENDIAN);
-        message.putShort((short) message.capacity()).put(RTM_VERSION).put(RTM_GET).putInt(networkInterface.index);
-        message.putInt(flags | RTF_UP | RTF_DONE);
-        message.putInt(RTA_DST | RTA_GATEWAY | (netmask.length == 0 ? 0 : RTA_NETMASK) | RTA_IFP | RTA_IFA);
-        message.putInt(40, networkInterface.mtu);
-        message.position(SIZE_OF_RT_MSGHDR);
-        return message.put(addresses).array();
+    static final class Route {
+        final DarwinInterface networkInterface;
+        private final int flags;
+        private final byte[] destination, gateway, netmask;
+        private final Address source;
+
+        /**
+         * @param netmask empty for the route to one address
+         */
+        private Route(DarwinInterface networkInterface, int flags, byte[] destination, byte[] gateway, byte[] netmask, Address source) {
+            this.networkInterface = networkInterface;
+            this.flags = flags;
+            this.destination = destination;
+            this.gateway = gateway;
+            this.netmask = netmask;
+            this.source = source;
+        }
+
+        /**
+         * @return whether it leads to an address of the device
+         */
+        boolean isLocal() {
+            return networkInterface.isLoopback() && (flags & RTF_HOST) != 0;
+        }
+
+        /**
+         * @return whether no router is in between
+         */
+        boolean isDirect() {
+            return (flags & RTF_GATEWAY) == 0;
+        }
+
+        /**
+         * An rt_msghdr and the addresses.
+         */
+        private byte[] toMessage() {
+            byte[] addresses = join(destination, gateway, netmask, toLink(networkInterface, networkInterface.name, networkInterface.mac), toSockaddr(source.ip));
+            ByteBuffer message = ByteBuffer.allocate(SIZE_OF_RT_MSGHDR + addresses.length).order(ByteOrder.LITTLE_ENDIAN);
+            message.putShort((short) message.capacity()).put(RTM_VERSION).put(RTM_GET).putInt(networkInterface.index);
+            message.putInt(flags | RTF_UP | RTF_DONE);
+            message.putInt(RTA_DST | RTA_GATEWAY | (netmask.length == 0 ? 0 : RTA_NETMASK) | RTA_IFP | RTA_IFA);
+            message.putInt(40, networkInterface.mtu);
+            message.position(SIZE_OF_RT_MSGHDR);
+            return message.put(addresses).array();
+        }
     }
 
     /**

@@ -2,7 +2,7 @@ package com.github.unidbg.ios.kevent;
 
 /**
  * EVFILT_PROC: of the process itself this only tells of signals, as it never forks or runs another program, and nobody is
- * left to be told that it exits. Launchd does none of these.
+ * left to be told that it exits. Launchd and notifyd do none of these.
  */
 class ProcessKnote extends Knote {
 
@@ -36,7 +36,7 @@ class ProcessKnote extends Knote {
     }
 
     @Override
-    void report(KEvent kev) {
+    void report(KEvent kev, MessageArea area) {
         kev.fflags = NOTE_SIGNAL;
         kev.data = 0;
         signaled = false;

@@ -1,7 +1,9 @@
 package com.github.unidbg.ios;
 
+import com.github.unidbg.Emulator;
 import com.github.unidbg.ios.thread.SequenceWaiter;
 import com.github.unidbg.unix.UnixEmulator;
+import unicorn.Arm64Const;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -266,12 +268,18 @@ final class ThreadLocks {
     private final Map<Long, List<SequenceWaiter>> words = new HashMap<>(); // those of __ulock_wait, with the operation as sequence
 
     /**
-     * @param operation how the thread waits, which one that wakes it has to know
+     * @param waited    how the thread waits, which one that wakes it has to know
+     * @param operation the same with the flags
      * @param nanos     0 to wait without a limit
      */
-    SequenceWaiter waitForWord(long address, int operation, int threadPort, long nanos) {
+    SequenceWaiter waitForWord(long address, int waited, int operation, int threadPort, long nanos) {
         List<SequenceWaiter> waiters = words.computeIfAbsent(address, key -> new ArrayList<>());
-        SequenceWaiter waiter = new SequenceWaiter(operation, threadPort);
+        SequenceWaiter waiter = new SequenceWaiter(waited, threadPort) {
+            @Override
+            public void onContinueRun(Emulator<?> emulator) {
+                returnWordResult(emulator, operation, getResult());
+            }
+        };
         waiter.setLimit(nanos, () -> {
             waiters.remove(waiter);
             removeWord(address, waiters);
@@ -297,6 +305,19 @@ final class ThreadLocks {
         } while (all && !waiters.isEmpty());
         removeWord(address, waiters);
         return 0;
+    }
+
+    static final int ULF_NO_ERRNO = 0x1000000;
+
+    /**
+     * Returns from __ulock_wait or __ulock_wake: with this flag an error is a negative result, and errno stays as it is.
+     */
+    static void returnWordResult(Emulator<?> emulator, int operation, int result) {
+        if (result < 0 && (operation & ULF_NO_ERRNO) != 0) {
+            emulator.getBackend().reg_write(Arm64Const.UC_ARM64_REG_X0, -DarwinErrno.fromLinux(-result));
+        } else {
+            ((DarwinSyscallHandler) emulator.getSyscallHandler()).returnResult(emulator, result);
+        }
     }
 
     private void removeWord(long address, List<SequenceWaiter> waiters) {

@@ -21,7 +21,9 @@ public abstract class ObjcObject extends UnidbgStructure {
             return null;
         } else {
             ObjcObject obj = emulator.is64Bit() ? new ObjcObject64(emulator, pointer) : new ObjcObject32(emulator, pointer);
-            obj.unpack();
+            if (!TaggedPointer.isTagged(emulator, pointer)) {
+                obj.unpack();
+            }
             return obj;
         }
     }

@@ -23,13 +23,21 @@ public abstract class XpcService implements MachService {
 
     /**
      * @param request the values are byte[], Boolean, Double, List, Long, Map and String
-     * @return the reply, with values of the same kinds
+     * @return the reply, with values of the same kinds; null for a request that wants none
      */
     protected abstract Map<String, Object> answer(Map<String, Object> request);
 
+    /**
+     * @param request one that has been answered
+     * @return what the client is told next without having asked for it, null for nothing
+     */
+    protected Map<String, Object> createEvent(Map<String, Object> request) {
+        return null;
+    }
+
     private class Connection implements MachService {
 
-        private final PortRight client; // where events for it would go
+        private final PortRight client; // where events for it go
 
         Connection(PortRight client) {
             this.client = client;
@@ -40,8 +48,12 @@ public abstract class XpcService implements MachService {
             if (request.id != REQUEST) {
                 throw new UnsupportedOperationException("Unknown message of a connection: " + request);
             }
-            Map<String, Object> reply = answer(XpcDictionary.parse(request.body));
-            return request.reply.isValid() ? new MachMessage(REPLY, request.reply, XpcDictionary.serialize(reply)) : null;
+            XpcDictionary.Format format = XpcDictionary.Format.of(request.body);
+            Map<String, Object> dictionary = XpcDictionary.parse(request.body), reply = answer(dictionary), event = createEvent(dictionary);
+            if (event != null) {
+                client.port.send(XpcDictionary.createMessage(format, REQUEST, client.port.copySend(), event, MachMessage.KERNEL_SENDER));
+            }
+            return request.reply.isValid() ? XpcDictionary.createMessage(format, REPLY, request.reply, reply, MachMessage.KERNEL_SENDER) : null;
         }
 
         @Override

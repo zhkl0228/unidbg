@@ -417,6 +417,62 @@ API int tcp_connect() {
   return 0;
 }
 
+#define TCP_INFO 0x200 // not in the SDK
+
+// The start of a struct tcp_info, with the parts of it that are looked at
+typedef struct {
+  uint8_t state, options, send_scale, receive_scale;
+  uint32_t flags, retransmission, send_segment, receive_segment, others[8], sent_number, received_number;
+  int32_t interface;
+  uint32_t to_send;
+  uint32_t packets_sent[2], bytes_sent[2], sent_again[2], not_acknowledged[2], packets_received[2], bytes_received[2];
+  uint32_t rest[128];
+} tcp_statistics_t;
+
+static tcp_statistics_t statistics_of(int fd) {
+  tcp_statistics_t statistics;
+  socklen_t size = sizeof(statistics);
+  memset(&statistics, 0xff, sizeof(statistics));
+  if (getsockopt(fd, IPPROTO_TCP, TCP_INFO, &statistics, &size) != 0 || size < 208 || size >= sizeof(statistics)) {
+    statistics.state = 99;
+  }
+  return statistics;
+}
+
+API int tcp_statistics() {
+  int fds[2], fd = socket(AF_INET, SOCK_STREAM, 0), listener;
+  tcp_statistics_t statistics = statistics_of(fd);
+  CHECK(statistics.state == 0 && statistics.interface == 0);
+  close(fd);
+  listener = new_listener();
+  statistics = statistics_of(listener);
+  CHECK(statistics.state == 1);
+  close(listener);
+
+  CHECK(new_connection(fds));
+  EXPECT(1000, write(fds[0], data, 1000));
+  EXPECT(1000, read(fds[1], buffer, 1000));
+  statistics = statistics_of(fds[0]);
+  CHECK(statistics.state == 4 && (statistics.options & 7) == 7 && statistics.send_segment > 1000 && statistics.interface == 1);
+  CHECK(statistics.bytes_sent[0] == 1000 && statistics.bytes_sent[1] == 0 && statistics.packets_sent[0] > 0 && statistics.bytes_received[0] == 0);
+  uint32_t number = statistics.sent_number;
+  EXPECT(300, write(fds[0], data, 300));
+  EXPECT(300, read(fds[1], buffer, 1000));
+  statistics = statistics_of(fds[0]);
+  CHECK(statistics.sent_number == number + 300 && statistics.bytes_sent[0] == 1300);
+  statistics = statistics_of(fds[1]);
+  CHECK(statistics.received_number == number + 300 && statistics.bytes_received[0] == 1300 && statistics.bytes_sent[0] == 0);
+
+  EXPECT(0, shutdown(fds[0], SHUT_WR));
+  EXPECT(0, read(fds[1], buffer, 1));
+  CHECK(statistics_of(fds[0]).state == 9 && statistics_of(fds[1]).state == 5);
+  EXPECT(0, shutdown(fds[1], SHUT_WR));
+  EXPECT(0, read(fds[0], buffer, 1));
+  CHECK(statistics_of(fds[1]).state == 0);
+  close_both(fds);
+  return 0;
+}
+
 API int tcp_refused() {
   int listener = new_listener(), fd = socket(AF_INET, SOCK_STREAM, 0);
   close(listener);

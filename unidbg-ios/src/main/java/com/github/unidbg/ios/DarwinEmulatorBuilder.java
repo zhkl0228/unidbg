@@ -5,6 +5,7 @@ import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.ipa.IpaLoader;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -28,6 +29,20 @@ public class DarwinEmulatorBuilder extends EmulatorBuilder<ARMEmulator<DarwinFil
 
     public DarwinEmulatorBuilder addEnv(String env) {
         envList.add(env);
+        return this;
+    }
+
+    /**
+     * Takes the libraries of the system and their files from the firmware of a device, in place of those of iOS 7.1 that unidbg has.
+     *
+     * @param directory with the files of iOS 12 for arm64 at their paths, which native/ios/shared_cache/extract_firmware.sh takes
+     *                  out of an IPSW. The libraries are all in System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64.
+     */
+    public DarwinEmulatorBuilder setFirmware(File directory) {
+        if (!is64Bit) {
+            throw new UnsupportedOperationException("The firmware of a 32-bit system");
+        }
+        envList.add(DarwinARM64Emulator.FIRMWARE_ENV + directory.getAbsolutePath());
         return this;
     }
 

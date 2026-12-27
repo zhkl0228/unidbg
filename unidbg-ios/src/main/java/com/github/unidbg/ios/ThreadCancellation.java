@@ -8,7 +8,9 @@ import com.github.unidbg.unix.syscall.SyscallNames;
 import com.github.unidbg.unix.thread.CallWaiter;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The part of the kernel in pthread_cancel: a call that waits ends with EINTR once its thread is cancelled, and so does the
@@ -32,7 +34,7 @@ final class ThreadCancellation {
 
     private final SyscallNames names;
     private final Map<Integer, State> states = new HashMap<>(); // by the id of the thread, 0 for the main one
-    private final Map<Integer, Integer> waits = new HashMap<>(); // the last call of each thread that let the others run
+    private final Set<Integer> cancellable = new HashSet<>(); // the threads that wait in a cancellation point
 
     ThreadCancellation(SyscallNames names) {
         this.names = names;
@@ -45,21 +47,28 @@ final class ThreadCancellation {
     /**
      * Those that have a twin for the library itself, which goes on, and the wait for a condition.
      */
-    private boolean isCancellationPoint(int NR) {
+    boolean isCancellationPoint(int NR) {
         String name = names.get(NR);
         return "psynch_cvwait".equals(name) || names.contains(name + "_nocancel");
     }
 
     /**
-     * @return whether the call that a thread makes fails with EINTR at once
+     * @return whether a cancellation point that the thread calls fails with EINTR at once
      */
-    boolean endsCall(int tid, int NR) {
+    boolean endsCall(int tid) {
         State state = states.get(tid);
-        return state != null && state.isPending() && isCancellationPoint(NR);
+        return state != null && state.isPending();
     }
 
-    void onWait(int tid, int NR) {
-        waits.put(tid, NR);
+    /**
+     * @param cancellationPoint whether the call is one that lets the other threads run
+     */
+    void onWait(int tid, boolean cancellationPoint) {
+        if (cancellationPoint) {
+            cancellable.add(tid);
+        } else {
+            cancellable.remove(tid);
+        }
     }
 
     void mark(int tid, Task thread) {
@@ -69,7 +78,7 @@ final class ThreadCancellation {
         }
         state.marked = true;
         Waiter waiter = AbstractSignals.getWaiter(thread);
-        if (state.isPending() && waiter instanceof CallWaiter && isCancellationPoint(waits.get(tid))) {
+        if (state.isPending() && waiter instanceof CallWaiter && cancellable.contains(tid)) {
             ((CallWaiter) waiter).interrupt();
         }
     }
@@ -94,7 +103,7 @@ final class ThreadCancellation {
 
     void remove(int tid) {
         states.remove(tid);
-        waits.remove(tid);
+        cancellable.remove(tid);
     }
 
 }

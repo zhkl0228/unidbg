@@ -27,6 +27,7 @@ public class Signals extends AbstractSignals<SigAction> {
 
     private static final int SIGILL = 4;
     private static final int SIGTRAP = 5;
+    private static final int SIGABRT = 6;
     private static final int SIGKILL = 9;
     private static final int SIGBUS = 10;
     private static final int SIGSEGV = 11;
@@ -57,8 +58,14 @@ public class Signals extends AbstractSignals<SigAction> {
     private static final int BUS_ADRALN = 1;
     private static final int ILL_ILLTRP = 2;
 
-    public Signals(Emulator<?> emulator) {
+    private final Runnable abort;
+
+    /**
+     * @param abort what SIGABRT does without a handler
+     */
+    public Signals(Emulator<?> emulator, Runnable abort) {
         super(emulator, IGNORED_BY_DEFAULT, bit(SIGSEGV) | bit(SIGBUS));
+        this.abort = abort;
     }
 
     /**
@@ -124,6 +131,9 @@ public class Signals extends AbstractSignals<SigAction> {
         }
         SigAction action = getAction(signum);
         if (action == null || !action.hasHandler()) {
+            if (signum == SIGABRT) {
+                abort.run();
+            }
             if (signum != SIGCONT) {
                 log.warn("Signal {} has no handler, on a device it ends or stops the process. It goes on, LR={}", signum, emulator.getContext().getLRPointer());
             }

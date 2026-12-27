@@ -4,7 +4,7 @@ package com.github.unidbg.ios;
  * The time of mach_absolute_time, whose ticks are longer than a nanosecond: the counter of a device runs at 24 MHz. Swift
  * takes that for granted.
  */
-final class MachTime {
+public final class MachTime {
 
     /**
      * How many nanoseconds a tick has is the first by the second.
@@ -18,7 +18,7 @@ final class MachTime {
         return nanos / NUMER * DENOM + nanos % NUMER * DENOM / NUMER;
     }
 
-    static long toNanos(long ticks) {
+    public static long toNanos(long ticks) {
         return ticks / DENOM * NUMER + ticks % DENOM * NUMER / DENOM;
     }
 

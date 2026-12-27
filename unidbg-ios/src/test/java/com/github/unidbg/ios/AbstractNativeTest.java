@@ -29,8 +29,7 @@ abstract class AbstractNativeTest {
         Locale.setDefault(Locale.US); // the guest has the language and the region of the host, and the texts of errors go by them
     }
 
-    private final String libraryName;
-
+    String libraryName;
     boolean threads = true;
     String loadedBefore; // another library
     String systemVersion = "7.1.2";

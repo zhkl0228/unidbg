@@ -128,13 +128,27 @@ public enum DarwinVolume {
         return directory && !temporary ? 0 : DarwinFileIO.PROTECTION_CLASS_D;
     }
 
-    static boolean isMountPoint(String path) {
+    /**
+     * @return the volume that is mounted there, or null
+     */
+    public static DarwinVolume getMounted(String path) {
         for (DarwinVolume volume : values()) {
             if (volume.mountPoint.equals(path)) {
-                return true;
+                return volume;
             }
         }
-        return false;
+        return null;
+    }
+
+    static boolean isMountPoint(String path) {
+        return getMounted(path) != null;
+    }
+
+    /**
+     * @return null when it has none
+     */
+    public String getVolumeName() {
+        return volumeName;
     }
 
     public String getMountPoint() {

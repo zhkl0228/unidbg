@@ -3,6 +3,7 @@ package com.github.unidbg.ios.mach;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.pointer.UnidbgPointer;
+import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,16 +36,16 @@ public final class MachMessenger implements Mach {
     }
 
     /**
-     * Where the header has its fields: msgh_bits, msgh_size, msgh_remote_port, msgh_local_port, msgh_reserved and msgh_id
+     * Where the header has its fields: msgh_bits, msgh_size, msgh_remote_port, msgh_local_port, msgh_voucher_port and msgh_id
      */
     private static final int SIZE_OFFSET = 4;
     private static final int REMOTE_PORT_OFFSET = 8;
     private static final int LOCAL_PORT_OFFSET = 12;
-    private static final int RESERVED_OFFSET = 16;
+    private static final int VOUCHER_PORT_OFFSET = 16;
     private static final int ID_OFFSET = 20;
 
     private static final int DESCRIPTOR_TYPE_OFFSET = 11; // of each kind of them
-    private static final int MACH_MSGH_BITS_PORTS = 0xffff;
+    private static final int MACH_MSGH_BITS_PORTS = 0xffffff;
 
     private static final int REPLY_SIZE = 0x1000; // is enough for each reply of the server
 
@@ -53,22 +54,36 @@ public final class MachMessenger implements Mach {
     private final MachPort task;
     private final Server server;
     private final PortRequests portRequests;
+    private final TaskRequests taskRequests;
     private final int[] sender;
 
     private UnidbgPointer serverBuffer;
     private int serverBufferSize;
 
     /**
-     * @param task the port of the process, which its requests on ports are for
+     * @param task         the port of the process, which its requests on ports are for
+     * @param taskRequests answers a part of the messages to the kernel, null when the server gets them all
      */
-    public MachMessenger(Emulator<?> emulator, PortSpace ports, MachPort task, Server server) {
+    public MachMessenger(Emulator<?> emulator, PortSpace ports, MachPort task, TaskRequests taskRequests, Server server) {
         this.emulator = emulator;
         this.ports = ports;
         this.task = task;
         this.server = server;
         this.portRequests = new PortRequests(ports);
+        this.taskRequests = taskRequests;
         // The uid and gid, then the audit id, both ids twice, the pid, the audit session and the version of the pid
         this.sender = new int[]{0, 0, -1, 0, 0, 0, 0, emulator.getPid(), 0, 1};
+    }
+
+    /**
+     * @return what the receivers of its messages are told of the process: audit_token_t
+     */
+    public int[] getAuditToken() {
+        return Arrays.copyOfRange(sender, 2, sender.length);
+    }
+
+    public TaskRequests getTaskRequests() {
+        return taskRequests;
     }
 
     public PortSpace getPorts() {
@@ -91,6 +106,9 @@ public final class MachMessenger implements Mach {
             byte[] data = getData(buffer, sendSize);
             MachMessage message = copyIn(data, option, deallocations);
             log.debug("send message={}", message);
+            if (log.isTraceEnabled()) {
+                log.trace("send body={}", Inspector.inspectString(message.body, message.toString()));
+            }
             if (message.destination.port.isOutside()) {
                 int result = request(message, data);
                 if (result == MACH_MSG_SUCCESS) {
@@ -133,9 +151,14 @@ public final class MachMessenger implements Mach {
         int reply = header.getInt(LOCAL_PORT_OFFSET);
         int destinationDisposition = bits & 0xff;
         int replyDisposition = bits >> 8 & 0xff;
+        int voucher = header.getInt(VOUCHER_PORT_OFFSET);
+        int voucherDisposition = bits >> 16 & 0xff;
         if ((bits & ~(MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS_PORTS)) != 0 || !isSend(destinationDisposition) ||
                 (replyDisposition == 0 ? reply != MACH_PORT_NULL : !isSend(replyDisposition))) {
             throw new MachException(MACH_SEND_INVALID_HEADER);
+        }
+        if (voucherDisposition != 0 && !ports.canCopyInVoucher(voucher, voucherDisposition)) {
+            throw new MachException(MACH_SEND_INVALID_VOUCHER);
         }
         PortRight[] rights = ports.copyInHeader(destination, destinationDisposition, reply, replyDisposition);
         if ((option & MACH_SEND_NOTIFY) != 0 && rights[0].type == MACH_MSG_TYPE_MOVE_SEND && !rights[0].port.isOutside() && rights[0].port.isFull()) {
@@ -144,7 +167,8 @@ public final class MachMessenger implements Mach {
         boolean complex = (bits & MACH_MSGH_BITS_COMPLEX) != 0;
         byte[] body = Arrays.copyOfRange(data, MachMessage.HEADER_SIZE, data.length);
         List<MessageDescriptor> descriptors = new ArrayList<>();
-        MachMessage message = new MachMessage(header.getInt(ID_OFFSET), header.getInt(RESERVED_OFFSET), complex, rights[0], rights[1], body, descriptors, sender);
+        MachMessage message = new MachMessage(header.getInt(ID_OFFSET), voucherDisposition == 0 ? voucher : MACH_PORT_NULL, complex, rights[0], rights[1],
+                voucherDisposition == 0 ? PortRight.NONE : copyInRight(voucher, voucherDisposition), body, descriptors, sender);
         if (complex) {
             try {
                 copyInDescriptors(ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN), descriptors, deallocations);
@@ -238,9 +262,10 @@ public final class MachMessenger implements Mach {
      */
     private int request(MachMessage request, byte[] data) {
         request.releaseDestination();
+        request.voucher.release();
         MachPort port = request.destination.port;
         MachService service = port.getService();
-        MachMessage reply = service != null ? service.handle(request) : port == task ? portRequests.handle(request) : null;
+        MachMessage reply = service != null ? service.handle(request) : askKernel(port, request);
         if (reply == null) {
             if (service != null) {
                 return MACH_MSG_SUCCESS;
@@ -262,6 +287,14 @@ public final class MachMessenger implements Mach {
             reply.releaseContents();
         }
         return MACH_MSG_SUCCESS;
+    }
+
+    /**
+     * @return null when the server knows the message
+     */
+    private MachMessage askKernel(MachPort port, MachMessage request) {
+        MachMessage reply = port == task ? portRequests.handle(request) : null;
+        return reply == null && taskRequests != null ? taskRequests.handle(request) : reply;
     }
 
     private UnidbgPointer getServerBuffer(byte[] data) {
@@ -293,22 +326,39 @@ public final class MachMessenger implements Mach {
     void giveBack(MachMessage message, Pointer buffer) {
         int destination = ports.copyOut(message.destination);
         int reply = ports.copyOut(message.reply);
-        write(message, buffer, message.destination.type | message.reply.type << 8, destination, reply);
+        write(message, buffer, message.destination.type | message.reply.type << 8, destination, reply, true);
     }
 
     /**
      * Writes the header and the body with what the message carries.
+     *
+     * @param wantsVoucher whether the process gets the voucher
      */
-    private void write(MachMessage message, Pointer buffer, int bits, int remotePort, int localPort) {
-        writeHeader(message, buffer, bits | (message.complex ? MACH_MSGH_BITS_COMPLEX : 0), message.getSize(), remotePort, localPort);
+    private void write(MachMessage message, Pointer buffer, int bits, int remotePort, int localPort, boolean wantsVoucher) {
+        int voucherPort = message.reserved;
+        if (wantsVoucher) {
+            bits |= message.voucher.type << 16;
+            voucherPort |= ports.copyOut(message.voucher);
+        } else {
+            message.voucher.release();
+        }
+        writeHeader(message, buffer, bits | (message.complex ? MACH_MSGH_BITS_COMPLEX : 0), message.getSize(), remotePort, localPort, voucherPort);
         ByteBuffer body = ByteBuffer.wrap(message.body).order(ByteOrder.LITTLE_ENDIAN);
         message.descriptors.forEach(descriptor -> descriptor.copyOut(emulator, ports, body));
         buffer.write(MachMessage.HEADER_SIZE, message.body, 0, message.body.length);
     }
 
-    private static void writeHeader(MachMessage message, Pointer buffer, int bits, int size, int remotePort, int localPort) {
-        byte[] header = MachMessage.allocate(MachMessage.HEADER_SIZE).putInt(bits).putInt(size).putInt(remotePort).putInt(localPort).putInt(message.reserved).putInt(message.id).array();
+    private static void writeHeader(MachMessage message, Pointer buffer, int bits, int size, int remotePort, int localPort, int voucherPort) {
+        byte[] header = MachMessage.allocate(MachMessage.HEADER_SIZE).putInt(bits).putInt(size).putInt(remotePort).putInt(localPort).putInt(voucherPort).putInt(message.id).array();
         buffer.write(0, header, 0, header.length);
+    }
+
+    /**
+     * @return how large a buffer has to be for the first message of a port that has one
+     */
+    public int getReceiveSize(MachPort port, int option) {
+        MachMessage message = port.peek();
+        return message.getSize() + createTrailer(message, port, option).length;
     }
 
     public int receive(MachPort port, long address, int option, int size) {
@@ -338,11 +388,11 @@ public final class MachMessenger implements Mach {
         int bits = message.reply.type | message.destination.type << 8;
         if (tooLarge) { // only the header is left of it
             message.releaseContents();
-            writeHeader(message, buffer, bits | (message.complex ? MACH_MSGH_BITS_COMPLEX : 0), MachMessage.HEADER_SIZE, message.reply.name, port.getName());
+            writeHeader(message, buffer, bits | (message.complex ? MACH_MSGH_BITS_COMPLEX : 0), MachMessage.HEADER_SIZE, message.reply.name, port.getName(), message.reserved);
             buffer.write(MachMessage.HEADER_SIZE, trailer, 0, trailer.length);
             return MACH_RCV_TOO_LARGE;
         }
-        write(message, buffer, bits, ports.copyOut(message.reply), port.getName());
+        write(message, buffer, bits, ports.copyOut(message.reply), port.getName(), (option & MACH_RCV_VOUCHER) != 0);
         buffer.write(message.getSize(), trailer, 0, trailer.length);
         return MACH_MSG_SUCCESS;
     }

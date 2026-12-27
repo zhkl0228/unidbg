@@ -139,13 +139,13 @@ take out what gets done, and add what a change leaves open.
 - What is told about a volume, such as how much of it is free, is that of an iPhone 5s and never changes.
 - `/var`, `/etc` and `/tmp` are directories, where a device has links to those in `/private`. A file is found under both names,
   but `lstat` tells of no link, `realpath` and `F_GETPATH` keep `/var`, and a list of `/private/var` misses what is in `/var`.
-- A signal without a handler does not end or stop the process, `SIGPIPE` neither: the log warns of it.
+- A signal without a handler does not end or stop the process, `SIGPIPE` neither: the log warns of it. Only `SIGABRT` ends the call.
 - A fault goes to the handler of the signal only: `task_set_exception_ports` succeeds without an effect, so a crash reporter
   that waits for Mach exceptions hears of none.
 - Of the system calls since iOS 8 there are those with a path that is relative to a directory (`openat` to `setattrlistat`),
-  `ulock_wait`, `ulock_wake`, `thread_selfusage`, `preadv`, `pwritev`, `getentropy`, `renameatx_np` and `sysctlbyname`. What
-  else a program calls without a function of the library fails with `ENOSYS`, such as `clonefileat`, `kevent_qos`,
-  `os_fault_with_payload` and `pselect`, and the log warns of it.
+  `ulock_wait`, `ulock_wake`, `thread_selfusage`, `preadv`, `pwritev`, `getentropy`, `renameatx_np`, `sysctlbyname`,
+  `kevent_qos`, `kevent_id` and `persona`. What else a program calls without a function of the library fails with `ENOSYS`, such as
+  `clonefileat` and `os_fault_with_payload`, and the log warns of it.
 - There is only one process, which can neither make another nor become one: `fork` and `posix_spawn` fail with `EPERM`, or with
   `ENOSYS` when the process is not in a sandbox.
 - What `setrlimit`, `setpriority` and `setiopolicy_np` set is only told. `aio_read` and the like are done before they return.
@@ -233,11 +233,12 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
 - `EVFILT_VNODE` only tells of what the guest does to a file, not of what the host does. For messages, of UDP or `AF_UNIX`,
   the low water mark of `NOTE_LOWAT` is ignored. A kqueue never tells of the end of the standard input, and a poll always
   tells that there is some.
-- Launchd knows the services `notifyd`, `configd`, `securityd` and the system log only, and of the log nothing but the
-  messages in `mach_msg_trap`. `NSFileCoordinator` does nothing, by a default in `.GlobalPreferences.plist`, as there is no
+- For the libraries of iOS 7.1 launchd knows the services `notifyd`, `configd`, `securityd` and the system log only, and of the log
+  nothing but the messages in `mach_msg_trap`. `NSFileCoordinator` does nothing, by a default in `.GlobalPreferences.plist`, as there is no
   `filecoordinationd`.
-- `thread_get_state`, `thread_info` and the other requests about a thread tell of the one that runs, whatever port they
-  are sent to, and `task_threads` gives no threads.
+- `thread_get_state` has the general registers only, a thread that suspends itself goes on, and there is no `task_suspend`.
+  What `host_statistics` tells of the memory of the system, and `task_info` of faults, messages and system calls, are the
+  numbers that a device had once.
 - What libdispatch has since iOS 8 is made with the functions of iOS 7.1: the assertions about the current queue do not check
   anything, a class of the quality of service changes nothing, a queue that should be inactive at first is active at once,
   and a workloop is a serial queue. A source of the type `DISPATCH_SOURCE_TYPE_DATA_REPLACE` ends the program.
@@ -359,48 +360,35 @@ loads as it is, so far of `CFNetwork`, `Security` and `SystemConfiguration`.
   not do that: the cache of a firmware has no such pages.
 - Converting `CoreTelephony` failed at a pointer that is not understood yet. `UIKit` and `CoreGraphics` were not tried.
 
-### The dyld shared cache of a device
+### The libraries of a firmware
 
-Loading the cache of a real system in place of the libraries of iOS 7.1 and of the stand-ins is feasible for iOS 12. It was
-tried in December 2026 with that of iOS 12.5.8 for the iPhone 5s (one file of 1.2 GB, arm64, 1433 images) and a probe of 200
-lines, on unicorn2 and in part on dynarmic. It would replace most of the two sections above with the code of Apple.
+`setFirmware` of `DarwinApp.Builder` and `DarwinEmulatorBuilder` runs a target on the dyld shared cache of iOS 12.5.8 for the
+iPhone 5s in place of the libraries of iOS 7.1 and the stand-ins. `SharedCacheLoader` maps the cache at its own address and
+initializes the images that the target needs, and the daemons that its libraries ask are played in Java. Of the tests for the
+libraries of iOS 7.1 two thirds pass with it. The others are built for a newer system than 12.5, or expect what iOS 7.1 has.
 
-What the probe has shown:
-
-- The cache maps at its own address, `0x180000000`, which is free. The 12.4 million pointers of its data (slide info version
-  2) take 0.2 seconds to decode and all of it 0.5 seconds to copy, once per emulator. Its images are bound to each other
-  already, so there is nothing to look up, and only those that the target needs have to be initialized: 58 for Foundation, 235
-  for UIKit.
-- Functions that need no initialization run at once (`strlen`, `crc32`, `CC_SHA256`). With what follows made up by the probe,
-  so do `libSystem` for the most part, `libobjc`, which takes the classes of the 58 images, and Foundation: strings, `NSUUID`
-  and `NSProcessInfo` answer rightly.
-
-What it takes:
-
-- A commpage at `0xfffffc000`, the system calls `sysctlbyname` (274) with `kern.osvariant_status` and `getentropy` (500), and
-  the mach traps `thread_get_special_reply_port` (50) and `host_create_mach_voucher` (70). `bsdthread_register` has to tell
-  of the features of the work queues, without which libdispatch stops (seen with `NSISO8601DateFormatter`).
-- Of what `libdyld` asks for with `_dyld_func_lookup`: `__dyld_objc_notify_register`, `__dyld_get_shared_cache_range`,
-  `__dyld_get_image_header_containing_address`, `__dyld_process_is_restricted`, `__dyld_register_for_image_loads` and
-  `__dyld_is_memory_immutable`.
-- `MachOLoader` has to take an image that is mapped and bound already, with its symbols in the common `__LINKEDIT`, and to
-  leave out the patches for the libraries of iOS 7.1 and the `override` ones.
-- XPC is where the probe ends: `NSLocale` asks `launchd` for `notifyd`, and `NSUserDefaults` waits for good, which was not
-  followed further. The daemons have to be played, as `mDNSResponder` is, each with a protocol of its own to sample. This is
-  likely most of the work, and what UIKit, the keychain and CFNetwork need of it is not known yet.
-
-What speaks against more than that:
-
-- The cache belongs to Apple and is too large to ship. A harness has to name the file, taken from the IPSW of the user, so
-  the libraries of iOS 7.1 have to stay for all the others.
+- No other version was tried, neither another one of iOS 12.
+- `UIApplicationMain` fails, as `backboardd` is not there: `run()` of an app ends with the exception of `BackBoardServices`. The
+  functions and methods of an app that is only loaded can be called.
+- These daemons are asked and not there: `logd`, `cfprefsd` (CoreFoundation reads and writes the files itself then), `pasted` for
+  the pasteboard, `containermanagerd`, `profiled` and `backboardd`. The interfaces of those that are there throw or fail with
+  a WARN for what no library has asked so far.
+- The WiFi network, the right to use the location, which nobody was asked for yet, and the finger that is always the right one are
+  fixed. The carrier, its SIM and the identifiers of `UIDevice` and `ASIdentifierManager` can be set.
+- `os_log` only writes to the standard error with `OS_ACTIVITY_DT_MODE` in the environment, and `NSLog` always.
+- The volumes are still those of iOS 7.1.2, HFS with its name, and `nw_path_has_dns` tells that there is no server for names.
+- `TCP_INFO` tells of no round trip times and counts a packet for each call.
 - Every emulator has a copy of 1 GB, as a `Backend` cannot map the memory of a file. `uc_mem_map_ptr` of unicorn2, KVM and the
   hypervisor could, and then share what is not written.
+- Inside of the cache the images are bound to each other already, so a `HookListener` sees only the symbols of the target. An
+  inline hook reaches the others.
+
+What speaks against newer systems:
+
 - iOS 16 (seen in 16.7.11 for the iPhone X, still arm64) has no `_dyld_func_lookup` any more: `libdyld` calls a C++ object of
   dyld 4 through its table of methods, and iOS 18 another one again. Its cache is split into many files.
 - From the A12 on the cache is arm64e, with slide info version 5 for new systems (seen in macOS 27.2, 7.3 GB of addresses).
   Its pointers have to be signed, or the checks left out.
-
-So iOS 12 for a start, with Foundation as the aim, then daemon by daemon.
 
 ## Backends
 

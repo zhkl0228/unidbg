@@ -21,10 +21,16 @@ import com.sun.jna.Pointer;
 import unicorn.UnicornConst;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URL;
+import java.util.Arrays;
 import java.util.Collection;
 
 public class DarwinARM64Emulator extends AbstractARM64Emulator<DarwinFileIO> {
+
+    /** Tells the constructor, which makes the memory, of the directory. The guest does not get it. */
+    static final String FIRMWARE_ENV = "unidbg_firmware=";
 
     protected DarwinARM64Emulator(String processName, File rootDir, Collection<BackendFactory> backendFactories, String... envs) {
         super(processName, rootDir, Family.iOS, backendFactories, envs);
@@ -77,12 +83,22 @@ public class DarwinARM64Emulator extends AbstractARM64Emulator<DarwinFileIO> {
 
     @Override
     protected Memory createMemory(UnixSyscallHandler<DarwinFileIO> syscallHandler, String[] envs) {
+        for (String env : envs) {
+            if (env.startsWith(FIRMWARE_ENV)) {
+                String[] others = Arrays.stream(envs).filter(e -> !e.equals(env)).toArray(String[]::new);
+                try {
+                    return new SharedCacheLoader(this, syscallHandler, others, new File(env.substring(FIRMWARE_ENV.length())));
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }
+        }
         return new MachOLoader(this, syscallHandler, envs);
     }
 
     @Override
     protected Dlfcn createDyld(SvcMemory svcMemory) {
-        return new Dyld64((MachOLoader) memory, svcMemory);
+        return memory instanceof SharedCacheLoader ? new SharedCacheDyld((SharedCacheLoader) memory, svcMemory) : new Dyld64((MachOLoader) memory, svcMemory);
     }
 
     @Override

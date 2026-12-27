@@ -7,36 +7,81 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * How libxpc writes a dictionary into a message: each value has its type before it, and takes a multiple of 4 bytes.
  */
 final class XpcDictionary {
 
-    private static final int MAGIC = 0x58504321; // !CPX
-    private static final int VERSION = 4;
+    /**
+     * What comes first in a message: the magic, and the version.
+     */
+    enum Format {
 
+        IOS_7(0x58504321, 4), // !CPX
+        IOS_8(0x40585043, 5); // CPX@, and all the rest is the same
+
+        final int magic, version;
+
+        Format(int magic, int version) {
+            this.magic = magic;
+            this.version = version;
+        }
+
+        private static Format read(ByteBuffer buffer) {
+            int magic = buffer.getInt(), version = buffer.getInt();
+            for (Format format : values()) {
+                if (magic == format.magic && version == format.version) {
+                    return format;
+                }
+            }
+            throw new UnsupportedOperationException(Inspector.inspectString(buffer.array(), "Unknown format of an XPC message"));
+        }
+
+        /**
+         * @return the format of a message, for a reply to it
+         */
+        static Format of(byte[] message) {
+            return read(ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN));
+        }
+    }
+
+    private static final int NULL = 0x1000; // only the type
     private static final int BOOLEAN = 0x2000;
     private static final int INT64 = 0x3000;
     private static final int UINT64 = 0x4000;
     private static final int DOUBLE = 0x5000;
     private static final int DATA = 0x8000;
     private static final int STRING = 0x9000;
+    private static final int UUID = 0xa000;
+    private static final int MACH_SEND = 0xd000;
     private static final int ARRAY = 0xe000;
     private static final int DICTIONARY = 0xf000;
 
     private XpcDictionary() {
     }
 
+    /**
+     * An integer without a sign, which libxpc does not take for one that has it.
+     */
+    static final class Unsigned {
+
+        final long value;
+
+        Unsigned(long value) {
+            this.value = value;
+        }
+    }
+
     @SuppressWarnings("unchecked")
     static Map<String, Object> parse(byte[] message) {
         ByteBuffer buffer = ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN);
-        if (buffer.getInt() != MAGIC || buffer.getInt() != VERSION) {
-            throw new UnsupportedOperationException(Inspector.inspectString(message, "Unknown format of an XPC message"));
-        }
+        Format.read(buffer);
         Map<String, Object> dictionary = (Map<String, Object>) read(buffer);
         if (buffer.hasRemaining()) {
             throw new IllegalStateException(Inspector.inspectString(message, "XPC message has " + buffer.remaining() + " bytes more"));
@@ -47,6 +92,8 @@ final class XpcDictionary {
     private static Object read(ByteBuffer buffer) {
         int type = buffer.getInt();
         switch (type) {
+            case NULL:
+                return null;
             case BOOLEAN:
                 return buffer.getInt() != 0;
             case INT64:
@@ -60,6 +107,8 @@ final class XpcDictionary {
                 int size = buffer.getInt();
                 return new String(readBytes(buffer, size), 0, size - 1, StandardCharsets.UTF_8);
             }
+            case UUID:
+                return readUUID(buffer);
             case ARRAY: {
                 int end = buffer.getInt() + buffer.position();
                 int count = buffer.getInt();
@@ -84,6 +133,10 @@ final class XpcDictionary {
             default:
                 throw new UnsupportedOperationException(Inspector.inspectString(buffer.array(), "Unknown type 0x" + Integer.toHexString(type) + " at " + (buffer.position() - 4)));
         }
+    }
+
+    private static UUID readUUID(ByteBuffer buffer) {
+        return new UUID(Long.reverseBytes(buffer.getLong()), Long.reverseBytes(buffer.getLong()));
     }
 
     private static void checkEnd(ByteBuffer buffer, int end) {
@@ -113,15 +166,39 @@ final class XpcDictionary {
         buffer.position((buffer.position() + 3) & -4);
     }
 
-    static byte[] serialize(Map<String, Object> dictionary) {
+    /**
+     * @return the message with a dictionary, which may have rights to ports among its values
+     */
+    static MachMessage createMessage(Format format, int id, PortRight destination, Map<String, Object> dictionary, int[] sender) {
         Writer writer = new Writer();
-        writer.putInt(MAGIC);
-        writer.putInt(VERSION);
+        writer.putInt(format.magic);
+        writer.putInt(format.version);
         writer.write(dictionary);
-        return writer.toByteArray();
+        int count = writer.rights.size();
+        if (count == 0) {
+            return new MachMessage(id, 0, false, destination, PortRight.NONE, PortRight.NONE, writer.toByteArray(), Collections.emptyList(), sender);
+        }
+        ByteBuffer body = MachMessage.allocate(4 + count * MessageDescriptor.Right.SIZE + writer.size()).putInt(count);
+        List<MessageDescriptor> descriptors = new ArrayList<>();
+        for (PortRight right : writer.rights) {
+            descriptors.add(new MessageDescriptor.Right(body.position(), right));
+            body.position(body.position() + MessageDescriptor.Right.SIZE);
+        }
+        body.put(writer.toByteArray());
+        return new MachMessage(id, 0, true, destination, PortRight.NONE, PortRight.NONE, body.array(), descriptors, sender);
     }
 
     private static class Writer extends ByteArrayOutputStream {
+
+        private final List<PortRight> rights; // which go into descriptors, in this order
+
+        Writer() {
+            this(new ArrayList<>());
+        }
+
+        private Writer(List<PortRight> rights) {
+            this.rights = rights;
+        }
 
         void putInt(int value) {
             putBytes(MachMessage.allocate(4).putInt(value).array());
@@ -156,6 +233,12 @@ final class XpcDictionary {
             } else if (value instanceof Long) {
                 putInt(INT64);
                 putLong((Long) value);
+            } else if (value instanceof Unsigned) {
+                putInt(UINT64);
+                putLong(((Unsigned) value).value);
+            } else if (value instanceof PortRight) {
+                putInt(MACH_SEND);
+                rights.add((PortRight) value);
             } else if (value instanceof byte[]) {
                 byte[] data = (byte[]) value;
                 putInt(DATA);
@@ -167,11 +250,11 @@ final class XpcDictionary {
                 putInt(text.length);
                 putBytes(text);
             } else if (value instanceof List) {
-                Writer content = new Writer();
+                Writer content = new Writer(rights);
                 ((List<?>) value).forEach(content::write);
                 putContainer(ARRAY, ((List<?>) value).size(), content);
             } else if (value instanceof Map) {
-                Writer content = new Writer();
+                Writer content = new Writer(rights);
                 ((Map<?, ?>) value).forEach((key, element) -> {
                     content.putBytes(toBytes((String) key));
                     content.write(element);

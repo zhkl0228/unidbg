@@ -1,5 +1,7 @@
 package com.github.unidbg.ios;
 
+import com.dd.plist.NSDictionary;
+import com.dd.plist.PropertyListParser;
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ARM;
@@ -23,17 +25,37 @@ import com.github.unidbg.ios.file.PipedFileIO;
 import com.github.unidbg.ios.file.ReceiveWaiter;
 import com.github.unidbg.ios.file.SimpleFileIO;
 import com.github.unidbg.ios.file.SocketIO;
+import com.github.unidbg.ios.kevent.KEventFormat;
 import com.github.unidbg.ios.kevent.KQueue;
+import com.github.unidbg.ios.kevent.MessageArea;
+import com.github.unidbg.ios.mach.AuthenticationService;
+import com.github.unidbg.ios.mach.CaptiveService;
+import com.github.unidbg.ios.mach.CellularPolicyService;
+import com.github.unidbg.ios.mach.CommCenterServer;
+import com.github.unidbg.ios.mach.CommCenterService;
 import com.github.unidbg.ios.mach.DynamicStore;
+import com.github.unidbg.ios.mach.GestaltService;
 import com.github.unidbg.ios.mach.Mach;
+import com.github.unidbg.ios.iokit.Battery;
+import com.github.unidbg.ios.iokit.Registry;
+import com.github.unidbg.ios.mach.IOKitServer;
+import com.github.unidbg.ios.mach.IdentifierService;
+import com.github.unidbg.ios.mach.Launchd;
+import com.github.unidbg.ios.mach.LocationService;
 import com.github.unidbg.ios.mach.MachMessage;
 import com.github.unidbg.ios.mach.MachMessenger;
 import com.github.unidbg.ios.mach.MachPort;
 import com.github.unidbg.ios.mach.NotificationCenter;
+import com.github.unidbg.ios.mach.Telephony;
+import com.github.unidbg.ios.mach.TypeService;
 import com.github.unidbg.ios.mach.PortSpace;
+import com.github.unidbg.ios.mach.PowerService;
+import com.github.unidbg.ios.mach.RenderServer;
 import com.github.unidbg.ios.mach.SemaphorePort;
+import com.github.unidbg.ios.mach.TaskRequests;
 import com.github.unidbg.ios.mach.ThreadPort;
 import com.github.unidbg.ios.security.SecurityService;
+import com.github.unidbg.ios.security.TrustService;
 import com.github.unidbg.ios.signal.SigAction;
 import com.github.unidbg.ios.signal.Signals;
 import com.github.unidbg.ios.syscall.Credentials;
@@ -46,12 +68,15 @@ import com.github.unidbg.ios.struct.kernel.HostStatisticsRequest;
 import com.github.unidbg.ios.struct.kernel.MachMsgHeader;
 import com.github.unidbg.ios.struct.kernel.MigReply;
 import com.github.unidbg.ios.struct.kernel.Pthread;
+import com.github.unidbg.ios.struct.kernel.PthreadRegistrationData;
 import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.ios.struct.attr.AttributeSet;
+import com.github.unidbg.ios.struct.kernel.Stat64;
 import com.github.unidbg.ios.struct.kernel.StatFS;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupReply;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupRequest;
 import com.github.unidbg.ios.thread.BsdThread;
+import com.github.unidbg.ios.thread.WorkqueueThread;
 import com.github.unidbg.ios.thread.SignalWaiter;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -79,6 +104,7 @@ import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.attribute.FileTime;
@@ -96,6 +122,7 @@ import java.util.function.IntBinaryOperator;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.IntUnaryOperator;
+import java.util.function.Supplier;
 import java.util.function.ToIntBiFunction;
 import java.util.function.ToIntFunction;
 
@@ -136,12 +163,23 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * @return the property list, or null for none
      */
     protected byte[] getEntitlements(Emulator<?> emulator) {
-        return ((MachOLoader) emulator.getMemory()).executableModule.getEntitlements();
+        MachOModule program = ((MachOLoader) emulator.getMemory()).executableModule;
+        return program == null ? null : program.getEntitlements();
     }
 
     /**
-     * Whether the process is in a sandbox, which denies it every operation that it asks about, as an app is. Programs of the system
-     * can be outside of one.
+     * Who the signature says that the executable is: the identifier of the bundle for an app.
+     *
+     * @return null for an executable that is not signed, or when only a library is loaded
+     */
+    protected String getSigningIdentifier(Emulator<?> emulator) {
+        MachOModule program = ((MachOLoader) emulator.getMemory()).executableModule;
+        return program == null ? null : program.getSigningIdentifier();
+    }
+
+    /**
+     * Whether the process is in a sandbox, which denies it every operation that it asks about except on its own files, as an app is.
+     * Programs of the system can be outside of one.
      */
     protected boolean isSandboxed() {
         return true;
@@ -177,10 +215,6 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         this.exitEndsCall = exitEndsCall;
     }
 
-    final boolean isExitEndsCall() {
-        return exitEndsCall;
-    }
-
     protected final void exit(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int status = context.getIntArg(0);
@@ -192,6 +226,17 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             emulator.attach().debug("exit status=" + status);
         }
         System.exit(status);
+    }
+
+    /**
+     * What SIGABRT does without a handler: it ends the call, as an invalid memory access does.
+     */
+    private void abort(Emulator<?> emulator) {
+        if (!exitEndsCall) {
+            System.err.println("abort");
+            emulator.attach().debug("abort() called");
+        }
+        throw new IllegalStateException("The guest called abort(), and may have written the reason to its standard error or its log");
     }
 
     private static final SyscallNames NAMES = new SyscallNames("/ios/syscalls.txt", 1);
@@ -213,10 +258,11 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
     }
 
-    private Credentials credentials;
+    Credentials credentials;
     private ProcessIds processIds;
     private IntervalTimers intervalTimers; // null before the first system call
     MachTraps machTraps;
+    private DescriptorGuards guards;
 
     /**
      * Fills {@link #syscalls}, with the first system call: then the emulator is there.
@@ -240,6 +286,10 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         new NamedSemaphores(this, fdMap).addTo(syscalls);
         new AsynchronousFiles(this, fdMap).addTo(syscalls);
         new FileCalls(this, emulator, fdMap).addTo(syscalls);
+        syscalls.put("pselect", this::pselect);
+        syscalls.put("pselect_nocancel", this::pselect);
+        guards = new DescriptorGuards(this, emulator, fdMap);
+        guards.addTo(syscalls);
     }
 
     /**
@@ -573,15 +623,39 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             }
             waitMillis = TimeUnit.SECONDS.toMillis(seconds) + (micros + 999) / 1000;
         }
-        Selection selection = new Selection(nfds, context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3));
+        return select(emulator, nfds, context.getPointerArg(1), context.getPointerArg(2), context.getPointerArg(3), waitMillis, null);
+    }
+
+    /**
+     * That of the C library is this call since iOS 11.
+     */
+    private int pselect(Emulator<?> emulator, Arguments arguments) {
+        int nfds = arguments.getInt(0);
+        TimeSpec timeout = TimeSpec.createTimeSpec(emulator, arguments.getOptionalPointer(4));
+        if (nfds < 0 || timeout != null && !timeout.isValid()) {
+            return -UnixEmulator.EINVAL;
+        }
+        return select(emulator, nfds, arguments.getOptionalPointer(1), arguments.getOptionalPointer(2), arguments.getOptionalPointer(3), timeout == null ? -1 : timeout.toMillis(), arguments.getOptionalPointer(5));
+    }
+
+    /**
+     * @param waitMillis -1 for no limit
+     * @param mask       of the signals while it waits, null for that of the thread
+     */
+    private int select(Emulator<?> emulator, int nfds, Pointer readfds, Pointer writefds, Pointer exceptfds, long waitMillis, Pointer mask) {
+        Selection selection = new Selection(nfds, readfds, writefds, exceptfds);
         if (log.isDebugEnabled()) {
             log.debug("select nfds={}, {}, waitMillis={}", nfds, selection, waitMillis);
         }
         if (!selection.isOpen()) {
             return -UnixEmulator.EBADF;
         }
-        return waitForFiles(emulator, "select", () -> !selection.isOpen() || selection.isReady(),
-                () -> selection.isOpen() ? selection.finish() : -UnixEmulator.EBADF, waitMillis);
+        BooleanSupplier ready = () -> !selection.isOpen() || selection.isReady();
+        IntSupplier call = () -> selection.isOpen() ? selection.finish() : -UnixEmulator.EBADF;
+        if (mask != null && canWait(emulator)) {
+            return waitWithMask(emulator, new MaskedPollWaiter(getSignals(emulator), getCurrentThread(emulator), askInThread(emulator, ready), call, waitMillis), mask.getInt(0) & 0xffffffffL);
+        }
+        return waitForFiles(emulator, "select", ready, call, waitMillis);
     }
 
     protected final int accept(Emulator<?> emulator) {
@@ -841,6 +915,27 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             inode.post(DarwinInode.NOTE_ATTRIB);
         }
         return fd;
+    }
+
+    @Override
+    protected int fcntl(Emulator<?> emulator, int fd, int cmd, long arg) {
+        DarwinFileIO file = fdMap.get(fd);
+        if (file != null && hasNewerKernel()) {
+            switch (cmd) {
+                case DarwinFileIO.F_SETCONFINED:
+                    return guards.confine(file, (int) arg != 0);
+                case DarwinFileIO.F_GETCONFINED:
+                    return guards.isConfined(file) ? 1 : 0;
+            }
+        }
+        return super.fcntl(emulator, fd, cmd, arg);
+    }
+
+    @Override
+    protected final void onClosed(DarwinFileIO file) {
+        if (guards != null) {
+            guards.onClosed(file);
+        }
     }
 
     protected final int open_NOCANCEL(Emulator<DarwinFileIO> emulator) {
@@ -1499,6 +1594,22 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     private final Map<String, MachPort> services = new HashMap<>(); // of launchd
     private final Set<String> missingServices = new HashSet<>(); // that have been logged
     private DynamicStore dynamicStore;
+    private final Telephony telephony = new Telephony();
+    private final IdentifierService identifiers = new IdentifierService();
+
+    /**
+     * What the libraries of a firmware are told of the SIM and its network.
+     */
+    public final Telephony getTelephony() {
+        return telephony;
+    }
+
+    /**
+     * What the libraries of a firmware are told of the vendor of the app and for advertising.
+     */
+    public final IdentifierService getIdentifiers() {
+        return identifiers;
+    }
 
     /**
      * What SCDynamicStore reads and watches. Values that are to be other ones can be set before the process starts, or later.
@@ -1522,15 +1633,137 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             case LOGGER:
                 return new MachPort(name);
             case NotificationCenter.SERVICE_NAME:
-                return new MachPort(name, new NotificationCenter());
+                return new MachPort(name, new NotificationCenter(this::getFirstState));
             case SecurityService.SERVICE_NAME:
-                return new MachPort(name, new SecurityService(emulator.getFileSystem().getRootDir(), getEntitlements(emulator)));
+                return new MachPort(name, new SecurityService(emulator.getFileSystem().getRootDir(), parseEntitlements(emulator), hasNewerKernel()));
+            case TrustService.SERVICE_NAME:
+                return new MachPort(name, new TrustService());
             case DynamicStore.SERVICE_NAME:
                 return new MachPort(name, getDynamicStore());
+            case CommCenterService.SERVICE_NAME: // only the libraries of a firmware ask this one and those below
+                return new MachPort(name, new CommCenterService(telephony, registrySupplier));
+            case CommCenterServer.SERVICE_NAME:
+                return new MachPort(name, new CommCenterServer(telephony));
+            case IdentifierService.SERVICE_NAME:
+                return new MachPort(name, identifiers);
+            case CaptiveService.SERVICE_NAME:
+                return new MachPort(name, new CaptiveService());
+            case RenderServer.SERVICE_NAME:
+                return new MachPort(name, new RenderServer());
+            case TypeService.SERVICE_NAME:
+                return new MachPort(name, typeServiceSupplier.get());
+            case AuthenticationService.SERVICE_NAME:
+                return new MachPort(name, new AuthenticationService());
+            case LocationService.SERVICE_NAME:
+                return new MachPort(name, new LocationService());
+            case PowerService.SERVICE_NAME:
+                return new MachPort(name, new PowerService(registrySupplier));
+            case CellularPolicyService.SERVICE_NAME:
+                return new MachPort(name, new CellularPolicyService());
+            case GestaltService.SERVICE_NAME:
+                return new MachPort(name, new GestaltService(parseEntitlements(emulator), registrySupplier, telephony));
             default:
                 return null;
         }
     }
+
+    /**
+     * @return what the daemons of the system have set as the state of a notification
+     */
+    private long getFirstState(String notification) {
+        if (registrySupplier == null) {
+            return 0;
+        }
+        switch (notification) {
+            case "com.apple.system.powersources.percent":
+                return new Battery(registrySupplier.get()).getPercentState();
+            case "com.apple.system.powersources.timeremaining":
+                return new Battery(registrySupplier.get()).getTimeState();
+            default:
+                return 0;
+        }
+    }
+
+    private NSDictionary parseEntitlements(Emulator<?> emulator) {
+        byte[] entitlements = getEntitlements(emulator);
+        if (entitlements == null) {
+            return new NSDictionary();
+        }
+        try {
+            return (NSDictionary) PropertyListParser.parse(entitlements);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private MachPort lookUpService(Emulator<?> emulator, String serviceName) {
+        MachPort service = services.computeIfAbsent(serviceName, name -> findService(emulator, name));
+        if (service == null && missingServices.add(serviceName)) {
+            log.info("No such service: {}", serviceName);
+        }
+        return service;
+    }
+
+    static final String BOOTSTRAP_NAME = "bootstrap"; // among the servicePorts
+
+    /**
+     * Has the bootstrap port lead to a launchd that talks to the libxpc of iOS 8 and later, and the port of IOKit to the
+     * registry, which the library of a firmware asks the kernel for.
+     */
+    final void startServices(Emulator<DarwinFileIO> emulator) {
+        servicePorts.put(BOOTSTRAP_NAME, new MachPort(BOOTSTRAP_NAME, new Launchd(name -> lookUpService(emulator, name))));
+        registrySupplier = () -> getRegistry(emulator);
+        typeServiceSupplier = () -> createTypeService(emulator);
+        servicePorts.put(IOKitServer.PORT_NAME, new MachPort(IOKitServer.PORT_NAME, new IOKitServer(registrySupplier)));
+    }
+
+    private Supplier<TypeService> typeServiceSupplier; // null without a firmware, as the next one
+
+    private TypeService createTypeService(Emulator<DarwinFileIO> emulator) {
+        String program = emulator.getProcessName(), folder = program.substring(0, program.lastIndexOf('/') + 1);
+        boolean app = lookup(emulator, folder + "Info.plist").isSuccess();
+        return new TypeService(app ? folder.substring(0, folder.length() - 1) : null, path -> readFile(emulator, path), path -> getMode(emulator, path));
+    }
+
+    /**
+     * @return the st_mode of a file, and of a symbolic link that of itself
+     */
+    private int getMode(Emulator<DarwinFileIO> emulator, String path) {
+        Stat64 stat = new Stat64(new byte[STAT_SIZE]);
+        lookup(emulator, path, false).io.fstat(emulator, stat);
+        return stat.st_mode;
+    }
+
+    private static final int STAT_SIZE = 0x90;
+
+    private Registry registry;
+    private Supplier<Registry> registrySupplier;
+
+    private Registry getRegistry(Emulator<DarwinFileIO> emulator) {
+        if (registry == null) {
+            registry = new Registry(path -> readFile(emulator, path));
+            registry.getRoot().getProperties().put("IOKitBuildVersion", getKernelVersion());
+        }
+        return registry;
+    }
+
+    /**
+     * @return the content of a file that the guest could open too
+     */
+    private byte[] readFile(Emulator<DarwinFileIO> emulator, String path) {
+        DarwinFileIO file = resolve(emulator, path, IOConstants.O_RDONLY).io;
+        MemoryBlock block = emulator.getMemory().malloc(READ_SIZE, true);
+        ByteArrayOutputStream content = new ByteArrayOutputStream();
+        int count;
+        while ((count = file.read(emulator.getBackend(), block.getPointer(), READ_SIZE)) > 0) {
+            content.write(block.getPointer().getByteArray(0, count), 0, count);
+        }
+        file.close();
+        block.free();
+        return content.toByteArray();
+    }
+
+    private static final int READ_SIZE = 0x100000;
 
     final int vproc_mig_look_up2(Emulator<?> emulator, Pointer request, MachMsgHeader header) {
         VprocMigLookupRequest args = new VprocMigLookupRequest(request);
@@ -1543,11 +1776,8 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if ("cy:com.saurik.substrated".equals(serviceName)) {
             return -1;
         }
-        MachPort service = services.computeIfAbsent(serviceName, name -> findService(emulator, name));
+        MachPort service = lookUpService(emulator, serviceName);
         if (service == null) {
-            if (missingServices.add(serviceName)) {
-                log.info("No such service: {}", serviceName);
-            }
             return replyResult(request, header, BOOTSTRAP_UNKNOWN_SERVICE);
         }
 
@@ -1601,7 +1831,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     @Override
     protected final Signals getSignals(Emulator<?> emulator) {
         if (signals == null) {
-            signals = new Signals(emulator);
+            signals = new Signals(emulator, () -> abort(emulator));
         }
         return signals;
     }
@@ -1613,6 +1843,9 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      */
     final boolean sendToProcess(Emulator<?> emulator, int sig) {
         fdMap.values().stream().filter(KQueue.class::isInstance).distinct().forEach(file -> ((KQueue) file).onSignal(sig));
+        if (workqueue != null) {
+            workqueue.onSignal(sig);
+        }
         return getSignals(emulator).sendToProcess(sig);
     }
 
@@ -1626,7 +1859,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     protected final MachMessenger getMessenger(Emulator<?> emulator) {
         if (messenger == null) {
-            messenger = new MachMessenger(emulator, ports, taskPort, (message, request) -> handleMessage(emulator, message, request));
+            messenger = new MachMessenger(emulator, ports, taskPort, emulator.is64Bit() ? new TaskRequests(emulator, new TaskSource(emulator, this)) : null, (message, request) -> handleMessage(emulator, message, request));
         }
         return messenger;
     }
@@ -1642,10 +1875,24 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     /**
      * @param tid 0 for the main thread
-     * @return the name of its port, which is made for a new thread, and has one reference more
+     * @return its port, which is made for a new thread
+     */
+    final ThreadPort findThreadPort(int tid) {
+        return threadPorts.computeIfAbsent(tid, ThreadPort::new);
+    }
+
+    /**
+     * @return the name of the port of a thread, for which there is one reference more
      */
     final int getThreadPort(int tid) {
-        return ports.copyOut(threadPorts.computeIfAbsent(tid, ThreadPort::new).makeSend());
+        return ports.copyOut(findThreadPort(tid).makeSend());
+    }
+
+    /**
+     * @return the port of the thread that runs
+     */
+    final ThreadPort getCurrentThreadPort(Emulator<?> emulator) {
+        return findThreadPort(getThreadId(emulator));
     }
 
     /**
@@ -2002,21 +2249,30 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return DarwinInterface.getDefaults();
     }
 
+    private static final int CONNECT_FLAGS = 0x7; // CONNECT_RESUME_ON_READ_WRITE, CONNECT_DATA_IDEMPOTENT and CONNECT_DATA_AUTHENTICATED
+
     /**
-     * A connect that can also bind the socket. The interface to use means nothing here.
+     * A connect that can also bind the socket. The interface to use means nothing here. Since iOS 9 it takes the addresses in a
+     * struct sa_endpoints, and has flags where the address to connect to was before.
      */
     protected final int connectx(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int sockfd = context.getIntArg(0);
-        Pointer src = context.getPointerArg(1);
-        int srclen = context.getIntArg(2);
-        Pointer dst = context.getPointerArg(3);
-        int dstlen = context.getIntArg(4);
-        int scope = context.getIntArg(5);
-        int association = context.getIntArg(6);
-        Pointer connection = context.getPointerArg(7);
+        Pointer endpoints = context.getPointerArg(1);
+        if (endpoints != null && (context.getLongArg(3) & ~CONNECT_FLAGS) == 0) {
+            int flags = context.getIntArg(3);
+            Pointer iov = context.getPointerArg(4);
+            if (flags != 0 || iov != null) {
+                throw new UnsupportedOperationException("connectx with data for the first packet: flags=0x" + Integer.toHexString(flags) + ", iov=" + iov + ", iovcnt=" + context.getIntArg(5));
+            }
+            return connectx(emulator, sockfd, endpoints.getPointer(8), endpoints.getInt(16), endpoints.getPointer(24), endpoints.getInt(32), context.getPointerArg(7));
+        }
+        return connectx(emulator, sockfd, endpoints, context.getIntArg(2), context.getPointerArg(3), context.getIntArg(4), context.getPointerArg(7));
+    }
+
+    private int connectx(Emulator<?> emulator, int sockfd, Pointer src, int srclen, Pointer dst, int dstlen, Pointer connection) {
         if (log.isDebugEnabled()) {
-            log.debug("connectx sockfd={}, src={}, srclen={}, dst={}, dstlen={}, scope={}, association={}, connection={}, LR={}", sockfd, src, srclen, dst, dstlen, scope, association, connection, context.getLRPointer());
+            log.debug("connectx sockfd={}, src={}, srclen={}, dst={}, dstlen={}, connection={}, LR={}", sockfd, src, srclen, dst, dstlen, connection, emulator.getContext().getLRPointer());
         }
         DarwinFileIO file = fdMap.get(sockfd);
         if (file == null) {
@@ -2041,95 +2297,68 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return result;
     }
 
+    /**
+     * @param protectionClass for a file that the call makes, which has that of the directory when there is no such class
+     */
+    final int openProtected(Emulator<DarwinFileIO> emulator, String path, int flags, int protectionClass, int mode) {
+        boolean creates = (flags & IOConstants.O_CREAT) != 0 && !((DarwinFileSystem) emulator.getFileSystem()).exists(path);
+        int fd = open(emulator, path, flags, mode);
+        if (fd >= 0 && creates && protectionClass > 0 && protectionClass <= DarwinFileIO.PROTECTION_CLASS_F) {
+            fdMap.get(fd).fcntl(emulator, DarwinFileIO.F_SETPROTECTIONCLASS, protectionClass);
+        }
+        return fd;
+    }
+
     protected final int kqueue(Emulator<?> emulator) {
-        KQueue queue = new KQueue(fdMap, getMessenger(emulator));
+        KQueue queue = new KQueue(emulator, fdMap, getMessenger(emulator), hasNewerKernel());
         log.debug("kqueue {}", queue);
         return addFileIO(queue);
     }
 
-    private final DescriptorGuards guards = new DescriptorGuards(this, fdMap);
-
-    protected final int guarded_open_np(Emulator<DarwinFileIO> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer guard = context.getPointerArg(1);
-        int guardFlags = context.getIntArg(2);
-        int oflags = context.getIntArg(3);
-        int mode = context.getIntArg(4);
-        if (log.isDebugEnabled()) {
-            log.debug("guarded_open_np guard={}, guardFlags=0x{}, oflags=0x{}, mode={}, LR={}", guard, Integer.toHexString(guardFlags), Integer.toHexString(oflags), Integer.toOctalString(mode), context.getLRPointer());
-        }
-        if (DescriptorGuards.isInvalid(guard, guardFlags) || (oflags & IOConstants.O_CLOEXEC) == 0) {
-            return -UnixEmulator.EINVAL;
-        }
-        int fd = withPath(emulator, AT_FDCWD, 0, path -> open(emulator, path, oflags, mode));
-        if (fd >= 0) {
-            guards.add(fd, guard, guardFlags);
-        }
-        return fd;
-    }
-
-    protected final int guarded_close_np(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        Pointer guard = context.getPointerArg(1);
-        int error = guards.check(fd, guard);
-        log.debug("guarded_close_np fd={}, guard={}, error={}", fd, guard, error);
-        return error == 0 ? close(emulator, fd) : error;
-    }
-
-    protected final int change_fdguard_np(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int fd = context.getIntArg(0);
-        int result = guards.change(fd, context.getPointerArg(1), context.getIntArg(2), context.getPointerArg(3), context.getIntArg(4), context.getPointerArg(5));
-        log.debug("change_fdguard_np fd={}, result={}", fd, result);
-        return result;
-    }
-
-    protected final int guarded_kqueue_np(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        Pointer guard = context.getPointerArg(0);
-        int guardFlags = context.getIntArg(1);
-        if (log.isDebugEnabled()) {
-            log.debug("guarded_kqueue_np guard={}, guardFlags=0x{}, LR={}", guard, Integer.toHexString(guardFlags), context.getLRPointer());
-        }
-        if (DescriptorGuards.isInvalid(guard, guardFlags)) {
-            return -UnixEmulator.EINVAL;
-        }
-        int fd = kqueue(emulator);
-        guards.add(fd, guard, guardFlags);
-        return fd;
+    /**
+     * @return whether the kernel is the one of a firmware, and not that of iOS 7.1
+     */
+    public final boolean hasNewerKernel() {
+        return registration != null;
     }
 
     /**
-     * @param extended true for kevent64, false for kevent
      * @param timeout null to wait without a limit
      */
-    protected final int kevent(Emulator<?> emulator, int kq, Pointer changelist, int nchanges, Pointer eventlist, int nevents, boolean extended, TimeSpec timeout) {
+    protected final int kevent(Emulator<?> emulator, int kq, Pointer changelist, int nchanges, Pointer eventlist, int nevents, KEventFormat format, TimeSpec timeout) {
         if (log.isDebugEnabled()) {
-            log.debug("kevent kq={}, changelist={}, nchanges={}, eventlist={}, nevents={}, extended={}, timeout={}, LR={}", kq, changelist, nchanges, eventlist, nevents, extended, timeout, emulator.getContext().getLRPointer());
+            log.debug("kevent kq={}, changelist={}, nchanges={}, eventlist={}, nevents={}, format={}, timeout={}, LR={}", kq, changelist, nchanges, eventlist, nevents, format, timeout, emulator.getContext().getLRPointer());
         }
         if (timeout != null && !timeout.isValid()) {
             return -UnixEmulator.EINVAL;
-        }
-        DarwinFileIO file = fdMap.get(kq);
-        if (!(file instanceof KQueue)) {
-            return -UnixEmulator.EBADF;
-        }
-        KQueue queue = (KQueue) file;
-        if (queue.isForOther(extended)) {
-            return -UnixEmulator.EINVAL;
-        }
-        int ret = queue.change(emulator, changelist, nchanges, eventlist, nevents);
-        if (ret != 0 || nevents == 0) {
-            return ret;
         }
         long waitMillis = -1;
         if (timeout != null) {
             long nanos = timeout.toNanos();
             waitMillis = TimeUnit.NANOSECONDS.toMillis(nanos) + (nanos % 1000000 == 0 ? 0 : 1);
         }
+        return kevent(emulator, kq, changelist, nchanges, eventlist, nevents, format, null, waitMillis);
+    }
+
+    /**
+     * @param area       where the messages go that come with events, null when these cannot have any without a buffer
+     * @param waitMillis negative to wait without a limit
+     */
+    final int kevent(Emulator<?> emulator, int kq, Pointer changelist, int nchanges, Pointer eventlist, int nevents, KEventFormat format, MessageArea area, long waitMillis) {
+        DarwinFileIO file = fdMap.get(kq);
+        if (!(file instanceof KQueue)) {
+            return -UnixEmulator.EBADF;
+        }
+        KQueue queue = (KQueue) file;
+        if (queue.isForOther(format)) {
+            return -UnixEmulator.EINVAL;
+        }
+        int ret = queue.change(changelist, nchanges, eventlist, nevents);
+        if (ret != 0 || nevents == 0) {
+            return ret;
+        }
         return waitForFiles(emulator, "kevent", () -> queue.isClosed() || queue.canRead(),
-                () -> queue.isClosed() ? -UnixEmulator.EBADF : queue.getEvents(eventlist, nevents), waitMillis);
+                () -> queue.isClosed() ? -UnixEmulator.EBADF : queue.getEvents(eventlist, nevents, area), waitMillis);
     }
 
     private UnidbgPointer thread_start;
@@ -2139,6 +2368,24 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         this.thread_start = thread_start;
         this.pthreadSize = pthreadSize;
         return 0;
+    }
+
+    Workqueue workqueue; // null before bsdthread_register
+    long dispatchQueueOffset; // in the data of a thread
+
+    PthreadRegistrationData registration; // null for libsystem_pthread of iOS 7
+
+    /**
+     * @return where a thread has its data, from its pthread_t on
+     */
+    private int getTsdOffset(Emulator<?> emulator) {
+        return registration == null ? Pthread.getTsdOffset(emulator) : registration.tsd_offset;
+    }
+
+    final WorkqueueThread createWorkqueueThread(Emulator<?> emulator, WorkqueueThread.WorkSource source, UnidbgPointer start) {
+        int threadId = incrementThreadId(emulator);
+        int port = getThreadPort(threadId);
+        return new WorkqueueThread(emulator, threadId, source, threadPorts.get(threadId), port, start, pthreadSize, getTsdOffset(emulator));
     }
 
     protected int bsdthread_terminate(Emulator<DarwinFileIO> emulator) {
@@ -2169,6 +2416,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     private static final int PTHREAD_START_CUSTOM = 0x1000000;
+    private static final int PTHREAD_START_SUSPENDED = 0x20000000;
 
     /**
      * @param stack  its size, or its highest address when the guest made it
@@ -2177,6 +2425,9 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     protected long bsdthread_create(Emulator<?> emulator, UnidbgPointer start_routine, UnidbgPointer arg, UnidbgPointer stack, UnidbgPointer thread, int flags) {
         if (thread_start == null || pthreadSize <= 0) {
             throw new IllegalStateException();
+        }
+        if ((flags & PTHREAD_START_SUSPENDED) != 0) {
+            throw new UnsupportedOperationException("bsdthread_create start_routine=" + start_routine + ", flags=0x" + Integer.toHexString(flags));
         }
         int threadId = incrementThreadId(emulator);
         long stackSize = stack.peer;
@@ -2197,8 +2448,12 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
                 createBreaker(emulator).debug("bsdthread_create start_routine=" + start_routine);
             }
 
-            // The new thread stores its port itself once it is set up: pthread_join waits for that
-            emulator.getThreadDispatcher().addThread(new BsdThread(emulator, threadId, getThreadPort(threadId), thread_start, thread, start_routine, arg, stack, stackSize, flags));
+            int port = getThreadPort(threadId);
+            UnidbgPointer tsd = thread.share(getTsdOffset(emulator), 0);
+            if (registration != null) { // else the new thread stores its port itself once it is set up: pthread_join waits for that
+                registration.setThreadPort(tsd, port);
+            }
+            emulator.getThreadDispatcher().addThread(new BsdThread(emulator, threadId, port, thread_start, thread, start_routine, arg, stack, stackSize, flags, tsd));
         } else {
             Pthread pThread = Pthread.create(emulator, thread);
             pThread.setMachThreadSelf(getThreadPort(threadId));

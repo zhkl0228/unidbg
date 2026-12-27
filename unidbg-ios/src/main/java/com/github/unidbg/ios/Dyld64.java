@@ -373,33 +373,7 @@ public class Dyld64 extends Dyld {
             }
         });
 
-        __dyld_dlopen = svcMemory.registerSvc(new Arm64Svc("dyld_dlopen") {
-            @Override
-            public UnidbgPointer onRegister(SvcMemory svcMemory, int svcNumber) {
-                try (Keystone keystone = new Keystone(KeystoneArchitecture.Arm64, KeystoneMode.LittleEndian)) {
-                    KeystoneEncoded encoded = keystone.assemble(Arrays.asList(
-                            "sub sp, sp, #0x10",
-                            "stp x29, x30, [sp]",
-                            "svc #0x" + Integer.toHexString(svcNumber),
-
-                            // the calls that dlopen left on the stack: the function and x0 to x4
-                            "ldp x13, x0, [sp]",
-                            "ldp x1, x2, [sp, #0x10]",
-                            "ldp x3, x4, [sp, #0x20]",
-                            "add sp, sp, #0x30",
-                            "cbz x13, #0x28", // the last one, whose x0 is what dlopen returns
-                            "blr x13",
-                            "b #0xc", // the next call
-
-                            "ldp x29, x30, [sp]",
-                            "add sp, sp, #0x10",
-                            "ret"));
-                    byte[] code = encoded.getMachineCode();
-                    UnidbgPointer pointer = svcMemory.allocate(code.length, "__dyld_dlopen");
-                    pointer.write(0, code, 0, code.length);
-                    return pointer;
-                }
-            }
+        __dyld_dlopen = svcMemory.registerSvc(new CallingSvc("dyld_dlopen") {
             @Override
             public long handle(Emulator<?> emulator) {
                 RegisterContext context = emulator.getContext();
@@ -409,7 +383,8 @@ public class Dyld64 extends Dyld {
                 if (log.isDebugEnabled()) {
                     log.debug("__dyld_dlopen path={}, mode=0x{}", str, Integer.toHexString(mode));
                 }
-                return dlopen(emulator, str, mode);
+                dlopen(emulator, str, mode);
+                return 0;
             }
         });
 
@@ -465,20 +440,8 @@ public class Dyld64 extends Dyld {
                 }
 
                 String symbolName = symbol.getString(0);
-                if ((int) handle == Dyld.RTLD_MAIN_ONLY && "_os_trace_redirect_func".equals(symbolName)) {
-                    return _os_trace_redirect_func;
-                }
-                if ("sandbox_check".equals(symbolName)) {
-                    return sandbox_check;
-                }
-                if ("_availability_version_check".equals(symbolName)) {
-                    return __availability_version_check;
-                }
-                if ("objc_addLoadImageFunc".equals(symbolName)) {
-                    return __dyld_register_func_for_add_image.peer;
-                }
-
-                return dlsym(emulator, handle, "_" + symbolName);
+                long function = findOwnFunction(handle, symbolName);
+                return function == 0 ? dlsym(emulator, handle, "_" + symbolName) : function;
             }
         });
         __dyld_dladdr = svcMemory.registerSvc(new Arm64Svc("dyld_dladdr") {
@@ -588,8 +551,26 @@ public class Dyld64 extends Dyld {
     private final long sandbox_check;
     private final long __availability_version_check;
 
+    /**
+     * @return what dlsym gives in place of a function of the libraries, or for one that they do not have. Else 0
+     */
+    long findOwnFunction(long handle, String symbolName) {
+        switch (symbolName) {
+            case "_os_trace_redirect_func":
+                return (int) handle == Dyld.RTLD_MAIN_ONLY ? _os_trace_redirect_func : 0;
+            case "sandbox_check":
+                return sandbox_check;
+            case "_availability_version_check":
+                return __availability_version_check;
+            case "objc_addLoadImageFunc":
+                return __dyld_register_func_for_add_image.peer;
+            default:
+                return 0;
+        }
+    }
+
     @Override
-    final int _dyld_func_lookup(Emulator<?> emulator, String name, Pointer address) {
+    int _dyld_func_lookup(Emulator<?> emulator, String name, Pointer address) {
         log.debug("_dyld_func_lookup name={}", name);
         switch (name) {
             case "__dyld_fast_stub_entry": // fastBindLazySymbol
@@ -663,7 +644,7 @@ public class Dyld64 extends Dyld {
         return 0;
     }
 
-    private long dlopen(Emulator<?> emulator, String path, int mode) {
+    private void dlopen(Emulator<?> emulator, String path, int mode) {
         Memory memory = emulator.getMemory();
         Collection<Module> loaded = memory.getLoadedModules();
         Module module = path == null ? null : memory.dlopen(path, false);
@@ -692,13 +673,55 @@ public class Dyld64 extends Dyld {
             }
         }
 
-        EditableArm64RegisterContext context = emulator.getContext();
-        Pointer pointer = pushCall(context.getStackPointer(), 0, ret);
-        for (int i = calls.size() - 1; i >= 0; i--) {
-            pointer = pushCall(pointer, calls.get(i));
+        CallingSvc.pushCalls(emulator, calls, ret);
+    }
+
+    /**
+     * A function of dyld that calls functions of the guest before it returns: those that it leaves on the stack.
+     */
+    abstract static class CallingSvc extends Arm64Svc {
+        CallingSvc(String name) {
+            super(name);
         }
-        context.setStackPointer(pointer);
-        return 0;
+
+        @Override
+        public UnidbgPointer onRegister(SvcMemory svcMemory, int svcNumber) {
+            try (Keystone keystone = new Keystone(KeystoneArchitecture.Arm64, KeystoneMode.LittleEndian)) {
+                KeystoneEncoded encoded = keystone.assemble(Arrays.asList(
+                        "sub sp, sp, #0x10",
+                        "stp x29, x30, [sp]",
+                        "svc #0x" + Integer.toHexString(svcNumber),
+
+                        // the calls that pushCalls left on the stack: the function and x0 to x4
+                        "ldp x13, x0, [sp]",
+                        "ldp x1, x2, [sp, #0x10]",
+                        "ldp x3, x4, [sp, #0x20]",
+                        "add sp, sp, #0x30",
+                        "cbz x13, #0x28", // the last one, whose x0 is what this returns
+                        "blr x13",
+                        "b #0xc", // the next call
+
+                        "ldp x29, x30, [sp]",
+                        "add sp, sp, #0x10",
+                        "ret"));
+                byte[] code = encoded.getMachineCode();
+                UnidbgPointer pointer = svcMemory.allocate(code.length, "__" + getName());
+                pointer.write(0, code, 0, code.length);
+                return pointer;
+            }
+        }
+
+        /**
+         * @param ret what the function returns after the calls
+         */
+        static void pushCalls(Emulator<?> emulator, List<long[]> calls, long ret) {
+            EditableArm64RegisterContext context = emulator.getContext();
+            Pointer pointer = pushCall(context.getStackPointer(), 0, ret);
+            for (int i = calls.size() - 1; i >= 0; i--) {
+                pointer = pushCall(pointer, calls.get(i));
+            }
+            context.setStackPointer(pointer);
+        }
     }
 
     private void dlopenFailed(Emulator<?> emulator, String path) {
@@ -728,6 +751,11 @@ public class Dyld64 extends Dyld {
             for (UnidbgPointer callback : loader.addImageCallbacks) {
                 if (mm.addImageCallSet.add(callback)) {
                     calls.add(new long[]{callback.peer, mm.machHeader, mm.slide});
+                }
+            }
+            for (UnidbgPointer callback : loader.loadImageCallbacks) {
+                if (mm.addImageCallSet.add(callback)) {
+                    calls.add(mm.createLoadCall(callback));
                 }
             }
         }
@@ -803,7 +831,6 @@ public class Dyld64 extends Dyld {
         return pointer;
     }
 
-    private long _abort;
     private long _asl_open;
 
     private long __dyld_objc_notify_register;
@@ -976,26 +1003,7 @@ public class Dyld64 extends Dyld {
                 return __dyld_objc_notify_register;
             }
         }
-        if ("libsystem_c.dylib".equals(libraryName)) {
-            if ("_abort".equals(symbolName)) {
-                if (_abort == 0) {
-                    _abort = svcMemory.registerSvc(new Arm64Svc("abort") {
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            if (((DarwinSyscallHandler) emulator.getSyscallHandler()).isExitEndsCall()) {
-                                throw new IllegalStateException("The guest called abort(), and may have written the reason to its standard error or its log");
-                            }
-                            System.err.println("abort");
-                            emulator.attach().debug("abort() called");
-                            // ends the call, with what one gives that ended with an invalid memory access
-                            emulator.getBackend().reg_write(Arm64Const.UC_ARM64_REG_LR, emulator.getReturnAddress());
-                            return -1;
-                        }
-                    }).peer;
-                }
-                return _abort;
-            }
-        } else if ("libsystem_asl.dylib".equals(libraryName)) {
+        if ("libsystem_asl.dylib".equals(libraryName)) {
             if ("_asl_open".equals(symbolName)) {
                 if (_asl_open == 0) {
                     _asl_open = svcMemory.registerSvc(new Arm64Hook() {

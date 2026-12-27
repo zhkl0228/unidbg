@@ -62,6 +62,8 @@ public abstract class SocketIO extends StreamFileIO implements DarwinFileIO {
     private static final int SO_TRAFFIC_CLASS = 0x1086;
     private static final int SO_DEFUNCTOK = 0x1100;
     private static final int SO_ISDEFUNCT = 0x1101;
+    private static final int SO_NECP_CLIENTUUID = 0x1111;
+    private static final int SO_NOAPNFALLBK = 0x20000;
 
     private static final int TCP_NODELAY = 1;
     private static final int TCP_MAXSEG = 2;
@@ -90,7 +92,7 @@ public abstract class SocketIO extends StreamFileIO implements DarwinFileIO {
 
     protected SocketIO(int sendBufferSize, int receiveBufferSize) {
         super(IOConstants.O_RDWR);
-        for (int option : new int[]{SO_REUSEADDR, SO_KEEPALIVE, SO_DONTROUTE, SO_BROADCAST, SO_REUSEPORT, SO_NOSIGPIPE, SO_TRAFFIC_CLASS, SO_DEFUNCTOK}) {
+        for (int option : new int[]{SO_REUSEADDR, SO_KEEPALIVE, SO_DONTROUTE, SO_BROADCAST, SO_REUSEPORT, SO_NOSIGPIPE, SO_TRAFFIC_CLASS, SO_DEFUNCTOK, SO_NOAPNFALLBK}) {
             options.put(option, 0);
         }
         options.put(SO_SNDBUF, sendBufferSize);
@@ -460,6 +462,8 @@ public abstract class SocketIO extends StreamFileIO implements DarwinFileIO {
             case SO_LINGER:
                 lingerOption = optval.getLong(0);
                 setHostOption(StandardSocketOptions.SO_LINGER, optval.getInt(0) == 0 ? -1 : optval.getInt(4));
+                return true;
+            case SO_NECP_CLIENTUUID: // which of the clients of the network policies has it, for the statistics
                 return true;
         }
         if (!options.containsKey(optname)) {

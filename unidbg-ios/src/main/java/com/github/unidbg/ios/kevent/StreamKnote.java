@@ -24,7 +24,7 @@ class StreamKnote extends FileKnote {
     StreamKnote(KEvent kev, KEventSource file) {
         super(kev, file);
         this.file = file;
-        this.read = kev.filter == KQueue.EVFILT_READ;
+        this.read = kev.filter == EventQueue.EVFILT_READ;
         setLowWaterMark(kev);
     }
 
@@ -64,7 +64,7 @@ class StreamKnote extends FileKnote {
     }
 
     @Override
-    void report(KEvent kev) {
+    void report(KEvent kev, MessageArea area) {
         boolean ended = hasEnded(file.getPollEvents());
         if (ended) {
             flags |= EV_EOF;

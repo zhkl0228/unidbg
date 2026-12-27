@@ -39,8 +39,9 @@ final class NameService {
     private static final int kDNSServiceFlagsShareConnection = 0x4000;
     private static final int kDNSServiceFlagsSuppressUnusable = 0x8000;
     private static final int kDNSServiceFlagsTimeout = 0x10000;
+    private static final int kDNSServiceFlagsPrivateFour = 0x40000000; // of libnetwork, that it knows the path already: the daemon of iOS 12 does not look at it
     private static final int KNOWN_FLAGS = kDNSServiceFlagsReturnIntermediates | kDNSServiceFlagsShareConnection |
-            kDNSServiceFlagsSuppressUnusable | kDNSServiceFlagsTimeout;
+            kDNSServiceFlagsSuppressUnusable | kDNSServiceFlagsTimeout | kDNSServiceFlagsPrivateFour;
 
     private static final int kDNSServiceProtocol_IPv4 = 1;
     private static final int kDNSServiceProtocol_IPv6 = 2;

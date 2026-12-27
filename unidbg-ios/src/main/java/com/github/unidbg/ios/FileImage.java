@@ -1,5 +1,6 @@
 package com.github.unidbg.ios;
 
+import com.github.unidbg.spi.LibraryFile;
 import io.kaitai.MachO;
 
 import java.nio.ByteBuffer;
@@ -14,6 +15,8 @@ import java.nio.charset.StandardCharsets;
 public final class FileImage {
 
     private final MachOModule module;
+    /** Of an image in the dyld shared cache, whose pointers may lead into other images of it. */
+    private final DyldSharedCache cache;
     private final ByteBuffer buffer;
 
     /** The address of the mach header: the targets of some chained formats are offsets from it. */
@@ -26,6 +29,8 @@ public final class FileImage {
 
     public FileImage(MachOModule module) {
         this.module = module;
+        LibraryFile libraryFile = module.getLibraryFile();
+        this.cache = libraryFile instanceof SharedCacheImage ? ((SharedCacheImage) libraryFile).cache : null;
         this.buffer = module.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN);
         this.headerAddress = module.machHeader - module.base;
 
@@ -63,12 +68,16 @@ public final class FileImage {
         }
     }
 
+    private int getOffset(long address) {
+        return cache == null ? module.virtualMemoryAddressToFileOffset(address) : cache.getOffset(address);
+    }
+
     public int readInt(long address) {
-        return buffer.getInt(module.virtualMemoryAddressToFileOffset(address));
+        return buffer.getInt(getOffset(address));
     }
 
     public String readCString(long address) {
-        return readCStringAt(module.virtualMemoryAddressToFileOffset(address));
+        return readCStringAt(getOffset(address));
     }
 
     private String readCStringAt(int offset) {
@@ -85,7 +94,10 @@ public final class FileImage {
 
     /** The target of the rebase at the address. */
     public long readRebase(long address) {
-        long raw = buffer.getLong(module.virtualMemoryAddressToFileOffset(address));
+        long raw = buffer.getLong(getOffset(address));
+        if (cache != null) {
+            return cache.decodePointer(raw);
+        }
         if (pointerFormat == 0) {
             return raw;
         }
@@ -107,10 +119,13 @@ public final class FileImage {
 
     /** The symbol bound at the address, or null for a rebase there. */
     public String readBind(long address) {
+        if (cache != null) {
+            return null; // the images are bound to each other already
+        }
         if (pointerFormat == 0) {
             return module.findSymbolNameByAddress(module.base + address);
         }
-        long raw = buffer.getLong(module.virtualMemoryAddressToFileOffset(address));
+        long raw = buffer.getLong(getOffset(address));
         if (!isBind(raw)) {
             return null;
         }

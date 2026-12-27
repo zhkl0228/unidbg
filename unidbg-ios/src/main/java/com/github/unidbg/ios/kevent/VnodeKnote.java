@@ -42,7 +42,7 @@ class VnodeKnote extends FileKnote {
     }
 
     @Override
-    void report(KEvent kev) {
+    void report(KEvent kev, MessageArea area) {
         kev.fflags = fflags;
         kev.data = 0;
         if ((flags & EV_CLEAR) != 0) {

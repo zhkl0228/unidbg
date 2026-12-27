@@ -37,11 +37,16 @@ final class Keychain {
 
     private final File file;
     private final List<String> groups; // that the process may use, the first of which is the one of new items
+    private final boolean newerSystem;
     private final Map<KeychainTable, Map<Long, KeychainItem>> items = new TreeMap<>();
 
-    Keychain(File file, List<String> groups) {
+    /**
+     * @param newerSystem whether to answer as iOS 12 and not as iOS 7.1
+     */
+    Keychain(File file, List<String> groups, boolean newerSystem) {
         this.file = file;
         this.groups = groups;
+        this.newerSystem = newerSystem;
         for (KeychainTable table : KeychainTable.values()) {
             items.put(table, new TreeMap<>());
         }
@@ -122,7 +127,11 @@ final class Keychain {
         Instant now = now();
         attributes.put(KeychainTable.CREATION_DATE, now);
         attributes.put(KeychainTable.MODIFICATION_DATE, now);
-        checkAccess(attributes, "NoAccessForItem");
+        if (newerSystem) {
+            checkAccess(attributes, KeychainException.errSecMissingEntitlement, "explicit accessGroup " + attributes.get(KeychainTable.ACCESS_GROUP) + " not in client access " + groups);
+        } else {
+            checkAccess(attributes, KeychainException.errSecNoAccessForItem, "NoAccessForItem");
+        }
 
         if (query.hasMatch || query.limit != null) {
             log.info("Item that is not added since it was given with a key of kSecMatch*: attributes={}", attributes);
@@ -161,14 +170,14 @@ final class Keychain {
         attributes.put(KeychainTable.ACCESSIBLE, accessControl.get("prot"));
     }
 
-    private void checkAccess(Map<String, Object> attributes, String message) throws KeychainException {
+    private void checkAccess(Map<String, Object> attributes, int status, String message) throws KeychainException {
         Object accessible = attributes.get(KeychainTable.ACCESSIBLE);
         if (accessible != null && !ACCESSIBLE.contains(accessible)) {
             throw new KeychainException(KeychainException.errSecParam, "accessible attribute " + accessible + " unknown");
         }
         Object group = attributes.get(KeychainTable.ACCESS_GROUP);
         if (group != null && !groups.contains(group)) {
-            throw new KeychainException(KeychainException.errSecNoAccessForItem, message);
+            throw new KeychainException(status, message);
         }
     }
 
@@ -265,7 +274,7 @@ final class Keychain {
         if (accessControl != null) {
             putAccessControl(attributes, accessControl);
         }
-        checkAccess(attributes, "accessGroup " + attributes.get(KeychainTable.ACCESS_GROUP) + " not in " + groups);
+        checkAccess(attributes, KeychainException.errSecNoAccessForItem, "accessGroup " + attributes.get(KeychainTable.ACCESS_GROUP) + " not in " + groups);
         attributes.put(KeychainTable.MODIFICATION_DATE, now());
 
         Map<Long, KeychainItem> updated = new TreeMap<>(items.get(table));
@@ -279,7 +288,7 @@ final class Keychain {
             updated.put(item.id, changed);
         }
         if (new HashSet<>(updated.values().stream().map(KeychainItem::getIdentity).collect(Collectors.toList())).size() < updated.size()) {
-            throw new KeychainException("com.apple.utilities.sqlite3", 19, "com.apple.utilities.sqlite3 error 19 - reset: [19] columns are not unique");
+            throw new KeychainException("com.apple.utilities.sqlite3", 19, "reset: [19] columns are not unique");
         }
         items.put(table, updated);
         save();

@@ -3,7 +3,7 @@ package com.github.unidbg.ios.thread;
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
-import com.github.unidbg.ios.struct.kernel.Pthread;
+import com.github.unidbg.ios.MachOLoader;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.ThreadTask;
 import com.sun.jna.Pointer;
@@ -21,14 +21,16 @@ public class BsdThread extends ThreadTask {
     private final UnidbgPointer stack;
     private final long stackSize;
     private final int flags;
+    private final UnidbgPointer tsd;
 
     /**
      * @param threadPort the name of its port, of which it gets the reference
      * @param stack      the highest address of its stack
      * @param stackSize  that of a stack that the system made, else its highest address again
      * @param flags      those of bsdthread_create
+     * @param tsd        its data in the struct pthread
      */
-    public BsdThread(Emulator<?> emulator, int tid, int threadPort, UnidbgPointer thread_start, UnidbgPointer thread, UnidbgPointer fun, UnidbgPointer arg, UnidbgPointer stack, long stackSize, int flags) {
+    public BsdThread(Emulator<?> emulator, int tid, int threadPort, UnidbgPointer thread_start, UnidbgPointer thread, UnidbgPointer fun, UnidbgPointer arg, UnidbgPointer stack, long stackSize, int flags, UnidbgPointer tsd) {
         super(tid, emulator.getReturnAddress());
         this.threadPort = threadPort;
         this.thread_start = thread_start;
@@ -38,6 +40,7 @@ public class BsdThread extends ThreadTask {
         this.stack = stack;
         this.stackSize = stackSize;
         this.flags = flags;
+        this.tsd = tsd;
     }
 
     @Override
@@ -71,13 +74,20 @@ public class BsdThread extends ThreadTask {
 
     @Override
     public boolean setErrno(Emulator<?> emulator, int errno) {
-        Pthread pthread = Pthread.create(emulator, thread);
-        Pointer errnoPointer = pthread.getErrnoPointer(emulator);
-        if (errnoPointer != null) {
-            errnoPointer.setInt(0, errno);
-            return true;
+        return setErrno(emulator, tsd, errno) || super.setErrno(emulator, errno);
+    }
+
+    /**
+     * @param tsd the data of the thread, which has where its errno is
+     * @return whether that is there already
+     */
+    static boolean setErrno(Emulator<?> emulator, UnidbgPointer tsd, int errno) {
+        Pointer errnoPointer = tsd.getPointer(MachOLoader.__TSD_ERRNO * emulator.getPointerSize());
+        if (errnoPointer == null) {
+            return false;
         }
-        return super.setErrno(emulator, errno);
+        errnoPointer.setInt(0, errno);
+        return true;
     }
 
     @Override

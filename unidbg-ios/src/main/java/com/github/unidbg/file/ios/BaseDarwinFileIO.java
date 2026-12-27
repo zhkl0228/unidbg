@@ -57,6 +57,7 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
             case F_NOCACHE:
             case F_GETPATH:
             case F_FULLFSYNC:
+            case F_BARRIERFSYNC:
             case F_SETPROTECTIONCLASS:
             case F_GETPROTECTIONCLASS:
             case F_SINGLE_WRITER:
@@ -94,7 +95,7 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
         if(cmd == F_SINGLE_WRITER) {
             return 0;
         }
-        if (cmd == F_PREALLOCATE || cmd == F_FULLFSYNC) {
+        if (cmd == F_PREALLOCATE || cmd == F_FULLFSYNC || cmd == F_BARRIERFSYNC) {
             return 0;
         }
         if (cmd == F_GETPATH) {
@@ -311,6 +312,12 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
             case ATTR_CMN_GRPUUID:
                 buffer.addBytes(new byte[16]); // there is none
                 return true;
+            case ATTR_CMN_DATA_PROTECT_FLAGS:
+                if (checkProtected(emulator) != 0) {
+                    return false;
+                }
+                buffer.addInt(getInode(emulator).getProtectionClass(getFullPath(emulator)));
+                return true;
             case ATTR_CMN_FULLPATH:
                 buffer.addString(getFullPath(emulator));
                 return true;
@@ -389,7 +396,7 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
     }
 
     private static final int TIME_ATTRIBUTES = ATTR_CMN_CRTIME | ATTR_CMN_MODTIME | ATTR_CMN_CHGTIME | ATTR_CMN_ACCTIME | ATTR_CMN_BKUPTIME;
-    private static final int INT_ATTRIBUTES = ATTR_CMN_OWNERID | ATTR_CMN_GRPID | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS;
+    private static final int INT_ATTRIBUTES = ATTR_CMN_OWNERID | ATTR_CMN_GRPID | ATTR_CMN_ACCESSMASK | ATTR_CMN_FLAGS | ATTR_CMN_DATA_PROTECT_FLAGS;
 
     private static final int REFERENCE_SIZE = 8; // where something of variable length is, from there on, and how long it is
     private static final int ACL_ENTRY_COUNT = 36; // where it is in a kauth_filesec
@@ -430,6 +437,11 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
                     return -UnixEmulator.EINVAL; // files have none here
                 }
                 pointer = pointer.share(REFERENCE_SIZE);
+            } else if (attribute == ATTR_CMN_DATA_PROTECT_FLAGS) {
+                int error = setProtectionClass(emulator, pointer.getInt(0));
+                if (error != 0) {
+                    return error;
+                }
             } else if (attribute != 0) {
                 setInt(inode, attribute, pointer.getInt(0));
                 pointer = pointer.share(4);

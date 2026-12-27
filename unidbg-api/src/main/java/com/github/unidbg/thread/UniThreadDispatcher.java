@@ -463,6 +463,9 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                         remove(task);
                         continue;
                     }
+                    if (task.getSuspensions() > 0) {
+                        continue;
+                    }
                     boolean interrupted = !runSignalHandlers(task);
                     if (exit != null) {
                         removeTasks();

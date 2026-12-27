@@ -99,9 +99,4 @@ public class Pthread32 extends Pthread {
     public void setMachThreadSelf(long machThreadSelf) {
         this.machThreadSelf = (int) machThreadSelf;
     }
-
-    @Override
-    public Pointer getErrnoPointer(Emulator<?> emulator) {
-        return UnidbgPointer.pointer(emulator, errno);
-    }
 }

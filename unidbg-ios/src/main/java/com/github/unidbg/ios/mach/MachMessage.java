@@ -18,27 +18,29 @@ public final class MachMessage implements Mach {
     /**
      * What the trailer tells of a message from outside: KERNEL_SECURITY_TOKEN and KERNEL_AUDIT_TOKEN.
      */
-    private static final int[] KERNEL_SENDER = {0, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+    static final int[] KERNEL_SENDER = {0, 1, 0, 0, 0, 0, 0, 0, 0, 0};
 
-    private static final int COUNT_SIZE = 4; // msgh_descriptor_count
+    static final int COUNT_SIZE = 4; // msgh_descriptor_count
     static final int NDR_SIZE = 8;
     private static final int REPLY_ID_OFFSET = 100;
 
     final int id;
-    final int reserved; // msgh_reserved, which becomes the port of the voucher later
+    final int reserved; // msgh_reserved, which is the name of the voucher later: what it holds without one goes through
     final boolean complex;
     final PortRight destination;
     final PortRight reply;
+    final PortRight voucher; // has the type 0 in a message without a voucher
     final byte[] body; // behind the header
     final List<MessageDescriptor> descriptors;
     final int[] sender; // security_token_t and audit_token_t
 
-    MachMessage(int id, int reserved, boolean complex, PortRight destination, PortRight reply, byte[] body, List<MessageDescriptor> descriptors, int[] sender) {
+    MachMessage(int id, int reserved, boolean complex, PortRight destination, PortRight reply, PortRight voucher, byte[] body, List<MessageDescriptor> descriptors, int[] sender) {
         this.id = id;
         this.reserved = reserved;
         this.complex = complex;
         this.destination = destination;
         this.reply = reply;
+        this.voucher = voucher;
         this.body = body;
         this.descriptors = descriptors;
         this.sender = sender;
@@ -52,7 +54,7 @@ public final class MachMessage implements Mach {
     }
 
     MachMessage(int id, boolean complex, PortRight destination, byte[] body, List<MessageDescriptor> descriptors) {
-        this(id, 0, complex, destination, PortRight.NONE, body, descriptors, KERNEL_SENDER);
+        this(id, 0, complex, destination, PortRight.NONE, PortRight.NONE, body, descriptors, KERNEL_SENDER);
     }
 
     /**
@@ -109,8 +111,28 @@ public final class MachMessage implements Mach {
      * @return an argument of a mig routine: those that are neither rights nor memory count, and one of 64 bits takes two
      */
     int getArgument(int index) {
-        int offset = complex ? COUNT_SIZE + descriptors.stream().mapToInt(MessageDescriptor::getSize).sum() : 0;
-        return ByteBuffer.wrap(body).order(ByteOrder.LITTLE_ENDIAN).getInt(offset + NDR_SIZE + index * 4);
+        return getArguments().getInt(index * 4);
+    }
+
+    /**
+     * @return the arguments of a mig routine that are neither rights nor memory, one behind the other
+     */
+    ByteBuffer getArguments() {
+        ByteBuffer arguments = ByteBuffer.wrap(body);
+        int start = (complex ? COUNT_SIZE + descriptors.stream().mapToInt(MessageDescriptor::getSize).sum() : 0) + NDR_SIZE;
+        arguments.position(Math.min(start, body.length)); // without any there is no NDR either
+        return arguments.slice().order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    /**
+     * Reads a c_string[*:n], which has its offset and its size before it.
+     */
+    static String readString(ByteBuffer arguments) {
+        arguments.getInt();
+        byte[] text = new byte[arguments.getInt()];
+        arguments.get(text);
+        arguments.position((arguments.position() + 3) & -4);
+        return new String(text, 0, text.length - 1, StandardCharsets.UTF_8);
     }
 
     /**
@@ -176,6 +198,7 @@ public final class MachMessage implements Mach {
      */
     void releaseContents() {
         reply.release();
+        voucher.release();
         releaseDescriptors();
     }
 

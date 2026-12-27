@@ -20,7 +20,7 @@ class SilentKnote extends Knote {
     }
 
     @Override
-    void report(KEvent kev) {
+    void report(KEvent kev, MessageArea area) {
         throw new IllegalStateException("filter=" + filter);
     }
 

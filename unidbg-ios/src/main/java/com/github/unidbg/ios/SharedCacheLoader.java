@@ -1,0 +1,222 @@
+package com.github.unidbg.ios;
+
+import com.github.unidbg.Emulator;
+import com.github.unidbg.Module;
+import com.github.unidbg.arm.ARM;
+import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.ios.struct.sysctl.DyldAllImageInfos64;
+import com.github.unidbg.memory.MemRegion;
+import com.github.unidbg.pointer.UnidbgPointer;
+import com.github.unidbg.spi.LibraryFile;
+import com.github.unidbg.unix.UnixSyscallHandler;
+import com.dd.plist.NSDictionary;
+import com.dd.plist.PropertyListFormatException;
+import com.dd.plist.PropertyListParser;
+import com.sun.jna.Pointer;
+import io.kaitai.MachO;
+import io.kaitai.struct.ByteBufferKaitaiStream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.xml.sax.SAXException;
+import unicorn.UnicornConst;
+
+import javax.xml.parsers.ParserConfigurationException;
+import java.io.File;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.text.ParseException;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Has the libraries of the system from the dyld shared cache of a device, in place of those of iOS 7.1.
+ */
+final class SharedCacheLoader extends MachOLoader {
+
+    private static final Logger log = LoggerFactory.getLogger(SharedCacheLoader.class);
+
+    private final DyldSharedCache cache;
+    private final SystemVersion version;
+
+    SharedCacheLoader(Emulator<DarwinFileIO> emulator, UnixSyscallHandler<DarwinFileIO> syscallHandler, String[] envs, File firmware) throws IOException {
+        super(emulator, syscallHandler, envs, firmware);
+        this.cache = new DyldSharedCache(new File(firmware, DyldSharedCache.PATH));
+        String systemVersion = readSystemVersion();
+        version = new SystemVersion(systemVersion);
+        setSystemVersion(systemVersion);
+
+        for (DyldSharedCache.Mapping mapping : cache.mappings) {
+            mapMemory(mapping.address, ARM.alignSize(mapping.size, emulator.getPageSize()), mapping.prot);
+        }
+        cache.write(backend);
+        mapCommPage();
+        syscallHandler.setEnableThreadDispatcher(true); // CoreFoundation waits for replies that another thread of the process sends
+        ((DarwinSyscallHandler) syscallHandler).startServices(emulator);
+    }
+
+    /**
+     * What the kernel tells every process in a page of its own, as osfmk/arm/cpu_capabilities.h of xnu-4903 describes it. There is
+     * nothing about the time in it, so the libraries ask the kernel for that.
+     */
+    private void mapCommPage() {
+        mapMemory(COMM_PAGE, emulator.getPageSize(), UnicornConst.UC_PROT_READ);
+        ByteBuffer page = ByteBuffer.allocate(0x180).order(ByteOrder.LITTLE_ENDIAN);
+        page.putShort(0x1e, (short) 3); // _COMM_PAGE_THIS_VERSION
+        page.putInt(0x20, CPU_CAPABILITIES);
+        byte pageShift = (byte) Integer.numberOfTrailingZeros(emulator.getPageSize());
+        page.put(0x24, pageShift).put(0x25, pageShift).putShort(0x26, (short) 64); // the size of a line of the cache
+        page.putInt(0x2c, 1); // for how long a mutex spins
+        page.put(0x34, (byte) 1).put(0x35, (byte) 1).put(0x36, (byte) 1).put(0x37, pageShift); // one CPU
+        page.putLong(0x38, MEMORY_SIZE);
+        page.putInt(0x80, CPU_FAMILY);
+        backend.mem_write(COMM_PAGE, page.array());
+    }
+
+    private static final long COMM_PAGE = 0xfffffc000L;
+    /** Those of an A7: kHasARMv8Crypto, one CPU, kUP, kHasFMA, kHasEvent, kHasVfp, kHasNeonHPFP, kHasNeon, kFastThreadLocalStorage, kCache64. */
+    private static final int CPU_CAPABILITIES = 0x1000000 | 1 << 16 | 0x8000 | 0x2000 | 0x1000 | 0x400 | 0x200 | 0x100 | 0x80 | 0x20;
+    private static final int CPU_FAMILY = 0x37a09642;
+    private static final long MEMORY_SIZE = 1048203264; // hw.memsize
+
+    long getCacheAddress() {
+        return cache.mappings.get(0).address;
+    }
+
+    byte[] getCacheUUID() {
+        return cache.getUUID();
+    }
+
+    @Override
+    void describeSharedCache(DyldAllImageInfos64 infos) {
+        infos.version = 15;
+        infos.sharedCacheUUID = getCacheUUID();
+        infos.sharedCacheBaseAddress = getCacheAddress();
+    }
+
+    boolean isCode(long begin, long end) {
+        DyldSharedCache.Mapping code = cache.mappings.get(0);
+        return begin >= code.address && end <= code.address + code.size;
+    }
+
+    long getCacheSize() {
+        DyldSharedCache.Mapping last = cache.mappings.get(cache.mappings.size() - 1);
+        return last.address + last.size - getCacheAddress();
+    }
+
+    Emulator<?> getEmulator() {
+        return emulator;
+    }
+
+    private String readSystemVersion() throws IOException {
+        try {
+            NSDictionary plist = (NSDictionary) PropertyListParser.parse(new File(firmware, DarwinResolver.SYSTEM_VERSION));
+            return plist.get("ProductVersion").toString();
+        } catch (PropertyListFormatException | ParseException | ParserConfigurationException | SAXException e) {
+            throw new IOException("read " + DarwinResolver.SYSTEM_VERSION + " of " + firmware, e);
+        }
+    }
+
+    /**
+     * CoreFoundation has made an array of the arguments when it was initialized, which is where Foundation has them from.
+     */
+    @Override
+    void setArguments(ProgramArguments arguments) {
+        super.setArguments(arguments);
+        Module coreFoundation = findModule("CoreFoundation");
+        if (coreFoundation == null) {
+            return;
+        }
+        UnidbgPointer callbacks = UnidbgPointer.pointer(emulator, coreFoundation.findSymbolByName("_kCFTypeArrayCallBacks", false).getAddress());
+        long array = coreFoundation.callFunction(emulator, "_CFArrayCreateMutable", 0, 0, callbacks).longValue();
+        for (int i = 0; i < arguments.argc; i++) {
+            Pointer argument = arguments.argv.getPointer((long) i * emulator.getPointerSize());
+            Number string = coreFoundation.callFunction(emulator, "_CFStringCreateWithFileSystemRepresentation", 0, argument);
+            coreFoundation.callFunction(emulator, "_CFArrayAppendValue", array, string.longValue());
+        }
+        UnidbgPointer.pointer(emulator, coreFoundation.findSymbolByName("___CFArgStuff", false).getAddress()).setLong(0, array);
+    }
+
+    @Override
+    LibraryFile findSystemLibrary(String path) {
+        LibraryFile image = cache.getImage(path);
+        return image == null ? super.findSystemLibrary(path) : image;
+    }
+
+    @Override
+    MachOModule loadInternalPhase(LibraryFile libraryFile, boolean loadNeeded, boolean checkBootstrap, Collection<RunPath> parentRunPaths) {
+        if (libraryFile instanceof SharedCacheImage) {
+            try {
+                return loadImage((SharedCacheImage) libraryFile, loadNeeded);
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return super.loadInternalPhase(libraryFile, loadNeeded, checkBootstrap, parentRunPaths);
+    }
+
+    /**
+     * A device refuses such an app. Here a library is loaded, as some only name a newer system than they need.
+     */
+    @Override
+    void checkHeader(LibraryFile libraryFile, MachO machO) {
+        super.checkHeader(libraryFile, machO);
+        int minimum = getMinimumVersion(machO);
+        if (minimum > version.packed()) {
+            log.warn("{} is made for iOS {} and newer, but the libraries are those of iOS {}: a function or a class that came later is missing", libraryFile.getName(), new SystemVersion(minimum), version);
+        }
+    }
+
+    /**
+     * Makes a module of an image that is mapped and bound already.
+     */
+    private MachOModule loadImage(SharedCacheImage libraryFile, boolean loadNeeded) throws IOException {
+        ByteBuffer buffer = libraryFile.mapBuffer();
+        MachO machO = new MachO(new ByteBufferKaitaiStream(buffer));
+        ImageLayout layout = scanLoadCommands(libraryFile, machO);
+        MappedImage image = new MappedImage(libraryFile, buffer, 0, layout.dyId);
+        mapImage(image, machO);
+
+        Map<String, Module> exportModules = loadExportModules(log, libraryFile, layout.dyId, image.exportDylibs, Collections.emptySet());
+        Map<String, Module> neededLibraries = new LinkedHashMap<>();
+        List<NeedLibrary> lazyLoadNeededList = loadNeeded ? loadNeededLibraries(log, libraryFile, layout.dyId, image.neededList, Collections.emptySet(), neededLibraries) : image.neededList;
+        MachOModule module = createModule(machO, layout, image, layout.size, false, neededLibraries, lazyLoadNeededList, new LinkedHashMap<>(), exportModules);
+        module.indirectSymbolBound = true;
+        addModule(module, layout.dylibPath, false, layout.subModule);
+        onSystemModuleLoaded(module);
+        notifyModuleLoaded(module);
+        return module;
+    }
+
+    /**
+     * An image of the cache has its own addresses in its load commands, and not such from 0 on.
+     */
+    @Override
+    void scanSegment(ImageLayout layout, String segname, long vmaddr, long vmsize, long filesize) {
+        if (!cache.contains(vmaddr)) {
+            super.scanSegment(layout, segname, vmaddr, vmsize, filesize);
+        } else if ("__TEXT".equals(segname)) {
+            layout.size = vmaddr + vmsize;
+        }
+    }
+
+    @Override
+    void mapSegment(MappedImage image, String segname, Segment segment, MachO.VmProt initprot) {
+        if (!cache.contains(segment.vmAddr)) {
+            super.mapSegment(image, segname, segment, initprot);
+            return;
+        }
+        image.segments.add(segment);
+        if ("__TEXT".equals(segname)) {
+            image.machHeader = segment.vmAddr;
+        }
+        if (!"__LINKEDIT".equals(segname)) { // which all of them have together
+            long end = segment.vmAddr + segment.vmSize;
+            image.regions.add(new MemRegion(segment.vmAddr, segment.vmAddr, end, getProtection(initprot), image.libraryFile, segment.vmAddr));
+        }
+    }
+
+}

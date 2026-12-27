@@ -107,7 +107,7 @@ class SocketKnote extends FileKnote {
     }
 
     @Override
-    void report(KEvent kev) {
+    void report(KEvent kev, MessageArea area) {
         int error = known.get(2);
         if (error != 0) {
             flags |= EV_EOF;

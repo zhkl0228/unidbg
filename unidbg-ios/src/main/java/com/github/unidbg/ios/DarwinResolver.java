@@ -11,6 +11,7 @@ import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.file.ByteArrayFileIO;
 import com.github.unidbg.ios.file.DirectoryFileIO;
 import com.github.unidbg.ios.file.SimpleFileIO;
+import com.github.unidbg.ios.iokit.Registry;
 import com.github.unidbg.ios.ipa.IpaLoader;
 import com.github.unidbg.ios.patch.LibDispatchPatcher;
 import com.github.unidbg.ios.patch.LibObjcPatcher;
@@ -25,6 +26,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.JarURLConnection;
+import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
@@ -67,7 +69,7 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
 
     @Override
     public LibraryFile resolveLibrary(Emulator<?> emulator, String libraryName) {
-        if (libraryName.contains("@")) {
+        if (libraryName.contains("@") || !((MachOLoader) emulator.getMemory()).hasBundledLibraries()) { // the loader has those of a firmware
             return null;
         }
         if (libraryName.startsWith(IpaLoader.APP_DIR)) {
@@ -122,9 +124,8 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
             return FileResult.<DarwinFileIO>success(new ByteArrayFileIO(oflags, path, _GlobalPreferences));
         }
 
-        String iosResource = FilenameUtils.normalize("/ios/" + version + "/" + path, true);
-        URL url = getClass().getResource(iosResource);
-        if (path.endsWith("/System/Library/CoreServices/SystemVersion.plist") && url != null) {
+        URL url = findResource(((MachOLoader) emulator.getMemory()).firmware, path);
+        if (path.endsWith(SYSTEM_VERSION) && url != null) {
             String build = ((DarwinSyscallHandler) emulator.getSyscallHandler()).getBuildVersion();
             return FileResult.fallback(createPlist(url, path, oflags, "ProductVersion", ((MachOLoader) emulator.getMemory()).getSystemVersion(), "ProductBuildVersion", build));
         }
@@ -140,6 +141,30 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
         return loaded == null ? null : FileResult.fallback(loaded);
     }
 
+    static final String SYSTEM_VERSION = "/System/Library/CoreServices/SystemVersion.plist";
+
+    /**
+     * What a device has written itself is not in its firmware, so that is the one from here, as what its kernel tells of it is.
+     *
+     * @param firmware null for iOS 7.1
+     */
+    private URL findResource(File firmware, String path) {
+        if (firmware != null) {
+            File file = new File(firmware, path);
+            if (file.exists()) {
+                try {
+                    return file.toURI().toURL();
+                } catch (MalformedURLException e) {
+                    throw new IllegalStateException(file.getPath(), e);
+                }
+            }
+            if ((path.startsWith("/System/") || path.startsWith("/usr/")) && !Registry.isPlane(path)) {
+                return null;
+            }
+        }
+        return getClass().getResource(FilenameUtils.normalize("/ios/" + version + "/" + path, true));
+    }
+
     /**
      * A library that the harness loaded is there for the guest too, with the folders that it is in: the bundle of a class is the
      * folder of its library.
@@ -153,7 +178,7 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
                 continue; // made in Java
             }
             String modulePath = module.getPath();
-            if (modulePath.equals(path)) {
+            if (modulePath.equals(path) && !(libraryFile instanceof SharedCacheImage)) { // a device has no file of those either
                 return new ByteArrayFileIO(oflags, path, readLibraryFile(libraryFile));
             }
             if (modulePath.startsWith(folder)) {
@@ -264,6 +289,9 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
     @Override
     public void onSetToLoader(Emulator<?> emulator) {
         Memory memory = emulator.getMemory();
+        if (!((MachOLoader) memory).hasBundledLibraries()) {
+            return;
+        }
         memory.addModuleListener(new LibDispatchPatcher());
         if (emulator.is64Bit()) {
             memory.addModuleListener(new LibObjcPatcher());

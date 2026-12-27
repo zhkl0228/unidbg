@@ -76,6 +76,13 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
             return this;
         }
 
+        /**
+         * @see DarwinEmulatorBuilder#setFirmware(File)
+         */
+        public Builder setFirmware(File directory) {
+            return addEnv(DarwinARM64Emulator.FIRMWARE_ENV + directory.getAbsolutePath());
+        }
+
         public DarwinApp open() {
             return readHeader(4).getInt() == ZIP_MAGIC ? openIpa() : openFile();
         }

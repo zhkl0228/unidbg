@@ -75,6 +75,15 @@ public final class PortSpace implements Mach {
         return add(new MachPort());
     }
 
+    /**
+     * @return the name of a new port with a receive right and a send right
+     */
+    public int createReplyPort() {
+        MachPort port = new MachPort();
+        add(port);
+        return copyOut(port.makeSend());
+    }
+
     private int add(MachPort port) {
         PortEntry entry = getEntry(port);
         entry.type = MACH_PORT_TYPE_RECEIVE;
@@ -168,6 +177,33 @@ public final class PortSpace implements Mach {
             default:
                 return false;
         }
+    }
+
+    /**
+     * @param recipes tells what the voucher is made of
+     * @return the name of the voucher
+     * @throws UnsupportedOperationException for a recipe that is not known
+     */
+    public int createVoucher(byte[] recipes) {
+        VoucherPort voucher = VoucherPort.create(recipes, this);
+        for (PortEntry entry : entries.values()) {
+            if (entry.port instanceof VoucherPort && voucher.isSame((VoucherPort) entry.port)) {
+                voucher = (VoucherPort) entry.port;
+                break;
+            }
+        }
+        return copyOut(voucher.makeSend());
+    }
+
+    /**
+     * @return whether a message may carry the voucher: none is as good as one
+     */
+    boolean canCopyInVoucher(int name, int disposition) {
+        if (disposition != MACH_MSG_TYPE_COPY_SEND && disposition != MACH_MSG_TYPE_MOVE_SEND) {
+            return false;
+        }
+        PortEntry entry = entries.get(name);
+        return name == MACH_PORT_NULL || (entry != null && entry.has(MACH_PORT_TYPE_SEND) && entry.port instanceof VoucherPort);
     }
 
     /**
@@ -318,7 +354,7 @@ public final class PortSpace implements Mach {
     /**
      * @return what the process receives from with a name, null for another one
      */
-    MessageSource getSource(int name) {
+    public MessageSource getSource(int name) {
         PortEntry entry = entries.get(name);
         if (entry == null) {
             return null;
@@ -700,7 +736,7 @@ public final class PortSpace implements Mach {
         return KERN_SUCCESS;
     }
 
-    private static final int MPO_KNOWN = MPO_CONTEXT_AS_GUARD | MPO_QLIMIT | MPO_TEMPOWNER | MPO_INSERT_SEND_RIGHT | MPO_STRICT;
+    private static final int MPO_KNOWN = MPO_CONTEXT_AS_GUARD | MPO_QLIMIT | MPO_TEMPOWNER | MPO_IMPORTANCE_RECEIVER | MPO_INSERT_SEND_RIGHT | MPO_STRICT;
 
     /**
      * mach_port_construct

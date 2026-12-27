@@ -2,6 +2,8 @@ package com.github.unidbg.ios.kevent;
 
 import com.github.unidbg.file.ios.DarwinFileIO;
 
+import java.util.Map;
+
 /**
  * An event of a descriptor, which is no longer watched for once the guest closes that.
  */
@@ -14,11 +16,9 @@ abstract class FileKnote extends Knote {
         this.file = file;
     }
 
-    /**
-     * @param file what the descriptor is now
-     */
-    final boolean isFor(DarwinFileIO file) {
-        return this.file == file;
+    @Override
+    final boolean isSourceGone(Map<Integer, DarwinFileIO> files) {
+        return files.get((int) ident) != file;
     }
 
 }

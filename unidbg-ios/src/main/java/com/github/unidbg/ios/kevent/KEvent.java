@@ -32,6 +32,30 @@ public class KEvent extends UnidbgStructure {
     void setExtensions(long[] ext) {
     }
 
+    /**
+     * @return the priority of the thread that is to get the event, 0 for this one that has none
+     */
+    int getQos() {
+        return 0;
+    }
+
+    void setQos(int qos) {
+    }
+
+    /**
+     * Takes the values of another one of the same struct.
+     */
+    final void set(KEvent other) {
+        ident = other.ident;
+        filter = other.filter;
+        flags = other.flags;
+        fflags = other.fflags;
+        data = other.data;
+        udata = other.udata;
+        setExtensions(other.getExtensions());
+        setQos(other.getQos());
+    }
+
     @Override
     protected List<String> getFieldOrder() {
         return Arrays.asList("ident", "filter", "flags", "fflags", "data", "udata");

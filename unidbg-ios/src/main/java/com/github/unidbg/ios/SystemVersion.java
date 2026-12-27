@@ -17,6 +17,15 @@ class SystemVersion {
     }
 
     /**
+     * @param packed as Mach-O files have it
+     */
+    SystemVersion(int packed) {
+        this.major = packed >>> 16;
+        this.minor = packed >> 8 & 0xff;
+        this.patch = packed & 0xff;
+    }
+
+    /**
      * As Mach-O files have it: xxxx.yy.zz.
      */
     int packed() {

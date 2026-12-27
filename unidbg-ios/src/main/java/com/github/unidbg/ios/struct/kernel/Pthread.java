@@ -36,6 +36,14 @@ public abstract class Pthread extends UnidbgStructure {
         return (UnidbgPointer) getPointer().share(fieldOffset("self"));
     }
 
+    /**
+     * @return where the data of a thread is in the struct
+     */
+    public static int getTsdOffset(Emulator<?> emulator) {
+        Pthread pthread = emulator.is64Bit() ? new Pthread64(new Pointer(0)) : new Pthread32(new Pointer(0));
+        return pthread.fieldOffset("self");
+    }
+
     public Pointer getErrno() {
         return getPointer().share(fieldOffset("errno"));
     }
@@ -54,7 +62,5 @@ public abstract class Pthread extends UnidbgStructure {
 
     public abstract void setSelf(Pointer self);
     public abstract void setMachThreadSelf(long machThreadSelf);
-
-    public abstract Pointer getErrnoPointer(Emulator<?> emulator);
 
 }

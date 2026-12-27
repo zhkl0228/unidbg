@@ -16,6 +16,9 @@ public interface DarwinFileIO extends NewFileIO {
     int F_NOCACHE = 48; /* turn data caching off/on for this fd */
     int F_GETPATH = 50; /* return the full path of the fd */
     int F_FULLFSYNC = 51; /* fsync + ask the drive to flush to the media */
+    int F_BARRIERFSYNC = 85; /* fsync + issue barrier to drive */
+    int F_SETCONFINED = 95; /* "confine" OFD to process */
+    int F_GETCONFINED = 96; /* is-fd-confined? */
     int F_SINGLE_WRITER = 76; /* file being written to a by single writer... if throttling enabled, writes */
 
     /*
@@ -50,6 +53,7 @@ public interface DarwinFileIO extends NewFileIO {
     int ATTR_CMN_PARENTID = 0x04000000;
     int ATTR_CMN_FULLPATH = 0x08000000;
     int ATTR_CMN_ERROR = 0x20000000;
+    int ATTR_CMN_DATA_PROTECT_FLAGS = 0x40000000; // of later kernels than that of iOS 7
     int ATTR_CMN_RETURNED_ATTRS = 0x80000000; // It is always the first attribute in the return buffer.
 
     int ATTR_VOL_INFO = 0x80000000;

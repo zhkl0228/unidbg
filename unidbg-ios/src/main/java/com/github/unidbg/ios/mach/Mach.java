@@ -5,6 +5,7 @@ package com.github.unidbg.ios.mach;
  */
 public interface Mach {
 
+    int MIG_BAD_ID = -303; // of a server that does not know the request
     int KERN_SUCCESS = 0;
     int KERN_INVALID_ADDRESS = 1; /* Specified address is not currently valid. */
     int KERN_NO_SPACE = 3; /* The address range specified is already in use, or no address range of the size specified could be found. */
@@ -60,6 +61,7 @@ public interface Mach {
     int MPO_CONTEXT_AS_GUARD = 0x01; /* Add guard to the port */
     int MPO_QLIMIT = 0x02; /* Set qlimit for the port msg queue */
     int MPO_TEMPOWNER = 0x04; /* Set the tempowner bit of the port */
+    int MPO_IMPORTANCE_RECEIVER = 0x08; /* Mark the port as importance receiver */
     int MPO_INSERT_SEND_RIGHT = 0x10; /* Insert a send right for the port */
     int MPO_STRICT = 0x20; /* Apply strict guarding for port */
 
@@ -86,12 +88,14 @@ public interface Mach {
     int MACH_SEND_TIMEOUT = 0x00000010; /* timeout value applies to send */
     int MACH_SEND_NOTIFY = 0x00000080; /* arm send-possible notify */
     int MACH_RCV_TIMEOUT = 0x00000100; /* timeout value applies to receive */
+    int MACH_RCV_VOUCHER = 0x00000800; /* willing to receive voucher port */
 
     int MACH_MSG_SUCCESS = 0;
     int MACH_SEND_INVALID_DEST = 0x10000003; /* Bogus destination port. */
     int MACH_SEND_TIMED_OUT = 0x10000004; /* Message not sent before timeout expired. */
     int MACH_SEND_INTERRUPTED = 0x10000007; /* Software interrupt. */
     int MACH_SEND_MSG_TOO_SMALL = 0x10000008; /* Data doesn't contain a complete message. */
+    int MACH_SEND_INVALID_VOUCHER = 0x10000005; /* Bogus voucher port. */
     int MACH_SEND_INVALID_REPLY = 0x10000009; /* Bogus reply port. */
     int MACH_SEND_INVALID_RIGHT = 0x1000000a; /* Bogus port rights in the message body. */
     int MACH_SEND_INVALID_TYPE = 0x1000000f; /* Invalid msg-type specification. */

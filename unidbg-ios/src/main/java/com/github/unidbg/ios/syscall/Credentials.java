@@ -54,6 +54,8 @@ public final class Credentials {
         calls.put("issetugid", (emulator, arguments) -> 0);
         calls.put("getlogin", this::getLogin);
         calls.put("setlogin", this::setLogin);
+        calls.put("quotactl", (emulator, arguments) -> -UnixEmulator.EOPNOTSUPP); // also to ask for the quota of a user
+        calls.put("persona", Credentials::persona);
         for (String name : REFUSED) {
             calls.put(name, (emulator, arguments) -> {
                 log.warn("The system call {} changes the whole system and fails with EPERM, as for an app: LR={}", name, emulator.getContext().getLRPointer());
@@ -63,9 +65,37 @@ public final class Credentials {
     }
 
     private static final String[] REFUSED = {
-            "acct", "adjtime", "audit", "auditctl", "auditon", "chroot", "fmount", "funmount", "mount", "pivot_root", "quotactl", "reboot",
+            "acct", "adjtime", "audit", "auditctl", "auditon", "chroot", "fmount", "funmount", "mount", "pivot_root", "reboot",
             "setaudit_addr", "setauid", "settimeofday", "swapon", "undelete",
     };
+
+    private static final int PERSONA_OP_ALLOC = 1;
+    private static final int PERSONA_OP_DEALLOC = 2;
+    private static final int PERSONA_OP_GET = 3;
+    private static final int PERSONA_OP_INFO = 4;
+    private static final int PERSONA_OP_PIDINFO = 5;
+    private static final int PERSONA_OP_FIND = 6;
+
+    /**
+     * A persona is another user of the same device, such as one that a company manages, which systems after iOS 7 know. There
+     * is none.
+     */
+    private static int persona(Emulator<?> emulator, Arguments arguments) {
+        switch (arguments.getInt(0)) {
+            case PERSONA_OP_ALLOC:
+            case PERSONA_OP_DEALLOC:
+                return -UnixEmulator.EPERM;
+            case PERSONA_OP_FIND:
+                arguments.getPointer(4).setLong(0, 0); // how many it has found
+                return -UnixEmulator.ESRCH;
+            case PERSONA_OP_GET:
+            case PERSONA_OP_INFO:
+            case PERSONA_OP_PIDINFO:
+                return -UnixEmulator.ESRCH;
+            default:
+                return -UnixEmulator.ENOSYS;
+        }
+    }
 
     /**
      * An id is an unsigned number, and not an error.

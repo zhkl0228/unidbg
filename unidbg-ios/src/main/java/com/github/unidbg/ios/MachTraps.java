@@ -3,9 +3,13 @@ package com.github.unidbg.ios;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.ios.mach.Mach;
 import com.github.unidbg.ios.mach.MachPort;
+import com.github.unidbg.ios.mach.VoucherPort;
 import com.github.unidbg.unix.syscall.Arguments;
 import com.github.unidbg.unix.syscall.Syscall;
 import com.sun.jna.Pointer;
+import org.apache.commons.codec.binary.Hex;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -15,6 +19,8 @@ import java.util.concurrent.TimeUnit;
  * Further traps of Mach, which return a KERN_*.
  */
 final class MachTraps implements Mach {
+
+    private static final Logger log = LoggerFactory.getLogger(MachTraps.class);
 
     private final DarwinSyscallHandler handler;
     private final MachPort taskName = new MachPort("name of the task");
@@ -46,6 +52,61 @@ final class MachTraps implements Mach {
         calls.put("clock_sleep_trap", this::sleep);
         calls.put("mach_wait_until_trap", this::waitUntil);
         calls.put("_kernelrpc_mach_port_type_trap", this::getPortType);
+        calls.put("_kernelrpc_mach_port_get_attributes_trap", (emulator, arguments) ->
+                getPortAttributes(arguments.getInt(1), arguments.getInt(2), arguments.getPointer(3), arguments.getPointer(4)));
+        calls.put("thread_get_special_reply_port", (emulator, arguments) -> handler.ports.createReplyPort());
+        calls.put("host_create_mach_voucher_trap", this::createVoucher);
+        calls.put("mach_voucher_extract_attr_recipe_trap", this::getVoucherRecipe);
+        calls.put("mach_generate_activity_id", (emulator, arguments) -> generateActivityId(arguments.getInt(1), arguments.getPointer(2)));
+    }
+
+    private static final int MACH_ACTIVITY_ID_COUNT_MAX = 16;
+
+    private long nextActivityId = 1;
+
+    /**
+     * @param count how many the caller wants, which follow each other
+     * @param id    gets the first one
+     */
+    private int generateActivityId(int count, Pointer id) {
+        if (count <= 0 || count > MACH_ACTIVITY_ID_COUNT_MAX) {
+            return KERN_INVALID_ARGUMENT;
+        }
+        id.setLong(0, nextActivityId);
+        nextActivityId += count;
+        return KERN_SUCCESS;
+    }
+
+    /**
+     * mach_port_name_t host, mach_voucher_attr_raw_recipe_array_t recipes, int recipes_size, mach_port_name_t *voucher
+     */
+    private int createVoucher(Emulator<?> emulator, Arguments arguments) {
+        byte[] recipes = arguments.getPointer(1).getByteArray(0, arguments.getInt(2));
+        try {
+            arguments.getPointer(3).setInt(0, handler.ports.createVoucher(recipes));
+            return KERN_SUCCESS;
+        } catch (UnsupportedOperationException e) {
+            log.warn("host_create_mach_voucher fails for unknown recipes: {}, LR={}", Hex.encodeHexString(recipes), emulator.getContext().getLRPointer(), e);
+            return KERN_INVALID_ARGUMENT;
+        }
+    }
+
+    /**
+     * mach_port_name_t voucher_name, mach_voucher_attr_key_t key, mach_voucher_attr_raw_recipe_t recipe, mach_msg_type_number_t *recipe_size
+     */
+    private int getVoucherRecipe(Emulator<?> emulator, Arguments arguments) {
+        MachPort port = handler.ports.getPort(arguments.getInt(0));
+        if (!(port instanceof VoucherPort)) {
+            return MACH_SEND_INVALID_DEST;
+        }
+        byte[] recipe = ((VoucherPort) port).getRecipe(arguments.getInt(1));
+        Pointer size = arguments.getPointer(3);
+        if (size.getInt(0) < recipe.length) {
+            return KERN_NO_SPACE;
+        }
+        arguments.getPointer(2).write(0, recipe, 0, recipe.length);
+        size.setInt(0, recipe.length);
+        return KERN_SUCCESS;
     }
 
     private static final int VM_PURGABLE_SET_STATE = 0;
@@ -163,6 +224,23 @@ final class MachTraps implements Mach {
         int type = handler.ports.getType(arguments.getInt(1));
         arguments.getPointer(2).setInt(0, type);
         return type == 0 ? KERN_INVALID_NAME : KERN_SUCCESS;
+    }
+
+    /**
+     * @param count has how many integers there is room for, and gets how many there are
+     */
+    private int getPortAttributes(int name, int flavor, Pointer info, Pointer count) {
+        int result = handler.ports.checkReceive(name);
+        if (result != KERN_SUCCESS) {
+            return result;
+        }
+        int[] attributes = handler.ports.getPort(name).getAttributes(flavor);
+        if (count.getInt(0) < attributes.length) {
+            return KERN_FAILURE;
+        }
+        info.write(0, attributes, 0, attributes.length);
+        count.setInt(0, attributes.length);
+        return KERN_SUCCESS;
     }
 
 }

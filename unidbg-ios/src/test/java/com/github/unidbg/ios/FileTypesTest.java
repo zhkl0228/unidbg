@@ -20,6 +20,8 @@ import static org.junit.Assume.assumeFalse;
  */
 public class FileTypesTest extends AbstractNativeTest {
 
+    static final String PROCESS_NAME = "/app/types";
+
     public FileTypesTest() {
         super("libfile_types.dylib");
         systemVersion = "17.4";
@@ -27,7 +29,7 @@ public class FileTypesTest extends AbstractNativeTest {
 
     @Override
     Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        return DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).setProcessName("/app/types").build();
+        return DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).setProcessName(PROCESS_NAME).build();
     }
 
     @Test
@@ -50,11 +52,11 @@ public class FileTypesTest extends AbstractNativeTest {
     /** An app has its types in the Info.plist. */
     @Test
     public void ownTypes() throws IOException {
-        files = this::resolve;
+        files = FileTypesTest::resolve;
         check("own_types");
     }
 
-    private FileResult<DarwinFileIO> resolve(Emulator<DarwinFileIO> emulator, String path, int oflags) {
+    static FileResult<DarwinFileIO> resolve(Emulator<DarwinFileIO> emulator, String path, int oflags) {
         switch (path) {
             case "/app":
                 return FileResult.success(new DirectoryFileIO(oflags, path, new DirectoryEntry(true, "Info.plist")));

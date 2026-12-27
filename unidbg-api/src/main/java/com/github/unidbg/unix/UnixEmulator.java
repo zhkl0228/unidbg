@@ -59,5 +59,7 @@ public interface UnixEmulator {
     int EHOSTUNREACH = 113; /* No route to host */
     int EALREADY = 114; /* Operation already in progress */
     int EINPROGRESS = 115; /* Operation now in progress */
+    int ESTALE = 116; /* Stale file handle */
+    int EOWNERDEAD = 130; /* Owner died */
 
 }

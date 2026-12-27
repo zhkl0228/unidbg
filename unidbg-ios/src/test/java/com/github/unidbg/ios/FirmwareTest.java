@@ -1,0 +1,127 @@
+package com.github.unidbg.ios;
+
+import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.backend.BackendFactory;
+import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.ios.mach.Telephony;
+import com.github.unidbg.memory.SvcMemory;
+import com.github.unidbg.unix.UnixSyscallHandler;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.UUID;
+
+import static org.junit.Assume.assumeNotNull;
+
+/**
+ * The libraries of iOS 12.5.8, which -Dtest.firmware=DIRECTORY names: that of native/ios/shared_cache/extract_firmware.sh. The
+ * functions are in src/test/native/firmware.m, and in what other tests have for systems up to that one.
+ */
+public class FirmwareTest extends AbstractNativeTest {
+
+    private static final String FIRMWARE = System.getProperty("test.firmware");
+
+    private boolean entitled;
+    private String processName = "unidbg";
+
+    public FirmwareTest() {
+        super("libfirmware.dylib");
+        systemVersion = "12.5.8";
+    }
+
+    @Before
+    public void findFirmware() {
+        assumeNotNull(FIRMWARE);
+    }
+
+    @Override
+    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
+        return new DarwinARM64Emulator(processName, null, Collections.singletonList(factory), DarwinARM64Emulator.FIRMWARE_ENV + new File(FIRMWARE).getAbsolutePath()) {
+            @Override
+            protected UnixSyscallHandler<DarwinFileIO> createSyscallHandler(SvcMemory svcMemory) {
+                ARM64SyscallHandler handler = new ARM64SyscallHandler(svcMemory) {
+                    @Override
+                    protected byte[] getEntitlements(Emulator<?> emulator) {
+                        return entitled ? "<plist version=\"1.0\"><dict><key>com.apple.developer.networking.wifi-info</key><true/></dict></plist>".getBytes(StandardCharsets.UTF_8) : null;
+                    }
+                };
+                handler.getIdentifiers().setIdentifierForVendor(UUID.fromString("01234567-89ab-cdef-0123-456789abcdef"));
+                handler.getIdentifiers().setAdvertisingIdentifier(UUID.fromString("fedcba98-7654-3210-fedc-ba9876543210"));
+                Telephony telephony = handler.getTelephony();
+                telephony.setCarrierName("unidbg");
+                telephony.setMobileCountryCode("001");
+                telephony.setMobileNetworkCode("01");
+                telephony.setIsoCountryCode("xx");
+                return handler;
+            }
+        };
+    }
+
+    @Test
+    public void device() throws IOException {
+        check("system_version", "device", "identifiers");
+    }
+
+    @Test
+    public void phone() throws IOException {
+        check("telephony", "cellular_data");
+    }
+
+    @Test
+    public void rights() throws IOException {
+        check("location", "touch");
+    }
+
+    @Test
+    public void network() throws IOException {
+        arguments = new Object[]{0};
+        check("wifi");
+        entitled = true;
+        arguments = new Object[]{1};
+        check("wifi");
+    }
+
+    @Test
+    public void fileTypes() throws IOException {
+        libraryName = "libfile_types_12.dylib";
+        processName = FileTypesTest.PROCESS_NAME;
+        files = FileTypesTest::resolve;
+        check("type_functions", "dynamic_types", "types_of_files", "types_by_mode", "own_types");
+    }
+
+    @Test
+    public void registry() throws IOException {
+        libraryName = "libiokit.dylib";
+        check("iokit_paths", "iokit_iterators", "iokit_properties", "iokit_phone", "iokit_services", "iokit_power");
+        check("iokit_objects", "iokit_matching", "iokit_threads"); // the first counts references
+    }
+
+    @Test
+    public void gestalt() throws IOException {
+        libraryName = "libmobile_gestalt.dylib";
+        check("gestalt_screen", "gestalt_refused");
+    }
+
+    @Test
+    public void kernelStatistics() throws IOException {
+        libraryName = "libtask_info.dylib";
+        check("info_of_host", "info_of_system_memory", "info_of_memory", "info_of_task", "info_of_times", "info_of_threads", "info_of_queues", "suspended_threads");
+    }
+
+    @Test
+    public void sockets() throws IOException {
+        libraryName = "libsocket_io.dylib";
+        check("tcp_connect", "tcp_shutdown", "tcp_statistics", "udp", "stream_pair");
+    }
+
+    @Test
+    public void signals() throws IOException {
+        libraryName = "libsignals.dylib";
+        check("blocked_signals", "handler_masks", "threads_of_signals", "handled_abort");
+    }
+
+}

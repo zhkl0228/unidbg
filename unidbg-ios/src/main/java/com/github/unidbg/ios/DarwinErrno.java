@@ -69,12 +69,16 @@ public final class DarwinErrno {
                 return 65;
             case UnixEmulator.ENOTEMPTY:
                 return 66;
+            case UnixEmulator.ESTALE:
+                return 70;
             case UnixEmulator.ENOSYS:
                 return DarwinSyscall.ENOSYS;
             case UnixEmulator.EOVERFLOW:
                 return 84;
             case UnixEmulator.ENODATA:
                 return 96;
+            case UnixEmulator.EOWNERDEAD:
+                return 105;
             case UnixEmulator.EOPNOTSUPP:
                 return DarwinSyscall.EOPNOTSUPP;
             case DarwinSyscall.ENOTSUP: // for which Linux has the number of EOPNOTSUPP

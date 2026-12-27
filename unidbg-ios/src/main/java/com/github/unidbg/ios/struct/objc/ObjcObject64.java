@@ -14,7 +14,8 @@ public class ObjcObject64 extends ObjcObject {
 
     @Override
     public UnidbgPointer getIsa(Emulator<?> emulator) {
-        return UnidbgPointer.pointer(emulator, isa);
+        Pointer pointer = getPointer();
+        return TaggedPointer.isTagged(emulator, pointer) ? TaggedPointer.getClass(emulator, pointer) : UnidbgPointer.pointer(emulator, isa);
     }
 
 }

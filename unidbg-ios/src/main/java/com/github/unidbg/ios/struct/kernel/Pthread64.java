@@ -1,6 +1,5 @@
 package com.github.unidbg.ios.struct.kernel;
 
-import com.github.unidbg.Emulator;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
 
@@ -92,10 +91,5 @@ public class Pthread64 extends Pthread {
     @Override
     public void setMachThreadSelf(long machThreadSelf) {
         this.machThreadSelf = machThreadSelf;
-    }
-
-    @Override
-    public Pointer getErrnoPointer(Emulator<?> emulator) {
-        return UnidbgPointer.pointer(emulator, errno);
     }
 }

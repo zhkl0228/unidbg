@@ -14,8 +14,8 @@ public interface DarwinSyscall {
     int MACH_MSGH_BITS_COMPLEX = 0x80000000;	/* message is complex */
 
     int TASK_BOOTSTRAP_PORT = 4;
+    int TASK_DEBUG_CONTROL_PORT = 10; // where a debugger tells which log messages it wants, which there is none of
 
-    int HOST_BASIC_INFO = 1; /* basic info */
     int HOST_PRIORITY_INFO = 5; /* priority information */
 
     int NOTIFY_STATUS_OK = 0;
@@ -104,6 +104,5 @@ public interface DarwinSyscall {
     int ECONNREFUSED = 61; /* Connection refused */
     int ENOSYS = 78; /* Function not implemented */
     int EOPNOTSUPP = 102; /* Operation not supported on socket */
-    int EOWNERDEAD = 105; /* Previous owner died */
 
 }

@@ -64,6 +64,22 @@ One binary:
 
 **The iOS version** is 7.1.2 unless `app.setSystemVersion` sets the device's, before the target is loaded, since initializers ask too. `UIDevice`, `NSProcessInfo`, `SystemVersion.plist`, `sysctlbyname("kern.osproductversion")` and `@available` / `#available` all answer with it, and what newer systems do differently is done from that version on, such as the `description` of `NSData`. The libraries stay those of iOS 7.1, except for `libobjc` (iOS 15.4), `libc++` (LLVM 23), `zlib` (1.2.12), `sqlite` (3.54.0), and what was added of the C functions that came until iOS 18, such as `clock_gettime`, `openat`, `os_sync_wait_on_address` and `dispatch_block_create`, and of CoreFoundation, Foundation and Security: a target that is told a newer version takes the way that may call what they do not have.
 
+**The libraries of a real iOS 12** take the place of those of iOS 7.1.2 and of the stubs when the harness names a firmware: the real `UIKit`, `CoreTelephony`, `CoreLocation`, `LocalAuthentication`, TLS and Foundation of iOS 12.5.8, the last system of the iPhone 5s. Choose it when a target needs what the stubs do not have, or wants the behavior of a system that is not that old. `unidbg-ios/src/main/native/ios/shared_cache/extract_firmware.sh` takes the files (1.6 GB) out of the IPSW, on a Mac; they belong to Apple, so they are not in the repository, and each user takes them from the IPSW.
+
+```java
+DarwinApp app = DarwinApp.builder(new File("Foo.ipa")).setFirmware(new File("ios12.5.8")).open();
+DarwinSyscallHandler handler = (DarwinSyscallHandler) app.getEmulator().getSyscallHandler();
+handler.getTelephony().setCarrierName("...");   // the SIM and its network
+handler.getIdentifiers().setIdentifierForVendor(UUID.fromString("..."));   // and setAdvertisingIdentifier
+```
+
+- The system says that it is 12.5.8, so leave out `setSystemVersion`. The device is still the iPhone 5s of the registry below, whose two files can be replaced here too.
+- A binary whose minimum version is newer than iOS 12 may not run: relative method lists, constant arrays and dictionaries, and functions added since are not there. A WARN tells of it when it is loaded. Take the libraries of 7.1.2 for it.
+- `app.run()` of an app fails, as the real `UIApplicationMain` wants the screen of a device. `app.load()` and calls work.
+- `os_log` and `Logger` show their messages only with `addEnv("OS_ACTIVITY_DT_MODE=enable")`, `NSLog` always.
+- The thread dispatcher has to stay on. An offset to hook inside a system library is that of the shared cache.
+- Each emulator takes 1 GB of memory more. The values that the stubs have, such as `app.getIpa().setModel`, do not count.
+
 `DarwinApp` only puts together what can be used by itself as well: `IpaLoader64` with an `EmulatorConfigurator`, `DarwinEmulatorBuilder` with `memory.setLibraryResolver(new DarwinResolver())`, `emulator.loadLibrary(file)`, `BundleLoader` for a `.framework` directory. An older harness that does it step by step needs no change. In one without the thread dispatcher `memory.addHookListener(new SymbolResolver(emulator))` runs the blocks of `dispatch_group_async` at once. With `DarwinApp` the `exit` of the target ends the call that is running, and its `abort` fails it; with the older ones `exit` ends the process of Java and `abort` opens the debugger.
 
 ## Call
@@ -277,7 +293,7 @@ HookLoader.load(emulator).hookDispatchAsync((emu, dq, fun, isBarrierAsync) -> Di
 
 `direct_run` runs the block at once, `thread_run` on a thread of its own, `skip` drops it (a timer, analytics, networking the target does not need for the result).
 
-Of the system daemons there are those for names (`mDNSResponder`), for the configuration of the network (`configd`), for notifications (`notifyd`, within the process) and for the keychain and certificates (`securityd`). An XPC connection to another one becomes invalid, logged once as `No such service: <name>`, and the target gets the error. Hook the function that asks the daemon if the result needs its answer.
+Of the system daemons there are those for names (`mDNSResponder`), for the configuration of the network (`configd`), for notifications (`notifyd`, within the process) and for the keychain and certificates (`securityd`), and those that the libraries of a firmware ask besides, for telephony, the types of files, the location, Touch ID and the like. An XPC connection to another one becomes invalid, logged once as `No such service: <name>`, and the target gets the error. Hook the function that asks the daemon if the result needs its answer.
 
 ## Capturing values with Frida
 

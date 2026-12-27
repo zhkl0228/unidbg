@@ -15,6 +15,7 @@ import com.github.unidbg.arm.context.Arm64RegisterContext;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.hook.HookListener;
 import com.github.unidbg.ios.patch.LibDyldPatcher;
@@ -22,6 +23,7 @@ import com.github.unidbg.ios.struct.kernel.Pthread;
 import com.github.unidbg.ios.struct.kernel.Pthread32;
 import com.github.unidbg.ios.struct.kernel.Pthread64;
 import com.github.unidbg.ios.struct.kernel.VmRemapRequest;
+import com.github.unidbg.ios.struct.sysctl.DyldAllImageInfos64;
 import com.github.unidbg.ios.struct.sysctl.DyldImageInfo32;
 import com.github.unidbg.ios.struct.sysctl.DyldImageInfo64;
 import com.github.unidbg.memory.MemRegion;
@@ -71,6 +73,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory, Loader, com.github.unidbg.ios.MachO {
 
@@ -78,14 +81,42 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     private boolean objcRuntime;
 
+    /** The directory with the system of a device, or null when the libraries are those of iOS 7.1, with what unidbg adds to them. */
+    final File firmware;
+
+    final boolean hasBundledLibraries() {
+        return firmware == null;
+    }
+
+    private final AllImageInfos allImageInfos = new AllImageInfos(this);
+
+    /**
+     * @return the struct dyld_all_image_infos with the images that are loaded now
+     */
+    public UnidbgPointer updateAllImageInfos() {
+        return allImageInfos.update(emulator);
+    }
+
+    /**
+     * There is none with the libraries of iOS 7.1.
+     */
+    void describeSharedCache(DyldAllImageInfos64 infos) {
+    }
+
     MachOLoader(Emulator<DarwinFileIO> emulator, UnixSyscallHandler<DarwinFileIO> syscallHandler, String[] envs) {
+        this(emulator, syscallHandler, envs, null);
+    }
+
+    MachOLoader(Emulator<DarwinFileIO> emulator, UnixSyscallHandler<DarwinFileIO> syscallHandler, String[] envs, File firmware) {
         super(emulator, syscallHandler);
+        this.firmware = firmware;
 
         stackSize = STACK_SIZE_OF_PAGE * emulator.getPageSize();
         backend.mem_map(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
 
         setStackPoint(STACK_BASE);
         initializeTSD(envs);
+        homeDirectory = Arrays.stream(envs).filter(env -> env.startsWith(FIXED_HOME)).map(env -> env.substring(FIXED_HOME.length())).findFirst().orElse(DarwinFileSystem.HOME_DIR);
         setSystemVersion("7.1.2");
     }
 
@@ -121,8 +152,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * The version of iOS that a 64-bit target is told, such as "16.6": by NSProcessInfo, UIDevice, SystemVersion.plist, the sysctl
      * kern.osproductversion, and by @available and #available, which decide with it whether to use what that version has. The
-     * number of the build, the release of the kernel and the User-Agent of NSURLSession go with it. The libraries stay those of iOS 7.1. The initializers
-     * of the target ask too, so set it before it is loaded.
+     * number of the build, the release of the kernel and the User-Agent of NSURLSession go with it. The libraries stay those of
+     * iOS 7.1, or of the firmware, whose version is set at first. The initializers of the target ask too, so set it before it is
+     * loaded.
      */
     public final void setSystemVersion(String systemVersion) {
         this.systemVersion = systemVersion;
@@ -138,6 +170,13 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     private static final String EXECUTABLE_PATH = "executable_path=";
 
     private final List<UnidbgPointer> envs = new ArrayList<>();
+
+    private static final String FIXED_HOME = "CFFIXED_USER_HOME=";
+
+    /**
+     * Where the process has its own files, which is the container of an app.
+     */
+    final String homeDirectory;
     private UnidbgPointer executablePath;
 
     /** Those of the initializers. */
@@ -166,8 +205,14 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             "OBJC_DISABLE_TAGGED_POINTERS=YES",
             "OBJC_DISABLE_TAG_OBFUSCATION=YES");
 
+    /**
+     * What a newer system has for the main thread, in bytes: its struct _pthread with all the thread specific data. That of iOS 7.1
+     * uses the one that is made here only until it has its own.
+     */
+    private static final int MAIN_THREAD_SIZE = 0x4000;
+
     private void initializeTSD(String[] envs) {
-        List<String> envList = new ArrayList<>(OBJC_ENV);
+        List<String> envList = new ArrayList<>(hasBundledLibraries() ? OBJC_ENV : Collections.emptyList());
         envList.add("MallocCorruptionAbort=0");
         for (String env : envs) {
             int index = env.indexOf('=');
@@ -183,7 +228,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         vars = allocateStack(ARM.alignSize(emulator.getPointerSize() * 5));
         vars.setPointer(0, null); // _NSGetMachExecuteHeader, LibDyldPatcher sets the others
 
-        final Pointer thread = allocateStack(UnidbgStructure.calculateSize(emulator.is64Bit() ? Pthread64.class : Pthread32.class)); // reserve space for pthread_internal_t
+        final Pointer thread = allocateStack(hasBundledLibraries() ? UnidbgStructure.calculateSize(emulator.is64Bit() ? Pthread64.class : Pthread32.class) : MAIN_THREAD_SIZE); // reserve space for pthread_internal_t
         Pthread pthread = Pthread.create(emulator, thread);
         pthread.setThreadId(emulator.getPid()); // as thread_selfid gives it, and a recursive mutex tells its thread by it
         pthread.pack();
@@ -194,6 +239,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         tsd.setPointer(__TSD_THREAD_SELF, thread);
         tsd.setPointer(__TSD_ERRNO * emulator.getPointerSize(), errno);
         tsd.setPointer(__TSD_MIG_REPLY * emulator.getPointerSize(), null);
+        if (!hasBundledLibraries()) { // the struct of later systems has the id right before the data, where dyld puts it
+            thread.setLong(Pthread.getTsdOffset(emulator) - 8, emulator.getPid());
+        }
 
         if (emulator.is32Bit()) {
             backend.reg_write(ArmConst.UC_ARM_REG_C13_C0_3, tsd.peer);
@@ -227,10 +275,14 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     final ProgramArguments createMainArguments(Module executable, String... args) {
         ProgramArguments arguments = createArguments(args);
         if (!(isPayloadModule(executable) && loader.isApp())) {
-            vars.getPointer(emulator.getPointerSize()).setInt(0, arguments.argc);
-            vars.getPointer(2L * emulator.getPointerSize()).setPointer(0, arguments.argv);
+            setArguments(arguments);
         }
         return arguments;
+    }
+
+    void setArguments(ProgramArguments arguments) {
+        vars.getPointer(emulator.getPointerSize()).setInt(0, arguments.argc);
+        vars.getPointer(2L * emulator.getPointerSize()).setPointer(0, arguments.argv);
     }
 
     public final void onExecutableLoaded(String executable) {
@@ -312,7 +364,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return loader != null && loader.isPayloadModule(module.getPath());
     }
 
-    private MachOModule loadInternalPhase(LibraryFile libraryFile, boolean loadNeeded, boolean checkBootstrap, Collection<RunPath> parentRunPaths) {
+    MachOModule loadInternalPhase(LibraryFile libraryFile, boolean loadNeeded, boolean checkBootstrap, Collection<RunPath> parentRunPaths) {
         try {
             ByteBuffer buffer = libraryFile.mapBuffer();
             return loadInternalPhase(libraryFile, buffer, loadNeeded, checkBootstrap, parentRunPaths);
@@ -335,8 +387,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         if (checkBootstrap && !isExecutable) {
             boolean usesObjc = usesObjc(machO);
             if (executableModule == null) {
-                loadBootstrap(libraryFile, objcRuntime || usesObjc, getSdkVersion(machO));
-            } else if (usesObjc && !modules.containsKey(FilenameUtils.getName(UI_KIT))) {
+                loadBootstrap(libraryFile, hasBundledLibraries() && (objcRuntime || usesObjc), getSdkVersion(machO));
+            } else if (usesObjc && hasBundledLibraries() && !modules.containsKey(FilenameUtils.getName(UI_KIT))) {
                 LibraryFile uiKit = resolveLibrary(libraryFile, UI_KIT, Collections.emptySet());
                 if (uiKit != null) { // the resolver can exclude it
                     loadInternalPhase(uiKit, true, false, Collections.emptySet());
@@ -370,7 +422,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
 
         MappedImage image = new MappedImage(libraryFile, buffer, loadBase, dyId);
-        if (checkBootstrap && isExecutable) {
+        if (checkBootstrap && isExecutable && hasBundledLibraries()) {
             image.neededList.add(new NeedLibrary(UI_KIT, false, false));
         }
         mapImage(image, machO);
@@ -399,7 +451,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         Map<String, Module> upwardLibraries = new LinkedHashMap<>();
         final List<NeedLibrary> lazyLoadNeededList = loadNeeded ? loadNeededLibraries(log, libraryFile, dyId, image.neededList, runPaths, neededLibraries) : image.neededList;
         String additions = ADDITIONS.get(layout.installPath);
-        if (additions != null && emulator.is64Bit()) { // after the needed libraries, which it uses when it is initialized
+        if (additions != null && emulator.is64Bit() && hasBundledLibraries()) { // after the needed libraries, which it uses when it is initialized
             Map<String, Module> added = loadExportModules(log, libraryFile, dyId, Collections.singletonList(additions), runPaths);
             exportModules.putAll(added);
             MachOModule network = FOUNDATION.equals(layout.installPath) ? modules.get("CFNetwork") : null;
@@ -420,11 +472,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             log.debug("load dyId={}, base=0x{}, neededLibraries={}, upwardLibraries={}", dyId, Long.toHexString(loadBase), neededLibraries, upwardLibraries);
         }
 
-        InitFunctionFilter initFunctionFilter = libraryResolver instanceof InitFunctionFilter ? (InitFunctionFilter) libraryResolver : null;
-        MachOModule module = new MachOModule(machO, dyId, loadBase, layout.size, neededLibraries, image.regions,
-                image.symtabCommand, image.dysymtabCommand, buffer, lazyLoadNeededList, upwardLibraries, exportModules, layout.dylibPath, emulator,
-                layout.dyldInfoCommand, layout.chainedFixups, layout.exportsTrie, program, vars, image.machHeader, isExecutable, this, hookListeners, image.ordinalList,
-                image.fEHFrameSection, image.fUnwindInfoSection, image.threadLocalSection, image.objcSections, image.segments.toArray(new Segment[0]), libraryFile, initFunctionFilter);
+        MachOModule module = createModule(machO, layout, image, layout.size, isExecutable, neededLibraries, lazyLoadNeededList, upwardLibraries, exportModules);
         module.runPaths = runPaths;
         addModule(module, layout.dylibPath, isExecutable, layout.subModule);
         loadingPaths.remove(layout.installPath);
@@ -440,6 +488,15 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
         notifyModuleLoaded(module);
         return module;
+    }
+
+    final MachOModule createModule(MachO machO, ImageLayout layout, MappedImage image, long size, boolean isExecutable, Map<String, Module> neededLibraries,
+                                   List<NeedLibrary> lazyLoadNeededList, Map<String, Module> upwardLibraries, Map<String, Module> exportModules) {
+        InitFunctionFilter initFunctionFilter = libraryResolver instanceof InitFunctionFilter ? (InitFunctionFilter) libraryResolver : null;
+        return new MachOModule(machO, layout.dyId, image.loadBase, size, neededLibraries, image.regions,
+                image.symtabCommand, image.dysymtabCommand, image.buffer, lazyLoadNeededList, upwardLibraries, exportModules, layout.dylibPath, emulator,
+                layout.dyldInfoCommand, layout.chainedFixups, layout.exportsTrie, program, vars, image.machHeader, isExecutable, this, hookListeners, image.ordinalList,
+                image.fEHFrameSection, image.fUnwindInfoSection, image.threadLocalSection, image.objcSections, image.segments.toArray(new Segment[0]), image.libraryFile, initFunctionFilter);
     }
 
     /**
@@ -473,7 +530,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Checks that the image is a dylib or an executable for the CPU of the emulator.
      */
-    private void checkHeader(LibraryFile libraryFile, MachO machO) {
+    void checkHeader(LibraryFile libraryFile, MachO machO) {
         MachO.MagicType magic = machO.magic();
         switch (magic) {
             case MACHO_LE_X86: // ARM
@@ -536,7 +593,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      * @return the library by the name of the framework, for each one that the image links
      */
     private Map<String, String> findSwiftLibraries(LibraryFile libraryFile, ImageLayout layout, List<NeedLibrary> neededList) throws IOException {
-        if (emulator.is32Bit() || neededList.stream().noneMatch(library -> SWIFT_CORE.equals(library.path)) ||
+        if (emulator.is32Bit() || !hasBundledLibraries() || neededList.stream().noneMatch(library -> SWIFT_CORE.equals(library.path)) ||
                 layout.installPath != null && layout.installPath.startsWith(SWIFT_LIBRARIES)) {
             return Collections.emptyMap();
         }
@@ -581,12 +638,23 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      * @return the version of the SDK that the image was built with, as a load command has it, or 0 when it does not tell
      */
     private static int getSdkVersion(MachO machO) {
+        return getVersion(machO, MachO.VersionMinCommand::sdk, MachO.BuildVersionCommand::sdk);
+    }
+
+    /**
+     * @return the oldest version of iOS that the image is made for, or 0 when it does not tell
+     */
+    static int getMinimumVersion(MachO machO) {
+        return getVersion(machO, MachO.VersionMinCommand::version, MachO.BuildVersionCommand::minos);
+    }
+
+    private static int getVersion(MachO machO, Function<MachO.VersionMinCommand, MachO.Version> older, Function<MachO.BuildVersionCommand, MachO.Version> newer) {
         for (MachO.LoadCommand command : machO.loadCommands()) {
             switch (command.type()) {
                 case VERSION_MIN_IPHONEOS:
-                    return encode(((MachO.VersionMinCommand) command.body()).sdk());
+                    return encode(older.apply((MachO.VersionMinCommand) command.body()));
                 case BUILD_VERSION:
-                    return encode(((MachO.BuildVersionCommand) command.body()).sdk());
+                    return encode(newer.apply((MachO.BuildVersionCommand) command.body()));
                 default:
                     break;
             }
@@ -632,7 +700,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * What the load commands tell before the image is mapped.
      */
-    private static final class ImageLayout {
+    static final class ImageLayout {
         final Set<RunPath> runPaths = new LinkedHashSet<>(2);
         String dyId;
         String dylibPath;
@@ -651,7 +719,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
     }
 
-    private ImageLayout scanLoadCommands(LibraryFile libraryFile, MachO machO) {
+    final ImageLayout scanLoadCommands(LibraryFile libraryFile, MachO machO) {
         ImageLayout layout = new ImageLayout(libraryFile.getName(), FilenameUtils.normalize(libraryFile.getPath(), true));
         for (MachO.LoadCommand command : machO.loadCommands()) {
             switch (command.type()) {
@@ -742,7 +810,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Checks a segment of the image, and grows the size of the image to the end of it.
      */
-    private void scanSegment(ImageLayout layout, String segname, long vmaddr, long vmsize, long filesize) {
+    void scanSegment(ImageLayout layout, String segname, long vmaddr, long vmsize, long filesize) {
         if ("__PAGEZERO".equals(segname)) {
             return;
         }
@@ -793,7 +861,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * An image being mapped: where it goes, and what its module is made of.
      */
-    private static final class MappedImage {
+    static final class MappedImage {
         final LibraryFile libraryFile;
         final ByteBuffer buffer;
         final long loadBase;
@@ -829,7 +897,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Maps the segments of the image, and collects the rest of what its load commands give.
      */
-    private void mapImage(MappedImage image, MachO machO) {
+    final void mapImage(MappedImage image, MachO machO) {
         for (MachO.LoadCommand command : machO.loadCommands()) {
             switch (command.type()) {
                 case SEGMENT: {
@@ -904,7 +972,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Maps a segment of the image; __PAGEZERO and an empty segment only take their place among the regions.
      */
-    private void mapSegment(MappedImage image, String segname, Segment segment, MachO.VmProt initprot) {
+    void mapSegment(MappedImage image, String segname, Segment segment, MachO.VmProt initprot) {
         image.segments.add(segment);
         long begin = image.loadBase + segment.vmAddr;
         if ("__PAGEZERO".equals(segname)) {
@@ -915,7 +983,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             image.regions.add(new MemRegion(begin, begin, begin, 0, image.libraryFile, segment.vmAddr));
             return;
         }
-        int prot = get_segment_protection(initprot);
+        int prot = getProtection(initprot);
         if (prot == UnicornConst.UC_PROT_NONE) {
             prot = UnicornConst.UC_PROT_ALL;
         }
@@ -933,7 +1001,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Loads the libraries the image re-exports, without their own dependencies.
      */
-    private Map<String, Module> loadExportModules(Logger log, LibraryFile libraryFile, String dyId, List<String> exportDylibs,
+    final Map<String, Module> loadExportModules(Logger log, LibraryFile libraryFile, String dyId, List<String> exportDylibs,
                                                   Set<RunPath> runPaths) throws IOException {
         Map<String, Module> exportModules = new LinkedHashMap<>();
         for (String neededLibrary : exportDylibs) {
@@ -962,7 +1030,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Loads the libraries the image needs into neededLibraries, and gives the upward ones, which load lazily.
      */
-    private List<NeedLibrary> loadNeededLibraries(Logger log, LibraryFile libraryFile, String dyId, List<NeedLibrary> neededList,
+    List<NeedLibrary> loadNeededLibraries(Logger log, LibraryFile libraryFile, String dyId, List<NeedLibrary> neededList,
                                                   Set<RunPath> runPaths, Map<String, Module> neededLibraries) throws IOException {
         List<NeedLibrary> lazyLoadNeededList = new ArrayList<>();
         for (NeedLibrary library : neededList) {
@@ -999,7 +1067,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Makes the module known to the loader, to the modules loaded before it and to the module it is a sub client of.
      */
-    private void addModule(MachOModule module, String dylibPath, boolean isExecutable, MachOModule subModule) {
+    final void addModule(MachOModule module, String dylibPath, boolean isExecutable, MachOModule subModule) {
         if (isExecutable) {
             setExecuteModule(module);
         }
@@ -1068,7 +1136,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Picks up what the loader uses of the system libraries.
      */
-    private void onSystemModuleLoaded(MachOModule module) {
+    final void onSystemModuleLoaded(MachOModule module) {
         if ("libsystem_malloc.dylib".equals(module.name)) {
             malloc = module.findSymbolByName("_malloc", false);
             free = module.findSymbolByName("_free", false);
@@ -1106,20 +1174,24 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         _NSSetLogCStringFunction.call(emulator, emulator.getSvcMemory().registerSvc(svc));
     }
 
+    /**
+     * @return null if there is none
+     */
+    LibraryFile findSystemLibrary(String path) {
+        return libraryResolver == null ? null : libraryResolver.resolveLibrary(emulator, path);
+    }
+
     private LibraryFile resolveLibrary(LibraryFile libraryFile, String neededLibrary, Collection<RunPath> runPaths) throws IOException {
         if (!RunPath.isRelativeTo(neededLibrary)) {
             LibraryFile neededLibraryFile = libraryFile.resolveLibrary(emulator, neededLibrary);
-            if (libraryResolver != null && neededLibraryFile == null) {
-                neededLibraryFile = libraryResolver.resolveLibrary(emulator, neededLibrary);
-            }
-            return neededLibraryFile;
+            return neededLibraryFile == null ? findSystemLibrary(neededLibrary) : neededLibraryFile;
         } else {
             List<RunPath> runPathList = new ArrayList<>(runPaths);
             Collections.reverse(runPathList);
             for (RunPath runPath : runPathList) {
                 LibraryFile neededLibraryFile = runPath.resolveLibrary(emulator, neededLibrary);
-                if (libraryResolver != null && neededLibraryFile == null) {
-                    neededLibraryFile = libraryResolver.resolveLibrary(emulator, runPath.expand(neededLibrary));
+                if (neededLibraryFile == null) {
+                    neededLibraryFile = findSystemLibrary(runPath.expand(neededLibrary));
                 }
                 if (neededLibraryFile != null) {
                     return neededLibraryFile;
@@ -1711,7 +1783,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                     break;
                 case SEGMENT_64:
                     MachO.SegmentCommand64 segmentCommand64 = (MachO.SegmentCommand64) command.body();
-                    if ("__DATA".equals(segmentCommand64.segname())) {
+                    if (segmentCommand64.segname().startsWith("__DATA")) { // iOS 12 has it in __DATA_DIRTY
                         for (MachO.SegmentCommand64.Section64 section : segmentCommand64.sections()) {
                             if ("__dyld".equals(section.sectName())) {
                                 Pointer dd = UnidbgPointer.pointer(emulator, module.base + section.addr());
@@ -2147,7 +2219,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /** The install paths of the libraries that are mapped, but wait for others to be loaded before they are modules. */
     final Set<String> loadingPaths = new HashSet<>();
 
-    private int get_segment_protection(MachO.VmProt vmProt) {
+    static int getProtection(MachO.VmProt vmProt) {
         int prot = UnicornConst.UC_PROT_NONE;
         if (vmProt.read()) prot |= UnicornConst.UC_PROT_READ;
         if (vmProt.write()) prot |= UnicornConst.UC_PROT_WRITE;
@@ -2216,7 +2288,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         if (loaded != null) {
             return true;
         }
-        LibraryFile libraryFile = libraryResolver == null ? null : libraryResolver.resolveLibrary(emulator, path);
+        LibraryFile libraryFile = findSystemLibrary(path);
         return libraryFile != null;
     }
 
@@ -2240,7 +2312,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             }
         }
 
-        LibraryFile libraryFile = libraryResolver == null ? null : libraryResolver.resolveLibrary(emulator, path);
+        LibraryFile libraryFile = findSystemLibrary(path);
         if (libraryFile == null) {
             return null;
         }
@@ -2344,6 +2416,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     }
 
     final List<UnidbgPointer> addImageCallbacks = new ArrayList<>();
+    /** Those of _dyld_register_for_image_loads. */
+    final List<UnidbgPointer> loadImageCallbacks = new ArrayList<>();
     final List<UnidbgPointer> boundHandlers = new ArrayList<>();
     final List<UnidbgPointer> initializedHandlers = new ArrayList<>();
     UnidbgPointer _objcNotifyMapped;
@@ -2388,6 +2462,12 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                             }
                             Module.emulateFunction(emulator, callback.peer, UnidbgPointer.pointer(emulator, module.machHeader), UnidbgPointer.pointer(emulator, slide));
                         }
+                    }
+                }
+                for (UnidbgPointer callback : loadImageCallbacks) {
+                    if (module.addImageCallSet.add(callback)) {
+                        long[] call = module.createLoadCall(callback);
+                        Module.emulateFunction(emulator, call[0], call[1], call[2], call[3]);
                     }
                 }
                 for (UnidbgPointer handler : boundHandlers) {
@@ -2435,6 +2515,13 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     MachOModule executableModule;
 
+    /**
+     * @return zeros while no program is loaded
+     */
+    final byte[] getProgramUUID() {
+        return executableModule == null ? new byte[16] : executableModule.getUUID();
+    }
+
     final long allocate(long size, long mask) {
         if (log.isDebugEnabled()) {
             log.debug("allocate size=0x{}, mask=0x{}", Long.toHexString(size), Long.toHexString(mask));
@@ -2465,7 +2552,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return true;
     }
 
-    private void mapMemory(long address, long size, int prot) {
+    final void mapMemory(long address, long size, int prot) {
         backend.mem_map(address, size, prot);
         addMapping(new MemoryMap(address, size, prot));
     }

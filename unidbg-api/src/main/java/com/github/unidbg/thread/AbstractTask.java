@@ -80,6 +80,27 @@ abstract class AbstractTask extends BaseTask implements Task {
         return signalTaskList.isEmpty() ? Collections.emptyList() : new ArrayList<>(signalTaskList);
     }
 
+    private int suspensions;
+
+    @Override
+    public final void suspend() {
+        suspensions++;
+    }
+
+    @Override
+    public final boolean resume() {
+        if (suspensions == 0) {
+            return false;
+        }
+        suspensions--;
+        return true;
+    }
+
+    @Override
+    public final int getSuspensions() {
+        return suspensions;
+    }
+
     @Override
     public boolean setErrno(Emulator<?> emulator, int errno) {
         return false;
@@ -89,7 +110,7 @@ abstract class AbstractTask extends BaseTask implements Task {
     protected final String getStatus() {
         if (isFinish()) {
             return "Finished";
-        } else if (canDispatch()) {
+        } else if (suspensions == 0 && canDispatch()) {
             return "Runnable";
         } else {
             return "Paused";
