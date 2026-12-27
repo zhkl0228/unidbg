@@ -393,12 +393,18 @@ final class FileCalls {
             return -UnixEmulator.EEXIST;
         }
         int type = mode & S_IFMT;
-        if (type != 0 && type != IO.S_IFREG) {
+        if (type != 0 && type != IO.S_IFREG && type != IO.S_IFSOCK) {
             log.warn("mknod makes no file of the type 0x{} and fails with EPERM: path={}, LR={}", Integer.toHexString(type), path, emulator.getContext().getLRPointer());
             return -UnixEmulator.EPERM;
         }
         int fd = handler.open(emulator, path, IOConstants.O_CREAT | IOConstants.O_EXCL | IOConstants.O_WRONLY, mode);
-        return fd < 0 ? fd : handler.close(emulator, fd);
+        if (fd < 0) {
+            return fd;
+        }
+        if (type == IO.S_IFSOCK) {
+            handler.getFileIO(fd).getInode(emulator).makeSocket(null);
+        }
+        return handler.close(emulator, fd);
     }
 
 }

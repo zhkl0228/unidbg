@@ -1,6 +1,8 @@
 package com.github.unidbg.file.linux;
 
 import com.github.unidbg.file.BaseInode;
+import com.github.unidbg.linux.file.LocalSocket;
+import com.github.unidbg.unix.IO;
 
 import java.io.File;
 import java.nio.file.attribute.FileTime;
@@ -19,6 +21,37 @@ public final class Inode extends BaseInode {
 
     Inode(long number, File file) {
         super(number, file);
+    }
+
+    private boolean socketFile;
+    private LocalSocket socket; // null once it is closed
+
+    /**
+     * Gives the file that was just made to a socket, for others to find it by.
+     *
+     * @param socket null for one that nobody listens at
+     */
+    public void makeSocket(LocalSocket socket) {
+        this.socket = socket;
+        socketFile = true;
+    }
+
+    /**
+     * @return also when the socket is closed
+     */
+    public boolean isSocket() {
+        return socketFile;
+    }
+
+    /**
+     * @return null when it is closed, and for any other file
+     */
+    public LocalSocket getSocket() {
+        return socket;
+    }
+
+    public void onSocketClosed() {
+        socket = null;
     }
 
     private File lastFile; // the name on the host that went last
@@ -63,9 +96,10 @@ public final class Inode extends BaseInode {
     }
 
     /**
-     * @param type S_IFREG, S_IFDIR or S_IFLNK
+     * @param hostType S_IFREG, S_IFDIR or S_IFLNK
      */
-    public void stat(StatStructure stat, int type, int links, long size) {
+    public void stat(StatStructure stat, int hostType, int links, long size) {
+        int type = socketFile ? IO.S_IFSOCK : hostType;
         stat.st_dev = 1;
         stat.setSt_ino(getNumber());
         stat.st_mode = getMode(type, 0777);

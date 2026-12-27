@@ -39,4 +39,13 @@ public interface LimitedFileIO extends NewFileIO {
      */
     long getTotalSpace();
 
+    /**
+     * For a write that waited for space until the other end was closed, where that fails with EPIPE.
+     *
+     * @return the errno that it fails with instead, without a signal, or 0 when it is no different from any other write
+     */
+    default int takeErrorOfWait() {
+        return 0;
+    }
+
 }

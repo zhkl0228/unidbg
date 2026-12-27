@@ -19,6 +19,7 @@ import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.file.linux.StatStructure;
 import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.linux.file.Ancillary;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
 import com.github.unidbg.linux.file.DirectoryFileIO;
 import com.github.unidbg.linux.file.DriverFileIO;
@@ -27,17 +28,19 @@ import com.github.unidbg.linux.file.EventFD;
 import com.github.unidbg.linux.file.InetSocketIO;
 import com.github.unidbg.linux.file.LocalAndroidUdpSocket;
 import com.github.unidbg.linux.file.LinkFileIO;
+import com.github.unidbg.linux.file.LocalSocket;
 import com.github.unidbg.linux.file.LocalSocketIO;
 import com.github.unidbg.linux.file.MemoryFileIO;
 import com.github.unidbg.linux.file.NetLinkSocket;
 import com.github.unidbg.linux.file.NetworkIF;
 import com.github.unidbg.linux.file.PipeBuffer;
 import com.github.unidbg.linux.file.PipedReadFileIO;
-import com.github.unidbg.linux.file.PipedSocketIO;
 import com.github.unidbg.linux.file.PipedWriteFileIO;
+import com.github.unidbg.linux.file.ReceiveAllWaiter;
 import com.github.unidbg.linux.file.SignalFD;
 import com.github.unidbg.linux.file.SimpleFileIO;
 import com.github.unidbg.linux.file.SocketIO;
+import com.github.unidbg.linux.file.SocketNames;
 import com.github.unidbg.linux.file.TcpSocket;
 import com.github.unidbg.linux.file.TimerFD;
 import com.github.unidbg.linux.file.UdpSocket;
@@ -54,6 +57,7 @@ import com.github.unidbg.linux.syscall.ProcessOptions;
 import com.github.unidbg.linux.syscall.ResourceLimits;
 import com.github.unidbg.linux.syscall.ResourceUsage;
 import com.github.unidbg.linux.syscall.Scheduling;
+import com.github.unidbg.linux.struct.MessageHeader;
 import com.github.unidbg.linux.struct.Stat32;
 import com.github.unidbg.linux.struct.Stat64;
 import com.github.unidbg.linux.struct.StatFS32;
@@ -91,12 +95,12 @@ import com.github.unidbg.unix.struct.TimeSpec;
 import com.github.unidbg.unix.syscall.Arguments;
 import com.github.unidbg.unix.syscall.ProcessIds;
 import com.github.unidbg.unix.syscall.SyscallNames;
+import com.github.unidbg.unix.thread.WriteWaiter;
 import com.github.unidbg.unix.thread.MaskedPollWaiter;
 import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import net.dongliu.apk.parser.utils.Pair;
-import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.io.IOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -127,6 +131,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
+import java.util.function.IntUnaryOperator;
 import java.util.function.LongSupplier;
 import java.util.stream.IntStream;
 
@@ -1962,6 +1967,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (!file.isSocket()) {
             return -UnixEmulator.ENOTSOCK;
         }
+        int error = ((SocketIO) file).checkAccept();
+        if (error != 0) {
+            return error;
+        }
         BooleanSupplier canAccept = file instanceof StreamSocket ? ((StreamSocket) file)::canAccept : file::canRead;
         return waitToRead(emulator, file, 0, canAccept, file.getReceiveTimeout(), () -> {
             AndroidFileIO newIO = file.accept(addr, addrlen);
@@ -2006,7 +2015,14 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      */
     final int openLocalSocket(Emulator<?> emulator, Pointer address, int size) {
         AndroidFileIO socket = createLocalSocketIO(emulator, sdk);
-        return socket.connect(address, size) == 0 ? openFile(emulator, socket, "connect", IOConstants.O_CLOEXEC) : -1;
+        int ret = socket.connect(address, size);
+        return ret == 0 ? openFile(emulator, socket, "connect", IOConstants.O_CLOEXEC) : ret;
+    }
+
+    private final SocketNames socketNames = new SocketNames();
+
+    public final SocketNames getSocketNames() {
+        return socketNames;
     }
 
     /**
@@ -2022,14 +2038,12 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             while (addressEnumeration.hasMoreElements()) {
                 InetAddress address = addressEnumeration.nextElement();
                 if (address instanceof Inet4Address) {
-                    Inet4Address broadcast = null;
                     for (InterfaceAddress interfaceAddress : networkInterface.getInterfaceAddresses()) {
-                        if (interfaceAddress.getBroadcast() != null) {
-                            broadcast = (Inet4Address) interfaceAddress.getBroadcast();
-                            break;
+                        if (address.equals(interfaceAddress.getAddress())) {
+                            list.add(new NetworkIF(networkInterface.getIndex(), networkInterface.getName(), (Inet4Address) address,
+                                    (Inet4Address) interfaceAddress.getBroadcast(), null, interfaceAddress.getNetworkPrefixLength()));
                         }
                     }
-                    list.add(new NetworkIF(networkInterface.getIndex(), networkInterface.getName(), (Inet4Address) address, broadcast));
                     break;
                 }
             }
@@ -2061,6 +2075,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return (flags & IOConstants.O_CLOEXEC) != 0;
     }
 
+    private static final int NETLINK_ROUTE = 0;
+
     private int socket(Emulator<?> emulator, int domain, int type, int protocol) {
         log.debug("socket domain={}, type={}, protocol={}", domain, type, protocol);
 
@@ -2076,8 +2092,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
                     case SocketIO.SOCK_RAW: // the same for a local socket
                         return addFileIO(new LocalAndroidUdpSocket(emulator));
                     case SocketIO.SOCK_SEQPACKET:
-                        log.warn("A local socket of the type SOCK_SEQPACKET is only there as one of a pair, so socket fails with EACCES");
-                        return -UnixEmulator.EACCES;
+                        return addFileIO(new LocalSocket(emulator, SocketIO.SOCK_SEQPACKET));
                     default:
                         return -UnixEmulator.ESOCKTNOSUPPORT;
                 }
@@ -2110,7 +2125,11 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
                 switch (type) {
                     case SocketIO.SOCK_DGRAM:
                     case SocketIO.SOCK_RAW: // the same for netlink
-                        return addFileIO(new NetLinkSocket(emulator));
+                        if (protocol == NETLINK_ROUTE) {
+                            return addFileIO(new NetLinkSocket(emulator, type));
+                        }
+                        log.warn("Of netlink there is only NETLINK_ROUTE, so socket fails with EACCES, as for an app: protocol={}", protocol);
+                        return -UnixEmulator.EACCES;
                     default:
                         return -UnixEmulator.ESOCKTNOSUPPORT;
                 }
@@ -2145,20 +2164,13 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
                 case SocketIO.SOCK_DGRAM:
                 case SocketIO.SOCK_RAW:
                 case SocketIO.SOCK_SEQPACKET: {
-                    int kind = type == SocketIO.SOCK_RAW ? SocketIO.SOCK_DGRAM : type;
-                    PipedSocketIO one = new PipedSocketIO(kind);
-                    PipedSocketIO two = new PipedSocketIO(kind);
-                    int fd0 = addFileIO(one);
-                    int fd1 = addFileIO(two);
-                    one.connectPeer(two);
-                    one.setPeer(emulator.getPid(), credentials.getUid(), credentials.getGid());
-                    two.setPeer(emulator.getPid(), credentials.getUid(), credentials.getGid());
-                    setNonBlock(emulator, one, flags);
-                    setNonBlock(emulator, two, flags);
-                    setCloseOnExec(fd0, isCloseOnExecFlag(flags));
-                    setCloseOnExec(fd1, isCloseOnExecFlag(flags));
-                    sv.setInt(0, fd0);
-                    sv.setInt(4, fd1);
+                    LocalSocket[] pair = LocalSocket.createPair(emulator, type == SocketIO.SOCK_RAW ? SocketIO.SOCK_DGRAM : type);
+                    for (int i = 0; i < pair.length; i++) {
+                        int fd = addFileIO(pair[i]);
+                        setNonBlock(emulator, pair[i], flags);
+                        setCloseOnExec(fd, isCloseOnExecFlag(flags));
+                        sv.setInt(i * 4L, fd);
+                    }
                     return 0;
                 }
                 default:
@@ -2572,6 +2584,12 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return path == null ? -1 : open(emulator, path, context.getIntArg(2), context.getIntArg(3));
     }
 
+    @Override
+    protected final int checkOpen(Emulator<AndroidFileIO> emulator, AndroidFileIO file, int oflags) {
+        Inode inode = file.getInode(emulator);
+        return inode != null && inode.isSocket() && (oflags & IOConstants.O_PATH) == 0 ? UnixEmulator.ENXIO : 0;
+    }
+
     /**
      * @param mode the permission bits when the call makes the file
      */
@@ -2828,7 +2846,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     @Override
     protected final boolean isOpenElsewhere(AndroidFileIO file) {
-        return childProcesses.isOpenInParent(file);
+        return super.isOpenElsewhere(file) || childProcesses.isOpenInParent(file);
     }
 
     /**
@@ -2970,11 +2988,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return sigaction(emulator, signum, act, oldact);
     }
 
-    /**
-     * The fields of a struct msghdr, each of the size of a pointer. Those that are numbers are read as an int.
-     */
-    private static final int MSG_NAME = 0, MSG_NAMELEN = 1, MSG_IOV = 2, MSG_IOVLEN = 3, MSG_CONTROL = 4, MSG_CONTROLLEN = 5, MSG_FLAGS = 6;
-
     protected final int sendmsg(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int sockfd = context.getIntArg(0);
@@ -2984,27 +2997,39 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             log.debug("sendmsg sockfd={}, msg={}, flags=0x{}", sockfd, msg, Integer.toHexString(flags));
         }
 
-        FileIO file = fdMap.get(sockfd);
-        if (file == null) {
-            return -UnixEmulator.EBADF;
+        AndroidFileIO file = fdMap.get(sockfd);
+        if (file == null || !file.isSocket()) {
+            return file == null ? -UnixEmulator.EBADF : -UnixEmulator.ENOTSOCK;
         }
-        return sendmsg(emulator, file, msg, flags);
+        MessageHeader message = new MessageHeader(emulator, msg);
+        return file instanceof LimitedFileIO ? waitToWrite(emulator, createMessageWaiter(emulator, (LimitedFileIO) file, message, flags)) : sendmsg(emulator, (SocketIO) file, message, flags);
     }
 
-    private int sendmsg(Emulator<?> emulator, FileIO file, Pointer msg, int flags) {
-        long size = emulator.getPointerSize();
-        return sendto(emulator, file, getMessageData(emulator, file, msg), flags, msg.getPointer(MSG_NAME * size), msg.getInt(MSG_NAMELEN * size));
+    private static int sendmsg(Emulator<?> emulator, SocketIO socket, MessageHeader message, int flags) {
+        byte[] data = getMessageData(socket, message);
+        Ancillary ancillary = new Ancillary();
+        int error = socket.readControl(emulator, message.getControlData(), ancillary);
+        return error == 0 ? socket.sendMessage(data, ancillary, flags, message.getName(), message.getNameLength()) : error;
     }
 
-    private static byte[] getMessageData(Emulator<?> emulator, FileIO file, Pointer msg) {
-        long size = emulator.getPointerSize();
-        byte[] data = gather(emulator, msg.getPointer(MSG_IOV * size), msg.getInt(MSG_IOVLEN * size));
+    /**
+     * @param file a socket
+     */
+    private WriteWaiter createMessageWaiter(Emulator<?> emulator, LimitedFileIO file, MessageHeader message, int flags) {
+        SocketIO socket = (SocketIO) file;
+        byte[] data = getMessageData(socket, message);
+        Ancillary ancillary = new Ancillary();
+        int error = socket.readControl(emulator, message.getControlData(), ancillary);
+        Pointer name = message.getName();
+        int nameLength = message.getNameLength();
+        return createWriteWaiter(emulator, file, data, flags,
+                (rest, dontWait) -> error == 0 ? socket.sendMessage(rest, ancillary, dontWait ? flags | SocketIO.MSG_DONTWAIT : flags, name, nameLength) : error);
+    }
+
+    private static byte[] getMessageData(SocketIO socket, MessageHeader message) {
+        byte[] data = message.getData();
         if (log.isDebugEnabled()) {
-            Inspector.inspect(data, "sendmsg file=" + file + ", msg=" + msg);
-        }
-        int controlLength = msg.getInt(MSG_CONTROLLEN * size);
-        if (controlLength != 0) {
-            throw new UnsupportedOperationException("sendmsg file=" + file + ", control=" + Hex.encodeHexString(msg.getPointer(MSG_CONTROL * size).getByteArray(0, controlLength)));
+            Inspector.inspect(data, "sendmsg file=" + socket);
         }
         return data;
     }
@@ -3023,36 +3048,46 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
 
         AndroidFileIO file = fdMap.get(sockfd);
-        if (file == null) {
-            return -UnixEmulator.EBADF;
+        if (file == null || !file.isSocket()) {
+            return file == null ? -UnixEmulator.EBADF : -UnixEmulator.ENOTSOCK;
         }
-        if (!file.isSocket()) {
-            return -UnixEmulator.ENOTSOCK;
-        }
-        return waitToRead(emulator, file, flags, () -> recvmsg(emulator, file, msg, flags & ~SocketIO.MSG_DONTWAIT));
+        MessageReception reception = new MessageReception(emulator, (SocketIO) file, new MessageHeader(emulator, msg), flags);
+        return receive(emulator, (SocketIO) file, reception.getCapacity(), flags, reception::receive, reception::finish);
     }
 
-    private int recvmsg(Emulator<?> emulator, AndroidFileIO file, Pointer msg, int flags) {
-        long size = emulator.getPointerSize();
-        Pointer name = msg.getPointer(MSG_NAME * size);
-        Pointer iov = msg.getPointer(MSG_IOV * size);
-        int iovlen = msg.getInt(MSG_IOVLEN * size);
-        int askSize = hasMessages(file) ? SocketIO.MSG_TRUNC : 0;
-        int capacity = getCapacity(emulator, iov, iovlen);
-        int received = scatter(emulator, iov, iovlen, buffer ->
-                file.recvfrom(emulator.getBackend(), buffer, capacity, flags | askSize, name, name == null ? null : msg.share(MSG_NAMELEN * size)));
-        if (received < 0) {
-            return received;
-        }
-        msg.setInt(MSG_CONTROLLEN * size, 0);
-        msg.setInt(MSG_FLAGS * size, received > capacity ? SocketIO.MSG_TRUNC : 0);
-        return (flags & SocketIO.MSG_TRUNC) != 0 ? received : Math.min(received, capacity);
+    @Override
+    protected final int receive(Emulator<?> emulator, AndroidFileIO file, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
+        int receiveFlags = flags & (SocketIO.MSG_PEEK | SocketIO.MSG_TRUNC);
+        return receive(emulator, (SocketIO) file, len, flags,
+                offset -> file.recvfrom(emulator.getBackend(), offset == 0 ? buf : buf.share(offset), len - offset, receiveFlags, src_addr, addrlen), IntUnaryOperator.identity());
     }
 
     /**
-     * A struct mmsghdr, in units of the size of a pointer: a msghdr, and the number of bytes as an int.
+     * @param call  receives behind as many bytes as it gets, and gives the size
+     * @param onEnd gets the size of all of it, or a negative errno, and gives what the call of the guest returns
      */
-    private static final int MMSG_LEN = 7, MMSG_SIZE = 8;
+    private int receive(Emulator<?> emulator, SocketIO socket, int len, int flags, IntUnaryOperator call, IntUnaryOperator onEnd) {
+        int error = socket.checkReceive(flags);
+        if (error != 0) {
+            return error;
+        }
+        if (!socket.waitsForAll(flags) || isNonBlock(emulator, socket, flags)) {
+            return waitToRead(emulator, socket, flags, () -> onEnd.applyAsInt(call.applyAsInt(0)));
+        }
+        ReceiveAllWaiter waiter = new ReceiveAllWaiter(socket, len, flags, call, onEnd);
+        if (waiter.canDispatch()) {
+            return waiter.getResult();
+        }
+        if (canWait(emulator)) {
+            return waitFor(emulator, waiter);
+        }
+        if (socket instanceof LocalSocket) {
+            throw new IllegalStateException("Not all is there yet, and only another thread of the guest can write: call setEnableThreadDispatcher(true)");
+        }
+        waitInJava("A receive with MSG_WAITALL", waiter::canDispatch, -1);
+        return waiter.getResult();
+    }
+
     private static final int MAX_MESSAGES = 1024; // UIO_MAXIOV
 
     /**
@@ -3067,29 +3102,26 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("sendmmsg sockfd={}, messages={}, vlen={}, flags=0x{}", sockfd, messages, vlen, Integer.toHexString(flags));
         }
-        FileIO file = fdMap.get(sockfd);
-        if (file == null) {
-            return -UnixEmulator.EBADF;
+        AndroidFileIO file = fdMap.get(sockfd);
+        if (file == null || !file.isSocket()) {
+            return file == null ? -UnixEmulator.EBADF : -UnixEmulator.ENOTSOCK;
         }
-        long size = emulator.getPointerSize();
         int count = Math.min(vlen, MAX_MESSAGES);
         if (file instanceof LimitedFileIO) {
-            SendMessagesWaiter waiter = new SendMessagesWaiter(index -> {
-                Pointer msg = messages.share(index * MMSG_SIZE * size);
-                return createSendWaiter(emulator, (LimitedFileIO) file, getMessageData(emulator, file, msg), flags, msg.getPointer(MSG_NAME * size), msg.getInt(MSG_NAMELEN * size));
-            }, (index, sent) -> messages.share(index * MMSG_SIZE * size).setInt(MMSG_LEN * size, sent), count);
+            SendMessagesWaiter waiter = new SendMessagesWaiter(index -> createMessageWaiter(emulator, (LimitedFileIO) file, MessageHeader.at(emulator, messages, index), flags),
+                    (index, sent) -> MessageHeader.at(emulator, messages, index).setLength(sent), count);
             if (!waiter.canDispatch()) {
                 return waitFor(emulator, waiter);
             }
             return waiter.getResult() == -UnixEmulator.EAGAIN ? failWithoutWaiting(emulator) : waiter.getResult();
         }
         for (int i = 0; i < count; i++) {
-            Pointer msg = messages.share(i * MMSG_SIZE * size);
-            int sent = sendmsg(emulator, file, msg, flags);
+            MessageHeader message = MessageHeader.at(emulator, messages, i);
+            int sent = sendmsg(emulator, (SocketIO) file, message, flags);
             if (sent < 0) {
                 return i == 0 ? sent : i;
             }
-            msg.setInt(MMSG_LEN * size, sent);
+            message.setLength(sent);
         }
         return count;
     }
@@ -3113,15 +3145,20 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return -UnixEmulator.EINVAL;
         }
         AndroidFileIO file = fdMap.get(sockfd);
-        if (file == null) {
-            return -UnixEmulator.EBADF;
+        if (file == null || !file.isSocket()) {
+            return file == null ? -UnixEmulator.EBADF : -UnixEmulator.ENOTSOCK;
         }
-        long size = emulator.getPointerSize();
+        SocketIO socket = (SocketIO) file;
+        int error = socket.checkReceive(flags);
+        if (error != 0) {
+            return error;
+        }
         MessagesWaiter waiter = new MessagesWaiter(file, index -> {
-            Pointer msg = messages.share(index * MMSG_SIZE * size);
-            int received = recvmsg(emulator, file, msg, flags & ~(SocketIO.MSG_DONTWAIT | MSG_WAITFORONE));
+            MessageHeader message = MessageHeader.at(emulator, messages, index);
+            MessageReception reception = new MessageReception(emulator, socket, message, flags);
+            int received = reception.finish(reception.receive(0));
             if (received >= 0) {
-                msg.setInt(MMSG_LEN * size, received);
+                message.setLength(received);
             }
             return received;
         }, vlen);

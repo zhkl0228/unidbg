@@ -248,6 +248,9 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     @Override
     protected final int connect(Emulator<?> emulator, FileIO file, Pointer addr, int addrlen) {
         int ret = super.connect(emulator, file, addr, addrlen);
+        if (ret == -UnixEmulator.EAGAIN && !isNonBlock(emulator, file, 0)) {
+            return waitForPlace(emulator, (LimitedFileIO) file, () -> super.connect(emulator, file, addr, addrlen));
+        }
         if ((ret != -UnixEmulator.EINPROGRESS && ret != -UnixEmulator.EALREADY) || isNonBlock(emulator, file, 0)) {
             return ret;
         }
@@ -256,6 +259,23 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
             return socket.waitForConnection() ? socket.getConnectResult() : ret;
         }
         return waitFor(emulator, new ReadWaiter(() -> !socket.isConnecting(), socket::getConnectResult, socket.getSendTimeout(), -ret));
+    }
+
+    /**
+     * Connects to a socket of the guest that has as many connections waiting as it takes, once it accepts one.
+     */
+    private int waitForPlace(Emulator<?> emulator, LimitedFileIO file, IntSupplier connect) {
+        if (!canWait(emulator)) {
+            throw new IllegalStateException("Only another thread of the guest can accept a connection: call setEnableThreadDispatcher(true)");
+        }
+        int[] result = {-UnixEmulator.EAGAIN};
+        BooleanSupplier ready = () -> {
+            if (result[0] == -UnixEmulator.EAGAIN) {
+                result[0] = connect.getAsInt();
+            }
+            return result[0] != -UnixEmulator.EAGAIN;
+        };
+        return waitFor(emulator, new ReadWaiter(ready, () -> result[0], file.getSendTimeout(), UnixEmulator.EAGAIN));
     }
 
     private static final int F_DUPFD = 0;
@@ -367,7 +387,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
      *
      * @param count can be more than they hold
      */
-    protected static void scatter(Emulator<?> emulator, Pointer iov, int iovcnt, Pointer buffer, int count) {
+    public static void scatter(Emulator<?> emulator, Pointer iov, int iovcnt, Pointer buffer, int count) {
         long pointerSize = emulator.getPointerSize();
         int capacity = getCapacity(emulator, iov, iovcnt);
         int offset = 0;

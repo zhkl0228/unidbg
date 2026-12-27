@@ -4,9 +4,11 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
+import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.StreamSocket;
 import com.github.unidbg.unix.file.TcpChannel;
+import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 
 import java.io.IOException;
@@ -98,7 +100,7 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
 
     @Override
     public int sendto(byte[] data, int flags, Pointer dest_addr, int addrlen) {
-        if ((flags & ~(MSG_NOSIGNAL | MSG_DONTWAIT | MSG_EOR)) != 0) {
+        if ((flags & ~(IGNORED_SEND_FLAGS | MSG_MORE)) != 0) {
             return super.sendto(data, flags, dest_addr, addrlen);
         }
         return write(data, (flags & MSG_DONTWAIT) != 0); // the address means nothing for a connection
@@ -116,13 +118,11 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
 
     @Override
     public int recvfrom(Backend backend, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
-        if ((flags & ~(MSG_PEEK | MSG_NOSIGNAL)) != 0) {
-            return super.recvfrom(backend, buf, len, flags, src_addr, addrlen);
-        }
         if (addrlen != null) {
             addrlen.setInt(0, 0); // a connection does not tell where the data is from
         }
-        return channel.receive(buf, len, (flags & MSG_PEEK) != 0, isNonBlock(), getReceiveTimeout());
+        Pointer buffer = (flags & MSG_TRUNC) == 0 ? buf : new Memory(Math.max(len, 1)); // else the data is dropped
+        return channel.receive(buffer, len, (flags & MSG_PEEK) != 0, isNonBlock(), getReceiveTimeout());
     }
 
     @Override
@@ -163,6 +163,47 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     @Override
     public boolean canAccept() {
         return channel.canAccept();
+    }
+
+    private static final int TCP_INFO = 11;
+
+    @Override
+    byte[] getStruct(int level, int optname) {
+        if (level != IPPROTO_TCP || optname != TCP_INFO) {
+            return super.getStruct(level, optname);
+        }
+        try {
+            InetSocketAddress remote = channel.getRemoteAddress();
+            return TcpInfo.create(getState(), remote != null && remote.getAddress().isLoopbackAddress(), ((AndroidSyscallHandler) emulator.getSyscallHandler()).getSdk());
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private int getState() {
+        if (channel.isListening()) {
+            return TcpInfo.LISTEN;
+        }
+        if (channel.isConnecting()) {
+            return TcpInfo.SYN_SENT;
+        }
+        if (!channel.isConnected() || channel.isInputEnded() && channel.isOutputEnded()) {
+            return TcpInfo.CLOSE;
+        }
+        return channel.isInputEnded() ? TcpInfo.CLOSE_WAIT : channel.isOutputEnded() ? TcpInfo.FIN_WAIT2 : TcpInfo.ESTABLISHED;
+    }
+
+    /**
+     * There is never any urgent data.
+     */
+    @Override
+    public int checkReceive(int flags) {
+        return (flags & MSG_OOB) == 0 ? super.checkReceive(flags) : -UnixEmulator.EINVAL;
+    }
+
+    @Override
+    public int checkAccept() {
+        return isListening() ? 0 : -UnixEmulator.EINVAL;
     }
 
     @Override

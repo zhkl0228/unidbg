@@ -35,6 +35,8 @@ build system_properties.mk sdk19.mk
 build event_files.mk sdk19.mk
 build futexes.mk sdk19.mk
 build sockets.mk sdk19.mk
+build local_sockets.mk sdk19.mk
+build network.mk sdk19.mk
 build stream_io.mk sdk19.mk
 build preemption.mk sdk19.mk
 build cpu_features.mk sdk19.mk

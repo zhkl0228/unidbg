@@ -7,6 +7,9 @@ import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.linux.AndroidSyscallHandler;
+import com.github.unidbg.linux.struct.IFConf;
+import com.github.unidbg.linux.struct.IFReq;
+import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
@@ -21,6 +24,7 @@ import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.ToIntBiFunction;
 
 public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileIO {
 
@@ -58,6 +62,7 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     static final int SO_RCVBUF = 8;
     private static final int SO_KEEPALIVE = 9;
     private static final int SO_LINGER = 13;
+    static final int SO_PASSCRED = 16;
     private static final int SO_PEERCRED = 17;
     private static final int SO_RCVTIMEO = 20;
     private static final int SO_SNDTIMEO = 21;
@@ -69,11 +74,21 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
 
     static final int TCP_NODELAY = 1;
 
-    static final int MSG_PEEK = 0x02; /* Peek at incoming messages. */
+    static final int MSG_OOB = 0x01; /* Process out-of-band data. */
+    public static final int MSG_PEEK = 0x02; /* Peek at incoming messages. */
+    static final int MSG_CTRUNC = 0x08; /* There was more control data than the guest has space for. */
     public static final int MSG_TRUNC = 0x20; /* The data was longer than the buffer. */
     public static final int MSG_DONTWAIT = 0x40; /* Nonblocking IO. */
-    static final int MSG_EOR = 0x80; /* End of record. */
+    private static final int MSG_WAITALL = 0x100; /* Wait for as much as it asks for. */
+    static final int MSG_ERRQUEUE = 0x2000; /* Fetch a message from the error queue. */
     public static final int MSG_NOSIGNAL = 0x4000; /* Do not generate SIGPIPE. */
+    static final int MSG_MORE = 0x8000; /* Sender will send more. */
+    public static final int MSG_CMSG_CLOEXEC = 0x40000000; /* Close on exec for the descriptors that are received. */
+
+    /**
+     * Those of a send that make no difference here: MSG_DONTROUTE, MSG_EOR, MSG_CONFIRM, and those that the caller sees to.
+     */
+    static final int IGNORED_SEND_FLAGS = 0x04 | 0x80 | 0x800 | MSG_NOSIGNAL | MSG_DONTWAIT;
 
     public static short IFF_UP = 0x1; /* interface is up		*/
     public static short IFF_BROADCAST = 0x2;		/* broadcast address valid	*/
@@ -115,8 +130,151 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     }
 
     @Override
+    public int ioctl(Emulator<?> emulator, long request, long argp) {
+        if (request == SIOCGIFCONF) {
+            return getIFaceList(emulator, argp);
+        }
+        if (request == SIOCGIFFLAGS) {
+            return getIFaceFlags(emulator, argp);
+        }
+        if (request == SIOCGIFHWADDR) {
+            return getIFaceHwAddress(emulator, argp);
+        }
+        if (request == SIOCGIFINDEX) {
+            return getIFaceIndex(emulator, argp);
+        }
+        if (request == SIOCGIFNAME) {
+            return getIFaceName(emulator, argp);
+        }
+        if (request == SIOCGIFMTU) {
+            return callIFace(emulator, argp, (req, networkIF) -> setNumber(req, networkIF.getMtu()));
+        }
+        if (request == SIOCGIFTXQLEN) {
+            return callIFace(emulator, argp, (req, networkIF) -> setNumber(req, NetworkIF.QUEUE_LENGTH));
+        }
+        if (request == SIOCGIFMETRIC) {
+            return callIFace(emulator, argp, (req, networkIF) -> setNumber(req, 0));
+        }
+        return super.ioctl(emulator, request, argp);
+    }
+
+    /**
+     * Gives as many interfaces as the buffer has room for, or without a buffer the size that all of them need.
+     */
+    private int getIFaceList(Emulator<?> emulator, long argp) {
+        try {
+            IFConf conf = IFConf.create(emulator, UnidbgPointer.pointer(emulator, argp));
+            Pointer buffer = UnidbgPointer.pointer(emulator, conf.getIfcuReq());
+            int size = IFReq.sizeOf(emulator);
+            int total = 0;
+            for (NetworkIF networkIF : getNetworkIFs(emulator)) {
+                if (buffer != null) {
+                    if (conf.ifc_len - total < size) {
+                        break;
+                    }
+                    IFReq ifReq = IFReq.createIFReq(emulator, buffer.share(total));
+                    ifReq.setName(networkIF.ifName);
+                    ifReq.pack();
+                    setAddress(ifReq, networkIF.ipv4.getAddress());
+                }
+                total += size;
+            }
+            conf.ifc_len = total;
+            conf.pack();
+            return 0;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static int setAddress(IFReq req, byte[] address) {
+        byte[] sockaddr = new byte[IPV4_ADDR_LEN];
+        sockaddr[0] = AF_INET; // a little endian short
+        System.arraycopy(address, 0, sockaddr, 4, address.length);
+        req.getAddrPointer().write(0, sockaddr, 0, sockaddr.length);
+        return 0;
+    }
+
+    private static int setNumber(IFReq req, int number) {
+        req.getAddrPointer().setInt(0, number);
+        return 0;
+    }
+
+    /**
+     * Makes the call for the interface with the name in the request.
+     */
+    final int callIFace(Emulator<?> emulator, long argp, ToIntBiFunction<IFReq, NetworkIF> call) {
+        IFReq req = IFReq.createIFReq(emulator, UnidbgPointer.pointer(emulator, argp));
+        String ifName = req.getPointer().getString(0);
+        try {
+            List<NetworkIF> list = getNetworkIFs(emulator);
+            for (NetworkIF networkIF : list) {
+                if (ifName.equals(networkIF.ifName)) {
+                    return call.applyAsInt(req, networkIF);
+                }
+            }
+            warnMissing(ifName, list);
+            return -UnixEmulator.ENODEV;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static void warnMissing(String what, List<NetworkIF> list) {
+        log.warn("No network interface {} among {}, the call fails with ENODEV. Override AndroidSyscallHandler.getNetworkIFs to give others", what, list);
+    }
+
+    private static final short ARPHRD_ETHER = 1;
+
+    protected int getIFaceHwAddress(Emulator<?> emulator, long argp) {
+        return callIFace(emulator, argp, (req, networkIF) -> {
+            if (networkIF.hwAddr == null) {
+                log.warn("The hardware address of {} is refused with EACCES, which is what Android does with an app. To answer the call give NetworkIF one, see AndroidSyscallHandler.getNetworkIFs", networkIF);
+                return -UnixEmulator.EACCES;
+            }
+            req.getAddrPointer().setMemory(0, IPV4_ADDR_LEN, (byte) 0);
+            req.getAddrPointer().setShort(0, ARPHRD_ETHER);
+            req.getAddrPointer().write(2, networkIF.hwAddr, 0, networkIF.hwAddr.length);
+            return 0;
+        });
+    }
+
+    protected int getIFaceIndex(Emulator<?> emulator, long argp) {
+        return callIFace(emulator, argp, (req, networkIF) -> setNumber(req, networkIF.index));
+    }
+
+    protected int getIFaceFlags(Emulator<?> emulator, long argp) {
+        return callIFace(emulator, argp, (req, networkIF) -> {
+            req.getAddrPointer().setShort(0, (short) networkIF.getFlags());
+            return 0;
+        });
+    }
+
+    protected int getIFaceName(Emulator<?> emulator, long argp) {
+        IFReq req = IFReq.createIFReq(emulator, UnidbgPointer.pointer(emulator, argp));
+        int ifindex = req.getAddrPointer().getInt(0);
+        if (log.isDebugEnabled()) {
+            log.debug("get iface name: {}", ifindex);
+        }
+        try {
+            List<NetworkIF> list = getNetworkIFs(emulator);
+            for (NetworkIF networkIF : list) {
+                if (ifindex == networkIF.index) {
+                    req.setName(networkIF.ifName);
+                    req.pack();
+                    return 0;
+                }
+            }
+            warnMissing("with index " + ifindex, list);
+            return -UnixEmulator.ENODEV;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
     public int getsockopt(int level, int optname, Pointer optval, Pointer optlen) {
-        byte[] value = level == SOL_SOCKET ? getSocketOption(optname, optlen.getInt(0)) : null;
+        byte[] value = level == SOL_SOCKET ? getSocketOption(optname, optlen.getInt(0)) : getStruct(level, optname);
         if (value == null) {
             value = options.get(level, optname);
         }
@@ -157,6 +315,14 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         }
     }
 
+    /**
+     * @param level any but SOL_SOCKET
+     * @return null for an option that is only a number, or that is not there
+     */
+    byte[] getStruct(int level, int optname) {
+        return null;
+    }
+
     private static byte[] toTimeval(long millis, int size) {
         int seconds = (int) (millis / 1000), micros = (int) (millis % 1000 * 1000);
         return size < 16 ? SocketOptions.toBytes(seconds, micros) : SocketOptions.toBytes(seconds, 0, micros, 0);
@@ -164,6 +330,88 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
 
     protected boolean isListening() {
         return false;
+    }
+
+    /**
+     * @return 0 when it listens for connections, or the negative errno of why there is nothing to accept
+     */
+    public int checkAccept() {
+        return -UnixEmulator.EOPNOTSUPP;
+    }
+
+    /**
+     * @return how many bytes there are to receive
+     */
+    final int getInputSize() {
+        return available();
+    }
+
+    /**
+     * @return 0, or the negative errno of a receive with the flags, whatever there is to receive
+     */
+    public int checkReceive(int flags) {
+        return (flags & MSG_ERRQUEUE) == 0 ? 0 : -UnixEmulator.EAGAIN; // there is nothing in it
+    }
+
+    /**
+     * Receives for recvmsg, which makes {@link #writeControl(Pointer, Pointer, boolean)} follow.
+     *
+     * @param flags MSG_PEEK and MSG_TRUNC
+     */
+    public int receiveMessage(Backend backend, Pointer buf, int len, int flags, Pointer src_addr, Pointer addrlen) {
+        return recvfrom(backend, buf, len, flags, src_addr, addrlen);
+    }
+
+    /**
+     * Gives the guest what else came with the data that was just received.
+     *
+     * @param control     null for none
+     * @param controlSize gets how much of it there is
+     * @param closeOnExec for the descriptors
+     * @return MSG_CTRUNC when there was too little space, else 0
+     */
+    public int writeControl(Pointer control, Pointer controlSize, boolean closeOnExec) {
+        controlSize.setInt(0, 0);
+        return 0;
+    }
+
+    /**
+     * Sends for sendmsg.
+     *
+     * @param ancillary what {@link #readControl(Emulator, byte[], Ancillary)} gave
+     */
+    public int sendMessage(byte[] data, Ancillary ancillary, int flags, Pointer dest_addr, int addrlen) {
+        return sendto(data, flags, dest_addr, addrlen);
+    }
+
+    /**
+     * @param control the control data of a message, empty without any
+     * @param ancillary gets what a socket sends of it
+     * @return 0, or a negative errno
+     */
+    public int readControl(Emulator<?> emulator, byte[] control, Ancillary ancillary) {
+        return Ancillary.checkOther(emulator, this, control);
+    }
+
+    /**
+     * @return whether a receive goes on until it has all that it asks for
+     */
+    public boolean waitsForAll(int flags) {
+        return (flags & MSG_WAITALL) != 0 && !hasMessages();
+    }
+
+    /**
+     * @return whether a receive with MSG_WAITALL is over although it did not get all of it, because of what came with the data
+     */
+    public boolean isReceiveOver() {
+        return false;
+    }
+
+    /**
+     * @param option of SOL_SOCKET
+     */
+    protected final boolean isFlagSet(int option) {
+        return options.isSet(SOL_SOCKET, option);
     }
 
     /**
@@ -215,6 +463,8 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
                 onSocketOption(optname, optval.getInt(0));
             } else if (result == 0 && level == IPPROTO_TCP && optname == TCP_NODELAY) {
                 setTcpNoDelay(optval.getInt(0));
+            } else if (result == 0 && level == IPPROTO_UDP) {
+                setCork(optval.getInt(0));
             }
             return result;
         } catch (IOException e) {
@@ -300,6 +550,14 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
     }
 
     /**
+     * Only means something for UDP.
+     *
+     * @param cork not 0 to have all that is sent make one datagram, 0 to send that
+     */
+    protected void setCork(int cork) throws IOException {
+    }
+
+    /**
      * Only means something for a connection.
      *
      * @param seconds how long close waits for what is not sent yet, 0 to reset the connection, -1 for the default
@@ -367,7 +625,9 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         addrlen.setInt(0, buffer.capacity());
     }
 
-    protected abstract InetSocketAddress getLocalSocketAddress() throws IOException;
+    protected InetSocketAddress getLocalSocketAddress() throws IOException {
+        throw new AbstractMethodError(getClass().getName());
+    }
 
     @Override
     public int connect(Pointer addr, int addrlen) {
@@ -406,9 +666,13 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         throw new AbstractMethodError(getClass().getName() + ": how=" + how);
     }
 
-    protected abstract int connect_ipv6(Pointer addr, int addrlen);
+    protected int connect_ipv6(Pointer addr, int addrlen) {
+        throw new AbstractMethodError(getClass().getName());
+    }
 
-    protected abstract int connect_ipv4(Pointer addr, int addrlen);
+    protected int connect_ipv4(Pointer addr, int addrlen) {
+        throw new AbstractMethodError(getClass().getName());
+    }
 
     protected int bind_ipv6(Pointer addr, int addrlen) {
         throw new AbstractMethodError(getClass().getName());

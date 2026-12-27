@@ -57,7 +57,7 @@ final class SocketOptions {
         addNumber(SocketIO.SOL_SOCKET, 18, 1); // SO_RCVLOWAT
         if (!internet) {
             addRefused(SocketIO.SOL_SOCKET, 15, UnixEmulator.EOPNOTSUPP); // SO_REUSEPORT
-            addFlags(SocketIO.SOL_SOCKET, 16); // SO_PASSCRED
+            addFlags(SocketIO.SOL_SOCKET, SocketIO.SO_PASSCRED);
             return;
         }
         addFlags(SocketIO.SOL_SOCKET, 15);
@@ -92,7 +92,7 @@ final class SocketOptions {
             addNumber(SocketIO.IPPROTO_TCP, 23, 0); // TCP_FASTOPEN
             addNumber(SocketIO.IPPROTO_TCP, 30, 0); // TCP_FASTOPEN_CONNECT
         } else {
-            addFlags(SocketIO.IPPROTO_UDP, 1); // UDP_CORK
+            addFlags(SocketIO.IPPROTO_UDP, 1); // UDP_CORK, the only one that the class of the socket gets
         }
     }
 
@@ -142,6 +142,10 @@ final class SocketOptions {
     byte[] get(int level, int option) {
         Option found = options.get(getKey(level, option));
         return found == null ? null : toBytes(found.value);
+    }
+
+    boolean isSet(int level, int option) {
+        return options.get(getKey(level, option)).value != 0;
     }
 
     static byte[] toBytes(int... values) {

@@ -62,19 +62,20 @@ take out what gets done, and add what a change leaves open.
 
 - A connected UDP socket throws when it sends to another address than that of its peer, and one that joins a multicast
   group is told that it did, but gets nothing from it.
-- `sendmsg` throws with control data, such as the descriptors of `SCM_RIGHTS`, and `recvmsg` never gives any.
-- `socket` fails for a raw one (`EPERM`), for one of `IPPROTO_ICMP` (`EACCES`) and for a local one of `SOCK_SEQPACKET`
-  (`EACCES`). `shutdown` of a UDP socket throws.
+- `socket` fails for a raw one (`EPERM`), and for one of `IPPROTO_ICMP` or of netlink other than `NETLINK_ROUTE` (`EACCES`).
+- Netlink only knows the links and their IPv4 addresses, of which nothing ever changes. Other requests, such as
+  `RTM_GETROUTE`, fail with `EOPNOTSUPP`, and the log warns of it.
+- Only local sockets take control data, and give any: `sendmsg` throws with that for a packet, like `IP_PKTINFO`.
+- A socket that is sent over itself, or two that are sent over each other, stay open when the guest closes them. The kernel
+  finds them.
 - Most options of a socket are only kept: of those that change what happens the host gets `SO_KEEPALIVE`, `SO_REUSEADDR`,
-  `SO_SNDBUF`, `SO_RCVBUF`, `SO_BROADCAST`, `SO_LINGER` and `TCP_NODELAY`. `getsockopt` fails with `ENOPROTOOPT` for others,
-  such as `TCP_INFO`, and the log warns of it.
-- `SIOCGIFNETMASK`, `SIOCGIFMTU` and the requests about wireless networks, such as `SIOCGIWAP`, are not implemented.
-- The flags of `send` and `recv` that throw are among others `MSG_WAITALL` and `MSG_MORE`.
+  `SO_SNDBUF`, `SO_RCVBUF`, `SO_BROADCAST`, `SO_LINGER` and `TCP_NODELAY`. `getsockopt` fails with `ENOPROTOOPT` for those
+  that it does not know, and the log warns of it. Of what `TCP_INFO` gives only the state is that of the connection.
+- The requests about wireless networks, such as `SIOCGIWAP`, are not implemented.
+- `send` throws with `MSG_OOB` and `MSG_FASTOPEN` for TCP.
 - When the other side has ended a TCP connection and then resets it, only the next write tells: `poll` and `epoll_wait`
   do not report `EPOLLERR` and `EPOLLHUP` before.
 - A TCP socket that listens loses its port with `shutdown`, so another `listen` takes a free one.
-- A write to a socket pair that is full fails with `EPIPE` and a `SIGPIPE` when the other end is closed meanwhile, where
-  Linux gives `ECONNRESET`, or `EPIPE` without the signal.
 - The threads of an app have `SIGPIPE` blocked, as well as `SIGQUIT` and `SIGUSR1`: here a thread starts with an empty mask.
 
 ### JNI

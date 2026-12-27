@@ -120,7 +120,39 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
      * @return whether the file is open without a descriptor of this process, such as in another process of the guest
      */
     protected boolean isOpenElsewhere(T file) {
-        return false;
+        return sentFiles.contains(file);
+    }
+
+    /**
+     * The files that the guest has sent over a socket, and that nobody has received yet: each as often as it was sent.
+     */
+    private final List<T> sentFiles = new ArrayList<>();
+
+    /**
+     * Has files stay open that the guest sends over a socket, until each of them is received or dropped.
+     */
+    public final void keepFiles(List<T> files) {
+        sentFiles.addAll(files);
+    }
+
+    /**
+     * @return the new descriptor of a file that was sent
+     */
+    public final int receiveFile(T file) {
+        sentFiles.remove(file);
+        return addFileIO(file);
+    }
+
+    /**
+     * Closes files that were sent, and that nobody receives any more, unless they are open elsewhere.
+     */
+    public final void dropFiles(List<T> files) {
+        for (T file : files) {
+            sentFiles.remove(file);
+            if (closeUnused(file)) {
+                onClosed(file);
+            }
+        }
     }
 
     /**
@@ -600,7 +632,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     /**
      * @return 0, or the errno of why the guest cannot open what the path leads to
      */
-    protected int checkOpen(Emulator<T> emulator, T file) {
+    protected int checkOpen(Emulator<T> emulator, T file, int oflags) {
         return 0;
     }
 
@@ -609,7 +641,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         int minFd = this.getMinFd();
 
         FileResult<T> resolveResult = resolve(emulator, pathname, oflags);
-        int refused = resolveResult != null && resolveResult.isSuccess() ? checkOpen(emulator, resolveResult.io) : 0;
+        int refused = resolveResult != null && resolveResult.isSuccess() ? checkOpen(emulator, resolveResult.io, oflags) : 0;
         if (refused != 0) {
             resolveResult = FileResult.failed(refused);
         }

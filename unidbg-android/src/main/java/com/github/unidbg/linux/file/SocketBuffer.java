@@ -33,10 +33,10 @@ class SocketBuffer extends DataQueue {
     private boolean ended;
 
     /**
-     * @param size SO_SNDBUF, of which Linux takes the double
+     * @param size what SO_SNDBUF gives
      */
-    void setSize(int size) {
-        this.size = toKept(size, MIN_SIZE);
+    void setKeptSize(int size) {
+        this.size = size;
     }
 
     /**

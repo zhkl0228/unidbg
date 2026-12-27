@@ -110,10 +110,17 @@ public class WriteWaiter extends CallWaiter {
             return;
         }
         if (count > 0 && !file.raisesSignal(count) && (file.getPollEvents() & NewFileIO.POLLERR) != 0) {
-            end(0); // the next call gets the error
+            file.takeErrorOfWait();
+            end(0); // without the error, which the next call gets when it is still there
             return;
         }
         int written = call.write(data, !blocksInJava);
+        int errorOfWait = written == -UnixEmulator.EPIPE && noSpace ? file.takeErrorOfWait() : 0;
+        if (errorOfWait != 0) {
+            end(-errorOfWait);
+            closed = false; // which gives no signal
+            return;
+        }
         if (written >= 0) {
             count += written;
             data = Arrays.copyOfRange(data, written, data.length);

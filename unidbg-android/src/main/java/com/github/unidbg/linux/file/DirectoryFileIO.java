@@ -51,19 +51,28 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
         }
     }
 
-    private static DirectoryEntry[] createEntries(File dir) {
+    private DirectoryEntry[] createEntries() {
         List<DirectoryEntry> list = new ArrayList<>();
         File[] files = dir.listFiles(new UnidbgFileFilter());
         if (files != null) {
             Arrays.sort(files);
             for (File file : files) {
-                DirentType type = Files.isSymbolicLink(file.toPath()) ? DirentType.DT_LNK : file.isFile() ? DirentType.DT_REG : DirentType.DT_DIR;
-                DirectoryEntry entry = new DirectoryEntry(type, file.getName());
+                DirectoryEntry entry = new DirectoryEntry(getType(file), file.getName());
                 entry.file = file;
                 list.add(entry);
             }
         }
         return list.toArray(new DirectoryEntry[0]);
+    }
+
+    private DirentType getType(File file) {
+        if (Files.isSymbolicLink(file.toPath())) {
+            return DirentType.DT_LNK;
+        }
+        if (!file.isFile()) {
+            return DirentType.DT_DIR;
+        }
+        return fileSystem != null && fileSystem.getInode(file).isSocket() ? DirentType.DT_SOCK : DirentType.DT_REG;
     }
 
     private final String path;
@@ -110,7 +119,7 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
             list.get(0).file = dir;
             list.get(1).file = new File(dir, "..");
         }
-        Collections.addAll(list, given == null ? createEntries(dir) : given);
+        Collections.addAll(list, given == null ? createEntries() : given);
         return list;
     }
 

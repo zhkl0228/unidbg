@@ -81,7 +81,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -342,41 +341,6 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     @Override
     protected final boolean waitsToRead(DarwinFileIO file, int count) {
         return count > 0 || file.isSocket() && ((SocketIO) file).hasMessages();
-    }
-
-    /**
-     * The files that the guest has sent over a socket, and that nobody has received yet: each as often as it was sent.
-     */
-    private final List<DarwinFileIO> sentFiles = new ArrayList<>();
-
-    @Override
-    protected final boolean isOpenElsewhere(DarwinFileIO file) {
-        return sentFiles.contains(file);
-    }
-
-    /**
-     * Has files stay open that the guest sends over a socket, until each of them is received or dropped.
-     */
-    public final void keepFiles(List<DarwinFileIO> files) {
-        sentFiles.addAll(files);
-    }
-
-    /**
-     * @return the new descriptor of a file that was sent
-     */
-    public final int receiveFile(DarwinFileIO file) {
-        sentFiles.remove(file);
-        return addFileIO(file);
-    }
-
-    /**
-     * Closes files that were sent, and that nobody receives any more, unless they are open elsewhere.
-     */
-    public final void dropFiles(List<DarwinFileIO> files) {
-        for (DarwinFileIO file : files) {
-            sentFiles.remove(file);
-            closeUnused(file);
-        }
     }
 
     @Override
@@ -814,7 +778,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     @Override
-    protected final int checkOpen(Emulator<DarwinFileIO> emulator, DarwinFileIO file) {
+    protected final int checkOpen(Emulator<DarwinFileIO> emulator, DarwinFileIO file, int oflags) {
         return file instanceof SimpleFileIO && file.getInode(emulator).isSocket() ? UnixEmulator.EOPNOTSUPP : 0;
     }
 

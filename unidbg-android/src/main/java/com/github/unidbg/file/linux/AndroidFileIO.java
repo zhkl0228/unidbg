@@ -13,8 +13,12 @@ public interface AndroidFileIO extends NewFileIO {
     int SIOCGIFFLAGS = 0x8913;		/* get flags			*/
     int SIOCGIFADDR = 0x8915;		/* get PA address		*/
     int SIOCGIFBRDADDR = 0x8919;	/* get broadcast PA address	*/
+    int SIOCGIFNETMASK = 0x891b;	/* get network PA mask		*/
+    int SIOCGIFMETRIC = 0x891d;		/* get metric			*/
+    int SIOCGIFMTU = 0x8921;		/* get MTU size			*/
     int SIOCGIFHWADDR = 0x8927;		/* Get hardware address		*/
     int SIOCGIFINDEX = 0x8933;		/* name -> if_index mapping	*/
+    int SIOCGIFTXQLEN = 0x8942;		/* Get the tx queue length	*/
 
     int POLLRDHUP = 0x2000;
 

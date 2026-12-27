@@ -7,6 +7,7 @@ public interface UnixEmulator {
     int ESRCH = 3; /* No such process */
     int EINTR = 4; /* Interrupted system call */
     int EIO = 5; /* I/O error */
+    int ENXIO = 6; /* No such device or address */
     int E2BIG = 7; /* Argument list too long */
     int EBADF = 9; /* Bad file descriptor */
     int ECHILD = 10; /* No child processes */
