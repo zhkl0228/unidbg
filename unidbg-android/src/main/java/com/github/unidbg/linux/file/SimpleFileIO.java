@@ -68,7 +68,7 @@ public class SimpleFileIO extends BaseAndroidFileIO implements SharedFile {
     @Override
     public Inode getInode(Emulator<?> emulator) {
         if (inode == null) {
-            inode = ((LinuxFileSystem) emulator.getFileSystem()).getInode(file);
+            inode = ((LinuxFileSystem) emulator.getFileSystem()).getInode(file, path);
         }
         return inode;
     }

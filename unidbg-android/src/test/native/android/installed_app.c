@@ -71,7 +71,7 @@ int files() {
 int directories() {
   int result = count(APP, " base.apk split_config.apk lib ") == 3;
   result += 10 * (count(APP "lib", " arm arm64 ") == 1);
-  result += 100 * (count(LIBRARIES, " libinstalled_app.so libsymbol_versions.so libinit_steps.so ") == 3);
+  result += 100 * (count(LIBRARIES, " libinstalled_app.so libsymbol_versions.so libinit_steps.so libprocess_files.so ") == 4);
   result += 1000 * starts_with(APP "split_config.apk", "PK");
   struct stat status;
   result += 10000 * (stat(APP "lib", &status) == 0 && S_ISDIR(status.st_mode));

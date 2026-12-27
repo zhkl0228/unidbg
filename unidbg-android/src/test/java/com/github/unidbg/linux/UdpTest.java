@@ -71,6 +71,21 @@ public class UdpTest extends NativeLibraryTest {
     }
 
     @Test
+    public void elsewhere() throws Exception {
+        check(0, "elsewhere");
+    }
+
+    @Test
+    public void connectLater() throws Exception {
+        check(0, "connect_later");
+    }
+
+    @Test
+    public void groups() throws Exception {
+        check(0, "groups");
+    }
+
+    @Test
     public void ipv6() throws Exception {
         check(0, "ipv6");
     }

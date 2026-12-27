@@ -27,8 +27,12 @@ public class UdpSocket extends InetSocketIO {
      * @throws UnsupportedOperationException for AF_INET6 when the host has no IPv6
      */
     public UdpSocket(Emulator<?> emulator, short family) {
-        super(family, MAX_DATAGRAM_SIZE, RECEIVE_BUFFER_SIZE);
-        this.channel = new UdpChannel(family == AF_INET6);
+        this(emulator, family, new UdpChannel(family == AF_INET6));
+    }
+
+    private UdpSocket(Emulator<?> emulator, short family, UdpChannel channel) {
+        super(emulator, family, channel, MAX_DATAGRAM_SIZE, RECEIVE_BUFFER_SIZE);
+        this.channel = channel;
         if (emulator.getSyscallHandler().isVerbose()) {
             System.out.printf("Udp opened '%s' from %s%n", this, emulator.getContext().getLRPointer());
         }

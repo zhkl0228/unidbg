@@ -6,6 +6,7 @@ import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.AppBuilder;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.linux.AndroidFileIO;
+import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.linux.android.dvm.DalvikModule;
 import com.github.unidbg.linux.android.dvm.DvmObject;
 import com.github.unidbg.linux.android.dvm.Jni;
@@ -61,8 +62,14 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
      */
     public static final class Builder extends AppBuilder<AndroidFileIO, Builder> {
 
+        /**
+         * The apps that come after those of the system get numbers like this one: it is u0_a100.
+         */
+        private static final int APP_UID = 10100;
+
         private int sdk = 23;
         private Boolean is64Bit;
+        private Integer uid;
 
         private Builder(File file) {
             super(file);
@@ -84,6 +91,15 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
             return this;
         }
 
+        /**
+         * The user that the process is: by default an app for an APK, and root for an ELF file. From 10000 on it is an app, see
+         * {@link AndroidSyscallHandler#setUser}.
+         */
+        public Builder setUid(int uid) {
+            this.uid = uid;
+            return this;
+        }
+
         public AndroidApp open() {
             ByteBuffer header = file.isDirectory() ? null : readHeader(EI_CLASS + 1);
             boolean isApk = header == null || isZip(header);
@@ -101,6 +117,10 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
             AndroidEmulator emulator = is64Bit ? createEmulator64() : createEmulator32();
             emulator.getMemory().setLibraryResolver(new AndroidResolver(sdk));
             emulator.getSyscallHandler().setEnableThreadDispatcher(true);
+            if (uid == null) {
+                uid = isApk ? APP_UID : 0;
+            }
+            ((AndroidSyscallHandler) emulator.getSyscallHandler()).setUser(emulator, uid);
             return new AndroidApp(file, emulator, emulator.createDalvikVM(isApk ? file : null));
         }
 

@@ -91,7 +91,7 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
     private static final int ROOT_INODE = 2;
 
     @Override
-    protected DarwinInode createInode(long number, File file) {
+    protected DarwinInode createInode(long number, File file, String path) {
         for (DarwinVolume volume : DarwinVolume.values()) {
             if (file != null && isAt(file, volume.getMountPoint())) {
                 return new DarwinInode(ROOT_INODE, file);

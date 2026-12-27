@@ -142,6 +142,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         final UnidbgPointer auxvPointer = allocateStack(AuxiliaryVector.getMaxSize(emulator));
         this.auxv = new AuxiliaryVector(emulator, auxvPointer, hwcap, hwcap2, __stack_chk_guard);
 
+        this.environment = String.join("\0", envs) + "\0";
         List<String> envList = new ArrayList<>();
         for (String env : envs) {
             int index = env.indexOf('=');
@@ -222,6 +223,15 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
      */
     public String getCommandLine() {
         return commandLine == null ? emulator.getProcessName() + "\0" : commandLine;
+    }
+
+    private String environment;
+
+    /**
+     * @return the variables that the process started with, each with a NUL: /proc/self/environ
+     */
+    String getEnvironment() {
+        return environment;
     }
 
     /**
@@ -1145,8 +1155,27 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     /**
      * @return the memory that the guest has by brk, null when it has none
      */
-    public MemoryMap getHeap() {
-        return brk == HEAP_BASE ? null : new MemoryMap(HEAP_BASE, getHeapEnd() - HEAP_BASE, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
+    private MemoryMap getHeap() {
+        return brk == HEAP_BASE ? null : new MemoryMap(HEAP_BASE, getHeapEnd() - HEAP_BASE, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE).named(HEAP);
+    }
+
+    /**
+     * What the kernel calls the memory of the main thread and that of brk.
+     */
+    public static final String STACK = "[stack]", HEAP = "[heap]";
+
+    /**
+     * @return all memory that the guest has, by the address
+     */
+    public List<MemoryMap> getMappings() {
+        List<MemoryMap> maps = new ArrayList<>(getMemoryMap());
+        maps.add(new MemoryMap(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE).named(STACK));
+        MemoryMap heap = getHeap();
+        if (heap != null) {
+            maps.add(heap);
+        }
+        maps.sort((a, b) -> Long.compareUnsigned(a.base, b.base));
+        return maps;
     }
 
     private static final int MAP_SHARED = 0x1;

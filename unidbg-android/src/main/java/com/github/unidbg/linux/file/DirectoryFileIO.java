@@ -72,7 +72,7 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
         if (!file.isFile()) {
             return DirentType.DT_DIR;
         }
-        return fileSystem == null ? DirentType.DT_REG : fileSystem.getInode(file).getDirentType();
+        return fileSystem == null ? DirentType.DT_REG : getInode(file).getDirentType();
     }
 
     private final String path;
@@ -92,7 +92,14 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
         if (entry.file == null || fileSystem == null) {
             return 0;
         }
-        return (entry.type == DirentType.DT_LNK ? fileSystem.getLinkInode(entry.file) : fileSystem.getInode(entry.file)).getNumber();
+        return (entry.type == DirentType.DT_LNK ? fileSystem.getLinkInode(entry.file) : getInode(entry.file)).getNumber();
+    }
+
+    /**
+     * @param file in the directory
+     */
+    private Inode getInode(File file) {
+        return fileSystem.getInode(file, path + "/" + file.getName());
     }
 
     public DirectoryFileIO(int oflags, String path, File dir) {
@@ -134,7 +141,7 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
     public Inode getInode(Emulator<?> emulator) {
         if (inode == null) {
             fileSystem = (LinuxFileSystem) emulator.getFileSystem();
-            inode = dir == null ? fileSystem.getInode(path) : fileSystem.getInode(dir);
+            inode = dir == null ? fileSystem.getInode(path) : fileSystem.getInode(dir, path);
         }
         return inode;
     }

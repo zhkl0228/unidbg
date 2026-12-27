@@ -7,6 +7,7 @@ import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.linux.android.dvm.AbstractJni;
 import com.github.unidbg.linux.android.dvm.BaseVM;
+import com.github.unidbg.linux.android.dvm.DvmClass;
 import com.github.unidbg.linux.android.dvm.DvmObject;
 import com.github.unidbg.spi.InitFunctionListener;
 import org.apache.commons.io.FileUtils;
@@ -26,7 +27,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 
-/** The files of an app where the system installs it. The functions are in src/test/native/android/installed_app.c. */
+/** The files of an app where the system installs it, and its user. The functions are in src/test/native/android/installed_app.c. */
 public class InstalledAppTest extends AbstractJni {
 
     private static final String DIRECTORY = "/data/app/com.github.unidbg.noresources-1/";
@@ -45,7 +46,7 @@ public class InstalledAppTest extends AbstractJni {
         File dir = folder.newFolder();
         String abi = is64Bit ? "arm64-v8a" : "armeabi-v7a";
         File base = new File(dir, "base.apk");
-        createApk(base, "no_resources", abi, "libinstalled_app.so", "libinit_steps.so");
+        createApk(base, "no_resources", abi, "libinstalled_app.so", "libinit_steps.so", "libprocess_files.so");
         createApk(new File(dir, "config.apk"), "split", abi, "libsymbol_versions.so");
         for (BackendFactory factory : TestBackends.of(is64Bit)) {
             try (AndroidApp app = AndroidApp.builder(base).addBackendFactory(factory).setSdk(sdk).setRootDir(folder.newFolder()).open()) {
@@ -55,11 +56,15 @@ public class InstalledAppTest extends AbstractJni {
     }
 
     private void check(int expected, String function, int... sdks) throws IOException {
+        check("installed_app", expected, function, sdks);
+    }
+
+    private void check(String library, int expected, String function, int... sdks) throws IOException {
         for (int sdk : sdks) {
             for (boolean is64Bit : new boolean[]{true, false}) {
                 if (is64Bit ? sdk >= 23 : sdk <= 23) {
                     check(is64Bit, sdk, app -> {
-                        app.loadLibrary("installed_app");
+                        app.loadLibrary(library);
                         assertEquals(function + ", sdk " + sdk + ", 64-bit: " + is64Bit, expected, app.call(function).intValue());
                     });
                 }
@@ -97,6 +102,28 @@ public class InstalledAppTest extends AbstractJni {
             Module module = app.loadLibrary("symbol_versions");
             assertEquals(2, app.call(module, module.findSymbolByName("answer", false).getAddress() - module.base).intValue());
         });
+    }
+
+    /** The functions are in src/test/native/android/process_files.c, as those of the next tests. */
+    @Test
+    public void user() throws IOException {
+        check("process_files", 111111, "app_identity", 19, 23, 36);
+    }
+
+    @Test
+    public void blockedSignals() throws IOException {
+        check("process_files", 111, "app_signals", 19, 23, 36);
+    }
+
+    @Test
+    public void owners() throws IOException {
+        check("process_files", 1111111, "app_files", 19, 23, 36);
+    }
+
+    @Test
+    public void systemCallFilter() throws IOException {
+        check("process_files", 1, "app_filter", 19, 23);
+        check("process_files", 11, "app_filter", 36);
     }
 
     /** The first function changes which ones come after it. */
@@ -157,7 +184,11 @@ public class InstalledAppTest extends AbstractJni {
                     assertEquals(base, getField(vm, info, "publicSourceDir"));
                     assertEquals(DIRECTORY + (is64Bit ? "lib/arm64" : "lib/arm"), getField(vm, info, "nativeLibraryDir"));
                     assertEquals("com.github.unidbg.noresources", getField(vm, info, "packageName"));
+                    assertEquals(10100, getIntField(vm, info, "android/content/pm/ApplicationInfo->uid:I"));
                 }
+                DvmClass process = vm.resolveClass("android/os/Process");
+                assertEquals(10100, callStaticIntMethod(vm, process, "android/os/Process->myUid()I", null));
+                assertEquals(app.getEmulator().getPid(), callStaticIntMethodV(vm, process, "android/os/Process->myPid()I", null));
             });
         }
     }

@@ -59,6 +59,16 @@ final class FilterProgram {
         return program.isValid() ? program : null;
     }
 
+    /**
+     * @return one that gives the same for each system call
+     */
+    static FilterProgram createReturn(int value) {
+        FilterProgram program = new FilterProgram(1);
+        program.codes[0] = RET;
+        program.constants[0] = value;
+        return program;
+    }
+
     private boolean isValid() {
         int length = codes.length;
         int code = codes[length - 1];

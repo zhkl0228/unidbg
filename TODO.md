@@ -35,17 +35,20 @@ take out what gets done, and add what a change leaves open.
   ends the call of the function with an exception. What a call does here in Java, like `dlopen`, passes no filter.
 - A thread that waits with `futex` goes on when the word has another value, also when nobody wakes it. Priorities mean nothing
   for the locks of `FUTEX_LOCK_PI`, and the operations of `FUTEX_WAIT_REQUEUE_PI` fail with `ENOSYS`.
-- What `prctl` keeps, such as `PR_SET_PDEATHSIG` and `PR_SET_KEEPCAPS`, has no effect, and `PR_GET_SECCOMP` gives 0 to a
-  thread without a filter of its own, where an app gets 2 for the one that Android 8 and later give it.
+- What `prctl` keeps, such as `PR_SET_PDEATHSIG` and `PR_SET_KEEPCAPS`, has no effect.
+- The filter for system calls that an app has since Android 8 lets all of them pass, where the one of a device ends the
+  process with `SIGSYS` for those that the C library does not make.
 - `mremap` fails with `EINVAL` for the flag `MREMAP_DONTUNMAP`, and with `ENOMEM` when a mapping of a file is to grow where it is.
 - `inotify` tells of what the guest does with a file, but not of a library that is loaded, nor of what the host does.
 - When the guest deletes its working directory, `open(".")` fails, and a file that it makes there makes the directory again.
 - The permissions, the owner, the extended attributes and the number (`st_ino`) that a file has for the guest last as long as
-  the emulator. The file on the host keeps its own permissions, and the guest, which is root, may read and write every file
-  whatever they are.
+  the emulator. The file on the host keeps its own permissions, and the guest may read and write every file whatever they are,
+  also as the user of an app.
 - `mkdir`, `rename` and `open` with `O_CREAT` make the parents of the path too, where a device fails with `ENOENT`: the
   root directory does not have all the directories that a device has.
 - `fallocate` only makes a file longer. The other modes, such as `FALLOC_FL_PUNCH_HOLE`, fail with `EOPNOTSUPP`.
+- In `/proc/self/stat`, `statm` and `status` all memory that the guest can access counts as resident, `VmPeak` and `VmHWM` are
+  what there is now, and the counters of page faults and of switches between threads are 0.
 - `/proc/self/maps` has neither the linker nor `[vdso]`, nor what ART maps, none of which is there.
 - The link in `/proc/self/fd` leads to one of the names of a file that has several, not always to that it was opened with.
 - On Windows a directory cannot be renamed while the guest has a file in it open, `rename` throws then.
@@ -63,8 +66,8 @@ take out what gets done, and add what a change leaves open.
 
 ### Pipes and sockets
 
-- A connected UDP socket throws when it sends to another address than that of its peer, and one that joins a multicast
-  group is told that it did, but gets nothing from it.
+- `setsockopt` does nothing for the options that let a UDP socket receive what single senders send to a multicast group, such
+  as `IP_ADD_SOURCE_MEMBERSHIP`, and the log warns of it.
 - `socket` fails for a raw one (`EPERM`), and for one of `IPPROTO_ICMP` or of netlink other than `NETLINK_ROUTE` (`EACCES`).
 - Netlink only knows the links and their IPv4 addresses, of which nothing ever changes. Other requests, such as
   `RTM_GETROUTE`, fail with `EOPNOTSUPP`, and the log warns of it.
@@ -79,7 +82,6 @@ take out what gets done, and add what a change leaves open.
 - When the other side has ended a TCP connection and then resets it, only the next write tells: `poll` and `epoll_wait`
   do not report `EPOLLERR` and `EPOLLHUP` before.
 - A TCP socket that listens loses its port with `shutdown`, so another `listen` takes a free one.
-- The threads of an app have `SIGPIPE` blocked, as well as `SIGQUIT` and `SIGUSR1`: here a thread starts with an empty mask.
 
 ### JNI
 

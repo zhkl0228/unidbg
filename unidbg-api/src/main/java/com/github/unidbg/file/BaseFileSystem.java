@@ -74,8 +74,13 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
 
     /**
      * @param file on the host, null for one that is in memory only
+     * @param path of the guest, null when only a file outside of the root directory is known
      */
-    protected abstract I createInode(long number, File file);
+    protected abstract I createInode(long number, File file, String path);
+
+    private I createHostInode(File key, String path) {
+        return createInode(++lastInode, key, key.toPath().startsWith(realRoot) ? getGuestPath(realRoot, key) : path);
+    }
 
     /**
      * For a file that exists not the canonical path, which Java 8 remembers for a while: a link may lead elsewhere by now.
@@ -88,8 +93,15 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
      * @param file on the host. A link gives what it leads to.
      */
     public final I getInode(File file) {
+        return getInode(file, null);
+    }
+
+    /**
+     * @param path of the guest, by which it finds a file that is not in the root directory
+     */
+    public final I getInode(File file, String path) {
         try {
-            return hostInodes.computeIfAbsent(getRealFile(file), key -> createInode(++lastInode, key));
+            return hostInodes.computeIfAbsent(getRealFile(file), key -> createHostInode(key, path));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -99,7 +111,7 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
      * @param path of the guest, for a file or a directory that is not on the host
      */
     public I getInode(String path) {
-        return memoryInodes.computeIfAbsent(path, key -> createInode(++lastInode, null));
+        return memoryInodes.computeIfAbsent(path, key -> createInode(++lastInode, null, key));
     }
 
     /**
@@ -117,7 +129,7 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
      * @param file on the host. A link gives its own, not that of what it leads to.
      */
     public final I getLinkInode(File file) {
-        return hostInodes.computeIfAbsent(getKey(file), key -> createInode(++lastInode, key));
+        return hostInodes.computeIfAbsent(getKey(file), key -> createHostInode(key, null));
     }
 
     /**
@@ -500,7 +512,14 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
      */
     protected void onCreated(File file) {
         hostInodes.remove(getKey(file)); // of one that the host deleted
-        getLinkInode(file).setCreated(getNewGroup(file));
+        getLinkInode(file).setCreated(getNewOwner(), getNewGroup(file));
+    }
+
+    /**
+     * @return whom a file belongs to that the guest makes
+     */
+    protected int getNewOwner() {
+        return 0;
     }
 
     /**

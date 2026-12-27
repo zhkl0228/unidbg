@@ -1,5 +1,6 @@
 package com.github.unidbg.linux.android.dvm;
 
+import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.linux.android.dvm.api.ApplicationInfo;
 import com.github.unidbg.linux.android.dvm.api.AssetManager;
 import com.github.unidbg.linux.android.dvm.api.Binder;
@@ -221,7 +222,22 @@ public abstract class AbstractJni implements Jni {
 
     @Override
     public int callStaticIntMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
-        throw new UnsupportedOperationException(signature);
+        return getProcessId(vm, signature);
+    }
+
+    private static int getProcessId(BaseVM vm, String signature) {
+        switch (signature) {
+            case "android/os/Process->myPid()I":
+                return vm.getEmulator().getPid();
+            case "android/os/Process->myUid()I":
+                return getUid(vm);
+            default:
+                throw new UnsupportedOperationException(signature);
+        }
+    }
+
+    private static int getUid(BaseVM vm) {
+        return ((AndroidSyscallHandler) vm.getEmulator().getSyscallHandler()).getCredentials().getUid();
     }
 
     @Override
@@ -231,7 +247,7 @@ public abstract class AbstractJni implements Jni {
 
     @Override
     public int callStaticIntMethodV(BaseVM vm, DvmClass dvmClass, String signature, VaList vaList) {
-        throw new UnsupportedOperationException(signature);
+        return getProcessId(vm, signature);
     }
 
     @Override
@@ -861,6 +877,9 @@ public abstract class AbstractJni implements Jni {
     public int getIntField(BaseVM vm, DvmObject<?> dvmObject, String signature) {
         if ("android/content/pm/PackageInfo->versionCode:I".equals(signature)) {
             return (int) vm.getVersionCode();
+        }
+        if ("android/content/pm/ApplicationInfo->uid:I".equals(signature) && dvmObject instanceof ApplicationInfo) {
+            return getUid(vm);
         }
         throw new UnsupportedOperationException(signature);
     }

@@ -161,8 +161,9 @@ public abstract class BaseInode {
         updateChangeTime();
     }
 
-    final void setCreated(int gid) {
+    final void setCreated(int uid, int gid) {
         created = true;
+        this.uid = uid;
         this.gid = gid;
     }
 
@@ -188,7 +189,7 @@ public abstract class BaseInode {
             created = false;
             this.mode = mode;
             int usual = isSymbolicLink() ? LINK_MODE : getFile().isDirectory() ? DIRECTORY_MODE : FILE_MODE;
-            if (gid != 0 || mode != usual) { // else it has it anyway
+            if (uid != 0 || gid != 0 || mode != usual) { // else it has it anyway
                 save();
             }
         }

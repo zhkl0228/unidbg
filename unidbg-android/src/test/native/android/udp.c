@@ -531,3 +531,135 @@ int tcp_timeout() {
     close(server);
     return 0;
 }
+
+// A connected socket sends anywhere, and receives from its peer only
+int elsewhere() {
+    char buf[16];
+    struct sockaddr_in address, peer_address, other_address, name, from;
+    socklen_t length = sizeof(name);
+    int peer = open_bound(&peer_address), other = open_bound(&other_address), fd = socket(AF_INET, SOCK_DGRAM, 0);
+    CHECK(connect(fd, (Address *) &peer_address, sizeof(peer_address)) == 0);
+    CHECK(getsockname(fd, (Address *) &address, &length) == 0);
+    CHECK(sendto(peer, "one", 3, 0, (Address *) &address, sizeof(address)) == 3);
+    struct pollfd ready = {.fd = fd, .events = POLLIN};
+    CHECK(poll(&ready, 1, 5000) == 1);
+
+    CHECK(sendto(fd, "ask", 3, 0, (Address *) &other_address, sizeof(other_address)) == 3);
+    CHECK(recvfrom(other, buf, sizeof(buf), 0, (Address *) &from, &length) == 3 && memcmp(buf, "ask", 3) == 0 && is_same(&from, &address));
+    CHECK(getpeername(fd, (Address *) &name, &length) == 0 && is_same(&name, &peer_address));
+    CHECK(getsockname(fd, (Address *) &name, &length) == 0 && is_same(&name, &address));
+
+    CHECK(sendto(other, "answer", 6, 0, (Address *) &address, sizeof(address)) == 6); // which nobody gets
+    CHECK(sendto(peer, "three", 5, 0, (Address *) &address, sizeof(address)) == 5);
+    CHECK(read(fd, buf, sizeof(buf)) == 3 && memcmp(buf, "one", 3) == 0);
+    CHECK(read(fd, buf, sizeof(buf)) == 5 && memcmp(buf, "three", 5) == 0);
+    FAILS(recv(fd, buf, sizeof(buf), MSG_DONTWAIT), EAGAIN);
+    CHECK(write(fd, "four", 4) == 4 && recv(peer, buf, sizeof(buf), 0) == 4);
+    close(fd);
+    close(peer);
+    close(other);
+    return 0;
+}
+
+// What came before the socket was connected stays, wherever it is from
+int connect_later() {
+    char buf[16];
+    struct sockaddr_in address, peer_address, other_address;
+    int fd = open_bound(&address), peer = open_bound(&peer_address), other = open_bound(&other_address);
+    CHECK(sendto(other, "one", 3, 0, (Address *) &address, sizeof(address)) == 3);
+    CHECK(sendto(peer, "seven", 5, 0, (Address *) &address, sizeof(address)) == 5);
+    usleep(20000);
+    CHECK(connect(fd, (Address *) &peer_address, sizeof(peer_address)) == 0);
+    CHECK(recv(fd, buf, sizeof(buf), 0) == 3 && recv(fd, buf, sizeof(buf), 0) == 5);
+    close(fd);
+    close(peer);
+    close(other);
+    return 0;
+}
+
+static struct ip_mreq group_of(const char *group, unsigned int local) {
+    struct ip_mreq request;
+    request.imr_multiaddr.s_addr = inet_addr(group);
+    request.imr_interface.s_addr = htonl(local);
+    return request;
+}
+
+struct group { // a struct group_req
+    uint32_t interface;
+    struct sockaddr_storage address;
+};
+
+#define JOIN_GROUP 42 // MCAST_JOIN_GROUP
+#define LEAVE_GROUP 45
+
+static int receives(int fd, const char *text) {
+    char buf[16];
+    struct pollfd ready = {.fd = fd, .events = POLLIN};
+    return poll(&ready, 1, 5000) == 1 && recv(fd, buf, sizeof(buf), 0) == (ssize_t) strlen(text) && memcmp(buf, text, strlen(text)) == 0;
+}
+
+static int is_silent(int fd) {
+    struct pollfd ready = {.fd = fd, .events = POLLIN};
+    return poll(&ready, 1, 50) == 0;
+}
+
+// Through the loopback interface, so nothing gets to the network of the host
+int groups() {
+    struct sockaddr_in address = loopback(0), to;
+    socklen_t length = sizeof(address);
+    int receiver = socket(AF_INET, SOCK_DGRAM, 0), sender = socket(AF_INET, SOCK_DGRAM, 0);
+    address.sin_addr.s_addr = 0;
+    CHECK(bind(receiver, (Address *) &address, sizeof(address)) == 0 && getsockname(receiver, (Address *) &address, &length) == 0);
+    to = address;
+    to.sin_addr.s_addr = inet_addr("239.9.8.7");
+
+    struct in_addr local = {htonl(INADDR_LOOPBACK)}, found = {1};
+    length = sizeof(found);
+    CHECK(getsockopt(sender, IPPROTO_IP, IP_MULTICAST_IF, &found, &length) == 0 && length == 4 && found.s_addr == 0);
+    CHECK(setsockopt(sender, IPPROTO_IP, IP_MULTICAST_IF, &local, sizeof(local)) == 0);
+    CHECK(getsockopt(sender, IPPROTO_IP, IP_MULTICAST_IF, &found, &length) == 0 && found.s_addr == local.s_addr);
+    local.s_addr = inet_addr("192.0.2.1");
+    FAILS(setsockopt(sender, IPPROTO_IP, IP_MULTICAST_IF, &local, sizeof(local)), EADDRNOTAVAIL);
+    FAILS(setsockopt(sender, IPPROTO_IP, IP_MULTICAST_IF, &local, 2), EINVAL);
+    int hops = 256;
+    FAILS(setsockopt(sender, IPPROTO_IP, IP_MULTICAST_TTL, &hops, sizeof(hops)), EINVAL);
+    hops = 0;
+    CHECK(setsockopt(sender, IPPROTO_IP, IP_MULTICAST_TTL, &hops, sizeof(hops)) == 0);
+
+    struct ip_mreq request = group_of("239.9.8.7", INADDR_LOOPBACK), other = group_of("10.0.0.1", INADDR_LOOPBACK);
+    CHECK(sendto(sender, "none", 4, 0, (Address *) &to, sizeof(to)) == 4 && is_silent(receiver));
+    CHECK(setsockopt(receiver, IPPROTO_IP, IP_ADD_MEMBERSHIP, &request, sizeof(request)) == 0);
+    FAILS(setsockopt(receiver, IPPROTO_IP, IP_ADD_MEMBERSHIP, &request, sizeof(request)), EADDRINUSE);
+    FAILS(setsockopt(receiver, IPPROTO_IP, IP_ADD_MEMBERSHIP, &other, sizeof(other)), EINVAL);
+    FAILS(setsockopt(receiver, IPPROTO_IP, IP_ADD_MEMBERSHIP, &request, 4), EINVAL);
+    other = group_of("239.9.8.7", 0xc0000201);
+    FAILS(setsockopt(receiver, IPPROTO_IP, IP_ADD_MEMBERSHIP, &other, sizeof(other)), ENODEV);
+    FAILS(setsockopt(receiver, IPPROTO_IP, IP_DROP_MEMBERSHIP, &other, sizeof(other)), EADDRNOTAVAIL);
+    CHECK(sendto(sender, "first", 5, 0, (Address *) &to, sizeof(to)) == 5 && receives(receiver, "first"));
+
+    int loop = 0; // which this interface does nevertheless
+    CHECK(setsockopt(sender, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop)) == 0);
+    loop = 7;
+    CHECK(setsockopt(sender, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop)) == 0);
+    length = sizeof(loop);
+    CHECK(getsockopt(sender, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, &length) == 0 && loop == 1);
+    CHECK(sendto(sender, "second", 6, 0, (Address *) &to, sizeof(to)) == 6 && receives(receiver, "second"));
+
+    CHECK(setsockopt(receiver, IPPROTO_IP, IP_DROP_MEMBERSHIP, &request, sizeof(request)) == 0);
+    FAILS(setsockopt(receiver, IPPROTO_IP, IP_DROP_MEMBERSHIP, &request, sizeof(request)), EADDRNOTAVAIL);
+    CHECK(sendto(sender, "none", 4, 0, (Address *) &to, sizeof(to)) == 4 && is_silent(receiver));
+
+    struct group group;
+    memset(&group, 0, sizeof(group));
+    group.interface = 1; // lo
+    memcpy(&group.address, &to, sizeof(to));
+    CHECK(setsockopt(receiver, IPPROTO_IP, JOIN_GROUP, &group, sizeof(group)) == 0);
+    CHECK(sendto(sender, "third", 5, 0, (Address *) &to, sizeof(to)) == 5 && receives(receiver, "third"));
+    CHECK(setsockopt(receiver, IPPROTO_IP, LEAVE_GROUP, &group, sizeof(group)) == 0);
+    group.interface = 9999;
+    FAILS(setsockopt(receiver, IPPROTO_IP, JOIN_GROUP, &group, sizeof(group)), ENODEV);
+    FAILS(setsockopt(receiver, IPPROTO_IPV6, IPV6_JOIN_GROUP, &request, sizeof(request)), ENOPROTOOPT);
+    close(receiver);
+    close(sender);
+    return 0;
+}

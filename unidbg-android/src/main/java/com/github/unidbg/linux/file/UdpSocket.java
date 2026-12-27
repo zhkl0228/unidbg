@@ -5,6 +5,7 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.file.MulticastGroups;
 import com.github.unidbg.unix.file.SocketErrors;
 import com.github.unidbg.unix.file.UdpChannel;
 import com.sun.jna.Pointer;
@@ -13,10 +14,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.StandardSocketOptions;
+import java.util.List;
+import java.util.stream.Collectors;
 
 public class UdpSocket extends InetSocketIO implements FileIO {
 
+    private final Emulator<?> emulator;
     private final UdpChannel channel;
+    private final MulticastGroups groups;
 
     public UdpSocket(Emulator<?> emulator) {
         this(emulator, AF_INET);
@@ -27,7 +32,9 @@ public class UdpSocket extends InetSocketIO implements FileIO {
      */
     public UdpSocket(Emulator<?> emulator, short family) {
         super(family, SOCK_DGRAM, IPPROTO_UDP);
+        this.emulator = emulator;
         this.channel = new UdpChannel(family != AF_INET);
+        this.groups = new MulticastGroups(channel, this::getLinks, false);
         if (emulator.getSyscallHandler().isVerbose()) {
             System.out.printf("Udp opened '%s' from %s%n", this, emulator.getContext().getLRPointer());
         }
@@ -247,5 +254,74 @@ public class UdpSocket extends InetSocketIO implements FileIO {
     @Override
     protected void setBroadcast(int broadcast) throws IOException {
         channel.setOption(StandardSocketOptions.SO_BROADCAST, broadcast != 0);
+    }
+
+    @Override
+    protected void setMulticastHops(int hops) throws IOException {
+        channel.setOption(StandardSocketOptions.IP_MULTICAST_TTL, hops);
+    }
+
+    @Override
+    protected void setMulticastLoop(boolean loop) throws IOException {
+        channel.setOption(StandardSocketOptions.IP_MULTICAST_LOOP, loop);
+    }
+
+    private List<MulticastGroups.Link> getLinks() throws IOException {
+        return getNetworkIFs(emulator).stream().map(networkIF -> new MulticastGroups.Link(networkIF.index, networkIF.ipv4)).collect(Collectors.toList());
+    }
+
+    private static final int IP_MULTICAST_IF = 32;
+    private static final int IP_ADD_MEMBERSHIP = 35;
+    private static final int IP_DROP_MEMBERSHIP = 36;
+    private static final int IPV6_MULTICAST_IF = 17;
+    private static final int IPV6_JOIN_GROUP = 20;
+    private static final int IPV6_LEAVE_GROUP = 21;
+    private static final int MCAST_JOIN_GROUP = 42; // these two of both levels
+    private static final int MCAST_LEAVE_GROUP = 45;
+
+    @Override
+    byte[] getStruct(int level, int optname) {
+        if (level == IPPROTO_IP && optname == IP_MULTICAST_IF) {
+            return groups.getSenderAddress();
+        }
+        return level == SocketOptions.IPPROTO_IPV6 && optname == IPV6_MULTICAST_IF ? SocketOptions.toBytes(groups.getSenderIndex()) : null;
+    }
+
+    @Override
+    Integer setStruct(int level, int optname, Pointer optval, int optlen) throws IOException {
+        if (optname == MCAST_JOIN_GROUP || optname == MCAST_LEAVE_GROUP) {
+            return changeGroup(optname == MCAST_JOIN_GROUP, optval, optlen);
+        }
+        if (level == IPPROTO_IP) {
+            switch (optname) {
+                case IP_MULTICAST_IF:
+                    return groups.setSender(optval, optlen);
+                case IP_ADD_MEMBERSHIP:
+                case IP_DROP_MEMBERSHIP:
+                    return groups.changeIp(optname == IP_ADD_MEMBERSHIP, optval, optlen);
+            }
+            return null;
+        }
+        switch (optname) {
+            case IPV6_MULTICAST_IF:
+                return optlen < 4 ? -UnixEmulator.EINVAL : groups.setSender(optval.getInt(0));
+            case IPV6_JOIN_GROUP:
+            case IPV6_LEAVE_GROUP:
+                return groups.changeIp6(optname == IPV6_JOIN_GROUP, optval, optlen);
+        }
+        return null;
+    }
+
+    private static final int SOCKADDR_STORAGE_SIZE = 128;
+
+    /**
+     * @param value a struct group_req: the index of the interface, and the address of the group at a multiple of the size of a pointer
+     */
+    private int changeGroup(boolean join, Pointer value, int size) throws IOException {
+        int offset = emulator.getPointerSize();
+        if (size < offset + SOCKADDR_STORAGE_SIZE) {
+            return -UnixEmulator.EINVAL;
+        }
+        return groups.change(join, getAddress(value.share(offset), value.getShort(offset)).getAddress(), value.getInt(0));
     }
 }

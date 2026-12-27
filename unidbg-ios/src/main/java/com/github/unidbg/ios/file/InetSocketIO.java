@@ -8,6 +8,7 @@ import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.file.SocketAddresses;
 import com.github.unidbg.unix.file.SocketErrors;
+import com.github.unidbg.unix.file.UdpChannel;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,12 +30,38 @@ public abstract class InetSocketIO extends SocketIO {
     private static final int IPV4_ADDR_LEN = 16; // struct sockaddr_in
     private static final int IPV6_ADDR_LEN = 28; // struct sockaddr_in6
 
+    final Emulator<?> emulator;
     protected final short family;
+    private final InternetOptions internetOptions;
 
-    protected InetSocketIO(short family, int sendBufferSize, int receiveBufferSize) {
+    /**
+     * @param channel null for a stream
+     */
+    InetSocketIO(Emulator<?> emulator, short family, UdpChannel channel, int sendBufferSize, int receiveBufferSize) {
         super(sendBufferSize, receiveBufferSize);
+        this.emulator = emulator;
         this.family = family;
+        this.internetOptions = new InternetOptions(family == AF_INET6, channel, () -> getNetworkInterfaces(emulator));
         setDefunctOk();
+    }
+
+    @Override
+    Integer setInternetOption(int level, int optname, Pointer optval, int optlen) throws IOException {
+        if (!InternetOptions.isLevel(level)) {
+            return null;
+        }
+        int result = checkInternetOption(level, optname);
+        return result == 0 ? internetOptions.set(optname, optval, optlen) : result;
+    }
+
+    @Override
+    int checkInternetOption(int level, int optname) {
+        return internetOptions.check(level, optname);
+    }
+
+    @Override
+    ByteBuffer getInternetOption(int optname) {
+        return internetOptions.get(optname);
     }
 
     protected interface AddressCall {

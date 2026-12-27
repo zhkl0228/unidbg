@@ -78,7 +78,24 @@ public final class ProcessOptions {
         filters.inherit(emulator, id);
     }
 
-    boolean hasNoNewPrivileges() {
+    /**
+     * What zygote does for an app: it can never get a capability, and since Android 8 it has a filter for its system calls.
+     */
+    public void setApp(Emulator<?> emulator, int sdk) {
+        droppedCapabilities = Credentials.getCapabilities(emulator);
+        if (sdk >= Credentials.ANDROID_8) {
+            filters.setApp(emulator);
+        }
+    }
+
+    /**
+     * @return the capabilities that the process may get
+     */
+    public long getBoundingSet(Emulator<?> emulator) {
+        return Credentials.getVisible(emulator, ~droppedCapabilities);
+    }
+
+    public boolean hasNoNewPrivileges() {
         return get(PR_SET_NO_NEW_PRIVS) == 1;
     }
 
@@ -114,13 +131,13 @@ public final class ProcessOptions {
             case PR_GET_KEEPCAPS:
                 return get(PR_SET_KEEPCAPS);
             case PR_GET_SECCOMP:
-                return filters.getMode(emulator);
+                return filters.getMode(SyscallFilters.getThreadId(emulator));
             case PR_SET_SECCOMP:
                 return filters.setMode(emulator, argument, next);
             case PR_CAPBSET_READ:
-                return Credentials.isCapability(argument) ? (int) (~droppedCapabilities >> argument & 1) : -UnixEmulator.EINVAL;
+                return Credentials.isCapability(emulator, argument) ? (int) (~droppedCapabilities >> argument & 1) : -UnixEmulator.EINVAL;
             case PR_CAPBSET_DROP:
-                return dropCapability(argument);
+                return dropCapability(emulator, argument);
             case PR_SET_SECUREBITS:
                 return credentials.isRoot() ? set(option, argument, 0xff) : -UnixEmulator.EPERM;
             case PR_GET_SECUREBITS:
@@ -147,11 +164,11 @@ public final class ProcessOptions {
         }
     }
 
-    private int dropCapability(long capability) {
+    private int dropCapability(Emulator<?> emulator, long capability) {
         if (!credentials.isRoot()) {
             return -UnixEmulator.EPERM;
         }
-        if (!Credentials.isCapability(capability)) {
+        if (!Credentials.isCapability(emulator, capability)) {
             return -UnixEmulator.EINVAL;
         }
         droppedCapabilities |= 1L << capability;

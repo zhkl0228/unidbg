@@ -20,7 +20,6 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
 
     private static final int BUFFER_SIZE = 0x20000;
 
-    private final Emulator<?> emulator;
     private final DarwinTcpChannel channel;
 
     public TcpSocket(Emulator<?> emulator) {
@@ -32,8 +31,7 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     }
 
     private TcpSocket(Emulator<?> emulator, short family, DarwinTcpChannel channel) {
-        super(family, BUFFER_SIZE, BUFFER_SIZE);
-        this.emulator = emulator;
+        super(emulator, family, null, BUFFER_SIZE, BUFFER_SIZE);
         this.channel = channel;
         if (emulator.getSyscallHandler().isVerbose()) {
             System.out.printf("Tcp opened '%s' from %s%n", this, emulator.getContext().getLRPointer());

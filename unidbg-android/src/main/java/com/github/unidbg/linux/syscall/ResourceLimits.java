@@ -21,6 +21,7 @@ public final class ResourceLimits {
 
     private static final int RLIMIT_STACK = 3;
     private static final int RLIMIT_CORE = 4;
+    private static final int RLIMIT_RSS = 5;
     private static final int RLIMIT_NPROC = 6;
     private static final int RLIMIT_NOFILE = 7;
     private static final int RLIMIT_MEMLOCK = 8;
@@ -77,6 +78,48 @@ public final class ResourceLimits {
             limits[RLIMIT_RTPRIO] = new Limit(0, 0);
         }
         return limits;
+    }
+
+    /**
+     * As in /proc/self/limits, with the unit of those that have one.
+     */
+    private static final String[][] NAMES = {
+            {"Max cpu time", "seconds"}, {"Max file size", "bytes"}, {"Max data size", "bytes"}, {"Max stack size", "bytes"},
+            {"Max core file size", "bytes"}, {"Max resident set", "bytes"}, {"Max processes", "processes"}, {"Max open files", "files"},
+            {"Max locked memory", "bytes"}, {"Max address space", "bytes"}, {"Max file locks", "locks"}, {"Max pending signals", "signals"},
+            {"Max msgqueue size", "bytes"}, {"Max nice priority"}, {"Max realtime priority"}, {"Max realtime timeout", "us"},
+    };
+
+    /**
+     * @return the content of /proc/self/limits
+     */
+    public String toTable(Emulator<?> emulator) {
+        StringBuilder table = new StringBuilder(String.format("%-25s %-20s %-20s %-10s\n", "Limit", "Soft Limit", "Hard Limit", "Units"));
+        for (int i = 0; i < COUNT; i++) {
+            Limit limit = getLimits(emulator)[i];
+            table.append(String.format("%-25s %-20s %-20s ", NAMES[i][0], toString(limit.current), toString(limit.maximum)));
+            table.append(NAMES[i].length == 1 ? "\n" : String.format("%-10s\n", NAMES[i][1]));
+        }
+        return table.toString();
+    }
+
+    private static String toString(long limit) {
+        return limit == UNLIMITED ? "unlimited" : Long.toUnsignedString(limit);
+    }
+
+    /**
+     * @return how many signals may wait
+     */
+    public long getSignalLimit(Emulator<?> emulator) {
+        return getLimits(emulator)[RLIMIT_SIGPENDING].current;
+    }
+
+    /**
+     * @return the limit of the resident set as /proc/self/stat has it, where "unlimited" is a number of the size of a pointer
+     */
+    public String getResidentLimit(Emulator<?> emulator) {
+        long limit = getLimits(emulator)[RLIMIT_RSS].current;
+        return Long.toUnsignedString(sdk.getAsInt() == 19 ? limit & 0xffffffffL : limit);
     }
 
     private static boolean isResource(int resource) {

@@ -53,11 +53,14 @@ public final class Scheduling {
     private final Map<Integer, Schedule> schedules = new HashMap<>(); // by the ids of the threads
     private final BiPredicate<Emulator<?>, Integer> threads;
 
+    private final Credentials credentials;
+
     /**
      * @param threads whether there is a thread with an id
      */
-    public Scheduling(BiPredicate<Emulator<?>, Integer> threads) {
+    public Scheduling(BiPredicate<Emulator<?>, Integer> threads, Credentials credentials) {
         this.threads = threads;
+        this.credentials = credentials;
     }
 
     public void addTo(Map<String, Syscall> calls) {
@@ -158,13 +161,19 @@ public final class Scheduling {
         return schedule == null ? -UnixEmulator.ESRCH : setSchedule(schedule, schedule.policy, arguments.getPointer(1).getInt(0));
     }
 
-    private static int setSchedule(Schedule schedule, int policy, int priority) {
+    /**
+     * For a thread to run before all others takes root: RLIMIT_RTPRIO is 0.
+     */
+    private int setSchedule(Schedule schedule, int policy, int priority) {
         if (schedule == null) {
             return -UnixEmulator.ESRCH;
         }
         boolean valid = isRealTime(policy) ? priority >= 1 && priority <= MAX_REAL_TIME_PRIORITY : priority == 0;
         if (!valid || !isPolicy(policy)) {
             return -UnixEmulator.EINVAL;
+        }
+        if (isRealTime(policy) && !credentials.isRoot() && (policy != schedule.policy || priority > schedule.priority)) {
+            return -UnixEmulator.EPERM;
         }
         schedule.policy = policy;
         schedule.priority = priority;

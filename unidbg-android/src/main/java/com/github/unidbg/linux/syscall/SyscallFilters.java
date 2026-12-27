@@ -94,6 +94,11 @@ public final class SyscallFilters {
 
     private static final Filter STRICT = new Filter(null, null);
 
+    /**
+     * What Android 8 and later give an app. There it refuses what the C library does not call, here it lets everything pass.
+     */
+    private static final Filter APP = new Filter(FilterProgram.createReturn(SECCOMP_RET_ALLOW), null);
+
     private final Map<Integer, Filter> filters = new HashMap<>(); // by the ids of the threads
     private final ProcessOptions options;
     private final Credentials credentials;
@@ -109,7 +114,7 @@ public final class SyscallFilters {
         calls.put("seccomp", this::seccomp);
     }
 
-    private static int getThreadId(Emulator<?> emulator) {
+    static int getThreadId(Emulator<?> emulator) {
         Task task = emulator.get(Task.TASK_KEY);
         return task == null ? emulator.getPid() : task.getId();
     }
@@ -125,11 +130,30 @@ public final class SyscallFilters {
     }
 
     /**
-     * For PR_GET_SECCOMP.
+     * @param thread its id
+     * @return for PR_GET_SECCOMP and /proc/self/status
      */
-    int getMode(Emulator<?> emulator) {
-        Filter filter = filters.get(getThreadId(emulator));
+    public int getMode(int thread) {
+        Filter filter = filters.get(thread);
         return filter == null ? 0 : filter == STRICT ? SECCOMP_MODE_STRICT : SECCOMP_MODE_FILTER;
+    }
+
+    /**
+     * @return how many filters the thread has
+     */
+    public int getCount(int thread) {
+        int count = 0;
+        for (Filter filter = filters.get(thread); filter != null && filter != STRICT; filter = filter.previous) {
+            count++;
+        }
+        return count;
+    }
+
+    /**
+     * Gives the process the filter of an app.
+     */
+    void setApp(Emulator<?> emulator) {
+        filters.put(emulator.getPid(), APP);
     }
 
     /**
@@ -241,7 +265,7 @@ public final class SyscallFilters {
             return false;
         }
         Filter filter = filters.get(getThreadId(emulator));
-        if (filter == null) {
+        if (filter == null || filter == APP) {
             return false;
         }
         if (filter == STRICT) {

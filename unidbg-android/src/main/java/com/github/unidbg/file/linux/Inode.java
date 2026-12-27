@@ -4,6 +4,7 @@ import com.github.unidbg.file.BaseInode;
 import com.github.unidbg.linux.file.DirectoryFileIO.DirentType;
 import com.github.unidbg.linux.file.LocalSocket;
 import com.github.unidbg.linux.file.PipeBuffer;
+import com.github.unidbg.linux.syscall.Credentials;
 import com.github.unidbg.unix.IO;
 
 import java.io.File;
@@ -26,8 +27,12 @@ public final class Inode extends BaseInode {
      */
     private final Map<String, byte[]> attributes = new LinkedHashMap<>();
 
-    Inode(long number, File file) {
+    /**
+     * @param owner the user and the group that it belongs to at first
+     */
+    Inode(long number, File file, int owner) {
         this(number, file, DISK);
+        restore(null, owner, owner);
     }
 
     private Inode(long number, File file, long device) {
@@ -133,6 +138,13 @@ public final class Inode extends BaseInode {
         inode.setDeleted();
         inode.setMode(mode);
         return inode;
+    }
+
+    /**
+     * @return whether the process may do what chown is to do
+     */
+    public boolean canChangeOwner(Credentials credentials, int newUid, int newGid) {
+        return credentials.canChangeOwner(getUid(), getGid(), newUid, newGid);
     }
 
     /**

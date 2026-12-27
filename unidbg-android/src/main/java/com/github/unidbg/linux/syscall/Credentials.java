@@ -1,6 +1,8 @@
 package com.github.unidbg.linux.syscall;
 
+import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
+import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.syscall.Arguments;
 import com.github.unidbg.unix.syscall.ProcessIds;
@@ -9,8 +11,11 @@ import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Arrays;
 import java.util.Map;
 import java.util.function.BiPredicate;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * The user and the groups of the process, which is root at first. Root may become anybody, and anybody else only who it was:
@@ -40,6 +45,11 @@ public final class Credentials {
             real = id;
             saved = id;
             setEffective(id);
+        }
+
+        @Override
+        public String toString() {
+            return IntStream.of(real, effective, saved, file).mapToObj(Integer::toUnsignedString).collect(Collectors.joining("\t"));
         }
     }
 
@@ -109,6 +119,80 @@ public final class Credentials {
         return user.effective == 0;
     }
 
+    /**
+     * @return whom a file belongs to that the process makes
+     */
+    public int getFileUid() {
+        return user.file;
+    }
+
+    public int getFileGid() {
+        return group.file;
+    }
+
+    private static final int FIRST_APP = 10000, LAST_APP = 19999; // for each user of the device
+    private static final int USER_RANGE = 100000;
+    private static final int AID_INET = 3003; // of those that have the permission to use the network
+    private static final int AID_EVERYBODY = 9997;
+    private static final int FIRST_CACHE_GID = 20000;
+    private static final int FIRST_SHARED_GID = 50000;
+
+    public static boolean isApp(int uid) {
+        return uid % USER_RANGE >= FIRST_APP && uid % USER_RANGE <= LAST_APP;
+    }
+
+    /**
+     * @param uid of an app that has the groups which zygote gives it, or of anybody else, without groups
+     */
+    public void setUser(int uid, int sdk) {
+        user.setAll(uid);
+        group.setAll(uid);
+        groups = new int[0];
+        if (isApp(uid)) {
+            int first = uid / USER_RANGE * USER_RANGE, number = uid % USER_RANGE - FIRST_APP;
+            IntStream.Builder groups = IntStream.builder().add(AID_INET).add(FIRST_SHARED_GID + number);
+            if (sdk >= 21) {
+                groups.add(first + AID_EVERYBODY);
+            }
+            if (sdk >= ANDROID_8) {
+                groups.add(first + FIRST_CACHE_GID + number);
+            }
+            this.groups = groups.build().sorted().toArray();
+        }
+    }
+
+    static final int ANDROID_8 = 26;
+
+    /**
+     * @return whether the process may give a file of the user and the group to others, of which -1 keeps the one that it has
+     */
+    public boolean canChangeOwner(int uid, int gid, int newUid, int newGid) {
+        boolean isOwner = user.file == uid;
+        return isRoot() || (newUid == KEEP || isOwner && newUid == uid) && (newGid == KEEP || isOwner && (newGid == gid || hasGroup(newGid)));
+    }
+
+    private boolean hasGroup(int gid) {
+        return group.file == gid || Arrays.stream(groups).anyMatch(id -> id == gid);
+    }
+
+    /**
+     * @return the ids of the user as in /proc/self/status
+     */
+    public String getUserIds() {
+        return user.toString();
+    }
+
+    public String getGroupIds() {
+        return group.toString();
+    }
+
+    /**
+     * @return the other groups that the process is in, with a space between them
+     */
+    public String getGroupList() {
+        return Arrays.stream(groups).mapToObj(Integer::toUnsignedString).collect(Collectors.joining(" "));
+    }
+
     private static int get(Arguments arguments, Ids ids) {
         arguments.getPointer(0).setInt(0, ids.real);
         arguments.getPointer(1).setInt(0, ids.effective);
@@ -165,23 +249,41 @@ public final class Credentials {
     private static final int CAPABILITY_VERSION_2 = 0x20071026;
     private static final int CAPABILITY_VERSION_3 = 0x20080522;
 
+    private static boolean isKernelBefore(Emulator<?> emulator, int major, int minor) {
+        return ((AndroidSyscallHandler) emulator.getSyscallHandler()).isKernelBefore((AndroidEmulator) emulator, major, minor);
+    }
+
     /**
-     * Up to CAP_BLOCK_SUSPEND, which kernels have since before Android 4.4.
+     * @return the capabilities that the kernel knows: up to CAP_BLOCK_SUSPEND, CAP_AUDIT_READ, CAP_BPF or CAP_CHECKPOINT_RESTORE
      */
-    private static final long ALL_CAPABILITIES = (1L << 37) - 1;
-
-    static boolean isCapability(long number) {
-        return number >= 0 && number < Long.SIZE && (ALL_CAPABILITIES >> number & 1) != 0;
+    static long getCapabilities(Emulator<?> emulator) {
+        int last = isKernelBefore(emulator, 3, 16) ? 36 : isKernelBefore(emulator, 5, 8) ? 37 : isKernelBefore(emulator, 5, 9) ? 39 : 40;
+        return (1L << last + 1) - 1;
     }
 
-    private long effective = ALL_CAPABILITIES, permitted = ALL_CAPABILITIES, inheritable; // while an id is that of root
-
-    private long getPermitted() {
-        return user.has(0) ? permitted : 0;
+    static boolean isCapability(Emulator<?> emulator, long number) {
+        return number >= 0 && number < Long.SIZE && (getCapabilities(emulator) >> number & 1) != 0;
     }
 
-    private long getEffective() {
-        return isRoot() ? effective : 0;
+    /**
+     * @return what the kernel tells of a set, from which older ones do not take those that they do not know
+     */
+    static long getVisible(Emulator<?> emulator, long set) {
+        return isKernelBefore(emulator, 3, 10) ? set : set & getCapabilities(emulator);
+    }
+
+    private long effective = -1, permitted = -1, inheritable; // while an id is that of root
+
+    public long getPermitted(Emulator<?> emulator) {
+        return user.has(0) ? getVisible(emulator, permitted) : 0;
+    }
+
+    public long getEffective(Emulator<?> emulator) {
+        return isRoot() ? getVisible(emulator, effective) : 0;
+    }
+
+    public long getInheritable() {
+        return inheritable;
     }
 
     /**
@@ -214,8 +316,8 @@ public final class Credentials {
             return -UnixEmulator.EFAULT;
         }
         for (int i = 0; i < count; i++) {
-            data.setInt(i * 12L, (int) (getEffective() >> i * 32));
-            data.setInt(i * 12L + 4, (int) (getPermitted() >> i * 32));
+            data.setInt(i * 12L, (int) (getEffective(emulator) >> i * 32));
+            data.setInt(i * 12L + 4, (int) (getPermitted(emulator) >> i * 32));
             data.setInt(i * 12L + 8, (int) (inheritable >> i * 32));
         }
         return 0;
@@ -243,7 +345,7 @@ public final class Credentials {
             return -UnixEmulator.EPERM;
         }
         long newEffective = readCapabilities(data, count, 0), newPermitted = readCapabilities(data, count, 4), newInheritable = readCapabilities(data, count, 8);
-        if ((newPermitted & ~getPermitted()) != 0 || (newEffective & ~newPermitted) != 0 || (newInheritable & ~(inheritable | getPermitted())) != 0) {
+        if ((newPermitted & ~getPermitted(emulator)) != 0 || (newEffective & ~newPermitted) != 0 || (newInheritable & ~(inheritable | getPermitted(emulator))) != 0) {
             return -UnixEmulator.EPERM;
         }
         effective = newEffective;
@@ -272,6 +374,7 @@ public final class Credentials {
         }
         int size = arguments.getInt(0);
         groups = size == 0 ? new int[0] : arguments.getPointer(1).getIntArray(0, size);
+        Arrays.sort(groups); // as the kernel does
         return 0;
     }
 

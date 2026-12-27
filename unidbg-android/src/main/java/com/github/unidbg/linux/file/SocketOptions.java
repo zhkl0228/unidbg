@@ -13,7 +13,12 @@ import java.util.Map;
  */
 final class SocketOptions {
 
-    private static final int IPPROTO_IPV6 = 41;
+    static final int IPPROTO_IPV6 = 41;
+
+    private static final int IP_MULTICAST_TTL = 33;
+    private static final int IP_MULTICAST_LOOP = 34;
+    private static final int IPV6_MULTICAST_HOPS = 18;
+    private static final int IPV6_MULTICAST_LOOP = 19;
 
     private static final class Option {
         final boolean flag;
@@ -67,14 +72,14 @@ final class SocketOptions {
         addNumber(SocketIO.IPPROTO_IP, 1, 0); // IP_TOS
         addNumber(SocketIO.IPPROTO_IP, 2, 64); // IP_TTL
         addNumber(SocketIO.IPPROTO_IP, 10, 1); // IP_MTU_DISCOVER
-        addNumber(SocketIO.IPPROTO_IP, 33, 1); // IP_MULTICAST_TTL
-        addNumber(SocketIO.IPPROTO_IP, 34, 1); // IP_MULTICAST_LOOP
+        addNumber(SocketIO.IPPROTO_IP, IP_MULTICAST_TTL, 1);
+        add(SocketIO.IPPROTO_IP, IP_MULTICAST_LOOP, new Option(true, 0, 1));
         if (domain == SocketIO.AF_INET6) {
             // IPV6_RECVERR, IPV6_V6ONLY, IPV6_RECVPKTINFO, IPV6_RECVHOPLIMIT, IPV6_RECVTCLASS
             addFlags(IPPROTO_IPV6, 25, 26, 49, 51, 66);
             addNumber(IPPROTO_IPV6, 16, 64); // IPV6_UNICAST_HOPS
-            addNumber(IPPROTO_IPV6, 18, 1); // IPV6_MULTICAST_HOPS
-            addNumber(IPPROTO_IPV6, 19, 1); // IPV6_MULTICAST_LOOP
+            addNumber(IPPROTO_IPV6, IPV6_MULTICAST_HOPS, 1);
+            add(IPPROTO_IPV6, IPV6_MULTICAST_LOOP, new Option(true, 0, 1));
             addNumber(IPPROTO_IPV6, 23, 1); // IPV6_MTU_DISCOVER
             addNumber(IPPROTO_IPV6, 67, 0); // IPV6_TCLASS
         }
@@ -150,7 +155,11 @@ final class SocketOptions {
     }
 
     boolean isSet(int level, int option) {
-        return options.get(getKey(level, option)).value != 0;
+        return getValue(level, option) != 0;
+    }
+
+    int getValue(int level, int option) {
+        return options.get(getKey(level, option)).value;
     }
 
     static byte[] toBytes(int... values) {
@@ -177,8 +186,22 @@ final class SocketOptions {
             return -UnixEmulator.EINVAL;
         }
         int number = isByte ? value.getByte(0) & 0xff : value.getInt(0);
+        if (isMulticastHops(level, option)) {
+            if (number < -1 || number > 255) {
+                return -UnixEmulator.EINVAL;
+            }
+            number = number == -1 ? 1 : number;
+        }
         found.value = found.flag ? number == 0 ? 0 : 1 : toKept(level, option, number);
         return 0;
+    }
+
+    static boolean isMulticastHops(int level, int option) {
+        return level == SocketIO.IPPROTO_IP && option == IP_MULTICAST_TTL || level == IPPROTO_IPV6 && option == IPV6_MULTICAST_HOPS;
+    }
+
+    static boolean isMulticastLoop(int level, int option) {
+        return level == SocketIO.IPPROTO_IP && option == IP_MULTICAST_LOOP || level == IPPROTO_IPV6 && option == IPV6_MULTICAST_LOOP;
     }
 
     /**

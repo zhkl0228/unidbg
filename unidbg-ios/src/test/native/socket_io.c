@@ -699,6 +699,88 @@ API int udp() {
   return 0;
 }
 
+// What setsockopt gives, and then the value of the option.
+static long change_option(int fd, int level, int option, int value) {
+  long result = CALL(setsockopt(fd, level, option, &value, sizeof(value)));
+  return result == 0 ? option_of(fd, level, option) : result;
+}
+
+API int internet_options() {
+  int fd = socket(AF_INET, SOCK_DGRAM, 0), stream = socket(AF_INET, SOCK_STREAM, 0), fd6 = socket(AF_INET6, SOCK_DGRAM, 0), value = 1;
+  socklen_t size = sizeof(value);
+  start();
+  CHECK(option_of(fd, IPPROTO_IP, IP_TTL) == 64 && option_of(stream, IPPROTO_IP, IP_TTL) == 64 && option_of(fd, IPPROTO_IP, IP_TOS) == 0);
+  CHECK(change_option(fd, IPPROTO_IP, IP_TTL, 33) == 33 && change_option(stream, IPPROTO_IP, IP_TOS, 8) == 8 && change_option(fd, IPPROTO_IP, IP_RECVTTL, 5) == 1);
+  CHECK(option_of(fd6, IPPROTO_IPV6, IPV6_UNICAST_HOPS) == -1 && option_of(fd6, IPPROTO_IPV6, IPV6_V6ONLY) == 0);
+  CHECK(change_option(fd6, IPPROTO_IPV6, IPV6_V6ONLY, 1) == 1 && change_option(fd6, IPPROTO_IPV6, IPV6_UNICAST_HOPS, 33) == 33);
+  EXPECT(-EINVAL, getsockopt(fd6, IPPROTO_IP, IP_TTL, &value, &size));
+  EXPECT(-EINVAL, setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &value, size));
+  EXPECT(-EOPNOTSUPP, setsockopt(stream, IPPROTO_IP, IP_MULTICAST_TTL, &value, size));
+  EXPECT(-EOPNOTSUPP, getsockopt(stream, IPPROTO_IP, IP_MULTICAST_LOOP, &value, &size));
+
+  CHECK(option_of(fd, IPPROTO_IP, IP_MULTICAST_TTL) == 1 && option_of(fd, IPPROTO_IP, IP_MULTICAST_LOOP) == 1 && option_of(fd, IPPROTO_IP, IP_MULTICAST_IF) == 0);
+  CHECK(change_option(fd, IPPROTO_IP, IP_MULTICAST_TTL, 256) == -EINVAL && change_option(fd, IPPROTO_IP, IP_MULTICAST_TTL, 0) == 0);
+  CHECK(change_option(fd, IPPROTO_IP, IP_MULTICAST_LOOP, 0) == 0 && change_option(fd, IPPROTO_IP, IP_MULTICAST_LOOP, 7) == 1);
+  unsigned char byte = 9;
+  EXPECT(0, setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &byte, 1));
+  CHECK(option_of(fd, IPPROTO_IP, IP_MULTICAST_TTL) == 9);
+  CHECK(option_of(fd6, IPPROTO_IPV6, IPV6_MULTICAST_HOPS) == 1 && option_of(fd6, IPPROTO_IPV6, IPV6_MULTICAST_LOOP) == 1 && option_of(fd6, IPPROTO_IPV6, IPV6_MULTICAST_IF) == 0);
+  close(fd);
+  close(stream);
+  close(fd6);
+  return 0;
+}
+
+#define LOOPBACK 1 // the index of lo0
+
+// Through the loopback interface, so nothing gets to the network of the host
+API int groups() {
+  int receiver = socket(AF_INET, SOCK_DGRAM, 0), sender = socket(AF_INET, SOCK_DGRAM, 0);
+  struct sockaddr_in address = {.sin_len = sizeof(address), .sin_family = AF_INET};
+  socklen_t size = sizeof(address);
+  struct in_addr local = {htonl(INADDR_LOOPBACK)}, unknown = {htonl(0xc0000201)}, group = {htonl(0xef090807)};
+  start();
+  CHECK(bind(receiver, (struct sockaddr *) &address, size) == 0 && getsockname(receiver, (struct sockaddr *) &address, &size) == 0);
+  address.sin_addr = group;
+  EXPECT(0, setsockopt(sender, IPPROTO_IP, IP_MULTICAST_IF, &local, sizeof(local)));
+  CHECK(option_of(sender, IPPROTO_IP, IP_MULTICAST_IF) == (int) local.s_addr);
+  EXPECT(-EADDRNOTAVAIL, setsockopt(sender, IPPROTO_IP, IP_MULTICAST_IF, &unknown, sizeof(unknown)));
+  CHECK(change_option(sender, IPPROTO_IP, IP_MULTICAST_TTL, 0) == 0);
+
+  struct ip_mreq request = {group, local}, other = {local, local}, elsewhere = {group, unknown};
+  EXPECT(4, sendto(sender, "none", 4, 0, (struct sockaddr *) &address, size));
+  CHECK(poll_for(receiver, POLLIN, 50) == 0);
+  EXPECT(0, setsockopt(receiver, IPPROTO_IP, IP_ADD_MEMBERSHIP, &request, sizeof(request)));
+  EXPECT(-EADDRINUSE, setsockopt(receiver, IPPROTO_IP, IP_ADD_MEMBERSHIP, &request, sizeof(request)));
+  EXPECT(-EINVAL, setsockopt(receiver, IPPROTO_IP, IP_ADD_MEMBERSHIP, &other, sizeof(other)));
+  EXPECT(-EADDRNOTAVAIL, setsockopt(receiver, IPPROTO_IP, IP_ADD_MEMBERSHIP, &elsewhere, sizeof(elsewhere)));
+  EXPECT(5, sendto(sender, "first", 5, 0, (struct sockaddr *) &address, size));
+  CHECK(wait_for(receiver, POLLIN) == POLLIN);
+  EXPECT(5, recv(receiver, buffer, 10, 0));
+  EXPECT(0, setsockopt(receiver, IPPROTO_IP, IP_DROP_MEMBERSHIP, &elsewhere, sizeof(elsewhere))); // the one of any interface
+  EXPECT(-EADDRNOTAVAIL, setsockopt(receiver, IPPROTO_IP, IP_DROP_MEMBERSHIP, &request, sizeof(request)));
+  EXPECT(4, sendto(sender, "none", 4, 0, (struct sockaddr *) &address, size));
+  CHECK(poll_for(receiver, POLLIN, 50) == 0);
+
+  struct group_req by_index = {.gr_interface = LOOPBACK};
+  memcpy(&by_index.gr_group, &address, size);
+  EXPECT(0, setsockopt(receiver, IPPROTO_IP, MCAST_JOIN_GROUP, &by_index, sizeof(by_index)));
+  EXPECT(6, sendto(sender, "second", 6, 0, (struct sockaddr *) &address, size));
+  CHECK(wait_for(receiver, POLLIN) == POLLIN);
+  EXPECT(6, recv(receiver, buffer, 10, 0));
+  EXPECT(0, setsockopt(receiver, IPPROTO_IP, MCAST_LEAVE_GROUP, &by_index, sizeof(by_index)));
+  by_index.gr_interface = 0;
+  EXPECT(-EADDRNOTAVAIL, setsockopt(receiver, IPPROTO_IP, MCAST_JOIN_GROUP, &by_index, sizeof(by_index)));
+  struct ip_mreqn sender_interface = {.imr_ifindex = LOOPBACK};
+  int another = socket(AF_INET, SOCK_DGRAM, 0);
+  EXPECT(0, setsockopt(another, IPPROTO_IP, IP_MULTICAST_IF, &sender_interface, sizeof(sender_interface)));
+  CHECK(option_of(another, IPPROTO_IP, IP_MULTICAST_IF) == (int) local.s_addr);
+  close(another);
+  close(receiver);
+  close(sender);
+  return 0;
+}
+
 API int ipv6() {
   int listener = socket(AF_INET6, SOCK_STREAM, 0), fd = socket(AF_INET6, SOCK_STREAM, 0), accepted;
   struct sockaddr_in6 address = {.sin6_len = sizeof(address), .sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT}, name;

@@ -80,7 +80,7 @@ public class SocketIoTest extends AbstractNativeTest {
 
     @Test
     public void udp() throws IOException {
-        check("udp");
+        check("udp", "internet_options", "groups");
     }
 
     @Test

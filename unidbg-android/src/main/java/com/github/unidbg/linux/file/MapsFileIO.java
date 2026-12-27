@@ -7,7 +7,6 @@ import com.github.unidbg.file.FileIO;
 import com.github.unidbg.linux.AndroidElfLoader;
 import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.memory.MemRegion;
-import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.BaseTask;
@@ -54,8 +53,6 @@ public class MapsFileIO extends ByteArrayFileIO implements FileIO {
         super(oflags, path, bytes);
     }
 
-    private static final String STACK = "[stack]", HEAP = "[heap]"; // of brk
-
     /**
      * @param additionContent lines to add at the end, or null
      */
@@ -68,7 +65,7 @@ public class MapsFileIO extends ByteArrayFileIO implements FileIO {
      */
     private static byte[] getMapsData(Emulator<?> emulator, Collection<Module> modules, String additionContent, int thread) {
         AndroidElfLoader loader = (AndroidElfLoader) emulator.getMemory();
-        List<MemoryMap> maps = new ArrayList<>(loader.getMemoryMap());
+        List<MemoryMap> maps = loader.getMappings();
         for (Module module : loader.getLoadedModules()) {
             List<MemRegion> regions = module.getRegions();
             if (!modules.contains(module) && !regions.isEmpty()) {
@@ -76,13 +73,6 @@ public class MapsFileIO extends ByteArrayFileIO implements FileIO {
                 maps.removeIf(map -> map.base >= begin && map.base < end);
             }
         }
-        final long stackSize = (long) Memory.STACK_SIZE_OF_PAGE * emulator.getPageSize();
-        maps.add(new MemoryMap(Memory.STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE).named(STACK));
-        final MemoryMap heap = loader.getHeap();
-        if (heap != null) {
-            maps.add(heap.named(HEAP));
-        }
-        maps.sort((a, b) -> Long.compareUnsigned(a.base, b.base));
 
         AndroidSyscallHandler handler = (AndroidSyscallHandler) emulator.getSyscallHandler();
         final boolean tellsThreads = handler.isKernelBefore((AndroidEmulator) emulator, 4, 5);
@@ -93,16 +83,16 @@ public class MapsFileIO extends ByteArrayFileIO implements FileIO {
             String name = null;
             if (map.file != null) {
                 name = map.file.getPath();
-            } else if (HEAP.equals(map.name)) {
+            } else if (AndroidElfLoader.HEAP.equals(map.name)) {
                 name = map.name;
-            } else if (STACK.equals(map.name)) {
+            } else if (AndroidElfLoader.STACK.equals(map.name)) {
                 name = !tellsThreads || thread == 0 || thread == emulator.getPid() ? map.name : null;
             } else {
                 Integer owner = stacks.entrySet().stream().filter(entry -> entry.getKey() >= map.base && entry.getKey() <= map.base + map.size).map(Map.Entry::getValue).findFirst().orElse(null);
                 if (owner != null && thread == 0) {
                     name = "[stack:" + owner + "]";
                 } else if (owner != null && thread == owner) {
-                    name = STACK;
+                    name = AndroidElfLoader.STACK;
                 } else if (map.name != null) {
                     name = "[anon:" + map.name + "]";
                 }

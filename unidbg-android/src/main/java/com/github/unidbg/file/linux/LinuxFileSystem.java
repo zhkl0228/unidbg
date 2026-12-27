@@ -1,5 +1,6 @@
 package com.github.unidbg.file.linux;
 
+import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.file.BaseFileSystem;
 import com.github.unidbg.file.FileResult;
@@ -17,14 +18,15 @@ import com.github.unidbg.linux.file.SimpleFileIO;
 import com.github.unidbg.linux.file.Stdin;
 import com.github.unidbg.linux.file.Stdout;
 import com.github.unidbg.linux.file.ThreadNameFileIO;
-import com.github.unidbg.thread.ThreadDispatcher;
+import com.github.unidbg.linux.syscall.Credentials;
+import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
 import org.apache.commons.io.FileUtils;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import java.util.stream.IntStream;
 
 public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implements FileSystem<AndroidFileIO>, IOConstants {
 
@@ -39,8 +41,34 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
     }
 
     @Override
-    protected Inode createInode(long number, File file) {
-        return new Inode(number, file);
+    protected Inode createInode(long number, File file, String path) {
+        return new Inode(number, file, path == null ? ROOT : getOwner(path));
+    }
+
+    private static final int ROOT = 0, SYSTEM = 1000;
+
+    /**
+     * @return whom a file belongs to that the guest did not make: the directories of apps have only those of this one
+     */
+    private int getOwner(String path) {
+        if (path.startsWith("/data/data/") || path.startsWith("/data/user/") || path.startsWith("/data/user_de/") || path.startsWith("/proc/self")) {
+            return getCredentials().getUid();
+        }
+        return path.startsWith("/data/app/") ? SYSTEM : ROOT;
+    }
+
+    private Credentials getCredentials() {
+        return ((AndroidSyscallHandler) emulator.getSyscallHandler()).getCredentials();
+    }
+
+    @Override
+    protected int getNewOwner() {
+        return getCredentials().getFileUid();
+    }
+
+    @Override
+    protected int getNewGroup(File file) {
+        return getCredentials().getFileGid();
     }
 
     /**
@@ -150,21 +178,23 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
         if ("/proc/self/maps".equals(name)) { // older kernels tell other things in it than in that of the main thread
             return new MapsFileIO(emulator, oflags, pathname, emulator.getMemory().getLoadedModules());
         }
-        int tid = getThread(name, "maps");
+        int tid = name.endsWith("/maps") ? getThread(name) : -1;
         return tid == -1 ? null : new MapsFileIO(emulator, oflags, pathname, emulator.getMemory().getLoadedModules(), tid);
     }
 
+    private static final String PROCESS = "/proc/self/", TASKS = PROCESS + "task/";
+
     /**
-     * @return the thread that has the file of this name in /proc/self/task, -1 for none
+     * @return the thread in whose directory in /proc/self/task the file is, -1 for none
      */
-    private int getThread(String path, String name) {
-        final String tasks = "/proc/self/task/";
-        final int end = path.lastIndexOf('/');
-        if (!path.startsWith(tasks) || end <= tasks.length() || !path.substring(end + 1).equals(name)) {
+    private int getThread(String path) {
+        int end = path.lastIndexOf('/');
+        if (!path.startsWith(TASKS) || end < TASKS.length()) {
             return -1;
         }
-        int tid = Integer.parseInt(path.substring(tasks.length(), end));
-        return tid == emulator.getPid() || emulator.getThreadDispatcher().getTask(tid) != null ? tid : -1;
+        String id = path.substring(TASKS.length(), end);
+        IntStream threads = IntStream.concat(IntStream.of(emulator.getPid()), emulator.getThreadDispatcher().getTaskList().stream().filter(task -> !task.isFinish()).mapToInt(Task::getId));
+        return threads.filter(tid -> id.equals(Integer.toString(tid))).findFirst().orElse(-1);
     }
 
     /**
@@ -173,46 +203,16 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
      * @return null when it is none of the files of the process that are known here
      */
     private AndroidFileIO openProcess(String name, int oflags, String pathname) {
-        if ("/proc/self/stat".equals(name)) {
-            return new ByteArrayFileIO(oflags, pathname, getProcessStat().getBytes(StandardCharsets.UTF_8));
+        int tid = getThread(name);
+        if (!name.startsWith(PROCESS) || tid == -1 && name.indexOf('/', PROCESS.length()) != -1) {
+            return null;
         }
-        if ("/proc/self/cmdline".equals(name)) {
-            String commandLine = ((AndroidElfLoader) emulator.getMemory()).getCommandLine();
-            return new ByteArrayFileIO(oflags, pathname, commandLine.getBytes(StandardCharsets.UTF_8));
+        String file = name.substring(name.lastIndexOf('/') + 1);
+        if ("comm".equals(file)) {
+            return new ThreadNameFileIO(oflags, pathname, emulator, tid == -1 ? emulator.getPid() : tid);
         }
-        int tid = "/proc/self/comm".equals(name) ? emulator.getPid() : getThread(name, "comm");
-        return tid == -1 ? null : new ThreadNameFileIO(oflags, pathname, emulator, tid);
-    }
-
-    /** What the clock of the times in it has: the USER_HZ of Linux is 100 */
-    private static final long NANOS_PER_TICK = 10000000L;
-
-    /**
-     * What is not known of the process is 0.
-     */
-    private String getProcessStat() {
-        AndroidSyscallHandler handler = (AndroidSyscallHandler) emulator.getSyscallHandler();
-        String name = handler.getThreadName(emulator, emulator.getPid());
-        ThreadDispatcher dispatcher = emulator.getThreadDispatcher();
-        long[] fields = new long[53]; // counted from 1, of which the first three are no numbers here
-        fields[4] = handler.getProcessIds().getParent();
-        fields[5] = handler.getProcessIds().getGroup();
-        fields[6] = handler.getProcessIds().getSession();
-        fields[8] = -1; // tpgid
-        fields[14] = dispatcher.getRunNanos() / NANOS_PER_TICK; // utime
-        int priority = handler.getScheduling().getPriority(emulator, 0, emulator.getPid());
-        fields[18] = 40 - priority; // priority
-        fields[19] = 20 - priority; // nice
-        fields[20] = Math.max(dispatcher.getTaskCount(), 1); // num_threads
-        fields[25] = -1; // rsslim
-        fields[28] = ((AndroidElfLoader) emulator.getMemory()).getStackStart(); // startstack
-        fields[38] = 17; // exit_signal
-        StringBuilder builder = new StringBuilder();
-        builder.append(emulator.getPid()).append(" (").append(name).append(") R");
-        for (int i = 4; i < fields.length; i++) {
-            builder.append(' ').append(i == 8 ? Long.toString(fields[i]) : Long.toUnsignedString(fields[i]));
-        }
-        return builder.append('\n').toString();
+        byte[] content = ((AndroidSyscallHandler) emulator.getSyscallHandler()).getProcessFiles().read((AndroidEmulator) emulator, file, Math.max(tid, 0));
+        return content == null ? null : new ByteArrayFileIO(oflags, pathname, content);
     }
 
     public LogCatHandler getLogCatHandler() {
@@ -229,7 +229,7 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
 
     @Override
     public AndroidFileIO createSimpleFileIO(File file, int oflags, String path) {
-        Inode inode = getInode(file);
+        Inode inode = getInode(file, path);
         return inode.getPipe() == null ? new SimpleFileIO(oflags, file, path) : new FifoFileIO(oflags, inode, path);
     }
 

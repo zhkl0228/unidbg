@@ -9,6 +9,7 @@ import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.linux.struct.IFConf;
 import com.github.unidbg.linux.struct.IFReq;
+import com.github.unidbg.linux.syscall.Credentials;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
@@ -463,6 +464,10 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
                 if (errno != 0) {
                     return -errno;
                 }
+                result = setStruct(level, optname, optval, optlen);
+                if (result != null) {
+                    return result;
+                }
                 log.warn("setsockopt does nothing for an option that is not implemented: file={}, level={}, optname={}, optval={}", this, level, optname, Hex.encodeHexString(optval.getByteArray(0, optlen)));
                 return 0;
             }
@@ -472,6 +477,10 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
                 setTcpNoDelay(optval.getInt(0));
             } else if (result == 0 && level == IPPROTO_UDP) {
                 setCork(optval.getInt(0));
+            } else if (result == 0 && SocketOptions.isMulticastHops(level, optname)) {
+                setMulticastHops(options.getValue(level, optname));
+            } else if (result == 0 && SocketOptions.isMulticastLoop(level, optname)) {
+                setMulticastLoop(options.isSet(level, optname));
             }
             return result;
         } catch (IOException e) {
@@ -562,6 +571,23 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
      * @param cork not 0 to have all that is sent make one datagram, 0 to send that
      */
     protected void setCork(int cork) throws IOException {
+    }
+
+    /**
+     * @param level any but SOL_SOCKET
+     * @return 0, a negative errno, or null for an option that is not there
+     */
+    Integer setStruct(int level, int optname, Pointer optval, int optlen) throws IOException {
+        return null;
+    }
+
+    /**
+     * These only mean something for datagrams.
+     */
+    protected void setMulticastHops(int hops) throws IOException {
+    }
+
+    protected void setMulticastLoop(boolean loop) throws IOException {
     }
 
     /**
@@ -714,8 +740,9 @@ public abstract class SocketIO extends BaseAndroidFileIO implements AndroidFileI
         stat.st_dev = 0;
         stat.st_mode = IO.S_IFSOCK | 0777;
         stat.st_nlink = 1;
-        stat.st_uid = 0;
-        stat.st_gid = 0;
+        Credentials credentials = ((AndroidSyscallHandler) emulator.getSyscallHandler()).getCredentials();
+        stat.st_uid = credentials.getFileUid();
+        stat.st_gid = credentials.getFileGid();
         stat.st_size = 0;
         stat.st_blksize = 0x1000;
         stat.setSt_ino(inode);

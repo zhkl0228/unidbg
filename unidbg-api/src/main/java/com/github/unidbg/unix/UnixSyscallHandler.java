@@ -704,6 +704,10 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return mode & ~mask;
     }
 
+    protected final void setMask(int mask) {
+        this.mask = mask;
+    }
+
     protected final int umask(Emulator<?> emulator) {
         int old = this.mask;
         this.mask = emulator.getContext().getIntArg(0) & 0777;

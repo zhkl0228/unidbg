@@ -12,6 +12,7 @@ import com.github.unidbg.signal.SignalContext;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
 import com.github.unidbg.thread.Task;
+import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 import org.apache.commons.codec.binary.Hex;
@@ -20,6 +21,7 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Map;
 
 /**
  * The signals of the process, with those that wait, for one of its threads or for any.
@@ -41,6 +43,11 @@ public class Signals extends AbstractSignals<SigAction> {
     private static final int SIGURG = 23;
     private static final int SIGWINCH = 28;
     private static final int SIGSYS = 31;
+
+    /**
+     * What the VM has all threads of an app block: a thread of its own waits for SIGQUIT and SIGUSR1.
+     */
+    public static final long BLOCKED_IN_APP = bit(3) | bit(10) | bit(SIGPIPE);
 
     private static final long IGNORED_BY_DEFAULT = bit(SIGCHLD) | bit(SIGCONT) | bit(SIGURG) | bit(SIGWINCH);
 
@@ -370,6 +377,46 @@ public class Signals extends AbstractSignals<SigAction> {
      */
     public long getPendingMask(SignalOps signalOps) {
         return getPending(signalOps).getMask() | processPending.getMask();
+    }
+
+    /**
+     * @param thread null for the main thread when that does not run any more
+     * @return what /proc/self/stat tells: the signals that wait for the thread, those that it blocks, those that the process
+     * ignores and those that it has a handler for
+     */
+    public long[] getStatusMasks(Task thread) {
+        SignalOps signalOps = getSignalOps(thread);
+        long ignored = 0, handled = 0;
+        for (Map.Entry<Integer, SigAction> entry : getActions().entrySet()) {
+            ignored |= entry.getValue().isIgnored() ? bit(entry.getKey()) : 0;
+            handled |= entry.getValue().hasHandler() ? bit(entry.getKey()) : 0;
+        }
+        SigSet mask = signalOps.getSigMaskSet();
+        return new long[]{getPending(signalOps).getMask(), mask == null ? 0 : mask.getMask(), ignored, handled};
+    }
+
+    private SignalOps getSignalOps(Task thread) {
+        ThreadDispatcher dispatcher = emulator.getThreadDispatcher();
+        return thread == null ? dispatcher : dispatcher.getSignalOps(thread);
+    }
+
+    /**
+     * Adds the lines of /proc/self/status about signals.
+     *
+     * @param limit how many may wait
+     */
+    public void appendStatus(StringBuilder status, Task thread, long limit) {
+        long[] masks = getStatusMasks(thread);
+        status.append("SigQ:\t").append(processPending.size() + getPending(getSignalOps(thread)).size()).append('/').append(limit).append('\n');
+        appendMask(status, "SigPnd", masks[0]);
+        appendMask(status, "ShdPnd", processPending.getMask());
+        appendMask(status, "SigBlk", masks[1]);
+        appendMask(status, "SigIgn", masks[2]);
+        appendMask(status, "SigCgt", masks[3]);
+    }
+
+    private static void appendMask(StringBuilder status, String name, long mask) {
+        status.append(name).append(String.format(":\t%016x\n", mask));
     }
 
     /**

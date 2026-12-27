@@ -19,6 +19,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/utsname.h>
 #include <sys/time.h>
 
 #ifndef TMP
@@ -463,7 +464,9 @@ int process_stat() {
   for (char *c = end + 3; *c != 0; c++) {
     fields += *c == ' ';
   }
-  return result * 10 + (fields == 52 && buffer[count - 1] == '\n');
+  struct utsname name;
+  uname(&name);
+  return result * 10 + (fields == (strncmp(name.release, "3.4.", 4) == 0 ? 47 : 52) && buffer[count - 1] == '\n');
 }
 
 int cpu_affinity() {

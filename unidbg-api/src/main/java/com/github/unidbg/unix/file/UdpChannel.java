@@ -11,12 +11,16 @@ import java.io.IOException;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.PortUnreachableException;
 import java.net.SocketOption;
 import java.net.StandardProtocolFamily;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
+import java.nio.channels.MembershipKey;
+import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
@@ -123,6 +127,7 @@ public final class UdpChannel {
      * Unlike with TCP a socket may connect again, to another peer.
      */
     public int connect(InetSocketAddress address) throws IOException {
+        receiveAll(null);
         channel.disconnect();
         channel.connect(address);
         return 0;
@@ -174,22 +179,60 @@ public final class UdpChannel {
             return -takeError();
         }
         try {
-            channel.send(ByteBuffer.wrap(data), address);
+            InetSocketAddress peer = getRemoteAddress();
+            if (peer == null || peer.equals(address)) {
+                channel.send(ByteBuffer.wrap(data), address);
+            } else {
+                sendElsewhere(data, address, peer);
+            }
             return data.length;
         } catch (IOException e) {
             return -SocketErrors.getErrno(e);
         }
     }
 
-    private Datagram received; // the next one to read
+    /**
+     * A connected socket of Java only sends to its peer, so this one has none meanwhile. Before Java 14 that gives it another
+     * port, unless the guest has bound it to one.
+     */
+    private void sendElsewhere(byte[] data, InetSocketAddress address, InetSocketAddress peer) throws IOException {
+        receiveAll(null);
+        channel.disconnect();
+        try {
+            channel.send(ByteBuffer.wrap(data), address);
+        } finally {
+            receiveAll(peer);
+            channel.connect(peer);
+        }
+    }
+
+    private final Deque<Datagram> received = new ArrayDeque<>(); // what the guest has not read yet
     private boolean refused; // the peer of a connected socket has nobody at the port
     private long totalReceived;
     private ByteBuffer receiveBuffer;
 
     public boolean canRead() {
-        if (received != null || refused) {
-            return true;
+        return !received.isEmpty() || refused || receiveNext(null);
+    }
+
+    /**
+     * Takes all that has come, as Java throws it away when it connects.
+     *
+     * @param source where it has to be from, null for anywhere
+     */
+    private void receiveAll(InetSocketAddress source) {
+        while (!refused) {
+            if (!receiveNext(source)) {
+                return;
+            }
         }
+    }
+
+    /**
+     * @param from only what is from there is kept, null for all
+     * @return whether there was a datagram or an error
+     */
+    private boolean receiveNext(InetSocketAddress from) {
         if (!channel.isOpen()) {
             return false; // nothing comes any more
         }
@@ -204,14 +247,18 @@ public final class UdpChannel {
             if (source == null) {
                 return false;
             }
-            received = new Datagram(Arrays.copyOf(receiveBuffer.array(), receiveBuffer.position()), source);
+            if (from != null && !from.equals(source)) {
+                return true;
+            }
+            Datagram datagram = new Datagram(Arrays.copyOf(receiveBuffer.array(), receiveBuffer.position()), source);
+            received.add(datagram);
             totalReceived++;
             if (log.isDebugEnabled()) {
-                Inspector.inspect(received.data, "received from " + source);
+                Inspector.inspect(datagram.data, "received from " + source);
             }
             return true;
         } catch (PortUnreachableException e) {
-            log.debug("canRead", e);
+            log.debug("receiveNext", e);
             refused = true;
             return true;
         } catch (IOException e) {
@@ -242,7 +289,7 @@ public final class UdpChannel {
      */
     public int available() {
         canRead();
-        return received == null ? -1 : received.data.length;
+        return received.isEmpty() ? -1 : received.element().length();
     }
 
     /**
@@ -293,11 +340,14 @@ public final class UdpChannel {
         if (refused) {
             return new Datagram(-takeError());
         }
-        Datagram datagram = received;
-        if (!peek) {
-            received = null;
-        }
-        return datagram;
+        return peek ? received.element() : received.remove();
+    }
+
+    /**
+     * @param group what is sent there is received too, as long as the key is valid
+     */
+    MembershipKey join(InetAddress group, NetworkInterface networkInterface) throws IOException {
+        return channel.join(group, networkInterface);
     }
 
     public <T> void setOption(SocketOption<T> option, T value) throws IOException {

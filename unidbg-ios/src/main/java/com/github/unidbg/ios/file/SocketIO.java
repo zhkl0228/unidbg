@@ -37,7 +37,6 @@ public abstract class SocketIO extends StreamFileIO implements DarwinFileIO {
     public static final int SOCK_DGRAM = 2;
     public static final int SOCK_RAW = 3;
 
-    private static final int IPPROTO_IP = 0;
     public static final int IPPROTO_ICMP = 1;
     public static final int IPPROTO_TCP = 6;
 
@@ -406,8 +405,11 @@ public abstract class SocketIO extends StreamFileIO implements DarwinFileIO {
                         return 0;
                     }
                     break;
-                case IPPROTO_IP:
-                    return 0;
+                default:
+                    Integer result = setInternetOption(level, optname, optval, optlen);
+                    if (result != null) {
+                        return result;
+                    }
             }
         } catch (IOException e) {
             throw new IllegalStateException(e);
@@ -415,6 +417,29 @@ public abstract class SocketIO extends StreamFileIO implements DarwinFileIO {
 
         log.warn("setsockopt level=0x{}, optname=0x{}, optval={}, optlen={}", Integer.toHexString(level), Integer.toHexString(optname), optval, optlen);
         return 0;
+    }
+
+    /**
+     * Those of IPPROTO_IP and IPPROTO_IPV6 only mean something for a socket of the internet.
+     *
+     * @return 0, a negative errno, or null for an option that is not known here
+     */
+    Integer setInternetOption(int level, int optname, Pointer optval, int optlen) throws IOException {
+        return null;
+    }
+
+    /**
+     * @return the negative errno for an option that the socket cannot have, else 0
+     */
+    int checkInternetOption(int level, int optname) {
+        return 0;
+    }
+
+    /**
+     * @return null for an option that is not known here
+     */
+    ByteBuffer getInternetOption(int optname) {
+        return null;
     }
 
     /**
@@ -485,6 +510,13 @@ public abstract class SocketIO extends StreamFileIO implements DarwinFileIO {
         } else if (level == IPPROTO_TCP && tcpOptions.containsKey(optname)) {
             int option = tcpOptions.get(optname);
             value = allocate(4).putInt(optname == TCP_NODELAY && option != 0 ? 4 : option); // TF_NODELAY
+        }
+        if (InternetOptions.isLevel(level)) {
+            int result = checkInternetOption(level, optname);
+            if (result != 0) {
+                return result;
+            }
+            value = getInternetOption(optname);
         }
         if (value == null) {
             log.warn("getsockopt fails with ENOPROTOOPT for an unknown option: level=0x{}, optname=0x{}, optlen={}, socket={}", Integer.toHexString(level), Integer.toHexString(optname), optlen.getInt(0), this);

@@ -40,4 +40,11 @@ class PendingSignals extends UnixSigSet {
         return info;
     }
 
+    /**
+     * @return how many there are, of those of which each is kept all
+     */
+    int size() {
+        return infos.values().stream().mapToInt(Queue::size).sum();
+    }
+
 }

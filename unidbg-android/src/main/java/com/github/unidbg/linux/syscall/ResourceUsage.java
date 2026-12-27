@@ -11,6 +11,7 @@ import com.sun.jna.Pointer;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import java.util.function.ToIntFunction;
 
 /**
  * How long the guest ran. All of it is time of the user: what the kernel does here is done by Java.
@@ -24,11 +25,6 @@ public final class ResourceUsage {
     private static final int WORDS = 18; // of struct rusage: two of struct timeval and 14 numbers
     private static final int MAX_RESIDENT_SIZE = 4;
 
-    /**
-     * What an app takes at least, in KB. The memory of the guest is not counted.
-     */
-    private static final int RESIDENT_KILOBYTES = 40 * 1024;
-
     /** The USER_HZ of Linux is 100. */
     private static final long NANOS_PER_TICK = TimeUnit.MILLISECONDS.toNanos(10);
 
@@ -38,12 +34,15 @@ public final class ResourceUsage {
     private static final long TICKS_AT_START = ((1L << 32) / 250 - 300) * 100;
 
     private final LongSupplier uptime;
+    private final ToIntFunction<Emulator<?>> residentSize;
 
     /**
-     * @param uptime the nanoseconds since the system started
+     * @param uptime       the nanoseconds since the system started
+     * @param residentSize how much memory the process has, in KB
      */
-    public ResourceUsage(LongSupplier uptime) {
+    public ResourceUsage(LongSupplier uptime, ToIntFunction<Emulator<?>> residentSize) {
         this.uptime = uptime;
+        this.residentSize = residentSize;
     }
 
     public void addTo(Map<String, Syscall> calls) {
@@ -58,10 +57,10 @@ public final class ResourceUsage {
             case RUSAGE_CHILDREN:
                 return write(emulator, usage, 0, 0);
             case RUSAGE_SELF:
-                return write(emulator, usage, dispatcher.getRunNanos(), RESIDENT_KILOBYTES);
+                return write(emulator, usage, dispatcher.getRunNanos(), residentSize.applyAsInt(emulator));
             case RUSAGE_THREAD:
                 Task task = emulator.get(Task.TASK_KEY);
-                return write(emulator, usage, dispatcher.getRunNanos(task), RESIDENT_KILOBYTES);
+                return write(emulator, usage, dispatcher.getRunNanos(task), residentSize.applyAsInt(emulator));
             default:
                 return -UnixEmulator.EINVAL;
         }

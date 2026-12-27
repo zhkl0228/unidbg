@@ -308,7 +308,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         int pid = context.getIntArg(0);
         int cpusetsize = context.getIntArg(1);
         Pointer mask = context.getPointerArg(2);
-        long cpus = cpuMask == 0 ? getPossibleCpus() : cpuMask;
+        long cpus = getCpuMask();
         if (log.isDebugEnabled()) {
             log.debug("sched_getaffinity pid={}, cpusetsize={}, mask={}, cpus=0x{}", pid, cpusetsize, mask, Long.toHexString(cpus));
         }
@@ -325,7 +325,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     /**
      * As /proc/stat and /sys/devices/system/cpu of {@link AndroidResolver} have them: the 6 of a Nexus 5X, and 8.
      */
-    private long getPossibleCpus() {
+    final long getPossibleCpus() {
         return sdk == BionicLinker.SDK ? 0xff : 0x3f;
     }
 
@@ -473,15 +473,17 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      * a low one, for which this is an example.
      */
     private final ProcessIds processIds = ProcessIds.createMember(677, 677, 0);
-    private final Scheduling scheduling = new Scheduling(this::isThread);
+    private final Scheduling scheduling = new Scheduling(this::isThread, credentials);
+    private final ResourceLimits limits = new ResourceLimits(credentials, this::getSdk);
+    private final ProcessFiles processFiles = new ProcessFiles(this, credentials, processOptions, limits);
 
     {
         credentials.addTo(syscalls);
         processIds.addTo(syscalls);
         scheduling.addTo(syscalls);
         processOptions.addTo(syscalls);
-        new ResourceLimits(credentials, this::getSdk).addTo(syscalls);
-        new ResourceUsage(this::getUptimeNanos).addTo(syscalls);
+        limits.addTo(syscalls);
+        new ResourceUsage(this::getUptimeNanos, emulator -> processFiles.getResidentKilobytes((AndroidEmulator) emulator)).addTo(syscalls);
         MemoryCalls.addTo(syscalls, getSharedMappings());
         new FileCalls(this, fdMap).addTo(syscalls);
         new ExtendedAttributes(this).addTo(syscalls, fdMap);
@@ -517,6 +519,51 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      */
     public final Credentials getCredentials() {
         return credentials;
+    }
+
+    /**
+     * As its zygote does, umask in the program that starts that, init.
+     */
+    private static final int APP_MASK = 077;
+
+    /**
+     * Makes the process that of a user, root at first. From 10000 on that is an app: it has the groups that zygote gives it,
+     * no capabilities, the signals blocked that the VM waits for in a thread of its own, and since Android 8 a filter for its
+     * system calls, which here lets all of them pass. What the process makes belongs to the user, and so does what is in the
+     * directories of apps, such as <code>/data/data</code>.
+     * <p>To call before anything runs, but after {@link com.github.unidbg.memory.Memory#setLibraryResolver}.
+     */
+    public final void setUser(Emulator<?> emulator, int uid) {
+        credentials.setUser(uid, getSdk());
+        if (Credentials.isApp(uid)) {
+            processOptions.setApp(emulator, getSdk());
+            emulator.getThreadDispatcher().setSigMaskSet(new UnixSigSet(Signals.BLOCKED_IN_APP));
+            setMask(APP_MASK);
+        }
+    }
+
+    /**
+     * What is in /proc about the process.
+     */
+    public final ProcessFiles getProcessFiles() {
+        return processFiles;
+    }
+
+    /**
+     * @return how many descriptors the table of the kernel has room for: at first one for each bit of a long, then a power of
+     * two whose pointers take at least 1 KB
+     */
+    final int getDescriptorTableSize(Emulator<?> emulator) {
+        int last = fdMap.keySet().stream().mapToInt(Integer::intValue).max().orElse(0);
+        int bits = "armv7l".equals(getMachine(emulator)) ? 32 : 64;
+        return last < bits ? bits : Math.max(1024 * 8 / bits, Integer.highestOneBit(last) << 1);
+    }
+
+    /**
+     * @return a bit for each CPU that the threads may run on
+     */
+    final long getCpuMask() {
+        return cpuMask == 0 ? getPossibleCpus() : cpuMask;
     }
 
     public final ProcessIds getProcessIds() {
@@ -1201,6 +1248,9 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     private int chown(Emulator<?> emulator, AndroidFileIO file, int owner, int group) {
         Inode inode = file.getInode(emulator);
+        if (inode != null && !inode.canChangeOwner(credentials, owner, group)) {
+            return -UnixEmulator.EPERM;
+        }
         if (inode != null) {
             inode.setOwner(owner, group);
             watches.post(file, FileEvents.IN_ATTRIB);
