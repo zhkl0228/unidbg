@@ -1,13 +1,19 @@
+#include "messages.h"
+#include <errno.h>
 #include <limits.h>
 #include <objc/runtime.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
-#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
 
-// The log of iOS 10 and the activities of iOS 8. Nothing is logged this way, as no type of message is enabled
+// The log of iOS 10 and the activities of iOS 8. There is no logd: a message goes to the standard error, as those of NSLog and syslog do
+// here. It looks as "log stream --style compact" shows it
 
 typedef struct {
   void *isa;
@@ -69,55 +75,193 @@ os_log_t _os_log_create(void *image, const char *subsystem, const char *category
   return os_log_create(subsystem, category);
 }
 
+enum {
+  TYPE_INFO = 1,
+  TYPE_DEBUG = 2,
+  TYPE_ERROR = 16,
+  TYPE_FAULT = 17
+};
+
+enum mode {
+  UNKNOWN,
+  NORMAL,
+  DISABLED,
+  WITH_DEBUG
+};
+
+/** What the variable OS_ACTIVITY_MODE of the environment says, which a scheme of Xcode can set as well. */
+static enum mode get_mode(void) {
+  static enum mode mode;
+  if (mode == UNKNOWN) {
+    const char *name = getenv("OS_ACTIVITY_MODE");
+    mode = !name ? NORMAL : strcmp(name, "disable") == 0 ? DISABLED : strcmp(name, "debug") == 0 ? WITH_DEBUG : NORMAL;
+  }
+  return mode;
+}
+
 bool os_log_type_enabled(os_log_t log, uint8_t type) {
-  return false;
+  return log != &_os_log_disabled && get_mode() != DISABLED && (type != TYPE_DEBUG || get_mode() == WITH_DEBUG);
 }
 
 bool os_log_is_enabled(os_log_t log) {
-  return false;
+  return log != &_os_log_disabled;
 }
 
 bool os_log_is_debug_enabled(os_log_t log) {
-  return false;
+  return os_log_type_enabled(log, TYPE_DEBUG);
 }
 
 bool os_log_shim_enabled(void *address) {
-  return false;
+  return true;
+}
+
+static const char *get_type_name(uint8_t type) {
+  switch (type) {
+    case TYPE_INFO:
+      return "I ";
+    case TYPE_DEBUG:
+      return "Db";
+    case TYPE_ERROR:
+      return "E ";
+    case TYPE_FAULT:
+      return "F ";
+    default:
+      return "Df";
+  }
+}
+
+static void write_message(os_log_t log, uint8_t type, const char *format, struct arguments *arguments) {
+  int error = errno;
+  char *message = make_message(format, arguments);
+  size_t length = strlen(message);
+  while (length && message[length - 1] == '\n') {
+    length--;
+  }
+
+  struct timeval now;
+  struct tm time;
+  char seconds[40];
+  uint64_t thread;
+  gettimeofday(&now, NULL);
+  strftime(seconds, sizeof(seconds), "%Y-%m-%d %H:%M:%S", localtime_r(&now.tv_sec, &time));
+  pthread_threadid_np(NULL, &thread);
+  bool named = log->subsystem;
+  char *line;
+  int size = asprintf(&line, "%s.%03d %s %s[%d:%llx] %s%s%s%s%s%.*s\n", seconds, now.tv_usec / 1000, get_type_name(type), getprogname(), getpid(), thread,
+                      named ? "[" : "", named ? log->subsystem : "", named ? ":" : "", named ? log->category : "", named ? "] " : "", (int) length, message);
+  write(STDERR_FILENO, line, (size_t) size);
+  free(line);
+  free(message);
+  errno = error;
 }
 
 void _os_log_impl(void *image, os_log_t log, uint8_t type, const char *format, uint8_t *arguments, uint32_t size) {
+  if (os_log_type_enabled(log, type)) {
+    write_message(log, type, format, &(struct arguments) {.encoded = arguments + 2, .count = arguments[1], .error = errno});
+  }
 }
 
 void _os_log_debug_impl(void *image, os_log_t log, uint8_t type, const char *format, uint8_t *arguments, uint32_t size) {
+  _os_log_impl(image, log, type, format, arguments, size);
 }
 
 void _os_log_error_impl(void *image, os_log_t log, uint8_t type, const char *format, uint8_t *arguments, uint32_t size) {
+  _os_log_impl(image, log, type, format, arguments, size);
 }
 
 void _os_log_fault_impl(void *image, os_log_t log, uint8_t type, const char *format, uint8_t *arguments, uint32_t size) {
+  _os_log_impl(image, log, type, format, arguments, size);
 }
 
 void _os_log_internal(void *image, os_log_t log, uint8_t type, const char *format, ...) {
+  if (os_log_type_enabled(log, type)) {
+    struct arguments arguments = {.error = errno};
+    va_start(arguments.list, format);
+    write_message(log, type, format, &arguments);
+    va_end(arguments.list);
+  }
+}
+
+// A message that the caller fills in and sends, as the functions of Swift do
+
+struct pack {
+  uint64_t continuous_time;
+  struct timespec wall_time;
+  const void *image;
+  const void *address; // which the caller sets
+  const char *format;
+  int error;
+  uint8_t arguments[];
+};
+
+size_t _os_log_pack_size(size_t size) {
+  return sizeof(struct pack) + size;
+}
+
+/** Gives where the arguments go. */
+uint8_t *_os_log_pack_fill(struct pack *pack, size_t size, int error, const void *image, const char *format) {
+  *pack = (struct pack) {.image = image, .format = format, .error = error};
+  return pack->arguments;
+}
+
+void os_log_pack_send(struct pack *pack, os_log_t log, uint8_t type) {
+  if (os_log_type_enabled(log, type)) {
+    write_message(log, type, pack->format, &(struct arguments) {.encoded = pack->arguments + 2, .count = pack->arguments[1], .error = pack->error});
+  }
 }
 
 void _os_log_set_nscf_formatter(void *formatter) {
 }
 
 bool os_trace_info_enabled(void) {
-  return false;
+  return true;
 }
 
 bool os_trace_debug_enabled(void) {
-  return false;
+  return get_mode() == WITH_DEBUG;
 }
 
-void _os_trace_with_buffer(void *image, const char *message, uint8_t type, const void *buffer, size_t size, void *payload) {
+/** A trace has other numbers for the types, see os/trace.h. */
+static uint8_t get_log_type(uint8_t trace_type) {
+  switch (trace_type) {
+    case 0x2:
+      return TYPE_DEBUG;
+    case 0x4:
+      return TYPE_INFO;
+    case 0x41:
+      return TYPE_ERROR;
+    case 0xc1:
+      return TYPE_FAULT;
+    default:
+      return 0;
+  }
 }
 
-// The signposts of iOS 12
+/** @param buffer the values, the size of each, and how many there are */
+void _os_trace_with_buffer(void *image, const char *format, uint8_t type, const uint8_t *buffer, size_t size, void *payload) {
+  uint8_t count = buffer[size - 1];
+  const uint8_t *sizes = buffer + size - 1 - count;
+  uint8_t encoded[size + 2 * count];
+  uint8_t *next = encoded;
+  for (int i = 0; i < count; i++) {
+    *next++ = 0; // a scalar
+    *next++ = sizes[i];
+    memcpy(next, buffer, sizes[i]);
+    next += sizes[i];
+    buffer += sizes[i];
+  }
+  uint8_t log_type = get_log_type(type);
+  if (os_log_type_enabled(&_os_log_default, log_type)) {
+    write_message(&_os_log_default, log_type, format, &(struct arguments) {.encoded = encoded, .count = count, .error = errno});
+  }
+}
+
+// The signposts of iOS 12. Nobody is told of them: only Instruments shows them on a device
 
 bool os_signpost_enabled(os_log_t log) {
-  return false;
+  const char *category = log->category;
+  bool isDynamic = category && (strcmp(category, "DynamicTracing") == 0 || strcmp(category, "DynamicStackTracing") == 0);
+  return os_log_type_enabled(log, 0) && !isDynamic;
 }
 
 uint64_t os_signpost_id_generate(os_log_t log) {
@@ -130,6 +274,13 @@ uint64_t os_signpost_id_make_with_pointer(os_log_t log, const void *pointer) {
 }
 
 void _os_signpost_emit_with_name_impl(void *image, os_log_t log, uint8_t type, uint64_t id, const char *name, const char *format, uint8_t *arguments, uint32_t size) {
+}
+
+uint8_t *_os_signpost_pack_fill(struct pack *pack, size_t size, int error, const void *image, const char *format, const char *name, uint64_t id) {
+  return _os_log_pack_fill(pack, size, error, image, format);
+}
+
+void _os_signpost_pack_send(struct pack *pack, os_log_t log, uint8_t type) {
 }
 
 int kdebug_signpost(uint32_t code, uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {

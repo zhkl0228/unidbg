@@ -92,6 +92,14 @@ int length = app.call(0x1f9ca8, data, data.length, buffer).intValue();
 - `objc.getClass("FooSigner")` gives the class and throws when it is missing, `objc.lookUpClass` returns `null`.
 - Selectors and ivars of a class: `ClassDumper.getInstance(emulator).dumpClass("FooSigner")` prints its definition.
 
+**What the target logs** goes to the standard error, `System.err` of the harness, and often says why it gives up: `NSLog`, `syslog`, and `os_log` or `Logger` in the form of `log stream --style compact`, with the private values readable:
+
+```
+2026-12-27 14:54:17.927 E  Foo[4711:2fbf] [com.example.foo:signer] cannot read /private/var/foo: No such file or directory
+```
+
+The two letters are the type: `Df` default, `I` info, `E` error, `F` fault. Messages of the type debug, `Db`, come with `addEnv("OS_ACTIVITY_MODE=debug")` on the builder; `OS_ACTIVITY_MODE=disable` turns the log of `os_log` off.
+
 ## The environment
 
 ### ObjC methods

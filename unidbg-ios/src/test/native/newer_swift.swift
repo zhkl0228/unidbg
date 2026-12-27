@@ -203,13 +203,44 @@ private final class Sum: @unchecked Sendable {
   var value: Int { queue.sync { sum } }
 }
 
+// What goes to the standard error, where the log is. On a Mac this takes OS_ACTIVITY_DT_MODE in the environment
+private func errorOutput(of body: () -> Void) throws -> String {
+  let name = "/tmp/newer_swift_logs"
+  let output = open(name, O_CREAT | O_TRUNC | O_WRONLY, 0o644)
+  let previous = dup(STDERR_FILENO)
+  dup2(output, STDERR_FILENO)
+  body()
+  dup2(previous, STDERR_FILENO)
+  close(previous)
+  close(output)
+  defer { unlink(name) }
+  return try String(contentsOfFile: name, encoding: .utf8)
+}
+
+private struct Named: CustomStringConvertible {
+  let description = "its description"
+}
+
 @_cdecl("newer_logs")
 public func logs() -> Int32 {
   run {
     let logger = Logger(subsystem: "com.github.unidbg", category: "test")
-    logger.info("an info \(5) \("shown", privacy: .public) \(1.5, format: .fixed(precision: 2)) \("a", align: .right(columns: 8))")
-    logger.error("an error")
-    os_log("an old one %d", log: .default, type: .info, 3)
+    let lines = try errorOutput(of: {
+      logger.info("an info \(5) \("shown", privacy: .public) \(1.5, format: .fixed(precision: 2)) \("a", align: .right(columns: 8))")
+      logger.error("an error \(UInt(255), format: .hex(includePrefix: true)) \(true) \(Named()) \([1, 2]) \(NSNumber(value: 6)) \("private", privacy: .private)")
+      logger.debug("not shown")
+      Logger(.disabled).fault("not shown")
+      logger.log(level: .fault, "a fault \(Int64.min) \(UInt8.max) \(Float(0.5)) \("\u{4e2d}")")
+      os_log("an old one %d %@ %{public}s", log: .default, type: .info, 3, "text" as NSString, "string")
+      errno = ENOENT
+      os_log("%m %.2f %*d %.3s", 1.5, 3, 7, "abcdef")
+    }).split(separator: "\n")
+    try expect(lines.count == 5)
+    try expect(lines[0].hasSuffix("test] an info 5 shown 1.50        a"))
+    try expect(lines[1].hasSuffix("test] an error 0xff true its description [1, 2] 6 private"))
+    try expect(lines[2].hasSuffix("test] a fault -9223372036854775808 255 0.500000 \u{4e2d}"))
+    try expect(lines[3].hasSuffix("] an old one 3 text string"))
+    try expect(lines[4].hasSuffix("] No such file or directory 1.50   7 abc"))
     let signposter = OSSignposter(logger: logger)
     let state = signposter.beginInterval("an interval", id: signposter.makeSignpostID())
     signposter.endInterval("an interval", state)

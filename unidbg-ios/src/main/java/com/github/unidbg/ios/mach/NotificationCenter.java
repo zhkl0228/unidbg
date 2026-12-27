@@ -29,6 +29,7 @@ public final class NotificationCenter implements MachService {
     private static final int CHECK = FIRST_ID + 12;
     private static final int GET_STATE = FIRST_ID + 13;
     private static final int SET_STATE = FIRST_ID + 14;
+    private static final int MONITOR_FILE = FIRST_ID + 17;
     private static final int SUSPEND = FIRST_ID + 18;
     private static final int RESUME = FIRST_ID + 19;
 
@@ -109,6 +110,11 @@ public final class NotificationCenter implements MachService {
             case SET_STATE:
                 if (registration != null) {
                     registration.name.state = request.getArgument(1) & 0xffffffffL | (long) request.getArgument(2) << 32;
+                }
+                return request.createReply(Mach.KERN_SUCCESS, status);
+            case MONITOR_FILE: // of tzset, for the one with the time zone
+                if (registration != null) {
+                    log.debug("The name {} is not posted when the file {} changes", registration.name.text, request.getString(0));
                 }
                 return request.createReply(Mach.KERN_SUCCESS, status);
             case SUSPEND:

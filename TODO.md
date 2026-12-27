@@ -218,7 +218,8 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
   `Speech` and `VideoToolbox`.
 - `CryptoKit` has the public interface only: what Apple keeps for its own frameworks is missing. A key of its `SecureEnclave`
   is an ordinary one, and neither its access control nor the `LAContext` counts.
-- A `Logger` and an `OSSignposter` are always disabled, just as `os_log` is.
+- The signposts of an `OSSignposter`, and those of C, are enabled but shown nowhere. What is private in a message of the log is
+  shown, as with a debugger, also with `mask.hash`.
 
 ### Libdispatch and system services
 

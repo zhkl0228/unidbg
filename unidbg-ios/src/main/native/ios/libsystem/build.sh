@@ -7,7 +7,7 @@ TARGET=arm64-apple-ios12.0
 FLAGS=(-target "$TARGET" -O2 -Wno-unguarded-availability -Wno-availability)
 WORK="$(mktemp -d)"
 
-for source in files.c streams.c text.c memory.c time.c threads.c locks.c log.c system.c xpc.c crypto.c simd.c dispatch.cpp objc.s; do
+for source in files.c streams.c text.c memory.c time.c threads.c locks.c log.c messages.c system.c xpc.c crypto.c simd.c dispatch.cpp objc.s; do
   options=("${FLAGS[@]}")
   [ "$source" = dispatch.cpp ] && options+=(-std=c++20 -fblocks -fno-exceptions -fno-rtti -fno-threadsafe-statics)
   xcrun -sdk iphoneos clang "${options[@]}" -c -o "$WORK/$source.o" "$source"
