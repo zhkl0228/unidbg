@@ -34,6 +34,10 @@ final class RunningApp {
         return path;
     }
 
+    String getFilesDirectory() {
+        return createDirectory(getDataDirectory("files"));
+    }
+
     private DvmObject<?> application;
 
     DvmObject<?> getApplication() {
@@ -60,6 +64,15 @@ final class RunningApp {
             String path = createDirectory(getDataDirectory("shared_prefs")) + "/" + name + ".xml";
             return vm.resolveClass("android/app/SharedPreferencesImpl", vm.resolveClass("android/content/SharedPreferences")).newObject(new Preferences(vm, path));
         });
+    }
+
+    private AppResources resources;
+
+    AppResources getResources() {
+        if (resources == null) {
+            resources = new AppResources(vm);
+        }
+        return resources;
     }
 
 }

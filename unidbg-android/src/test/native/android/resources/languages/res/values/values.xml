@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Sample</string>
+    <string name="alias">@string/app_name</string>
+    <string name="styled">a <b>bold</b> word</string>
+    <string name="wide">\u4e2d &#x1f600; é</string>
+    <string name="format">%1$s has %2$d</string>
+    <string name="old">before</string>
+    <string name="tablet">phone</string>
+    <integer name="number">-5</integer>
+    <integer name="hex">0xff</integer>
+    <bool name="yes">true</bool>
+    <bool name="no">false</bool>
+    <color name="red">#ffff0000</color>
+    <item name="ratio" type="dimen" format="float">1.5</item>
+    <dimen name="width">16dp</dimen>
+    <string-array name="names"><item>one</item><item>@string/app_name</item><item>three</item></string-array>
+    <integer-array name="numbers"><item>1</item><item>-2</item><item>0x10</item></integer-array>
+    <plurals name="things"><item quantity="one">thing</item><item quantity="other">things</item></plurals>
+    <item name="ident" type="id" />
+    <style name="look"><item name="android:textColor">@color/red</item></style>
+</resources>

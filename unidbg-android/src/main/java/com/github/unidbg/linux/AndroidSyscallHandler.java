@@ -1377,6 +1377,24 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return close(emulator, fd);
     }
 
+    /**
+     * For code in Java that has the descriptor.
+     *
+     * @return how many bytes there were, or the negative errno
+     */
+    final int read(AndroidEmulator emulator, int fd, byte[] data, int offset, int count) {
+        com.sun.jna.Memory buffer = new com.sun.jna.Memory(count);
+        int read = read(emulator, fdMap.get(fd), buffer, count);
+        if (read > 0) {
+            buffer.read(0, data, offset, read);
+        }
+        return read;
+    }
+
+    final int write(AndroidEmulator emulator, int fd, byte[] data) {
+        return write(emulator, fdMap.get(fd), data);
+    }
+
     protected int mkdirat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int dirfd = context.getIntArg(0);

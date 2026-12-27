@@ -7,6 +7,7 @@ import com.github.unidbg.linux.android.dvm.DvmObject;
 import com.github.unidbg.linux.android.dvm.Shorty;
 import com.github.unidbg.linux.android.dvm.VarArg;
 import com.github.unidbg.linux.android.dvm.array.ArrayObject;
+import com.github.unidbg.linux.android.json.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,7 +41,7 @@ import java.util.Set;
 
 /**
  * The classes of Java itself that do the same on a phone as on the host, which runs them: strings, numbers, collections,
- * streams in memory, digests and ciphers. What tells of the machine is not among them, like System.getProperty, the default
+ * streams in memory, digests and ciphers, and org.json, which only Android has. What tells of the machine is not among them, like System.getProperty, the default
  * Locale or a file, as the answer of the host is not the one of the phone.
  */
 public final class JavaClasses {
@@ -75,7 +76,8 @@ public final class JavaClasses {
         add("java/io/", "Closeable", "Flushable", "InputStream", "OutputStream", "Reader", "Writer", "ByteArrayInputStream",
                 "ByteArrayOutputStream", "FilterInputStream", "FilterOutputStream", "BufferedInputStream", "BufferedOutputStream",
                 "DataInput", "DataOutput", "DataInputStream", "DataOutputStream", "InputStreamReader", "OutputStreamWriter",
-                "BufferedReader", "BufferedWriter", "StringReader", "StringWriter", "CharArrayReader", "CharArrayWriter");
+                "BufferedReader", "BufferedWriter", "StringReader", "StringWriter", "CharArrayReader", "CharArrayWriter",
+                "FileInputStream", "FileOutputStream", "FileReader", "FileWriter");
         add("java/net/", "URI", "URLEncoder", "URLDecoder");
         add("java/nio/", "Buffer", "ByteOrder", "ByteBuffer", "CharBuffer", "ShortBuffer", "IntBuffer", "LongBuffer", "FloatBuffer", "DoubleBuffer");
         add("java/nio/charset/", "Charset", "StandardCharsets");
@@ -87,6 +89,7 @@ public final class JavaClasses {
                 "RSAPrivateKeySpec", "RSAPrivateCrtKeySpec", "AlgorithmParameterSpec", "ECGenParameterSpec", "ECPoint");
         add("javax/crypto/", "Cipher", "Mac", "SecretKey", "KeyGenerator", "SecretKeyFactory", "CipherInputStream", "CipherOutputStream");
         add("javax/crypto/spec/", "SecretKeySpec", "IvParameterSpec", "GCMParameterSpec", "PBEKeySpec", "PBEParameterSpec", "DESKeySpec", "DESedeKeySpec");
+        add("org/json/", "JSONObject", "JSONArray", "JSONTokener", "JSONStringer");
 
         CLASSES.put("java/lang/System", Collections.singletonList("arraycopy"));
         CLASSES.put("java/util/Date", Arrays.asList("<init>()V", "<init>(J)V", "getTime", "setTime", "after", "before", "compareTo", "equals", "hashCode"));
@@ -101,9 +104,11 @@ public final class JavaClasses {
     private static final List<String> THROWABLE = Arrays.asList("<init>", "getMessage", "getLocalizedMessage", "toString", "getCause", "initCause");
 
     /**
-     * What tells of the machine in the classes that have all of their methods, or has another format or other numbers there.
+     * What tells of the machine in the classes that have all of their methods, or has another format or other numbers there. The
+     * files of the constructors are those of the guest, which are not opened here.
      */
     private static final Set<String> HOST_METHODS = new HashSet<>(Arrays.asList(
+            "java/io/FileInputStream-><init>", "java/io/FileOutputStream-><init>", "java/io/FileReader-><init>", "java/io/FileWriter-><init>",
             "java/lang/Boolean->getBoolean", "java/lang/Integer->getInteger", "java/lang/Long->getLong",
             "java/nio/charset/Charset->defaultCharset", "java/nio/charset/Charset->availableCharsets",
             "java/security/SecureRandom->getInstance", "java/security/SecureRandom->getAlgorithm"));
@@ -132,9 +137,34 @@ public final class JavaClasses {
     private JavaClasses() {
     }
 
+    private static final String JSON = "org.json.";
+    private static final String JSON_CLASSES = JSONObject.class.getPackage().getName() + ".";
+
+    /**
+     * Finds the classes of Java, and those of Android that are here.
+     */
+    private static final ClassLoader LOADER = new ClassLoader(null) {
+        @Override
+        protected Class<?> findClass(String name) throws ClassNotFoundException {
+            if (name.startsWith(JSON)) {
+                return Class.forName(JSON_CLASSES + name.substring(JSON.length()), false, JavaClasses.class.getClassLoader());
+            }
+            throw new ClassNotFoundException(name);
+        }
+    };
+
+    /**
+     * @return the name that the guest knows a class by
+     */
+    static String getGuestName(Class<?> type) {
+        String name = type.getName();
+        return (name.startsWith(JSON_CLASSES) ? JSON + name.substring(JSON_CLASSES.length()) : name).replace('.', '/');
+    }
+
     private static Class<?> load(DvmClass dvmClass) {
         try {
-            return Class.forName(dvmClass.getName(), false, null);
+            String name = dvmClass.getName();
+            return name.startsWith(JSON) ? LOADER.loadClass(name) : Class.forName(name, false, null); // which has arrays as well
         } catch (ClassNotFoundException e) {
             return null;
         }
@@ -213,7 +243,7 @@ public final class JavaClasses {
 
     private static boolean isPublic(Class<?> type) {
         Class<?> outer = type.getDeclaringClass();
-        return Modifier.isPublic(type.getModifiers()) && (type.getName().startsWith("java.") || type.getName().startsWith("javax.")) && (outer == null || isPublic(outer));
+        return Modifier.isPublic(type.getModifiers()) && (type.getName().startsWith("java.") || type.getName().startsWith("javax.") || type.getName().startsWith(JSON_CLASSES)) && (outer == null || isPublic(outer));
     }
 
     private static void addInterfaces(Set<Class<?>> classes, Class<?> type) {
@@ -261,6 +291,13 @@ public final class JavaClasses {
             }
         }
         return declared;
+    }
+
+    /**
+     * @param type the class that native code sees, one of Java
+     */
+    public static DvmObject<?> newObject(BaseVM vm, Object value, Class<?> type) {
+        return ProxyDvmObject.createObject(vm, value, type);
     }
 
     private static DvmObject<?> toObject(BaseVM vm, Object value, Class<?> declared) {
@@ -343,6 +380,15 @@ public final class JavaClasses {
         }
     }
 
+    /**
+     * @return the first element of a collection, or the first key of a map, null when there is none
+     */
+    private static Object getFirst(Object object) {
+        Iterator<?> iterator = object instanceof Collection ? ((Collection<?>) object).iterator() :
+                object instanceof Map ? ((Map<?, ?>) object).keySet().iterator() : Collections.emptyIterator();
+        return iterator.hasNext() ? iterator.next() : null;
+    }
+
     private static final class Call {
 
         private final BaseVM vm;
@@ -363,8 +409,8 @@ public final class JavaClasses {
             args = new Object[shorties.length];
             elements = new Object[shorties.length][];
             for (int i = 0; i < shorties.length; i++) {
-                types[i] = shorties[i].decodeType(null);
-                if (types[i] == null) { // one of Android
+                types[i] = shorties[i].decodeType(LOADER);
+                if (types[i] == null) { // one that only the phone has
                     throw new UnsupportedOperationException(method.getSignature());
                 }
                 if (shorties[i].getType() == 'L') {
@@ -484,9 +530,7 @@ public final class JavaClasses {
          * class for, such as a key.
          */
         private void checkObject(Class<?> type, Object thisObject) {
-            Iterator<?> iterator = thisObject instanceof Collection ? ((Collection<?>) thisObject).iterator() :
-                    thisObject instanceof Map ? ((Map<?, ?>) thisObject).keySet().iterator() : Collections.emptyIterator();
-            Object first = iterator.hasNext() ? iterator.next() : null;
+            Object first = getFirst(thisObject);
             String name = method.getMethodName();
             boolean compares = Arrays.stream(objects).anyMatch(Objects::nonNull);
             boolean describes = "toString".equals(name) || "hashCode".equals(name);

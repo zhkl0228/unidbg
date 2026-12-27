@@ -26,7 +26,7 @@ public class ProxyDvmObject extends DvmObject<Object> {
         for (Class<?> cc : clazz.getInterfaces()) {
             interfaces[i++] = getObjectType(vm, cc);
         }
-        return vm.resolveClass(clazz.getName().replace('.', '/'), interfaces);
+        return vm.resolveClass(JavaClasses.getGuestName(clazz), interfaces);
     }
 
     /**

@@ -22,8 +22,8 @@ ThreadLocalsTest ThreadStacksTest TimersTest UdpTest WithoutThreadsTest
 AndroidAppTest
 
 # com.github.unidbg.linux.android.dvm
-ApkManifestTest BuiltInJniTest DirectByteBufferTest InstalledAppTest JavaApiTest JniFunctionsTest JniIdTest JniLocalRefTest
-JniNestedCallTest JniStringTest JniThreadsTest ReleasedCopiesTest SplitApkTest
+ApkManifestTest ApkResourcesTest AppFilesTest BuiltInJniTest DirectByteBufferTest InstalledAppTest JavaApiTest JniFunctionsTest
+JniIdTest JniLocalRefTest JniNestedCallTest JniStringTest JniThreadsTest ReleasedCopiesTest SplitApkTest
 
 # com.github.unidbg.ios
 CommonCryptoTest ConfigurationTest ConnectionTest CoreMediaTest CppLibraryOlderTest CppLibraryTest DarwinAppTest

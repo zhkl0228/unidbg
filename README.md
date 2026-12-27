@@ -50,7 +50,7 @@ app.close();
 
 A `.so` file is loaded with `app.load()`. A program is run with `app.run("arg", ...)`, which returns its exit status.
 
-What the native code asks of Java is answered as far as it follows from the APK and the system libraries: strings, collections, digests, ciphers and other classes of Java, the `Context` of the app, its signature and directories, `Build`. A call that only the app or a phone has the answer for throws an `UnsupportedOperationException` with its signature. Give the answer in an `AbstractJni` of your own:
+What the native code asks of Java is answered as far as it follows from the APK and the system libraries: strings, collections, digests, ciphers and other classes of Java, the `Context` of the app, its signature, files, assets and resources, `Build`. A call that only the app or a phone has the answer for throws an `UnsupportedOperationException` with its signature. Give the answer in an `AbstractJni` of your own:
 
 ```java
 app.setJni(new AbstractJni() {

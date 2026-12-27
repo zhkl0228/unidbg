@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 
 public class DirectoryFileIO extends BaseAndroidFileIO {
 
@@ -116,6 +117,13 @@ public class DirectoryFileIO extends BaseAndroidFileIO {
         this.path = path;
         this.dir = dir;
         this.given = given;
+    }
+
+    /**
+     * @return what is in it now, without "." and ".."
+     */
+    public List<String> getNames() {
+        return Arrays.stream(given == null ? createEntries() : given).map(entry -> entry.name).collect(Collectors.toList());
     }
 
     private List<DirectoryEntry> readEntries() {

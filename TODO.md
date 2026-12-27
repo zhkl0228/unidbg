@@ -96,7 +96,10 @@ take out what gets done, and add what a change leaves open.
 - The classes of Java that `AbstractJni` calls are those of the host. Where they differ from a phone: `HashMap` and `HashSet`
   of Android before 7.0 have another order, `Deflater` compresses with the zlib of the host, whose output can have other bytes,
   and a cipher of `RSA` without padding keeps the zeros in front of what it decrypts.
-- `org.json` and `Resources` have no built-in answers, though the APK has what the latter need.
+  A `JSONObject` has its names in the order they were put, as since Android 5.0: before that it was that of its `HashMap`.
+- `Resources` has no answer for a value that depends on the screen, a dimension, a text with a style or with arguments, plurals,
+  XML, and what is a resource of Android itself. `AssetManager` has none for `openFd`, and `list("")` misses the directories
+  that Android has there itself. A `ZipFile`, a `JarFile` and a `RandomAccessFile` do not open a file of the guest.
 
 ### Loading
 

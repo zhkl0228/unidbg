@@ -1,6 +1,7 @@
 package com.github.unidbg.linux.android.dvm;
 
 import com.github.unidbg.linux.AndroidSyscallHandler;
+import com.github.unidbg.linux.GuestFile;
 import com.github.unidbg.linux.android.SystemProperties;
 import com.github.unidbg.linux.android.dvm.api.ApplicationInfo;
 import com.github.unidbg.linux.android.dvm.api.AssetManager;
@@ -23,6 +24,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.FileReader;
+import java.io.FileWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
@@ -44,6 +49,7 @@ final class AndroidClasses {
     private static final Logger log = LoggerFactory.getLogger(AndroidClasses.class);
 
     private static final String CONTEXT = "android/content/Context";
+    private static final String RESOURCES = "android/content/res/Resources";
 
     /**
      * Classes that have all the methods of Context. Those of an app do when resolveClass was told of their super class.
@@ -108,7 +114,7 @@ final class AndroidClasses {
         return object == null ? null : (String) object.getValue();
     }
 
-    private static Object throwException(BaseVM vm, String className, String message) {
+    static Object throwException(BaseVM vm, String className, String message) {
         vm.throwException(vm.resolveClass(className).newObject(message));
         return null;
     }
@@ -130,7 +136,7 @@ final class AndroidClasses {
         if (vm.getPackageName() != null && isContext(vm, object, className)) {
             String path = getAppPath(vm, member, args);
             if (path != null) {
-                return newFile(vm, path);
+                return JavaFiles.newFile(vm, path);
             }
         }
         if (object.getValue() instanceof Preferences) {
@@ -138,6 +144,16 @@ final class AndroidClasses {
         }
         if (object.getValue() instanceof Preferences.Editor) {
             return ((Preferences.Editor) object.getValue()).call(object, signature, member, args);
+        }
+        if (object.getValue() instanceof File) {
+            return JavaFiles.call(vm, object, signature, member, args);
+        }
+        if (object instanceof AssetManager) {
+            return AppResources.callAssets(vm, signature, member, args);
+        }
+        if (className.equals(RESOURCES)) {
+            requirePackage(vm, signature);
+            return vm.runningApp.getResources().call(signature, member, args);
         }
         if (isContext(vm, object, className)) {
             className = CONTEXT;
@@ -162,6 +178,29 @@ final class AndroidClasses {
             case "android/content/Context->getPackageResourcePath()Ljava/lang/String;":
                 requirePackage(vm, signature);
                 return new StringObject(vm, vm.installedApp.getBasePath());
+            case "android/content/Context->openFileInput(Ljava/lang/String;)Ljava/io/FileInputStream;": {
+                File file = getFile(vm, args, signature);
+                return file == null ? null : JavaFiles.open(vm, FileInputStream.class, file, false);
+            }
+            case "android/content/Context->openFileOutput(Ljava/lang/String;I)Ljava/io/FileOutputStream;": {
+                File file = getFile(vm, args, signature);
+                return file == null ? null : JavaFiles.openOutput(vm, file, args.getIntArg(1));
+            }
+            case "android/content/Context->deleteFile(Ljava/lang/String;)Z": {
+                File file = getFile(vm, args, signature);
+                return file != null && JavaFiles.getGuestFile(vm, file).delete() == 0;
+            }
+            case "android/content/Context->fileList()[Ljava/lang/String;":
+                requirePackage(vm, signature);
+                return ArrayObject.newStringArray(vm, JavaFiles.getGuestFile(vm, new File(vm.runningApp.getFilesDirectory())).list().toArray(new String[0]));
+            case "android/content/Context->getResources()Landroid/content/res/Resources;":
+                requirePackage(vm, signature);
+                return vm.resolveClass(RESOURCES).newObject(signature);
+            case "android/content/Context->getString(I)Ljava/lang/String;":
+            case "android/content/Context->getText(I)Ljava/lang/CharSequence;":
+            case "android/content/Context->getColor(I)I":
+                requirePackage(vm, signature);
+                return vm.runningApp.getResources().call(signature, member, args);
             case "android/content/Context->getAssets()Landroid/content/res/AssetManager;":
                 return new AssetManager(vm, signature);
             case "android/content/Context->getClassLoader()Ljava/lang/ClassLoader;":
@@ -226,25 +265,14 @@ final class AndroidClasses {
                     return ((Enumeration) object).nextElement();
                 }
                 break;
-            case "java/io/File->getPath()Ljava/lang/String;":
-            case "java/io/File->toString()Ljava/lang/String;":
-                return new StringObject(vm, getPath(object));
-            case "java/io/File->getAbsolutePath()Ljava/lang/String;":
-                return new StringObject(vm, getAbsolutePath(object));
-            case "java/io/File->getName()Ljava/lang/String;":
-                return new StringObject(vm, ((File) object.getValue()).getName());
-            case "java/io/File->getParent()Ljava/lang/String;": {
-                File parent = ((File) object.getValue()).getParentFile();
-                return parent == null ? null : new StringObject(vm, toPath(parent));
-            }
-            case "java/io/File->getParentFile()Ljava/io/File;": {
-                File parent = ((File) object.getValue()).getParentFile();
-                return parent == null ? null : newFile(vm, toPath(parent));
-            }
-            case "java/io/File->exists()Z":
-                return getSyscallHandler(vm).lookup(vm.getEmulator(), getAbsolutePath(object)).isSuccess();
+            case "java/io/FileInputStream->getFD()Ljava/io/FileDescriptor;":
+            case "java/io/FileOutputStream->getFD()Ljava/io/FileDescriptor;":
+                return vm.resolveClass("java/io/FileDescriptor").newObject(((GuestFile.Descriptor) object.getValue()).getFd());
         }
         DvmMethod method = getMethod(signature, args);
+        if (className.equals(AppResources.ASSET_STREAM)) { // it has no methods of its own that an app calls
+            method = new DvmMethod(vm.resolveClass("java/io/InputStream"), method.getMethodName(), method.getArgs(), false);
+        }
         if (!method.isConstructor()) {
             return JavaClasses.call(vm, object, method, args);
         }
@@ -267,7 +295,7 @@ final class AndroidClasses {
         return args.method;
     }
 
-    private static String requirePackage(BaseVM vm, String signature) {
+    static String requirePackage(BaseVM vm, String signature) {
         String packageName = vm.getPackageName();
         if (packageName == null) {
             throw unsupported(signature);
@@ -304,7 +332,7 @@ final class AndroidClasses {
             case "getDataDir()Ljava/io/File;":
                 return app.getDataDirectory(null);
             case "getFilesDir()Ljava/io/File;":
-                return app.createDirectory(app.getDataDirectory("files"));
+                return app.getFilesDirectory();
             case "getCacheDir()Ljava/io/File;":
                 return app.createDirectory(app.getDataDirectory("cache"));
             case "getCodeCacheDir()Ljava/io/File;":
@@ -314,7 +342,7 @@ final class AndroidClasses {
             case "getDir(Ljava/lang/String;I)Ljava/io/File;":
                 return app.createDirectory(app.getDataDirectory("app_" + getString(args, 0)));
             case "getFileStreamPath(Ljava/lang/String;)Ljava/io/File;":
-                return app.createDirectory(app.getDataDirectory("files")) + "/" + getString(args, 0);
+                return app.getFilesDirectory() + "/" + getString(args, 0);
             case "getDatabasePath(Ljava/lang/String;)Ljava/io/File;":
                 return app.createDirectory(app.getDataDirectory("databases")) + "/" + getString(args, 0);
             case "getExternalCacheDir()Ljava/io/File;":
@@ -328,29 +356,6 @@ final class AndroidClasses {
             default:
                 return null;
         }
-    }
-
-    private static DvmObject<?> newFile(BaseVM vm, String path) {
-        return vm.resolveClass("java/io/File").newObject(new File(path));
-    }
-
-    private static String getPath(DvmObject<?> file) {
-        return toPath((File) file.getValue());
-    }
-
-    /**
-     * @return the path with the slashes of the guest
-     */
-    private static String toPath(File file) {
-        return file.getPath().replace(File.separatorChar, '/');
-    }
-
-    /**
-     * An app is in the root directory.
-     */
-    private static String getAbsolutePath(DvmObject<?> file) {
-        String path = getPath(file);
-        return path.startsWith("/") ? path : "/" + path;
     }
 
     static Object callStatic(BaseVM vm, DvmClass dvmClass, String signature, VarArg args) {
@@ -373,7 +378,7 @@ final class AndroidClasses {
             case "com/android/internal/telephony/ITelephony$Stub->asInterface(Landroid/os/IBinder;)Lcom/android/internal/telephony/ITelephony;":
                 return args.getObjectArg(0);
             case "android/os/Environment->getExternalStorageDirectory()Ljava/io/File;":
-                return newFile(vm, STORAGE);
+                return JavaFiles.newFile(vm, STORAGE);
             case "android/os/Debug->isDebuggerConnected()Z":
                 return false;
             case "android/os/Process->myPid()I":
@@ -415,6 +420,12 @@ final class AndroidClasses {
                 return vm.runningApp.getPreferences(requirePackage(vm, signature) + "_preferences");
             case "java/lang/Thread->currentThread()Ljava/lang/Thread;":
                 return vm.runningApp.getThread(AndroidSyscallHandler.getCurrentThreadId(vm.getEmulator()));
+            case "java/io/File->createTempFile(Ljava/lang/String;Ljava/lang/String;)Ljava/io/File;":
+                return JavaFiles.createTempFile(vm, getString(args, 0), getString(args, 1), getTemporaryDirectory(vm));
+            case "java/io/File->createTempFile(Ljava/lang/String;Ljava/lang/String;Ljava/io/File;)Ljava/io/File;": {
+                DvmObject<?> directory = args.getObjectArg(2);
+                return JavaFiles.createTempFile(vm, getString(args, 0), getString(args, 1), directory == null ? getTemporaryDirectory(vm) : (File) directory.getValue());
+            }
             case "java/lang/Class->forName(Ljava/lang/String;)Ljava/lang/Class;":
                 return loadClass(vm, getString(args, 0));
             case "java/nio/charset/Charset->defaultCharset()Ljava/nio/charset/Charset;":
@@ -427,6 +438,25 @@ final class AndroidClasses {
                 return JavaClasses.call(vm, null, getMethod(signature, args), args);
         }
     }
+
+    /**
+     * @return the one that openFileInput and the like have the name of, null for a name with a directory in it
+     */
+    private static File getFile(BaseVM vm, VarArg args, String signature) {
+        requirePackage(vm, signature);
+        String name = getString(args, 0);
+        if (name.indexOf('/') != -1) {
+            throwException(vm, "java/lang/IllegalArgumentException", "File " + name + " contains a path separator");
+            return null;
+        }
+        return new File(vm.runningApp.getFilesDirectory(), name);
+    }
+
+    private static File getTemporaryDirectory(BaseVM vm) {
+        return new File(getJavaProperty(vm, TEMPORARY_DIRECTORY, TEMPORARY_DIRECTORY));
+    }
+
+    private static final String TEMPORARY_DIRECTORY = "java.io.tmpdir";
 
     /**
      * Those that every phone has the same values for.
@@ -456,6 +486,8 @@ final class AndroidClasses {
         JAVA_PROPERTIES.put("file.separator", "/");
         JAVA_PROPERTIES.put("path.separator", ":");
         JAVA_PROPERTIES.put("line.separator", "\n");
+        JAVA_PROPERTIES.put("user.dir", "/");
+        JAVA_PROPERTIES.put("user.home", "");
         for (String protocol : new String[]{"http", "https"}) { // only the settings of a network can have a proxy
             JAVA_PROPERTIES.put(protocol + ".proxyHost", null);
             JAVA_PROPERTIES.put(protocol + ".proxyPort", null);
@@ -473,6 +505,8 @@ final class AndroidClasses {
         switch (name) {
             case "java.vm.version":
                 return getSyscallHandler(vm).getSdk() < 21 ? "1.6.0" : "2.1.0";
+            case TEMPORARY_DIRECTORY:
+                return vm.getPackageName() == null ? "/tmp" : vm.runningApp.createDirectory(vm.runningApp.getDataDirectory("cache"));
             case "os.name":
                 return "Linux";
             case "os.version":
@@ -528,6 +562,14 @@ final class AndroidClasses {
         }
     }
 
+    private static final Map<String, Class<?>> STREAMS = new HashMap<>();
+
+    static {
+        for (Class<?> type : new Class<?>[]{FileInputStream.class, FileOutputStream.class, FileReader.class, FileWriter.class}) {
+            STREAMS.put(type.getName().replace('.', '/'), type);
+        }
+    }
+
     static DvmObject<?> newObject(BaseVM vm, DvmClass dvmClass, String signature, VarArg args) {
         switch (signature) {
             case "java/lang/Integer-><init>(I)V":
@@ -540,9 +582,24 @@ final class AndroidClasses {
                 return dvmClass.newObject(new File(getString(args, 0), getString(args, 1)));
             case "java/io/File-><init>(Ljava/io/File;Ljava/lang/String;)V":
                 return dvmClass.newObject(new File((File) args.getObjectArg(0).getValue(), getString(args, 1)));
-            default:
-                return (DvmObject<?>) JavaClasses.call(vm, null, getMethod(signature, args), args);
         }
+        Class<?> stream = STREAMS.get(dvmClass.getClassName());
+        if (stream == null) {
+            return (DvmObject<?>) JavaClasses.call(vm, null, getMethod(signature, args), args);
+        }
+        String types = signature.substring(signature.indexOf('('));
+        File file;
+        switch (types.replace("Z)", ")")) {
+            case "(Ljava/lang/String;)V":
+                file = new File(getString(args, 0));
+                break;
+            case "(Ljava/io/File;)V":
+                file = (File) args.getObjectArg(0).getValue();
+                break;
+            default:
+                throw unsupported(signature);
+        }
+        return JavaFiles.open(vm, stream, file, types.contains("Z)") && args.getIntArg(1) != 0);
     }
 
     /**
@@ -615,6 +672,12 @@ final class AndroidClasses {
                 return dvmClass;
             case "java/io/File->separator:Ljava/lang/String;":
                 return new StringObject(vm, "/");
+            case "java/io/File->pathSeparator:Ljava/lang/String;":
+                return new StringObject(vm, ":");
+            case "java/io/File->separatorChar:C":
+                return '/';
+            case "java/io/File->pathSeparatorChar:C":
+                return ':';
         }
         switch (dvmClass.getClassName()) {
             case "android/os/Build":
@@ -734,7 +797,7 @@ final class AndroidClasses {
         if ("android/content/pm/PackageInfo->versionCode:I".equals(signature)) {
             return (int) vm.getVersionCode();
         }
-        if (WRAPPER_VALUES.contains(signature)) {
+        if ("java/io/FileDescriptor->descriptor:I".equals(signature) || WRAPPER_VALUES.contains(signature)) {
             return object.getValue();
         }
         throw unsupported(signature);
