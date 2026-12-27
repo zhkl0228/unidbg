@@ -3,7 +3,7 @@
 #import "security_vectors.h"
 
 // What newer systems added to SecureTransport, and the passwords that an app shares with Safari. A client and a server in this
-// process have a connection of two buffers. The functions up to tls_configurations return 0 on macOS as well. For the others
+// process have a connection of two buffers. The functions up to tls_aes_gcm return 0 on macOS as well. For the others
 // of TLS it does something else, as told there.
 
 #define API __attribute__((visibility("default")))
@@ -309,21 +309,22 @@ static int configure(CFStringRef configuration, int version, NSArray *expected, 
 
 API int tls_configurations() {
   @autoreleasepool {
+    NSArray *gcm = @[@(TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384), @(TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256)];
     NSArray *secret = @[@(TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256), @(TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA), @(TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA)];
     NSArray *rsa = @[@(TLS_RSA_WITH_AES_256_CBC_SHA), @(TLS_RSA_WITH_AES_128_CBC_SHA)], *triple_des = @[@(SSL_RSA_WITH_3DES_EDE_CBC_SHA)];
     NSArray *dhe = @[@(TLS_DHE_RSA_WITH_AES_256_CBC_SHA), @(TLS_DHE_RSA_WITH_AES_128_CBC_SHA)], *rc4 = @[@(TLS_ECDHE_RSA_WITH_RC4_128_SHA), @(SSL_RSA_WITH_RC4_128_SHA)];
     NSArray *anonymous = @[@(TLS_DH_anon_WITH_AES_256_CBC_SHA), @(TLS_DH_anon_WITH_AES_128_CBC_SHA)];
 #define AND(array) arrayByAddingObjectsFromArray:array
     for (NSString *name in @[ID(kSSLSessionConfig_default), ID(kSSLSessionConfig_legacy), ID(kSSLSessionConfig_RC4_fallback), ID(kSSLSessionConfig_3DES_fallback)]) {
-      CONFIGURE((__bridge CFStringRef) name, 0x303, [[secret AND(rsa)] AND(triple_des)], [[dhe AND(rc4)] AND(anonymous)]);
+      CONFIGURE((__bridge CFStringRef) name, 0x303, [[[gcm AND(secret)] AND(rsa)] AND(triple_des)], [[dhe AND(rc4)] AND(anonymous)]);
     }
     for (NSString *name in @[ID(kSSLSessionConfig_TLSv1_fallback), ID(kSSLSessionConfig_TLSv1_RC4_fallback), ID(kSSLSessionConfig_TLSv1_3DES_fallback)]) {
       CONFIGURE((__bridge CFStringRef) name, 0x301, [[secret AND(rsa)] AND(triple_des)], [[dhe AND(rc4)] AND(anonymous)]);
     }
-    CONFIGURE(kSSLSessionConfig_standard, 0x303, [secret AND(rsa)], [[[dhe AND(rc4)] AND(triple_des)] AND(anonymous)]);
-    CONFIGURE(kSSLSessionConfig_ATSv1_noPFS, 0x303, [secret AND(rsa)], [[[dhe AND(rc4)] AND(triple_des)] AND(anonymous)]);
-    CONFIGURE(kSSLSessionConfig_ATSv1, 0x303, secret, [[[[dhe AND(rc4)] AND(triple_des)] AND(anonymous)] AND(rsa)]);
-    CONFIGURE(kSSLSessionConfig_legacy_DHE, 0x303, [[secret AND(dhe)] AND(rsa)], [rc4 AND(anonymous)]);
+    CONFIGURE(kSSLSessionConfig_standard, 0x303, [[gcm AND(secret)] AND(rsa)], [[[dhe AND(rc4)] AND(triple_des)] AND(anonymous)]);
+    CONFIGURE(kSSLSessionConfig_ATSv1_noPFS, 0x303, [[gcm AND(secret)] AND(rsa)], [[[dhe AND(rc4)] AND(triple_des)] AND(anonymous)]);
+    CONFIGURE(kSSLSessionConfig_ATSv1, 0x303, [gcm AND(secret)], [[[[dhe AND(rc4)] AND(triple_des)] AND(anonymous)] AND(rsa)]);
+    CONFIGURE(kSSLSessionConfig_legacy_DHE, 0x303, [[[gcm AND(secret)] AND(dhe)] AND(rsa)], [rc4 AND(anonymous)]);
     CONFIGURE(kSSLSessionConfig_anonymous, 0x303, anonymous, [[[secret AND(dhe)] AND(rc4)] AND(rsa)]);
 
     make_sides();
@@ -340,6 +341,108 @@ API int tls_configurations() {
 }
 
 #pragma mark Not as on macOS
+
+/** Sends so many bytes, which may need more than one record. */
+static BOOL transfer_bytes(Side *from, Side *to, size_t size) {
+  NSMutableData *data = [NSMutableData dataWithLength:size], *received = [NSMutableData dataWithLength:size];
+  for (size_t i = 0; i < size; i++) {
+    ((uint8_t *) data.mutableBytes)[i] = i * 7 + size;
+  }
+  size_t count = 0, all = 0;
+  if (SSLWrite(from->context, data.bytes, size, &count) != errSecSuccess || count != size) {
+    return NO;
+  }
+  while (all < size && SSLRead(to->context, received.mutableBytes + all, size - all, &count) == errSecSuccess) {
+    all += count;
+  }
+  return all == size && [received isEqual:data];
+}
+
+static OSStatus handshake_with(SSLCipherSuite suite, SSLProtocol client_version, SSLProtocol server_version) {
+  make_sides();
+  SSLSetProtocolVersionMax(client->context, client_version);
+  SSLSetProtocolVersionMax(server->context, server_version);
+  if (suite) {
+    SSLSetEnabledCiphers(client->context, &suite, 1);
+    SSLSetEnabledCiphers(server->context, &suite, 1);
+  }
+  return handshake();
+}
+
+static SSLCipherSuite suite_of(Side *side) {
+  SSLCipherSuite suite = 0;
+  SSLGetNegotiatedCipher(side->context, &suite);
+  return suite;
+}
+
+/** The suites with AES-GCM, which are for TLS 1.2 only. */
+API int tls_aes_gcm() {
+  @autoreleasepool {
+    const SSLCipherSuite suites[] = {TLS_RSA_WITH_AES_256_GCM_SHA384, TLS_RSA_WITH_AES_128_GCM_SHA256};
+    for (int i = 0; i < 2; i++) {
+      CHECK(handshake_with(suites[i], kTLSProtocol12, kTLSProtocol12) == errSecSuccess);
+      CHECK(suite_of(client) == suites[i] && suite_of(server) == suites[i]);
+      CHECK(transfer(client, server, "to the server") && transfer(server, client, "to the client"));
+      const size_t sizes[] = {1, 15, 16, 17, 16384, 16385, 50000};
+      for (int j = 0; j < 7; j++) {
+        CHECK(transfer_bytes(client, server, sizes[j]) && transfer_bytes(server, client, sizes[j]));
+      }
+      // A record has 8 bytes of the nonce before the data and a tag of 16 behind it
+      NSUInteger before = client->sent.length;
+      CHECK(transfer_bytes(client, server, 10) && client->sent.length - before == 5 + 8 + 10 + 16);
+      const uint8_t *record = (const uint8_t *) client->sent.bytes + before;
+      CHECK(record[0] == 23 && number(record + 1) == 0x303 && number(record + 3) == 8 + 10 + 16);
+    }
+
+    size_t count;
+    char buffer[10];
+    CHECK(SSLWrite(client->context, "changed", 7, &count) == errSecSuccess); // on its way
+    ((uint8_t *) server->received.mutableBytes)[5 + 8]++;
+    CHECK(SSLRead(server->context, buffer, sizeof buffer, &count) == errSSLDecryptionFail && count == 0);
+    CHECK(SSLRead(server->context, buffer, sizeof buffer, &count) == errSSLClosedAbort);
+
+    // Not for a client that ends with TLS 1.1
+    CHECK(handshake_with(0, kTLSProtocol11, kTLSProtocol12) == errSecSuccess);
+    for (id suite in suites_of(client)) {
+      int number = [suite intValue];
+      CHECK(number < 0x9c || number > 0xa7);
+      CHECK(number < 0xc02b || number > 0xc032);
+    }
+    CHECK(transfer(client, server, "to the server") && transfer(server, client, "to the client"));
+    return 0;
+  }
+}
+
+/** What the two agree on when nobody has set anything. That of macOS takes a suite with ECDHE, which a server of iOS 7.1 cannot. */
+API int tls_chosen_suite() {
+  @autoreleasepool {
+    CHECK(handshake_with(0, kTLSProtocol12, kTLSProtocol12) == errSecSuccess);
+    CHECK(suite_of(client) == TLS_RSA_WITH_AES_256_GCM_SHA384);
+    NSArray *offered = suites_of(client);
+    NSUInteger first = [offered[0] intValue] == TLS_EMPTY_RENEGOTIATION_INFO_SCSV;
+    CHECK([offered[first] intValue] == TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384);
+    CHECK([offered[first + 1] intValue] == TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256);
+    CHECK([[NSSet setWithArray:offered] count] == offered.count);
+
+    // One that both have, but not in the version that they agree on: macOS takes it nevertheless
+    CHECK(handshake_with(TLS_RSA_WITH_AES_128_GCM_SHA256, kTLSProtocol12, kTLSProtocol11) == errSSLNegotiation);
+    // SHA-256 is for TLS 1.2 as well, but a client offers it always
+    CHECK(handshake_with(0, kTLSProtocol12, kTLSProtocol1) == errSecSuccess);
+    CHECK(suite_of(client) == TLS_RSA_WITH_AES_128_CBC_SHA && suite_of(server) == TLS_RSA_WITH_AES_128_CBC_SHA);
+    CHECK(transfer(client, server, "to the server") && transfer(server, client, "to the client"));
+
+    size_t supported = 0, enabled = 0;
+    make_sides();
+    SSLGetNumberSupportedCiphers(client->context, &supported);
+    SSLCipherSuite suites[100];
+    CHECK(supported == 72 && SSLGetSupportedCiphers(client->context, suites, &supported) == errSecSuccess && supported == 72);
+    CHECK(suites[71] == SSL_RSA_WITH_NULL_MD5);
+    supported = 71;
+    CHECK(SSLGetSupportedCiphers(client->context, suites, &supported) == errSSLBufferOverflow);
+    CHECK(SSLGetNumberEnabledCiphers(client->context, &enabled) == errSecSuccess && enabled == 72 && [enabled_suites(client->context) count] == 72);
+    return 0;
+  }
+}
 
 /** There a server never answers, so that the client knows of no protocol. */
 API int tls_chosen_protocol() {

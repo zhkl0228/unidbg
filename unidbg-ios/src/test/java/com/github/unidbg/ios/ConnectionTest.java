@@ -3,6 +3,7 @@ package com.github.unidbg.ios;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsParameters;
 import com.sun.net.httpserver.HttpsServer;
 import org.apache.commons.io.IOUtils;
 import org.junit.After;
@@ -11,6 +12,7 @@ import org.junit.Test;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
@@ -35,6 +37,7 @@ public class ConnectionTest extends AbstractNativeTest {
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private HttpServer server;
     private HttpsServer secureServer;
+    private volatile String suite; // the only one that the server takes, null for those that Java does
     private final Set<String> clients = ConcurrentHashMap.newKeySet(); // what the headers of the requests say of it
 
     public ConnectionTest() {
@@ -46,7 +49,16 @@ public class ConnectionTest extends AbstractNativeTest {
         InetSocketAddress address = new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0);
         server = HttpServer.create(address, 0);
         secureServer = HttpsServer.create(address, 0);
-        secureServer.setHttpsConfigurator(new HttpsConfigurator(createContext()));
+        secureServer.setHttpsConfigurator(new HttpsConfigurator(createContext()) {
+            @Override
+            public void configure(HttpsParameters params) {
+                SSLParameters parameters = getSSLContext().getDefaultSSLParameters();
+                if (suite != null) {
+                    parameters.setCipherSuites(new String[]{suite});
+                }
+                params.setSSLParameters(parameters);
+            }
+        });
         for (HttpServer each : new HttpServer[]{server, secureServer}) {
             each.setExecutor(executor);
             each.createContext("/", this::answer);
@@ -131,6 +143,17 @@ public class ConnectionTest extends AbstractNativeTest {
     public void secureRequests() throws IOException {
         arguments = new Object[]{secureServer.getAddress().getPort()};
         check("connection_secure");
+    }
+
+    /**
+     * Many servers know no other suites than these with TLS 1.2, which iOS 7.1 did not have.
+     */
+    @Test
+    public void aesGcm() throws IOException {
+        for (String name : new String[]{"TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256"}) {
+            suite = name;
+            secureRequests();
+        }
     }
 
     @Test

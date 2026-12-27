@@ -1,4 +1,5 @@
 #import "security.h"
+#import "secure_transport.h"
 
 // What newer systems added to SecureTransport, which they build on coreTLS. That of iOS 7.1 knows no extension of TLS but
 // those that it needs itself. So ../repairs/Security.s lets it call made_message and read_message.
@@ -6,24 +7,10 @@
 #pragma mark Inside Security of iOS 7.1.2
 
 typedef struct {
-  size_t length;
-  uint8_t *data; // of malloc
-} Buffer; // SSLBuffer
-
-typedef struct {
-  uint32_t type, version;
-  Buffer contents; // with the header of the message
-} Record; // SSLRecord
-
-typedef struct {
   uint32_t type;
   Buffer contents; // without a header
 } Message; // SSLHandshakeMsg
 
-#define LIBRARY ((char *) SSLHandshake - 0x1daa4)
-#define FIELD(context, type, offset) (*(type *) ((char *) (context) + (offset)))
-#define IS_DATAGRAM(context) FIELD(context, bool, 72)
-#define IS_CLIENT(context) (FIELD(context, uint32_t, 76) == kSSLClientSide)
 #define EXTENSIONS(context) FIELD(context, Extensions *, 0x520)
 
 static OSStatus fatal_alert(int alert, SSLContextRef context) {
@@ -237,9 +224,8 @@ static OSStatus read_message(const Message *message, SSLContextRef context) {
 }
 
 __attribute__((constructor)) static void set_functions() {
-  void **functions = (void **) (LIBRARY + 0x67000);
-  functions[0] = made_message;
-  functions[1] = read_message;
+  FUNCTIONS[MADE_MESSAGE] = made_message;
+  FUNCTIONS[READ_MESSAGE] = read_message;
 }
 
 OSStatus SSLSetALPNProtocols(SSLContextRef context, CFArrayRef protocols) {
@@ -381,7 +367,7 @@ OSStatus SSLSetSessionConfig(SSLContextRef context, CFStringRef config) {
       SSLSetProtocolVersionMin(context, configurations[i].min);
       SSLSetProtocolVersionMax(context, configurations[i].max);
     }
-    return SSLSetEnabledCiphers(context, enabled, count); // it leaves out those with GCM, which iOS 7.1 does not know
+    return SSLSetEnabledCiphers(context, enabled, count);
   }
   return errSecParam;
 }

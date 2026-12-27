@@ -240,9 +240,10 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
 (`configd`, `notifyd`, `securityd`, the routes), as far as a program needed it:
 
 - What newer systems added to `Security` is in `libsecurity_additions` (`src/main/native/ios/foundation`). The TLS below is
-  that of iOS 7.1.2: up to TLS 1.2, without GCM, session tickets and a stapled answer of OCSP, for which there are functions
-  that change nothing. `SSLSetSessionConfig` leaves these suites out, and a client that falls back to TLS 1.0 does not tell so
-  (`TLS_FALLBACK_SCSV`). A server has neither ECDHE nor a way to ask for another handshake.
+  that of iOS 7.1.2 with the suites that have AES-GCM: up to TLS 1.2, without session tickets and a stapled answer of OCSP,
+  for which there are functions that change nothing. A client that falls back to TLS 1.0 does not tell so
+  (`TLS_FALLBACK_SCSV`), and knows neither X25519 nor signatures of RSA-PSS and of ECDSA with SHA-384. A server has neither
+  ECDHE nor a way to ask for another handshake.
   With datagrams of 64 bytes, the least that `SSLSetMaxDatagramRecordSize` takes, it fails with -1, as on macOS.
 - Safari has no passwords to share with an app, and nobody is there to agree to keep one (`SecAddSharedWebCredential`).
 - The policies that a certificate is checked with are those of iOS 7.1.2. Newer systems refuse a server whose name is only the

@@ -25,4 +25,4 @@ function build() {
 
 build libcorefoundation_additions.dylib core_foundation.m CoreFoundation constants.c
 build libfoundation_additions.dylib foundation.m Foundation foundation_constants.c session.m dates.m files.m json.m collections.m operations.m data.m urls.m regular_expressions.m more.m "$objects"/*.o -framework CoreFoundation -framework CFNetwork -licucore
-build libsecurity_additions.dylib security.m Security security_keys.m secure_transport.m shared_credentials.m -framework Foundation -framework CoreFoundation
+build libsecurity_additions.dylib security.m Security security_keys.m secure_transport.m tls_records.c shared_credentials.m -framework Foundation -framework CoreFoundation

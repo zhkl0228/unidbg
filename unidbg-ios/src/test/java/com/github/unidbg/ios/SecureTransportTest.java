@@ -57,6 +57,16 @@ public class SecureTransportTest extends AbstractNativeTest {
     }
 
     @Test
+    public void aesGcm() throws IOException {
+        check("tls_aes_gcm");
+    }
+
+    @Test
+    public void chosenSuite() throws IOException {
+        check("tls_chosen_suite");
+    }
+
+    @Test
     public void errors() throws IOException {
         check("tls_errors");
     }
