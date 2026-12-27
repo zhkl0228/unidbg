@@ -1,13 +1,16 @@
 package com.github.unidbg.ios;
 
 import com.github.unidbg.EmulatorBuilder;
+import com.github.unidbg.UnidbgHome;
 import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.ios.firmware.Firmware;
 import com.github.unidbg.ios.ipa.IpaLoader;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 public class DarwinEmulatorBuilder extends EmulatorBuilder<ARMEmulator<DarwinFileIO>> {
 
@@ -34,16 +37,27 @@ public class DarwinEmulatorBuilder extends EmulatorBuilder<ARMEmulator<DarwinFil
 
     /**
      * Takes the libraries of the system and their files from the firmware of a device, in place of those of iOS 7.1 that unidbg has.
-     *
-     * @param directory with the files of iOS 12 for arm64 at their paths, which native/ios/shared_cache/extract_firmware.sh takes
-     *                  out of an IPSW. The libraries are all in System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64.
+     * The first time that it is needed this downloads it from Apple, and shows on the console how far that is. The files are
+     * kept in <code>~/.unidbg/firmware</code>, see {@link UnidbgHome}.
      */
-    public DarwinEmulatorBuilder setFirmware(File directory) {
+    public DarwinEmulatorBuilder setFirmware(Firmware firmware) {
+        return setFirmware(firmware::getFiles);
+    }
+
+    /**
+     * Like {@link #setFirmware(Firmware)} without a download.
+     *
+     * @param file an IPSW of one of the systems that {@link Firmware} knows, which is unpacked once, or a directory with its files
+     */
+    public DarwinEmulatorBuilder setFirmware(File file) {
+        return setFirmware(() -> Firmware.getFiles(file));
+    }
+
+    private DarwinEmulatorBuilder setFirmware(Supplier<File> files) {
         if (!is64Bit) {
             throw new UnsupportedOperationException("The firmware of a 32-bit system");
         }
-        envList.add(DarwinARM64Emulator.FIRMWARE_ENV + directory.getAbsolutePath());
-        return this;
+        return addEnv(DarwinARM64Emulator.FIRMWARE_ENV + files.get());
     }
 
     @Override

@@ -3,6 +3,7 @@ package com.github.unidbg.ios;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.ios.firmware.Firmware;
 import com.github.unidbg.ios.mach.Telephony;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.unix.UnixSyscallHandler;
@@ -18,8 +19,8 @@ import java.util.UUID;
 import static org.junit.Assume.assumeNotNull;
 
 /**
- * The libraries of iOS 12.5.8, which -Dtest.firmware=DIRECTORY names: that of native/ios/shared_cache/extract_firmware.sh. The
- * functions are in src/test/native/firmware.m, and in what other tests have for systems up to that one.
+ * The libraries of iOS 12.5.8. They are too large for every run, so -Dtest.firmware names the IPSW or the directory with its files.
+ * The functions are in src/test/native/firmware.m, and in what other tests have for systems up to that one.
  */
 public class FirmwareTest extends AbstractNativeTest {
 
@@ -40,7 +41,7 @@ public class FirmwareTest extends AbstractNativeTest {
 
     @Override
     Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        return new DarwinARM64Emulator(processName, null, Collections.singletonList(factory), DarwinARM64Emulator.FIRMWARE_ENV + new File(FIRMWARE).getAbsolutePath()) {
+        return new DarwinARM64Emulator(processName, null, Collections.singletonList(factory), DarwinARM64Emulator.FIRMWARE_ENV + Firmware.getFiles(new File(FIRMWARE))) {
             @Override
             protected UnixSyscallHandler<DarwinFileIO> createSyscallHandler(SvcMemory svcMemory) {
                 ARM64SyscallHandler handler = new ARM64SyscallHandler(svcMemory) {

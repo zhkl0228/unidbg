@@ -6,6 +6,7 @@ import com.github.unidbg.AppBuilder;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.ios.firmware.Firmware;
 import com.github.unidbg.ios.ipa.IpaLoader;
 import com.github.unidbg.ios.ipa.IpaLoader64;
 import com.github.unidbg.ios.ipa.LoadedIpa;
@@ -77,10 +78,17 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
         }
 
         /**
+         * @see DarwinEmulatorBuilder#setFirmware(Firmware)
+         */
+        public Builder setFirmware(Firmware firmware) {
+            return addEnv(DarwinARM64Emulator.FIRMWARE_ENV + firmware.getFiles());
+        }
+
+        /**
          * @see DarwinEmulatorBuilder#setFirmware(File)
          */
-        public Builder setFirmware(File directory) {
-            return addEnv(DarwinARM64Emulator.FIRMWARE_ENV + directory.getAbsolutePath());
+        public Builder setFirmware(File file) {
+            return addEnv(DarwinARM64Emulator.FIRMWARE_ENV + Firmware.getFiles(file));
         }
 
         public DarwinApp open() {

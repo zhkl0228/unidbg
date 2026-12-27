@@ -1,0 +1,83 @@
+package com.github.unidbg.ios.firmware;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+/**
+ * A file that the file system has packed (decmpfs): into an attribute when it is small, or into the resource fork.
+ */
+final class CompressedFile {
+
+    static final String ATTRIBUTE = "com.apple.decmpfs";
+    static final String RESOURCE_FORK = "com.apple.ResourceFork";
+
+    private static final int SIGNATURE = 0x636d7066; // fpmc
+    private static final int HEADER_SIZE = 16;
+
+    private static final int ZLIB_ATTRIBUTE = 3;
+    private static final int ZLIB_RESOURCE_FORK = 4;
+
+    private static final int BLOCK_SIZE = 0x10000;
+    private static final byte NOT_PACKED = (byte) 0xff; // before a block that zlib would not make smaller
+
+    private final byte[] packed; // of the attribute
+    private final int type;
+    private final long size;
+
+    /**
+     * @param value of the attribute, with its flags and size first
+     */
+    CompressedFile(ByteBuffer value) throws IOException {
+        value.position(4);
+        ByteBuffer header = value.slice().order(ByteOrder.LITTLE_ENDIAN);
+        if (header.getInt(0) != SIGNATURE) {
+            throw new IOException("Compressed file with the signature 0x" + Integer.toHexString(header.getInt(0)));
+        }
+        this.type = header.getInt(4);
+        this.size = header.getLong(8);
+        this.packed = new byte[(value.getShort(2) & 0xffff) - HEADER_SIZE];
+        header.position(HEADER_SIZE);
+        header.get(packed);
+    }
+
+    long getSize() {
+        return size;
+    }
+
+    void write(byte[] resourceFork, OutputStream out) throws IOException {
+        switch (type) {
+            case ZLIB_ATTRIBUTE:
+                out.write(Packed.inflate(packed, 0, packed.length, (int) size, false));
+                break;
+            case ZLIB_RESOURCE_FORK:
+                writeBlocks(resourceFork, out);
+                break;
+            default:
+                throw new IOException("Compressed file of type " + type + " with " + size + " bytes");
+        }
+    }
+
+    private void writeBlocks(byte[] resourceFork, OutputStream out) throws IOException {
+        ByteBuffer fork = ByteBuffer.wrap(resourceFork);
+        int start = fork.getInt(0) + 4; // of the resource, after its size
+        fork.order(ByteOrder.LITTLE_ENDIAN);
+        int count = fork.getInt(start);
+        if (count != (size + BLOCK_SIZE - 1) / BLOCK_SIZE) {
+            throw new IOException("Compressed file of " + size + " bytes has " + count + " blocks");
+        }
+        for (int i = 0; i < count; i++) {
+            int entry = start + 4 + i * 8;
+            int offset = start + fork.getInt(entry);
+            int length = fork.getInt(entry + 4);
+            int blockSize = (int) Math.min(BLOCK_SIZE, size - (long) i * BLOCK_SIZE);
+            if (resourceFork[offset] == NOT_PACKED && length == blockSize + 1) {
+                out.write(resourceFork, offset + 1, blockSize);
+            } else {
+                out.write(Packed.inflate(resourceFork, offset, length, blockSize, false));
+            }
+        }
+    }
+
+}
