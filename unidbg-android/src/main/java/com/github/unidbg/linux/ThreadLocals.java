@@ -11,6 +11,7 @@ import unicorn.ArmConst;
 import unicorn.UnicornConst;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +44,7 @@ public class ThreadLocals {
          */
         static final Segment NONE = new Segment(0, null, 0, 0, 0);
 
-        private final int id;
+        final int id;
         final UnidbgPointer image;
         final int imageSize;
         final int size;
@@ -226,6 +227,14 @@ public class ThreadLocals {
 
     private UnidbgPointer getThreadPointer() {
         return UnidbgPointer.register(emulator, emulator.is64Bit() ? Arm64Const.UC_ARM64_REG_TPIDR_EL0 : ArmConst.UC_ARM_REG_C13_C0_3);
+    }
+
+    /**
+     * @return where the thread that runs has the variables, null when it has not used one yet
+     */
+    UnidbgPointer findBlock(Segment segment) {
+        UnidbgPointer thread = getThreadPointer();
+        return segment.threadOffset == 0 ? blocks.getOrDefault(thread.peer, Collections.emptyMap()).get(segment) : thread.share(segment.threadOffset, 0);
     }
 
     /**

@@ -1,8 +1,12 @@
 package com.github.unidbg.linux.android.dvm.apk;
 
 import com.github.unidbg.AndroidEmulator;
+import com.github.unidbg.Module;
+import com.github.unidbg.arm.TestBackends;
+import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
+import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.spi.LibraryFile;
 import org.apache.commons.io.FileUtils;
@@ -15,6 +19,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -64,8 +70,37 @@ public class SplitApkTest {
         }
     }
 
-    /** The manifest and the resource table of one of the samples, with files that have their path as content. */
+    /** The function is in src/test/native/android/dynamic_libraries.c */
+    @Test
+    public void librariesOfNativeCode() throws IOException {
+        for (boolean is64Bit : new boolean[]{true, false}) {
+            String libs = "lib/" + (is64Bit ? "arm64-v8a/" : "armeabi-v7a/");
+            Map<String, byte[]> files = new LinkedHashMap<>();
+            for (String name : new String[]{"libdynamic_libraries.so", "libplugin.so", "libplugin_user.so"}) {
+                files.put(libs + name, FileUtils.readFileToByteArray(new File("src/test/native/android/libs/" + libs.substring("lib/".length()) + name)));
+            }
+            File apk = createApk("app" + (is64Bit ? "64" : "32") + ".apk", "no_resources", files);
+            for (BackendFactory factory : TestBackends.of(is64Bit)) {
+                AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
+                try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
+                    emulator.getMemory().setLibraryResolver(new AndroidResolver(23));
+                    Module module = emulator.createDalvikVM(apk).loadLibrary("dynamic_libraries", true).getModule();
+                    assertEquals(11111, module.callFunction(emulator, "of_app").intValue());
+                }
+            }
+        }
+    }
+
     private File createApk(String name, String sample, String... paths) throws IOException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        for (String path : paths) {
+            files.put(path, path.getBytes(StandardCharsets.UTF_8));
+        }
+        return createApk(name, sample, files);
+    }
+
+    /** The manifest and the resource table of one of the samples, with more files. */
+    private File createApk(String name, String sample, Map<String, byte[]> files) throws IOException {
         File file = folder.newFile(name);
         try (ZipFile zip = new ZipFile(ApkManifestTest.getApk(sample)); ZipOutputStream out = new ZipOutputStream(FileUtils.openOutputStream(file))) {
             for (Enumeration<? extends ZipEntry> entries = zip.entries(); entries.hasMoreElements(); ) {
@@ -73,9 +108,9 @@ public class SplitApkTest {
                 out.putNextEntry(new ZipEntry(entry.getName()));
                 IOUtils.copy(zip.getInputStream(entry), out);
             }
-            for (String path : paths) {
-                out.putNextEntry(new ZipEntry(path));
-                out.write(path.getBytes(StandardCharsets.UTF_8));
+            for (Map.Entry<String, byte[]> entry : files.entrySet()) {
+                out.putNextEntry(new ZipEntry(entry.getKey()));
+                out.write(entry.getValue());
             }
         }
         return file;

@@ -4,25 +4,25 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.Svc;
 import com.github.unidbg.Symbol;
+import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.linux.AndroidElfLoader;
 import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.linux.BionicLinker;
+import com.github.unidbg.linux.DynamicLinker;
+import com.github.unidbg.linux.LinkerException;
 import com.github.unidbg.linux.LinuxModule;
-import com.github.unidbg.memory.Memory;
-import com.github.unidbg.memory.MemoryBlock;
+import com.github.unidbg.linux.LoadOptions;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.Dlfcn;
 import com.sun.jna.Pointer;
-import net.fornwall.jelf.ElfDynamicStructure;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -36,22 +36,75 @@ abstract class AndroidLD extends Dlfcn {
         long call(Emulator<?> emulator);
     }
 
+    /**
+     * Has native code call other functions before it returns.
+     */
+    interface CallingFunction {
+        /**
+         * @return what the function returns after the calls
+         */
+        long call(Emulator<?> emulator, Calls calls);
+    }
+
+    /**
+     * Functions to call one after the other, which are on the stack for that: up to three arguments and the address. The
+     * last entry has no address, and the result in place of the first argument.
+     */
+    static final class Calls {
+
+        private static final int SIZE = 4;
+
+        private final List<long[]> calls = new ArrayList<>();
+
+        void add(long function, Number... arguments) {
+            long[] call = new long[SIZE];
+            for (int i = 0; i < arguments.length; i++) {
+                call[i] = arguments[i].longValue();
+            }
+            call[SIZE - 1] = function;
+            calls.add(call);
+        }
+
+        private void push(Emulator<?> emulator, long result) {
+            add(0, result);
+            int pointerSize = emulator.getPointerSize();
+            UnidbgPointer pointer = allocateStack(emulator, (long) calls.size() * SIZE * pointerSize);
+            for (long[] call : calls) {
+                for (long value : call) {
+                    pointer.setPointer(0, UnidbgPointer.pointer(emulator, value));
+                    pointer = pointer.share(pointerSize, 0);
+                }
+            }
+        }
+    }
+
+    private static UnidbgPointer allocateStack(Emulator<?> emulator, long size) {
+        UnidbgPointer sp = emulator.getContext().getStackPointer();
+        sp = sp.share(-ARM.alignSize(size, 16), 0);
+        emulator.getBackend().reg_write(emulator.is64Bit() ? Arm64Const.UC_ARM64_REG_SP : ArmConst.UC_ARM_REG_SP, sp.peer);
+        return sp;
+    }
+
+    static long call(Emulator<?> emulator, CallingFunction function) {
+        Calls calls = new Calls();
+        long result = function.call(emulator, calls);
+        calls.push(emulator, result);
+        return result;
+    }
+
+    private final SvcMemory svcMemory;
+
     AndroidLD(SvcMemory svcMemory) {
         super(svcMemory);
+        this.svcMemory = svcMemory;
     }
 
     abstract Svc createSvc(Function function);
 
     /**
-     * After the function there are addresses on the stack to call one after the other, a zero, and the value to return.
+     * @param untilResult whether the first function that does not return 0 is the last one, whose result it returns
      */
-    abstract Svc createDlopenSvc(Function function);
-
-    /**
-     * After {@link PhdrIterator#start} there are groups of a callback and its three arguments on the stack, and a zero.
-     * They are called until one does not return 0, then comes {@link PhdrIterator#finish}.
-     */
-    abstract Svc createIterateSvc(PhdrIterator iterator);
+    abstract Svc createCallingSvc(String name, CallingFunction function, boolean untilResult);
 
     @Override
     public final long hook(SvcMemory svcMemory, String libraryName, String symbolName, long old) {
@@ -68,18 +121,23 @@ abstract class AndroidLD extends Dlfcn {
     private Svc createSvc(String symbolName) {
         switch (symbolName) {
             case "dl_iterate_phdr":
-                return createIterateSvc(new PhdrIterator());
+                return createCallingSvc(symbolName, this::dl_iterate_phdr, true);
             case "dlerror":
                 return createSvc(emulator -> takeError());
             case "dlclose":
-                return createSvc(this::dlclose);
+                return createCallingSvc(symbolName, this::dlclose, false);
+            case "__loader_remove_thread_local_dtor":
+                return createCallingSvc(symbolName, this::removeThreadLocalDestructor, false);
             case "dlopen":
-                return createDlopenSvc(this::dlopen);
+                return createCallingSvc(symbolName, (emulator, calls) -> dlopen(emulator, calls, LoadOptions.NONE, 2), false);
+            case "android_dlopen_ext":
+                return createCallingSvc(symbolName, this::android_dlopen_ext, false);
             case "dladdr":
                 return createSvc(AndroidLD::dladdr);
             case "dlsym":
+                return createSvc(emulator -> dlsym(emulator, 2));
             case "dlvsym": // unidbg does not tell the versions of a symbol apart
-                return createSvc(this::dlsym);
+                return createSvc(emulator -> dlsym(emulator, 3));
             case "dl_unwind_find_exidx":
                 return createSvc(AndroidLD::dl_unwind_find_exidx);
             case "__tls_get_addr": // of libc.so, since Android 10
@@ -102,25 +160,41 @@ abstract class AndroidLD extends Dlfcn {
         return sdk == BionicLinker.SDK ? sdk : 0;
     }
 
-    private static UnidbgPointer push(Emulator<?> emulator, UnidbgPointer sp, Pointer value) {
-        sp = sp.share(-emulator.getPointerSize(), 0);
-        sp.setPointer(0, value);
-        return sp;
+    private static DynamicLinker getLinker(Emulator<?> emulator) {
+        return ((AndroidElfLoader) emulator.getMemory()).getDynamicLinker();
     }
 
-    private static void setStackPointer(Emulator<?> emulator, UnidbgPointer sp) {
-        emulator.getBackend().reg_write(emulator.is64Bit() ? Arm64Const.UC_ARM64_REG_SP : ArmConst.UC_ARM_REG_SP, sp.peer);
-    }
-
-    private long dlopen(Emulator<?> emulator) {
+    /**
+     * @param index of the argument in which libdl.so of Android 8 and later has it, which calls the function for others
+     */
+    private static long getCaller(Emulator<?> emulator, int index) {
         RegisterContext context = emulator.getContext();
-        Memory memory = emulator.getMemory();
+        Module module = emulator.getMemory().findModuleByAddress(context.getLR());
+        return module != null && "libdl.so".equals(module.name) ? context.getLongArg(index) : context.getLR();
+    }
+
+    private long android_dlopen_ext(Emulator<?> emulator, Calls calls) {
+        LoadOptions options;
+        try {
+            options = LoadOptions.read(emulator, emulator.getContext().getPointerArg(2));
+        } catch (LinkerException e) {
+            setError("dlopen failed: " + e.getMessage());
+            return 0;
+        }
+        return dlopen(emulator, calls, options, 3);
+    }
+
+    /**
+     * @param callerIndex see {@link #getCaller}
+     */
+    private long dlopen(Emulator<?> emulator, Calls calls, LoadOptions options, int callerIndex) {
+        RegisterContext context = emulator.getContext();
         Pointer path = context.getPointerArg(0);
         int flags = context.getIntArg(1);
 
         String filename;
         if (path == null) {
-            Module caller = memory.findModuleByAddress(context.getLR());
+            Module caller = emulator.getMemory().findModuleByAddress(getCaller(emulator, callerIndex));
             if (caller == null) {
                 throw new UnsupportedOperationException();
             }
@@ -128,61 +202,98 @@ abstract class AndroidLD extends Dlfcn {
         } else {
             filename = path.getString(0);
         }
-        if (log.isDebugEnabled()) {
-            log.debug("dlopen filename={}, flags={}, LR={}", filename, flags, context.getLRPointer());
-        }
+        log.debug("dlopen filename={}, flags={}, LR={}", filename, flags, context.getLRPointer());
 
-        UnidbgPointer sp = context.getStackPointer();
-        LinuxModule module = (LinuxModule) memory.dlopen(filename, false);
-        if (module == null) {
-            if (!"libnetd_client.so".equals(filename)) {
-                log.info("dlopen failed: {}, LR={}", filename, context.getLRPointer());
-            } else if (log.isDebugEnabled()) {
-                log.debug("dlopen failed: {}", filename);
+        LinuxModule module;
+        try {
+            module = getLinker(emulator).open(filename, flags, options, false);
+        } catch (LinkerException e) {
+            if ("libnetd_client.so".equals(filename)) {
+                log.debug("dlopen failed: {}", e.getMessage());
+            } else {
+                log.info("dlopen failed: {}, LR={}", e.getMessage(), context.getLRPointer());
             }
-            setError("Resolve library " + filename + " failed");
-            sp = push(emulator, sp, null); // return value
-            sp = push(emulator, sp, null); // NULL-terminated
-            setStackPointer(emulator, sp);
+            setError("dlopen failed: " + e.getMessage());
             return 0;
         }
 
         clearError();
-        sp = push(emulator, sp, UnidbgPointer.pointer(emulator, module.base)); // return value
-        sp = push(emulator, sp, null); // NULL-terminated
-        List<Long> initAddresses = module.takeInitAddresses(emulator);
-        Collections.reverse(initAddresses); // the last one pushed is the first one called
-        for (long initAddress : initAddresses) {
-            if (log.isDebugEnabled()) {
-                log.debug("[{}]PushInitFunction: 0x{}", module.name, Long.toHexString(initAddress));
-            }
-            sp = push(emulator, sp, UnidbgPointer.pointer(emulator, initAddress));
+        Number[] arguments = ((AndroidElfLoader) emulator.getMemory()).getInitArguments();
+        for (long initAddress : module.takeInitAddresses(emulator)) {
+            log.debug("[{}]PushInitFunction: 0x{}", module.name, Long.toHexString(initAddress));
+            calls.add(initAddress, arguments);
         }
-        setStackPointer(emulator, sp);
         return module.base;
     }
 
-    private long dlclose(Emulator<?> emulator) {
+    private long dlclose(Emulator<?> emulator, Calls calls) {
         long handle = UnidbgPointer.nativeValue(emulator.getContext().getPointerArg(0));
-        if (log.isDebugEnabled()) {
-            log.debug("dlclose handle=0x{}", Long.toHexString(handle));
-        }
-        if (emulator.getMemory().dlclose(handle)) {
+        log.debug("dlclose handle=0x{}", Long.toHexString(handle));
+        if (release(emulator, handle, calls)) {
             return 0;
         } else {
-            setError("dlclose 0x" + Long.toHexString(handle) + " failed");
+            setError("dlclose failed: invalid handle: 0x" + Long.toHexString(handle));
             return -1;
         }
     }
 
-    private long dlsym(Emulator<?> emulator) {
+    private UnidbgPointer unloadFunction;
+
+    private boolean release(Emulator<?> emulator, long handle, Calls calls) {
+        List<LinuxModule> unused = getLinker(emulator).release(handle);
+        if (unused == null) {
+            return false;
+        }
+        for (LinuxModule module : unused) {
+            for (long address : module.takeFiniAddresses(emulator)) {
+                calls.add(address);
+            }
+        }
+        if (unloadFunction == null) {
+            unloadFunction = svcMemory.registerSvc(createSvc(AndroidLD::unload));
+        }
+        for (LinuxModule module : unused) {
+            calls.add(unloadFunction.peer, module.base);
+        }
+        return true;
+    }
+
+    /**
+     * The last thing that dlclose does with a library.
+     */
+    private static long unload(Emulator<?> emulator) {
+        getLinker(emulator).unload(UnidbgPointer.nativeValue(emulator.getContext().getPointerArg(0)));
+        return 0;
+    }
+
+    /**
+     * A library stays as long as a thread has a destructor of it to call when it exits.
+     */
+    private long removeThreadLocalDestructor(Emulator<?> emulator, Calls calls) {
+        release(emulator, emulator.getMemory().findModuleByAddress(emulator.getContext().getPointerArg(0).peer).base, calls);
+        return 0;
+    }
+
+    /**
+     * @param callerIndex see {@link #getCaller}
+     */
+    private long dlsym(Emulator<?> emulator, int callerIndex) {
         RegisterContext context = emulator.getContext();
         long handle = UnidbgPointer.nativeValue(context.getPointerArg(0));
-        String symbolName = context.getPointerArg(1).getString(0);
-        if (log.isDebugEnabled()) {
-            log.debug("dlsym handle=0x{}, symbol={}, LR={}", Long.toHexString(handle), symbolName, context.getLRPointer());
+        if (handle == 0 && emulator.is32Bit()) { // RTLD_DEFAULT is -1 there
+            setError("dlsym library handle is null");
+            return 0;
         }
-        return dlsym(emulator, handle, symbolName);
+        String symbolName = context.getPointerArg(1).getString(0);
+        log.debug("dlsym handle=0x{}, symbol={}, LR={}", Long.toHexString(handle), symbolName, context.getLRPointer());
+        Symbol symbol = getLinker(emulator).findSymbol(handle, symbolName, getCaller(emulator, callerIndex));
+        if (symbol == null) {
+            log.info("Find symbol \"{}\" failed: handle=0x{}, LR={}", symbolName, Long.toHexString(handle), context.getLRPointer());
+            setError("undefined symbol: " + symbolName);
+            return 0;
+        }
+        clearError();
+        return symbol.getAddress();
     }
 
     private static long dladdr(Emulator<?> emulator) {
@@ -192,7 +303,7 @@ abstract class AndroidLD extends Dlfcn {
         if (log.isDebugEnabled()) {
             log.debug("dladdr addr=0x{}, info={}, LR={}", Long.toHexString(address), info, context.getLRPointer());
         }
-        Module module = emulator.getMemory().findModuleByAddress(address);
+        LinuxModule module = (LinuxModule) emulator.getMemory().findModuleByAddress(address);
         if (module == null) {
             return 0;
         }
@@ -200,7 +311,7 @@ abstract class AndroidLD extends Dlfcn {
         Symbol symbol = module.findClosestSymbolByAddress(address, true);
         SvcMemory svcMemory = emulator.getSvcMemory();
         int size = emulator.getPointerSize();
-        info.setPointer(0, module.createPathMemory(svcMemory)); // dli_fname
+        info.setPointer(0, module.createPathMemory(emulator)); // dli_fname
         info.setPointer(size, UnidbgPointer.pointer(emulator, module.base)); // dli_fbase
         info.setPointer(size * 2L, symbol == null ? null : symbol.createNameMemory(svcMemory)); // dli_sname
         info.setPointer(size * 3L, symbol == null ? null : UnidbgPointer.pointer(emulator, symbol.getAddress())); // dli_saddr
@@ -213,67 +324,41 @@ abstract class AndroidLD extends Dlfcn {
         return 0;
     }
 
-    static class PhdrIterator {
+    private static final int ANDROID_11 = 30;
 
-        private MemoryBlock block;
+    private long dl_iterate_phdr(Emulator<?> emulator, Calls calls) {
+        RegisterContext context = emulator.getContext();
+        long callback = context.getLongArg(0), data = context.getLongArg(1);
 
-        long start(Emulator<?> emulator) {
-            if (block != null) {
-                throw new IllegalStateException();
+        List<LinuxModule> modules = new ArrayList<>();
+        for (Module module : emulator.getMemory().getLoadedModules()) {
+            LinuxModule linuxModule = (LinuxModule) module;
+            if (linuxModule.elfFile != null) {
+                modules.add(linuxModule);
             }
-
-            RegisterContext context = emulator.getContext();
-            UnidbgPointer cb = context.getPointerArg(0);
-            UnidbgPointer data = context.getPointerArg(1);
-
-            List<LinuxModule> list = new ArrayList<>();
-            for (Module module : emulator.getMemory().getLoadedModules()) {
-                LinuxModule lm = (LinuxModule) module;
-                if (lm.elfFile != null) {
-                    list.add(lm);
-                }
-            }
-            Collections.reverse(list);
-
-            int pointerSize = emulator.getPointerSize();
-            int size = pointerSize * 4; // struct dl_phdr_info, with dlpi_phnum as the last field
-            block = emulator.getMemory().malloc(size * list.size(), true);
-            UnidbgPointer info = block.getPointer();
-            UnidbgPointer sp = context.getStackPointer();
-            if (log.isDebugEnabled()) {
-                log.debug("dl_iterate_phdr cb={}, data={}, size={}, sp={}", cb, data, list.size(), sp);
-            }
-
-            sp = push(emulator, sp, null); // NULL-terminated
-            for (LinuxModule module : list) {
-                UnidbgPointer base = UnidbgPointer.pointer(emulator, module.virtualBase);
-                assert base != null;
-                ElfDynamicStructure dynamicStructure = module.dynamicStructure;
-                boolean hasName = dynamicStructure != null && dynamicStructure.soName > 0 && dynamicStructure.dt_strtab_offset > 0;
-                info.setPointer(0, base); // dlpi_addr
-                info.setPointer(pointerSize, hasName ? base.share(dynamicStructure.dt_strtab_offset + dynamicStructure.soName) :
-                        module.createPathMemory(emulator.getSvcMemory())); // dlpi_name
-                info.setPointer(pointerSize * 2L, base.share(module.elfFile.ph_offset)); // dlpi_phdr
-                info.setShort(pointerSize * 3L, module.elfFile.num_ph); // dlpi_phnum
-
-                sp = push(emulator, sp, data);
-                sp = push(emulator, sp, UnidbgPointer.pointer(emulator, size));
-                sp = push(emulator, sp, info);
-                sp = push(emulator, sp, cb);
-                info = info.share(size, 0);
-            }
-            setStackPointer(emulator, sp);
-            return context.getLongArg(0);
         }
 
-        void finish() {
-            if (block == null) {
-                throw new IllegalStateException();
+        AndroidElfLoader loader = (AndroidElfLoader) emulator.getMemory();
+        boolean extended = ((AndroidSyscallHandler) emulator.getSyscallHandler()).getSdk() >= ANDROID_11;
+        int pointerSize = emulator.getPointerSize();
+        int size = extended ? 64 : pointerSize * 4; // struct dl_phdr_info, with dlpi_phnum as the last field at first
+        UnidbgPointer info = allocateStack(emulator, (long) size * modules.size());
+        log.debug("dl_iterate_phdr callback=0x{}, data=0x{}, size={}, info={}", Long.toHexString(callback), Long.toHexString(data), modules.size(), info);
+        for (LinuxModule module : modules) {
+            UnidbgPointer base = UnidbgPointer.pointer(emulator, module.virtualBase);
+            info.setPointer(0, base); // dlpi_addr
+            info.setPointer(pointerSize, module.createPathMemory(emulator)); // dlpi_name
+            info.setPointer(pointerSize * 2L, UnidbgPointer.pointer(emulator, module.virtualBase + module.elfFile.ph_offset)); // dlpi_phdr
+            info.setLong(pointerSize * 3L, module.elfFile.num_ph & 0xffff); // dlpi_phnum
+            if (extended) { // for 64-bit code only
+                info.setLong(32, loader.getLoads()); // dlpi_adds
+                info.setLong(40, loader.getUnloads()); // dlpi_subs
+                module.writeThreadLocals(info.share(48, 0));
             }
-            block.free();
-            block = null;
+            calls.add(callback, info.peer, size, data);
+            info = info.share(size, 0);
         }
-
+        return 0;
     }
 
 }

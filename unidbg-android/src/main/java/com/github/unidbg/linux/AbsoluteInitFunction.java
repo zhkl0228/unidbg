@@ -47,7 +47,7 @@ class AbsoluteInitFunction extends InitFunction {
         log.debug("[{}]CallInitFunction: {}", libName, pointer);
         long start = System.currentTimeMillis();
 
-        emulator.eFunc(address);
+        emulator.eFunc(address, ((AndroidElfLoader) emulator.getMemory()).getInitArguments());
         if (AbsoluteInitFunction.log.isDebugEnabled()) {
             System.err.println("[" + libName + "]CallInitFunction: " + pointer + ", offset=" + (System.currentTimeMillis() - start) + "ms");
         }

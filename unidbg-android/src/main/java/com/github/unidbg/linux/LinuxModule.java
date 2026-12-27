@@ -27,6 +27,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -34,6 +35,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 public class LinuxModule extends Module {
@@ -166,6 +168,7 @@ public class LinuxModule extends Module {
         if (!mustCallInit && isSymbolMissing()) {
             return;
         }
+        initialized = true;
 
         int index = 0;
         for (InitFunction initFunction : takeInitFunctions()) {
@@ -220,15 +223,97 @@ public class LinuxModule extends Module {
         if (isSymbolMissing()) {
             return;
         }
+        initialized = true;
         for (InitFunction initFunction : takeInitFunctions()) {
             long address = initFunction.getAddress();
-            if (address == 0 || (emulator.is64Bit() ? address : (int) address) == -1) { // the linker skips both
+            if (!isFunction(emulator, address)) {
                 continue;
             }
             if (initFunctionFilter == null || initFunctionFilter.accept(emulator, address)) {
                 list.add(address);
             }
         }
+    }
+
+    /**
+     * The linker skips both numbers in the array.
+     */
+    private static boolean isFunction(Emulator<?> emulator, long address) {
+        return address != 0 && (emulator.is64Bit() ? address : (int) address) != -1;
+    }
+
+    /**
+     * Whether the init functions were called: the destructors are not without them.
+     */
+    private boolean initialized;
+
+    /**
+     * @return the addresses of the destructors to call before the library goes, in this order
+     */
+    public List<Long> takeFiniAddresses(Emulator<?> emulator) {
+        if (!initialized) {
+            return Collections.emptyList();
+        }
+        initialized = false;
+        List<Long> list = new ArrayList<>();
+        int pointerSize = emulator.getPointerSize();
+        for (long offset = dynamicStructure.getFiniArraySize() - pointerSize; offset >= 0; offset -= pointerSize) {
+            UnidbgPointer entry = UnidbgPointer.pointer(emulator, base + dynamicStructure.getFiniArrayOffset() + offset);
+            list.add(UnidbgPointer.nativeValue(Objects.requireNonNull(entry).getPointer(0)));
+        }
+        list.add(dynamicStructure.getFini() == 0 ? 0 : base + dynamicStructure.getFini());
+        list.removeIf(address -> !isFunction(emulator, address));
+        return list;
+    }
+
+    private boolean permanent;
+    private boolean unused;
+
+    /**
+     * The library stays when nobody has a reference to it any longer.
+     */
+    void setPermanent() {
+        permanent = true;
+    }
+
+    /**
+     * Gives a reference back.
+     *
+     * @return whether it was the last one, and the library has to go
+     */
+    boolean release() {
+        if (permanent || unused || isVirtual() || decrementReferenceCount() > 0) {
+            return false;
+        }
+        unused = true;
+        return true;
+    }
+
+    /**
+     * Writes the last fields of dl_phdr_info, those about thread local variables: dlpi_tls_modid and dlpi_tls_data.
+     */
+    public void writeThreadLocals(UnidbgPointer info) {
+        info.setLong(0, threadLocalSegment == null ? 0 : threadLocalSegment.id);
+        info.setPointer(8, threadLocalSegment == null ? null : loader.getThreadLocals().findBlock(threadLocalSegment));
+    }
+
+    private UnidbgPointer pathMemory;
+
+    /**
+     * @return what dladdr and dl_iterate_phdr call the library: since Android 5 its path
+     */
+    public UnidbgPointer createPathMemory(Emulator<?> emulator) {
+        if (((AndroidElfLoader) emulator.getMemory()).getDynamicLinker().goesByName()) {
+            return createPathMemory(emulator.getSvcMemory());
+        }
+        if (pathMemory == null) {
+            LibraryFile file = getLibraryFile();
+            String path = file == null ? "/system/" + (emulator.is64Bit() ? "lib64/" : "lib/") + name : file.getMapRegionName();
+            byte[] data = (path + '\0').getBytes(StandardCharsets.UTF_8);
+            pathMemory = emulator.getSvcMemory().allocate(data.length, "LinuxModule.path: " + path);
+            pathMemory.write(data);
+        }
+        return pathMemory;
     }
 
     public List<ModuleSymbol> getUnresolvedSymbol() {

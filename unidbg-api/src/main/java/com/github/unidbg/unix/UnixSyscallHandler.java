@@ -102,7 +102,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
      *
      * @return whether it did
      */
-    protected final boolean closeUnused(T file) {
+    public final boolean closeUnused(T file) {
         boolean unused = !fdMap.containsValue(file) && !isOpenElsewhere(file);
         if (unused) {
             file.close();

@@ -24,6 +24,7 @@ public interface UnixEmulator {
     int ENOTTY = 25; /* Inappropriate ioctl for device */
     int ENOSPC = 28; /* No space left on device */
     int ESPIPE = 29; /* Illegal seek */
+    int EROFS = 30; /* Read-only file system */
     int EPIPE = 32; /* Broken pipe */
     int EDOM = 33; /* Math argument out of domain of function */
     int ERANGE = 34; /* Math result not representable */

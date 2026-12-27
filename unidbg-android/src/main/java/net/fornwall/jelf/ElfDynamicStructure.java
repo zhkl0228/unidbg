@@ -96,7 +96,9 @@ public class ElfDynamicStructure {
 	private static final int DT_RELENT = 19;
     private static final int DT_JMPREL = 23;
 	private static final int DT_INIT_ARRAY = 25;
+	private static final int DT_FINI_ARRAY = 26;
 	private static final int DT_INIT_ARRAYSZ = 27;
+	private static final int DT_FINI_ARRAYSZ = 28;
 	public static final int DT_RUNPATH = 29;
 	private static final int DT_PREINIT_ARRAY = 32;
 	private static final int DT_PREINIT_ARRAYSZ = 33;
@@ -141,6 +143,9 @@ public class ElfDynamicStructure {
 	private final int init;
 	private long initArrayOffset, preInitArrayOffset;
 	private int initArraySize, preInitArraySize;
+	private long fini, finiArrayOffset;
+	private int finiArraySize;
+	private int flags1;
 	private MemoizedObject<ElfInitArray> initArray, preInitArray;
 	private MemoizedObject<ElfSymbolStructure> symbolStructure;
 
@@ -208,6 +213,18 @@ public class ElfDynamicStructure {
 			case DT_INIT_ARRAYSZ:
 				initArraySize = (int) d_val_or_ptr;
 				break;
+			case DT_FLAGS_1:
+				flags1 = (int) d_val_or_ptr;
+				break;
+			case DT_FINI:
+				fini = d_val_or_ptr;
+				break;
+			case DT_FINI_ARRAY:
+				finiArrayOffset = d_val_or_ptr;
+				break;
+			case DT_FINI_ARRAYSZ:
+				finiArraySize = (int) d_val_or_ptr;
+				break;
 			case DT_PREINIT_ARRAY:
 				preInitArrayOffset = d_val_or_ptr;
 				break;
@@ -272,7 +289,6 @@ public class ElfDynamicStructure {
 			case DT_VERSYM:
 			case DT_RELACOUNT:
 			case DT_RELCOUNT:
-			case DT_FLAGS_1:
 			case DT_VERDEF:
 			case DT_VERDEFNUM:
 			case DT_VERNEEDED:
@@ -460,6 +476,24 @@ public class ElfDynamicStructure {
 
 	public long getPreInitArrayOffset() {
 		return preInitArrayOffset;
+	}
+
+	/** @return the offset of the function to call after those of the array, 0 without one */
+	public long getFini() {
+		return fini;
+	}
+
+	public long getFiniArrayOffset() {
+		return finiArrayOffset;
+	}
+
+	public int getFiniArraySize() {
+		return finiArraySize;
+	}
+
+	/** @return whether the library asks to stay when it is closed */
+	public boolean isPermanent() {
+		return (flags1 & (DF_1_NODELETE | DF_1_GLOBAL)) != 0;
 	}
 
 	public int getInitArraySize() {

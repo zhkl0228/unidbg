@@ -7,6 +7,7 @@ import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.FileSystem;
 import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.linux.AndroidFileIO;
+import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.hook.InlineHook;
 import com.github.unidbg.linux.BionicLinker;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
@@ -122,7 +123,13 @@ public class AndroidResolver implements LibraryResolver, IOResolver<AndroidFileI
 
         String androidResource = FilenameUtils.normalize("/android/sdk" + sdk + "/" + path, true);
         URL url = getClass().getResource(androidResource);
+        if (url == null && (path.startsWith("/system/lib/") || path.startsWith("/system/lib64/"))) {
+            url = getClass().getResource("/android/sdk" + sdk + path.substring("/system".length()).replace('+', 'p'));
+        }
         if (url != null) {
+            if (path.startsWith("/system/") && (oflags & IOConstants.O_ACCMODE) != IOConstants.O_RDONLY) {
+                return FileResult.failed(UnixEmulator.EROFS);
+            }
             return FileResult.fallback(createFileIO(url, path, oflags));
         }
 

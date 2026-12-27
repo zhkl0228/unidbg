@@ -89,7 +89,7 @@ public class BionicLinker extends VirtualModule<Void> {
      * What libdl.so calls when it is not from another library: that finds the functions of unidbg in place of it.
      */
     private static final String[] FUNCTIONS = {
-            "dlopen", "dlsym", "dlvsym", "dlclose", "dlerror", "dladdr", "dl_iterate_phdr", "android_get_application_target_sdk_version"
+            "dlopen", "android_dlopen_ext", "dlsym", "dlvsym", "dlclose", "dlerror", "dladdr", "dl_iterate_phdr", "android_get_application_target_sdk_version"
     };
 
     @Override
@@ -112,13 +112,8 @@ public class BionicLinker extends VirtualModule<Void> {
                 return 0;
             }
         }));
-        symbols.put("__loader_remove_thread_local_dtor", svcMemory.registerSvc(new Arm64Svc("__loader_remove_thread_local_dtor") {
-            @Override
-            public long handle(Emulator<?> emulator) {
-                emulator.getMemory().dlclose(findModule(emulator).base);
-                return 0;
-            }
-        }));
+        String removeDestructor = "__loader_remove_thread_local_dtor";
+        symbols.put(removeDestructor, UnidbgPointer.pointer(emulator, emulator.getDlfcn().hook(svcMemory, "libdl.so", removeDestructor, 0)));
     }
 
     private static Module findModule(Emulator<?> emulator) {

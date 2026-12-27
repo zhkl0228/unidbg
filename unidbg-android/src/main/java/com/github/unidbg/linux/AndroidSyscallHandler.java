@@ -103,6 +103,7 @@ import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -1257,9 +1258,22 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     /**
+     * @return null when the file cannot be read, such as a directory
+     */
+    static byte[] readContent(Emulator<?> emulator, AndroidFileIO file) {
+        ByteArrayOutputStream content = new ByteArrayOutputStream();
+        com.sun.jna.Memory buffer = new com.sun.jna.Memory(0x100000);
+        int read;
+        while ((read = file.pread(emulator.getBackend(), buffer, (int) buffer.size(), content.size())) > 0) {
+            content.write(buffer.getByteArray(0, read), 0, read);
+        }
+        return read < 0 ? null : content.toByteArray();
+    }
+
+    /**
      * @return where the link in /proc/self/fd leads to
      */
-    private static String getDescriptorPath(Emulator<AndroidFileIO> emulator, AndroidFileIO file) {
+    static String getDescriptorPath(Emulator<AndroidFileIO> emulator, AndroidFileIO file) {
         String path = file.getPath();
         if (path == null || !path.startsWith("/")) {
             return path; // of a pipe or a socket

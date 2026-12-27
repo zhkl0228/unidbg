@@ -55,7 +55,6 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -133,9 +132,9 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
         final Pointer programName = writeStackString(emulator.getProcessName());
 
-        final Pointer programNamePointer = allocateStack(emulator.getPointerSize());
-        assert programNamePointer != null;
-        programNamePointer.setPointer(0, programName);
+        this.argv = allocateStack(emulator.getPointerSize() * 2);
+        this.argv.setPointer(0, programName);
+        this.argv.setPointer(emulator.getPointerSize(), null);
 
         this.auxv = createAuxv(__stack_chk_guard);
         final Pointer auxvPointer = allocateStack(0x100);
@@ -159,16 +158,17 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         }
         pointer.setPointer(0, null);
 
-        final UnidbgPointer argv = allocateStack(0x100);
-        assert argv != null;
-        argv.setPointer(emulator.getPointerSize(), programNamePointer);
-        argv.setPointer(2L * emulator.getPointerSize(), environ);
-        argv.setPointer(3L * emulator.getPointerSize(), auxvPointer);
+        final UnidbgPointer arguments = allocateStack(0x100); // KernelArgumentBlock
+        assert arguments != null;
+        arguments.setInt(0, 1);
+        arguments.setPointer(emulator.getPointerSize(), argv);
+        arguments.setPointer(2L * emulator.getPointerSize(), environ);
+        arguments.setPointer(3L * emulator.getPointerSize(), auxvPointer);
 
         final UnidbgPointer tls = allocateStack(0x80 * 4); // tls size
         assert tls != null;
         tls.setPointer(emulator.getPointerSize(), mainThread);
-        tls.setPointer(emulator.getPointerSize() * 3L, argv);
+        tls.setPointer(emulator.getPointerSize() * 3L, arguments);
         setThreadPointer(tls, getErrnoSlot(tls));
 
         long sp = getStackPoint();
@@ -176,9 +176,20 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         setStackPoint(sp);
 
         if (log.isDebugEnabled()) {
-            log.debug("initializeTLS tls={}, argv={}, auxv={}, thread={}, environ={}, sp=0x{}", tls, argv, auxvPointer, mainThread, environ, Long.toHexString(getStackPoint()));
+            log.debug("initializeTLS tls={}, arguments={}, auxv={}, thread={}, environ={}, sp=0x{}", tls, arguments, auxvPointer, mainThread, environ, Long.toHexString(getStackPoint()));
         }
-        return argv.share(2L * emulator.getPointerSize(), 0);
+        return arguments.share(2L * emulator.getPointerSize(), 0);
+    }
+
+    private UnidbgPointer argv;
+
+    private static final int ANDROID_8 = 26;
+
+    /**
+     * @return what the linker gives an init function: argc, argv and envp since Android 8
+     */
+    public Number[] getInitArguments() {
+        return ((AndroidSyscallHandler) syscallHandler).getSdk() < ANDROID_8 ? new Number[0] : new Number[] {1, argv.peer, environ.getPointer(0).peer};
     }
 
     private static final int AT_NULL = 0;
@@ -254,24 +265,76 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
     protected final LinuxModule loadInternal(LibraryFile libraryFile, boolean forceCallInit) {
         try {
-            LinuxModule module = loadInternal(libraryFile);
-            resolveSymbols(!forceCallInit);
-            if (callInitFunction || forceCallInit) {
-                for (LinuxModule m : modules.values().toArray(new LinuxModule[0])) {
-                    boolean forceCall = (forceCallInit && m == module) || m.isForceCallInit();
-                    if (callInitFunction) {
-                        m.callInitFunction(emulator, forceCall);
-                    } else if (forceCall) {
-                        m.callInitFunction(emulator, true);
-                    }
-                    m.initFunctionList.clear();
-                }
-            }
+            LinuxModule module = loadInternal(libraryFile, LoadOptions.NONE);
+            callInitFunctions(module, forceCallInit);
             module.addReferenceCount();
             return module;
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private void callInitFunctions(LinuxModule module, boolean forceCallInit) throws IOException {
+        resolveSymbols(!forceCallInit);
+        if (callInitFunction || forceCallInit) {
+            for (LinuxModule m : modules.values().toArray(new LinuxModule[0])) {
+                boolean forceCall = (forceCallInit && m == module) || m.isForceCallInit();
+                if (callInitFunction) {
+                    m.callInitFunction(emulator, forceCall);
+                } else if (forceCall) {
+                    m.callInitFunction(emulator, true);
+                }
+                m.initFunctionList.clear();
+            }
+        }
+    }
+
+    /**
+     * Loads a library for dlopen.
+     *
+     * @param callInit whether to call the init functions, which the caller does otherwise
+     */
+    LinuxModule loadLibrary(LibraryFile libraryFile, LoadOptions options, boolean callInit) throws LinkerException {
+        try {
+            LinuxModule module = loadInternal(libraryFile, options);
+            if (callInit) {
+                callInitFunctions(module, false);
+            } else {
+                resolveSymbols(false);
+                if (!callInitFunction) { // No need call init array
+                    for (LinuxModule m : modules.values()) {
+                        m.initFunctionList.clear();
+                    }
+                }
+            }
+            module.addReferenceCount();
+            return module;
+        } catch (LinkerException e) {
+            throw e;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private final DynamicLinker dynamicLinker = new DynamicLinker(emulator, this, (AndroidSyscallHandler) syscallHandler);
+
+    public DynamicLinker getDynamicLinker() {
+        return dynamicLinker;
+    }
+
+    /**
+     * @return the library with the name, null when none is loaded
+     */
+    LinuxModule getModule(String name) {
+        return modules.get(name);
+    }
+
+    List<LinuxModule> getModules() {
+        return new ArrayList<>(modules.values());
+    }
+
+    LibraryResolver getLibraryResolver() {
+        return libraryResolver;
     }
 
     private void resolveSymbols(boolean showWarning) throws IOException {
@@ -296,48 +359,14 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
     @Override
     public Module dlopen(String filename, boolean calInit) {
-        LinuxModule loaded = modules.get(FilenameUtils.getName(filename));
-        if (loaded != null) {
-            loaded.addReferenceCount();
-            return loaded;
-        }
-
-        for (Module module : getLoadedModules()) {
-            for (MemRegion memRegion : module.getRegions()) {
-                if (filename.equals(memRegion.getName())) {
-                    module.addReferenceCount();
-                    return module;
-                }
-            }
-        }
-
-        LibraryFile file = libraryResolver == null ? null : libraryResolver.resolveLibrary(emulator, filename);
-        if (file == null) {
-            return null;
-        }
-
-        if (calInit) {
-            return loadInternal(file, false);
-        }
-
         try {
-            LinuxModule module = loadInternal(file);
-            resolveSymbols(false);
-            if (!callInitFunction) { // No need call init array
-                for (LinuxModule m : modules.values()) {
-                    m.initFunctionList.clear();
-                }
-            }
-            module.addReferenceCount();
-            return module;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
+            return dynamicLinker.open(filename, 0, LoadOptions.NONE, calInit);
+        } catch (LinkerException e) {
+            log.debug("dlopen failed: {}", e.getMessage());
+            return null;
         }
     }
 
-    /**
-     * dlopen调用init_array会崩溃
-     */
     @Override
     public Module dlopen(String filename) {
         return dlopen(filename, true);
@@ -352,58 +381,98 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         if ("environ".equals(symbolName)) {
             return new VirtualSymbol(symbolName, null, environ.toUIntPeer());
         }
-        Module sm = null;
         Symbol ret = null;
         for (LinuxModule module : modules.values()) {
             if (module.base == handle) { // virtual module may have same base address
-                Symbol symbol = module.findSymbolByName(symbolName, false);
-                if (symbol != null) {
-                    ret = symbol;
-                    sm = module;
+                ret = dynamicLinker.findInLibrary(module, symbolName);
+                if (ret != null) {
                     break;
                 }
             }
         }
         if (ret == null && ((int) handle == RTLD_DEFAULT || handle == 0L)) {
             for (Module module : modules.values()) {
-                Symbol symbol = module.findSymbolByName(symbolName, false);
-                if (symbol != null) {
-                    ret = symbol;
-                    sm = module;
+                ret = module.findSymbolByName(symbolName, false);
+                if (ret != null) {
                     break;
                 }
             }
         }
+        return callHooks(ret, symbolName);
+    }
+
+    /**
+     * @param symbol null when no library has it, which a listener may do without
+     */
+    Symbol callHooks(Symbol symbol, String symbolName) {
         for (HookListener listener : hookListeners) {
-            long hook = listener.hook(emulator.getSvcMemory(), sm == null ? null : sm.name, symbolName, ret == null ? 0L : ret.getAddress());
+            long hook = listener.hook(emulator.getSvcMemory(), symbol == null ? null : symbol.getModuleName(), symbolName, symbol == null ? 0L : symbol.getAddress());
             if (hook != 0) {
                 return new VirtualSymbol(symbolName, null, hook);
             }
         }
-        return ret;
+        return symbol;
     }
 
     @Override
     public boolean dlclose(long handle) {
-        for (Iterator<Map.Entry<String, LinuxModule>> iterator = modules.entrySet().iterator(); iterator.hasNext(); ) {
-            LinuxModule module = iterator.next().getValue();
-            if (module.base == handle) {
-                if (module.decrementReferenceCount() <= 0) {
-                    List<MemRegion> regions = module.getRegions();
-                    long begin = regions.get(0).begin;
-                    munmap(begin, (int) (regions.get(regions.size() - 1).end - begin)); // with the holes between them
-                    if (module.threadLocalSegment != null) {
-                        threadLocals.removeSegment(module.threadLocalSegment);
-                    }
-                    iterator.remove();
-                }
-                return true;
+        List<LinuxModule> unused = dynamicLinker.release(handle);
+        if (unused == null) {
+            return false;
+        }
+        for (LinuxModule module : unused) {
+            for (long address : module.takeFiniAddresses(emulator)) {
+                emulator.eFunc(address);
             }
         }
-        return false;
+        unused.forEach(this::unload);
+        return true;
     }
 
-    private LinuxModule loadInternal(LibraryFile libraryFile) throws IOException {
+    private int loads, unloads;
+
+    /**
+     * @return how many libraries were loaded so far, also those that are gone
+     */
+    public int getLoads() {
+        return loads;
+    }
+
+    /**
+     * @return how many libraries are gone
+     */
+    public int getUnloads() {
+        return unloads;
+    }
+
+    /**
+     * Takes a library away, whose destructors have run.
+     */
+    void unload(LinuxModule module) {
+        List<MemRegion> regions = module.getRegions();
+        long begin = regions.get(0).begin;
+        munmap(begin, regions.get(regions.size() - 1).end - begin); // with the holes between them
+        if (module.threadLocalSegment != null) {
+            threadLocals.removeSegment(module.threadLocalSegment);
+        }
+        modules.values().remove(module);
+        unloads++;
+    }
+
+    /**
+     * @return where a library goes that takes the size
+     */
+    private long findLoadBase(LibraryFile libraryFile, long size, long align, LoadOptions options) throws LinkerException {
+        if (options.fitsReserved(libraryFile.getPath(), size)) {
+            munmap(options.reservedAddress, size);
+            return options.reservedAddress;
+        }
+        long base = ((mmapBaseAddress - 1) / align + 1) * align;
+        setMMapBaseAddress(base + size);
+        return base;
+    }
+
+    private LinuxModule loadInternal(LibraryFile libraryFile, LoadOptions options) throws IOException {
         final ElfFile elfFile = ElfFile.fromBuffer(libraryFile.mapBuffer());
         checkFile(elfFile);
 
@@ -427,10 +496,9 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         ElfDynamicStructure dynamicStructure = null;
 
         final long baseAlign = Math.max(emulator.getPageSize(), align);
-        final long load_base = ((mmapBaseAddress - 1) / baseAlign + 1) * baseAlign;
-        long load_virtual_address = 0;
         long size = ARM.align(0, bound_high, baseAlign).size;
-        setMMapBaseAddress(load_base + size);
+        final long load_base = findLoadBase(libraryFile, size, baseAlign, options);
+        long load_virtual_address = 0;
 
         final List<MemRegion> regions = new ArrayList<>(5);
         MemoizedObject<ArmExIdx> armExIdx = null;
@@ -525,6 +593,9 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         }
         LinuxModule module = new LinuxModule(load_virtual_address, load_base, size, soName, dynsym, relocations.unresolvedSymbols, initFunctionList, neededLibraries, regions,
                 armExIdx, ehFrameHeader, symbolTableSection, elfFile, dynamicStructure, libraryFile, initFunctionFilter, threadLocalSegment, this);
+        if (dynamicStructure.isPermanent() && !getDynamicLinker().goesByName()) {
+            module.setPermanent();
+        }
         relocations.apply(module);
         if (executable) {
             interposeSymbols(module);
@@ -534,7 +605,8 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             free = module.findSymbolByName("free", false);
         }
 
-        modules.put(soName, module);
+        modules.put(getKey(soName, libraryFile), module);
+        loads++;
         if (maxSoName == null || soName.length() > maxSoName.length()) {
             maxSoName = soName;
         }
@@ -545,6 +617,17 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         log.debug("Load library {} offset={}ms, entry_point=0x{}", soName, System.currentTimeMillis() - start, Long.toHexString(elfFile.entry_point));
         notifyModuleLoaded(module);
         return module;
+    }
+
+    /**
+     * Native code may load several files of its own with one name. What needs a library by it gets the first of them.
+     */
+    private String getKey(String soName, LibraryFile libraryFile) {
+        String key = soName;
+        while (libraryFile instanceof GuestLibraryFile && modules.containsKey(key)) {
+            key += '\'';
+        }
+        return key;
     }
 
     private void checkFile(ElfFile elfFile) throws ElfException {
@@ -636,7 +719,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     }
 
     private Map<String, Module> loadNeededLibraries(ElfDynamicStructure dynamicStructure, LibraryFile libraryFile, String soName) throws IOException {
-        Map<String, Module> neededLibraries = new HashMap<>();
+        Map<String, Module> neededLibraries = new LinkedHashMap<>(); // the init functions run in this order
         for (String neededLibrary : dynamicStructure.getNeededLibraries()) {
             if (log.isDebugEnabled()) {
                 log.debug("{} need dependency {}", soName, neededLibrary);
@@ -653,7 +736,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 neededLibraryFile = libraryResolver.resolveLibrary(emulator, neededLibrary);
             }
             if (neededLibraryFile != null) {
-                LinuxModule needed = loadInternal(neededLibraryFile);
+                LinuxModule needed = loadInternal(neededLibraryFile, LoadOptions.NONE);
                 needed.addReferenceCount();
                 neededLibraries.put(FilenameUtils.getBaseName(needed.name), needed);
             } else {

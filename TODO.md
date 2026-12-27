@@ -91,17 +91,17 @@ take out what gets done, and add what a change leaves open.
 
 - `dlvsym` does not look at the version it is given: it finds what `dlsym` finds.
 - An `InitFunctionListener` is not told about the init functions that run because native code calls `dlopen`.
-- With the libraries of Android 16 the init functions get no `argc`, `argv` and `envp`, which the linker gives since Android 8.
-- `dlclose` neither calls the destructors of a library nor lets go of the libraries that it needed.
-- `dl_iterate_phdr` does not tell where the thread local variables of a library are (`dlpi_tls_modid`, `dlpi_tls_data`).
+- `dlopen` succeeds when a library that is needed is missing, or a symbol: the log tells, and the call of the symbol fails.
+- `dlopen` does not take a library inside an APK by its path (`base.apk!/lib/arm64-v8a/libfoo.so`), only by its name.
+- The namespaces of the linker since Android 7 are not there: every library sees every other, and the namespace that
+  `android_dlopen_ext` gets does not count. Its flags about the memory of the relocations (`ANDROID_DLEXT_WRITE_RELRO`,
+  `ANDROID_DLEXT_USE_RELRO`) have no effect, and the log warns of it.
 - When native code calls `dlopen` for a library with functions that a resolver picks (`STT_GNU_IFUNC`) the KVM backend
   throws: it does not run a call inside a call.
 - The auxiliary vector has `AT_HWCAP`, `AT_HWCAP2`, `AT_PAGESZ` and `AT_RANDOM` only.
 - A program that is linked statically does not load, as it has no dynamic section.
 - With the libraries of Android 16 (`AndroidResolver(36)`), which are for 64-bit code only: their properties are those of
   the emulator of the Android SDK, and there are no system libraries of the versions between 6.0 and 16.
-- `android_dlopen_ext` is not implemented: with the libraries of Android 6.0 it returns `NULL`, with those of Android 16
-  it fails with its name.
 
 ## unidbg-ios
 

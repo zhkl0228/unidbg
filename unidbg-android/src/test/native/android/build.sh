@@ -26,6 +26,7 @@ build udp.mk sdk19.mk
 build programs.mk sdk19.mk
 build filesystem.mk sdk19.mk
 build links.mk sdk19.mk
+build dynamic_libraries.mk sdk19.mk
 build process_calls.mk sdk19.mk
 build file_calls.mk sdk19.mk
 build file_events.mk sdk19.mk

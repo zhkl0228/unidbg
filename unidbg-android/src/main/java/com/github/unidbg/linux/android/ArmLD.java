@@ -5,14 +5,9 @@ import com.github.unidbg.Svc;
 import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
-import keystone.Keystone;
-import keystone.KeystoneArchitecture;
-import keystone.KeystoneEncoded;
-import keystone.KeystoneMode;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Arrays;
 
 public class ArmLD extends AndroidLD {
 
@@ -31,63 +26,28 @@ public class ArmLD extends AndroidLD {
     }
 
     @Override
-    Svc createDlopenSvc(Function function) {
+    Svc createCallingSvc(String name, CallingFunction function, boolean untilResult) {
         return new ArmSvc() {
             @Override
             public UnidbgPointer onRegister(SvcMemory svcMemory, int svcNumber) {
-                ByteBuffer buffer = ByteBuffer.allocate(28);
-                buffer.order(ByteOrder.LITTLE_ENDIAN);
-                buffer.putInt(0xe92d40f0); // push {r4-r7, lr}
+                ByteBuffer buffer = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN);
+                buffer.putInt(0xe92d4010); // push {r4, lr}
+                buffer.putInt(0xe1a0400d); // mov r4, sp
                 buffer.putInt(ArmSvc.assembleSvc(svcNumber)); // svc #svcNumber
-                buffer.putInt(0xe49d7004); // pop {r7}
-                buffer.putInt(0xe3570000); // cmp r7, #0
-                buffer.putInt(0x124fe010); // subne lr, pc, #16
-                buffer.putInt(0x112fff17); // bxne r7
-                buffer.putInt(0xe8bd80f1); // pop {r0, r4-r7, pc} with return address
-                return writeCode(svcMemory, "dlopen", buffer.array());
+                buffer.putInt(0xe8bd000f); // next: pop {r0-r3}
+                buffer.putInt(0xe3530000); // cmp r3, #0
+                buffer.putInt(0x0a000003); // beq end
+                buffer.putInt(0xe12fff33); // blx r3
+                buffer.putInt(0xe3500000); // cmp r0, #0
+                buffer.putInt(untilResult ? 0x1a000000 : 0xe320f000); // bne end or nop
+                buffer.putInt(0xeafffff8); // b next
+                buffer.putInt(0xe1a0d004); // end: mov sp, r4
+                buffer.putInt(0xe8bd8010); // pop {r4, pc}
+                return writeCode(svcMemory, name, buffer.array());
             }
             @Override
             public long handle(Emulator<?> emulator) {
-                return function.call(emulator);
-            }
-        };
-    }
-
-    @Override
-    Svc createIterateSvc(PhdrIterator iterator) {
-        return new ArmSvc() {
-            @Override
-            public UnidbgPointer onRegister(SvcMemory svcMemory, int svcNumber) {
-                try (Keystone keystone = new Keystone(KeystoneArchitecture.Arm, KeystoneMode.Arm)) {
-                    KeystoneEncoded encoded = keystone.assemble(Arrays.asList(
-                            "push {r4-r7, lr}",
-                            "svc #0x" + Integer.toHexString(svcNumber),
-                            "pop {r7}",
-                            "cmp r7, #0",
-                            "beq 0x34",
-                            "pop {r0-r2}",
-                            "blx r7",
-                            "cmp r0, #0",
-                            "beq 0x8",
-                            "pop {r7}",
-                            "cmp r7, #0",
-                            "popne {r4-r6}",
-                            "bne 0x24",
-                            "mov r7, #0",
-                            "mov r5, #0x" + Integer.toHexString(Svc.POST_CALLBACK_SYSCALL_NUMBER),
-                            "mov r4, #0x" + Integer.toHexString(svcNumber),
-                            "svc #0",
-                            "pop {r4-r7, pc}"));
-                    return writeCode(svcMemory, "dl_iterate_phdr", encoded.getMachineCode());
-                }
-            }
-            @Override
-            public long handle(Emulator<?> emulator) {
-                return iterator.start(emulator);
-            }
-            @Override
-            public void handlePostCallback(Emulator<?> emulator) {
-                iterator.finish();
+                return call(emulator, function);
             }
         };
     }

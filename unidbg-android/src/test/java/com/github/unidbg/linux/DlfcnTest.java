@@ -72,7 +72,7 @@ public class DlfcnTest {
                 assertEquals(0, call("dlopen", name, 0));
                 UnidbgPointer error = UnidbgPointer.pointer(emulator, call("dlerror"));
                 assertNotNull(error);
-                assertEquals("Resolve library " + name + " failed", error.getString(0));
+                assertEquals("dlopen failed: library \"" + name + "\" not found", error.getString(0));
                 assertEquals(0, call("dlerror")); // only once
             }
 
@@ -131,7 +131,7 @@ public class DlfcnTest {
             call("dl_iterate_phdr", UnidbgPointer.pointer(emulator, callback), 0x1234);
             List<String> expected = new ArrayList<>();
             for (Module module : emulator.getMemory().getLoadedModules()) {
-                expected.add(module.name);
+                expected.add(module.getLibraryFile().getPath());
             }
             assertEquals(expected, names);
         }

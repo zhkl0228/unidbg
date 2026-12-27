@@ -48,10 +48,22 @@ abstract class NativeLibraryTest {
     }
 
     final void check32(int expected, String function) throws IOException {
+        check32(expected, function, 23);
+        check32(expected, function, 19);
+    }
+
+    private void check32(int expected, String function, int sdk) throws IOException {
         for (BackendFactory factory : TestBackends.of(false)) {
-            check(expected, function, AndroidEmulatorBuilder.for32Bit(), factory, 23, "armeabi-v7a");
-            check(expected, function, AndroidEmulatorBuilder.for32Bit(), factory, 19, "armeabi-v7a");
+            check(expected, function, AndroidEmulatorBuilder.for32Bit(), factory, sdk, "armeabi-v7a");
         }
+    }
+
+    /**
+     * For what Android 4.4 does otherwise.
+     */
+    final void checkSinceAndroid6(int expected, String function) throws IOException {
+        check64(expected, function);
+        check32(expected, function, 23);
     }
 
     final void check64(int expected, String function) throws IOException {

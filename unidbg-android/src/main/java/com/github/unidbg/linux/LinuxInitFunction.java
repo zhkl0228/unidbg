@@ -28,7 +28,7 @@ class LinuxInitFunction extends InitFunction {
             log.debug("[{}]CallInitFunction: 0x{}", libName, Long.toHexString(address));
         }
         long start = System.currentTimeMillis();
-        emulator.eFunc(getAddress());
+        emulator.eFunc(getAddress(), ((AndroidElfLoader) emulator.getMemory()).getInitArguments());
         if (log.isDebugEnabled()) {
             System.err.println("[" + libName + "]CallInitFunction: 0x" + Long.toHexString(address) + ", offset=" + (System.currentTimeMillis() - start) + "ms");
         }
