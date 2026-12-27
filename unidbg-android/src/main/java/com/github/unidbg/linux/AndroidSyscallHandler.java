@@ -1254,8 +1254,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         String process = "/proc/" + emulator.getPid() + "/";
         String name = path.startsWith("/proc/self/") ? path.substring("/proc/self/".length()) : path.startsWith(process) ? path.substring(process.length()) : "";
         switch (name) {
-            case "exe": // what the process of an app runs
-                return "/system/bin/app_process" + (getSdk() < 21 ? "" : emulator.is64Bit() ? "64" : "32");
+            case "exe":
+                return ((AndroidElfLoader) emulator.getMemory()).getExecutable();
             case "cwd":
                 return workDir == null ? "/" : getDescriptorPath(emulator, workDir);
             case "root":

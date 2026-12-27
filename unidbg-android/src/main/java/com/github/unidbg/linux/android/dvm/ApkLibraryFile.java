@@ -13,7 +13,6 @@ class ApkLibraryFile implements LibraryFile {
     private final String soName;
     private final byte[] soData;
     private final String packageName;
-    private final String appDir;
     private final boolean is64Bit;
 
     ApkLibraryFile(BaseVM baseVM, Apk apk, String soName, byte[] soData, String packageName, boolean is64Bit) {
@@ -22,7 +21,6 @@ class ApkLibraryFile implements LibraryFile {
         this.soName = soName;
         this.soData = soData;
         this.packageName = packageName;
-        this.appDir = packageName == null ? "" : ('/' + packageName + "-1");
         this.is64Bit = is64Bit;
     }
 
@@ -57,6 +55,6 @@ class ApkLibraryFile implements LibraryFile {
 
     @Override
     public String getPath() {
-        return "/data/app" + appDir + "/lib/" + (is64Bit ? "arm64/" : "arm/") + soName;
+        return InstalledApp.getDirectory(packageName) + "/lib/" + (is64Bit ? "arm64/" : "arm/") + soName;
     }
 }

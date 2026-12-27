@@ -50,8 +50,6 @@ import unicorn.UnicornConst;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -106,6 +104,8 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         syscallHandler.open(emulator, IO.STDERR, IOConstants.O_WRONLY);
 
         int sdk = ((AndroidSyscallHandler) syscallHandler).getSdk();
+        auxv.setPlatform(emulator.is64Bit() ? "aarch64" : sdk == 19 ? "v7l" : "v8l"); // of the device that the libraries are from
+        auxv.setExecutable("/system/bin/app_process" + (sdk < 21 ? "" : emulator.is64Bit() ? "64" : "32"));
         if (sdk == 19) {
             new PThreadInternal19(mainThread, emulator.getPid(), STACK_BASE, emulator.getPageSize()).pack();
         }
@@ -135,10 +135,11 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         this.argv.setPointer(0, programName);
         this.argv.setPointer(emulator.getPointerSize(), null);
 
-        this.auxv = createAuxv(__stack_chk_guard);
-        final Pointer auxvPointer = allocateStack(0x100);
-        assert auxvPointer != null;
-        auxvPointer.write(0, auxv, 0, auxv.length);
+        AndroidSyscallHandler handler = (AndroidSyscallHandler) syscallHandler;
+        this.hwcap = handler.getHwcap(backend);
+        this.hwcap2 = handler.getHwcap2();
+        final UnidbgPointer auxvPointer = allocateStack(AuxiliaryVector.getMaxSize(emulator));
+        this.auxv = new AuxiliaryVector(emulator, auxvPointer, hwcap, hwcap2, __stack_chk_guard);
 
         List<String> envList = new ArrayList<>();
         for (String env : envs) {
@@ -191,29 +192,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         return ((AndroidSyscallHandler) syscallHandler).getSdk() < ANDROID_8 ? new Number[0] : new Number[] {1, argv.peer, environ.getPointer(0).peer};
     }
 
-    private static final int AT_NULL = 0;
-    private static final int AT_PAGESZ = 6;
-    private static final int AT_HWCAP = 16;
-    private static final int AT_RANDOM = 25; // a pointer to 16 bytes of randomness on the stack
-    private static final int AT_HWCAP2 = 26;
-
-    private byte[] createAuxv(UnidbgPointer random) {
-        AndroidSyscallHandler handler = (AndroidSyscallHandler) syscallHandler;
-        this.hwcap = handler.getHwcap(backend);
-        this.hwcap2 = handler.getHwcap2();
-        long[] values = {AT_HWCAP, hwcap, AT_PAGESZ, emulator.getPageSize(), AT_RANDOM, random.peer, AT_HWCAP2, hwcap2, AT_NULL, 0};
-        ByteBuffer buffer = ByteBuffer.allocate(values.length * emulator.getPointerSize()).order(ByteOrder.LITTLE_ENDIAN);
-        for (long value : values) {
-            if (emulator.is64Bit()) {
-                buffer.putLong(value);
-            } else {
-                buffer.putInt((int) value);
-            }
-        }
-        return buffer.array();
-    }
-
-    private byte[] auxv;
+    private AuxiliaryVector auxv;
     private long hwcap;
     private long hwcap2;
 
@@ -221,7 +200,14 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
      * @return the auxiliary vector, with which the kernel tells a program of the CPU and of itself: /proc/self/auxv
      */
     public byte[] getAuxv() {
-        return auxv;
+        return auxv.getBytes();
+    }
+
+    /**
+     * @return the path of the program that the process runs, for an app that of what it was forked from
+     */
+    final String getExecutable() {
+        return auxv.getExecutable();
     }
 
     private String commandLine;
@@ -390,21 +376,28 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
     @Override
     public Symbol dlsym(long handle, String symbolName) {
+        return dlsym(handle, symbolName, null);
+    }
+
+    /**
+     * @param version null for the default one
+     */
+    Symbol dlsym(long handle, String symbolName, String version) {
         if ("environ".equals(symbolName)) {
             return new VirtualSymbol(symbolName, null, environ.toUIntPeer());
         }
         Symbol ret = null;
         for (LinuxModule module : modules.values()) {
             if (module.base == handle) { // virtual module may have same base address
-                ret = dynamicLinker.findInLibrary(module, symbolName);
+                ret = dynamicLinker.findInLibrary(module, symbolName, version);
                 if (ret != null) {
                     break;
                 }
             }
         }
         if (ret == null && ((int) handle == RTLD_DEFAULT || handle == 0L)) {
-            for (Module module : modules.values()) {
-                ret = module.findSymbolByName(symbolName, false);
+            for (LinuxModule module : modules.values()) {
+                ret = module.findSymbol(symbolName, version);
                 if (ret != null) {
                     break;
                 }
@@ -556,11 +549,12 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         }
         final String soName = dynamicStructure.getSOName(libraryFile.getName());
 
-        boolean executable = elfFile.file_type == ElfFile.FT_EXEC || dynamicStructure.getPreInitArraySize() > 0;
+        boolean executable = elfFile.file_type == ElfFile.FT_EXEC || dynamicStructure.getPreInitArraySize() > 0 || dynamicStructure.isProgram();
         ThreadLocals.Segment threadLocalSegment = threadLocalHeader == null ? null : threadLocals.addSegment(executable, pointer(load_base + threadLocalHeader.virtual_address),
                 (int) threadLocalHeader.file_size, (int) threadLocalHeader.mem_size, threadLocalHeader.alignment);
         if (executable) {
             threadLocals.loadProgram(threadLocalSegment);
+            auxv.setProgram(elfFile, load_base, libraryFile.getPath());
         }
 
         Map<String, Module> neededLibraries = loadNeededLibraries(dynamicStructure, libraryFile, soName);
@@ -779,7 +773,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
      */
     private void addInitFunctions(List<InitFunction> initFunctionList, long load_base, String soName, long offset, int size) {
         for (int i = 0; i < size; i += emulator.getPointerSize()) {
-            initFunctionList.add(new AbsoluteInitFunction(load_base, soName, UnidbgPointer.pointer(emulator, load_base + offset + i)));
+            initFunctionList.add(new AbsoluteInitFunction(emulator, load_base, soName, UnidbgPointer.pointer(emulator, load_base + offset + i)));
         }
     }
 

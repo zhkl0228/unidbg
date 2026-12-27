@@ -14,6 +14,9 @@ public abstract class InitFunction {
         this.address = address;
     }
 
+    /**
+     * @return 0 when there is none to call
+     */
     public abstract long getAddress();
 
     public abstract long call(Emulator<?> emulator);

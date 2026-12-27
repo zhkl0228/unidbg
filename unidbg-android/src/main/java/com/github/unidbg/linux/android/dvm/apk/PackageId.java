@@ -51,6 +51,7 @@ class PackageId implements XmlStreamer {
     }
 
     String packageName;
+    String splitName; // null for the base
     private String versionCode;
 
     boolean isSameApp(PackageId other) {
@@ -62,6 +63,7 @@ class PackageId implements XmlStreamer {
         if ("manifest".equals(tag.getName())) {
             Attributes attributes = tag.getAttributes();
             packageName = attributes.getString("package");
+            splitName = attributes.getString("split");
             versionCode = attributes.getString("versionCode");
         }
     }

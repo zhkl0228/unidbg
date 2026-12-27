@@ -5,7 +5,6 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.RegisterContext;
-import com.github.unidbg.linux.android.dvm.apk.Apk;
 import com.github.unidbg.linux.android.dvm.array.ArrayObject;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -894,15 +893,4 @@ public class DalvikVM64 extends BaseVM implements VM {
         return _JNIEnv;
     }
 
-    byte[] loadLibraryData(Apk apk, String soName) {
-        byte[] soData = apk.getFileData("lib/arm64-v8a/" + soName);
-        if (soData != null) {
-            if (log.isDebugEnabled()) {
-                log.debug("resolve arm64-v8a library: {}", soName);
-            }
-            return soData;
-        } else {
-            return null;
-        }
-    }
 }

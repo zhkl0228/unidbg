@@ -170,6 +170,18 @@ public abstract class AbstractJni implements Jni {
             }
         }
 
+        if (dvmObject instanceof ApplicationInfo && vm.getPackageName() != null) {
+            switch (signature) {
+                case "android/content/pm/ApplicationInfo->packageName:Ljava/lang/String;":
+                    return new StringObject(vm, vm.getPackageName());
+                case "android/content/pm/ApplicationInfo->sourceDir:Ljava/lang/String;":
+                case "android/content/pm/ApplicationInfo->publicSourceDir:Ljava/lang/String;":
+                    return new StringObject(vm, vm.installedApp.getBasePath());
+                case "android/content/pm/ApplicationInfo->nativeLibraryDir:Ljava/lang/String;":
+                    return new StringObject(vm, vm.installedApp.getLibraryDirectory());
+            }
+        }
+
         throw new UnsupportedOperationException(signature);
     }
 
@@ -288,6 +300,30 @@ public abstract class AbstractJni implements Jni {
     @Override
     public DvmObject<?> callObjectMethodV(BaseVM vm, DvmObject<?> dvmObject, DvmMethod dvmMethod, VaList vaList) {
         return callObjectMethodV(vm, dvmObject, dvmMethod.getSignature(), vaList);
+    }
+
+    /**
+     * @return what a Context tells of the app, null for any other method
+     */
+    private static DvmObject<?> callContext(BaseVM vm, String signature) {
+        switch (signature) {
+            case "android/app/Application->getApplicationInfo()Landroid/content/pm/ApplicationInfo;":
+            case "android/app/Activity->getApplicationInfo()Landroid/content/pm/ApplicationInfo;":
+            case "android/content/ContextWrapper->getApplicationInfo()Landroid/content/pm/ApplicationInfo;":
+            case "android/content/Context->getApplicationInfo()Landroid/content/pm/ApplicationInfo;":
+                return new ApplicationInfo(vm);
+            case "android/app/Application->getPackageCodePath()Ljava/lang/String;":
+            case "android/app/Activity->getPackageCodePath()Ljava/lang/String;":
+            case "android/content/ContextWrapper->getPackageCodePath()Ljava/lang/String;":
+            case "android/content/Context->getPackageCodePath()Ljava/lang/String;":
+            case "android/app/Application->getPackageResourcePath()Ljava/lang/String;":
+            case "android/app/Activity->getPackageResourcePath()Ljava/lang/String;":
+            case "android/content/ContextWrapper->getPackageResourcePath()Ljava/lang/String;":
+            case "android/content/Context->getPackageResourcePath()Ljava/lang/String;":
+                return vm.getPackageName() == null ? null : new StringObject(vm, vm.installedApp.getBasePath());
+            default:
+                return null;
+        }
     }
 
     @Override
@@ -560,6 +596,10 @@ public abstract class AbstractJni implements Jni {
             }
         }
 
+        DvmObject<?> result = callContext(vm, signature);
+        if (result != null) {
+            return result;
+        }
         throw new UnsupportedOperationException(signature);
     }
 
@@ -1073,9 +1113,6 @@ public abstract class AbstractJni implements Jni {
             case "android/content/Context->getPackageManager()Landroid/content/pm/PackageManager;":
             case "android/app/Activity->getPackageManager()Landroid/content/pm/PackageManager;":
                 return vm.resolveClass("android/content/pm/PackageManager").newObject(null);
-            case "android/content/Context->getApplicationInfo()Landroid/content/pm/ApplicationInfo;":
-            case "android/app/Activity->getApplicationInfo()Landroid/content/pm/ApplicationInfo;":
-                return new ApplicationInfo(vm);
             case "android/app/Application->getPackageName()Ljava/lang/String;":
             case "android/content/ContextWrapper->getPackageName()Ljava/lang/String;":
             case "android/app/Activity->getPackageName()Ljava/lang/String;":
@@ -1120,6 +1157,10 @@ public abstract class AbstractJni implements Jni {
                 return new ClassLoader(vm, signature);
         }
 
+        DvmObject<?> result = callContext(vm, signature);
+        if (result != null) {
+            return result;
+        }
         throw new UnsupportedOperationException(signature);
     }
 

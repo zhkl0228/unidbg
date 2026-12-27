@@ -44,6 +44,50 @@ int proc_auxv() {
     return 0;
 }
 
+// What the kernel tells of the process: that of an app is a copy of one that root started
+int process_auxv() {
+  unsigned long vector[64][2];
+  int count = read_vector("/proc/self/auxv", vector, sizeof(vector)), ids = 0, secure = -1;
+  const char *platform = NULL, *program = NULL;
+  for (int i = 0; i < count; i++) {
+    unsigned long value = vector[i][1];
+    switch (vector[i][0]) {
+      case AT_UID:
+        ids += value == getuid();
+        break;
+      case AT_EUID:
+        ids += value == geteuid();
+        break;
+      case AT_GID:
+        ids += value == getgid();
+        break;
+      case AT_EGID:
+        ids += value == getegid();
+        break;
+      case AT_SECURE:
+        secure = (int) value;
+        break;
+      case AT_PLATFORM:
+        platform = (const char *) value;
+        break;
+      case AT_EXECFN:
+        program = (const char *) value;
+        break;
+    }
+  }
+  CHECK(ids == 4 && secure == 0);
+  CHECK(getauxval(AT_CLKTCK) == sysconf(_SC_CLK_TCK) && getauxval(AT_PAGESZ) == sysconf(_SC_PAGESIZE));
+#ifdef __aarch64__
+  CHECK(strcmp(platform, "aarch64") == 0);
+#else
+  CHECK(strcmp(platform, "v8l") == 0 || strcmp(platform, "v7l") == 0);
+#endif
+  char path[256] = {0};
+  CHECK(readlink("/proc/self/exe", path, sizeof(path) - 1) > 0 && strcmp(path, program) == 0);
+  CHECK(strncmp(program, "/system/bin/app_process", strlen("/system/bin/app_process")) == 0);
+  return 0;
+}
+
 #ifdef __aarch64__
 
 #define EXTENSIONS ".arch_extension aes\n.arch_extension sha2\n.arch_extension crc\n"

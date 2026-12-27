@@ -1,0 +1,2 @@
+V_1 { global: answer; };
+V_2 { global: answer; } V_1;

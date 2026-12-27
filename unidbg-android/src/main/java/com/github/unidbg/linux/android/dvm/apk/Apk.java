@@ -3,6 +3,7 @@ package com.github.unidbg.linux.android.dvm.apk;
 import net.dongliu.apk.parser.bean.CertificateMeta;
 
 import java.io.File;
+import java.util.List;
 
 public interface Apk {
 
@@ -18,13 +19,26 @@ public interface Apk {
 
     String getPackageName();
 
-    File getParentFile();
+    /**
+     * @return the name of a split, such as <code>config.arm64_v8a</code>, null for the base of the app
+     */
+    String getSplitName();
+
+    /**
+     * @return the APK, or the directory with what was in one
+     */
+    File getFile();
+
+    default File getParentFile() {
+        return getFile().getAbsoluteFile().getParentFile();
+    }
 
     byte[] getFileData(String path);
 
     /**
-     * @param path such as <code>lib/arm64-v8a</code>
+     * @param directory such as <code>lib/arm64-v8a</code>
+     * @return the names of what is in it, in order: nothing when there is no such directory
      */
-    boolean hasDirectory(String path);
+    List<String> list(String directory);
 
 }

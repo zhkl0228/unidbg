@@ -209,10 +209,25 @@ public abstract class Module {
      */
     public abstract int virtualMemoryAddressToFileOffset(long offset);
 
-    protected InitFunctionListener initFunctionListener;
+    private InitFunctionListener initFunctionListener;
 
     public void setInitFunctionListener(InitFunctionListener initFunctionListener) {
         this.initFunctionListener = initFunctionListener;
+    }
+
+    private int initIndex; // of the init function that is called next, for the listener
+
+    final void startInitFunction(long address) {
+        if (initFunctionListener != null) {
+            initFunctionListener.onPreCallInitFunction(this, address, initIndex);
+        }
+    }
+
+    final void endInitFunction(long address) {
+        if (initFunctionListener != null) {
+            initFunctionListener.onPostCallInitFunction(this, address, initIndex);
+        }
+        initIndex++;
     }
 
 }

@@ -20,10 +20,6 @@ class LinuxInitFunction extends InitFunction {
 
     @Override
     public long call(Emulator<?> emulator) {
-        if (address == 0 || address == -1) {
-            return address;
-        }
-
         if (log.isDebugEnabled()) {
             log.debug("[{}]CallInitFunction: 0x{}", libName, Long.toHexString(address));
         }

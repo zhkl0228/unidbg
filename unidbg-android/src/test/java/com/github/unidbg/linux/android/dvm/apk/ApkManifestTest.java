@@ -11,7 +11,8 @@ import static org.junit.Assert.assertTrue;
 /**
  * The manifests aapt2 writes. The APKs in src/test/resources/apk are the output of <code>aapt2 link</code>:
  * no_resources and no_version have the same package and differ in --version-code 7, which no_version was made without;
- * with_resources is another app, whose versionName is a string resource.
+ * with_resources is another app, whose versionName is a string resource. split has the package and the version code of the
+ * former with split="config" in its manifest.
  */
 public class ApkManifestTest {
 
@@ -39,6 +40,14 @@ public class ApkManifestTest {
         assertEquals("com.github.unidbg.resources", apk.getPackageName());
         assertEquals(7, apk.getVersionCode());
         assertEquals("9.8", apk.getVersionName());
+    }
+
+    @Test
+    public void split() {
+        Apk apk = ApkFactory.createApk(getApk("split"));
+        assertEquals("com.github.unidbg.noresources", apk.getPackageName());
+        assertEquals("config", apk.getSplitName());
+        assertNull(ApkFactory.createApk(getApk("no_resources")).getSplitName());
     }
 
     static File getApk(String name) {

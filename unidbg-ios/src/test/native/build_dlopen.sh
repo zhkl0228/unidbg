@@ -8,3 +8,4 @@ build() {
 build libdlopen_inner.dylib -DINNER
 build libdlopen_outer.dylib -DOUTER -L$OUT -ldlopen_inner
 build libdlopen.dylib
+xcrun -sdk iphoneos clang -target arm64-apple-ios12.0 -O1 -dynamiclib -install_name @rpath/libinit_steps.dylib -Wl,-no_data_const -o $OUT/libinit_steps.dylib init_steps.c

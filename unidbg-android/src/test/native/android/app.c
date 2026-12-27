@@ -1,12 +1,15 @@
 // A library with JNI_OnLoad and a program for AndroidAppTest, which gives what is checked here: each digit of a number tells
 // whether something was right.
+#include <elf.h>
 #include <fcntl.h>
 #include <jni.h>
+#include <link.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/auxv.h>
 #include <sys/syscall.h>
 #include <sys/system_properties.h>
 #include <unistd.h>
@@ -145,6 +148,24 @@ NATIVE(void, callMissing) {
   (*env)->CallStaticVoidMethod(env, app, (*env)->GetStaticMethodID(env, app, "missing", "()V"));
 }
 
+// Where the program is by the auxiliary vector, and its path.
+static int tells_of_program(char *argv[]) {
+  const ElfW(Phdr) *headers = (const ElfW(Phdr) *) getauxval(AT_PHDR);
+  int is_program = 0;
+  for (unsigned long i = 0; i < getauxval(AT_PHNUM); i++) {
+    if (headers[i].p_type == PT_PHDR) {
+      uintptr_t base = (uintptr_t) headers - headers[i].p_vaddr;
+      is_program = memcmp((void *) base, ELFMAG, SELFMAG) == 0 && getauxval(AT_ENTRY) == base + ((const ElfW(Ehdr) *) base)->e_entry;
+    }
+  }
+  int result = is_program && getauxval(AT_PHENT) == sizeof(ElfW(Phdr));
+  const char *path = (const char *) getauxval(AT_EXECFN);
+  char executable[256] = {0};
+  result += 10 * (readlink("/proc/self/exe", executable, sizeof(executable) - 1) > 0 && strcmp(path, executable) == 0);
+  result += 100 * (strcmp(strrchr(path, '/') + 1, argv[0]) == 0);
+  return result;
+}
+
 int main(int argc, char *argv[]) {
   if (argc == 2) {
     switch (argv[1][0]) {
@@ -154,6 +175,8 @@ int main(int argc, char *argv[]) {
         return end_in_thread(6);
       case 'c':
         crash();
+      case 'a':
+        return tells_of_program(argv);
     }
   }
   static const char arguments[] = "app_program\0-v\0a.txt";

@@ -1,10 +1,10 @@
 package com.github.unidbg.linux.android;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.InitCalls;
 import com.github.unidbg.Module;
 import com.github.unidbg.Svc;
 import com.github.unidbg.Symbol;
-import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.linux.AndroidElfLoader;
 import com.github.unidbg.linux.AndroidSyscallHandler;
@@ -23,7 +23,10 @@ import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * The functions of libdl.so, which the linker of Android implements. The subclasses have the instructions for them.
@@ -65,8 +68,7 @@ abstract class AndroidLD extends Dlfcn {
             calls.add(call);
         }
 
-        private void push(Emulator<?> emulator, long result) {
-            add(0, result);
+        private void push(Emulator<?> emulator) {
             int pointerSize = emulator.getPointerSize();
             UnidbgPointer pointer = allocateStack(emulator, (long) calls.size() * SIZE * pointerSize);
             for (long[] call : calls) {
@@ -78,9 +80,12 @@ abstract class AndroidLD extends Dlfcn {
         }
     }
 
+    /**
+     * @param size a multiple of 16, what the stack pointer has to be
+     */
     private static UnidbgPointer allocateStack(Emulator<?> emulator, long size) {
         UnidbgPointer sp = emulator.getContext().getStackPointer();
-        sp = sp.share(-ARM.alignSize(size, 16), 0);
+        sp = sp.share(-size, 0);
         emulator.getBackend().reg_write(emulator.is64Bit() ? Arm64Const.UC_ARM64_REG_SP : ArmConst.UC_ARM_REG_SP, sp.peer);
         return sp;
     }
@@ -88,8 +93,35 @@ abstract class AndroidLD extends Dlfcn {
     static long call(Emulator<?> emulator, CallingFunction function) {
         Calls calls = new Calls();
         long result = function.call(emulator, calls);
-        calls.push(emulator, result);
+        calls.add(0, result);
+        calls.push(emulator);
         return result;
+    }
+
+    private static final class ActionFunction implements Function {
+        private final Map<Integer, Consumer<Calls>> actions = new HashMap<>();
+        private int last;
+        @Override
+        public long call(Emulator<?> emulator) {
+            Calls calls = new Calls();
+            actions.remove(emulator.getContext().getIntArg(0)).accept(calls);
+            calls.push(emulator);
+            return 0;
+        }
+    }
+
+    private final ActionFunction actionFunction = new ActionFunction();
+    private UnidbgPointer actionPointer;
+
+    /**
+     * Adds something to do here when its turn has come, which may give more to call right after it.
+     */
+    private void addAction(Calls calls, Consumer<Calls> action) {
+        if (actionPointer == null) {
+            actionPointer = svcMemory.registerSvc(createSvc(actionFunction));
+        }
+        actionFunction.actions.put(++actionFunction.last, action);
+        calls.add(actionPointer.peer, actionFunction.last);
     }
 
     private final SvcMemory svcMemory;
@@ -135,9 +167,9 @@ abstract class AndroidLD extends Dlfcn {
             case "dladdr":
                 return createSvc(AndroidLD::dladdr);
             case "dlsym":
-                return createSvc(emulator -> dlsym(emulator, 2));
-            case "dlvsym": // unidbg does not tell the versions of a symbol apart
-                return createSvc(emulator -> dlsym(emulator, 3));
+                return createSvc(emulator -> dlsym(emulator, null, 2));
+            case "dlvsym":
+                return createSvc(emulator -> dlsym(emulator, emulator.getContext().getPointerArg(2).getString(0), 3));
             case "dl_unwind_find_exidx":
                 return createSvc(AndroidLD::dl_unwind_find_exidx);
             case "__tls_get_addr": // of libc.so, since Android 10
@@ -218,12 +250,17 @@ abstract class AndroidLD extends Dlfcn {
         }
 
         clearError();
-        Number[] arguments = ((AndroidElfLoader) emulator.getMemory()).getInitArguments();
-        for (long initAddress : module.takeInitAddresses(emulator)) {
-            log.debug("[{}]PushInitFunction: 0x{}", module.name, Long.toHexString(initAddress));
-            calls.add(initAddress, arguments);
-        }
+        addNext(emulator, module.takeInitCalls(emulator), calls);
         return module.base;
+    }
+
+    private void addNext(Emulator<?> emulator, InitCalls functions, Calls calls) {
+        long address = functions.next();
+        if (address != 0) {
+            log.debug("CallInitFunction: 0x{}", Long.toHexString(address));
+            calls.add(address, ((AndroidElfLoader) emulator.getMemory()).getInitArguments());
+            addAction(calls, next -> addNext(emulator, functions, next));
+        }
     }
 
     private long dlclose(Emulator<?> emulator, Calls calls) {
@@ -237,8 +274,6 @@ abstract class AndroidLD extends Dlfcn {
         }
     }
 
-    private UnidbgPointer unloadFunction;
-
     private boolean release(Emulator<?> emulator, long handle, Calls calls) {
         List<LinuxModule> unused = getLinker(emulator).release(handle);
         if (unused == null) {
@@ -249,21 +284,8 @@ abstract class AndroidLD extends Dlfcn {
                 calls.add(address);
             }
         }
-        if (unloadFunction == null) {
-            unloadFunction = svcMemory.registerSvc(createSvc(AndroidLD::unload));
-        }
-        for (LinuxModule module : unused) {
-            calls.add(unloadFunction.peer, module.base);
-        }
+        addAction(calls, next -> unused.forEach(getLinker(emulator)::unload)); // once all their destructors have run
         return true;
-    }
-
-    /**
-     * The last thing that dlclose does with a library.
-     */
-    private static long unload(Emulator<?> emulator) {
-        getLinker(emulator).unload(UnidbgPointer.nativeValue(emulator.getContext().getPointerArg(0)));
-        return 0;
     }
 
     /**
@@ -277,7 +299,7 @@ abstract class AndroidLD extends Dlfcn {
     /**
      * @param callerIndex see {@link #getCaller}
      */
-    private long dlsym(Emulator<?> emulator, int callerIndex) {
+    private long dlsym(Emulator<?> emulator, String version, int callerIndex) {
         RegisterContext context = emulator.getContext();
         long handle = UnidbgPointer.nativeValue(context.getPointerArg(0));
         if (handle == 0 && emulator.is32Bit()) { // RTLD_DEFAULT is -1 there
@@ -286,10 +308,10 @@ abstract class AndroidLD extends Dlfcn {
         }
         String symbolName = context.getPointerArg(1).getString(0);
         log.debug("dlsym handle=0x{}, symbol={}, LR={}", Long.toHexString(handle), symbolName, context.getLRPointer());
-        Symbol symbol = getLinker(emulator).findSymbol(handle, symbolName, getCaller(emulator, callerIndex));
+        Symbol symbol = getLinker(emulator).findSymbol(handle, symbolName, version, getCaller(emulator, callerIndex));
         if (symbol == null) {
             log.info("Find symbol \"{}\" failed: handle=0x{}, LR={}", symbolName, Long.toHexString(handle), context.getLRPointer());
-            setError("undefined symbol: " + symbolName);
+            setError("undefined symbol: " + symbolName + (version == null ? "" : ", version " + version));
             return 0;
         }
         clearError();

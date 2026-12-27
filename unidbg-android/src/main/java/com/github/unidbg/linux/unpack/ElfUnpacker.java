@@ -58,7 +58,7 @@ public class ElfUnpacker {
             public void onPostCallInitFunction(Module module, long initFunction, int index) {
                 try {
                     if (dirty) {
-                        System.out.println("Unpack initFunction=" + UnidbgPointer.pointer(emulator, module.base + initFunction));
+                        System.out.println("Unpack initFunction=" + UnidbgPointer.pointer(emulator, initFunction));
                         FileUtils.writeByteArrayToFile(outFile, elfFile);
                     }
                 } catch (IOException e) {

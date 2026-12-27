@@ -14,6 +14,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.security.cert.CertificateException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -63,8 +65,13 @@ class ApkDir implements Apk {
     }
 
     @Override
-    public boolean hasDirectory(String path) {
-        return new File(dir, path).isDirectory();
+    public List<String> list(String directory) {
+        String[] names = new File(dir, directory).list();
+        if (names == null) {
+            return Collections.emptyList();
+        }
+        Arrays.sort(names);
+        return Arrays.asList(names);
     }
 
     private CertificateMeta[] signatures;
@@ -142,8 +149,14 @@ class ApkDir implements Apk {
     }
 
     @Override
-    public File getParentFile() {
-        return dir.getAbsoluteFile().getParentFile();
+    public String getSplitName() {
+        PackageId id = PackageId.read(this);
+        return id == null ? null : id.splitName;
+    }
+
+    @Override
+    public File getFile() {
+        return dir;
     }
 
     private boolean manifestParsed;

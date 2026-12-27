@@ -1,14 +1,15 @@
 package net.fornwall.jelf;
 
 import java.io.IOException;
+import java.util.function.IntPredicate;
 
 public interface HashTable {
 
     /**
-     * This method doesn't work every time and is unreliable. Use ELFSection.getELFSymbol(String) to retrieve symbols by
-     * name. NOTE: since this method is currently broken it will always return null.
+     * @param filter tells of the index of a symbol with the name whether it is the one, there may be more of them
+     * @return null when there is none
      */
-    ElfSymbol getSymbol(ElfSymbolStructure symbolStructure, String symbolName) throws IOException;
+    ElfSymbol getSymbol(ElfSymbolStructure symbolStructure, String symbolName, IntPredicate filter) throws IOException;
 
     ElfSymbol findSymbolByAddress(ElfSymbolStructure symbolStructure, long soaddr) throws IOException;
 

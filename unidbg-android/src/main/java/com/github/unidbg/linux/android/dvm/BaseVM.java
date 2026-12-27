@@ -93,6 +93,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
 
     private final AndroidEmulator emulator;
     private final Apk apk;
+    final InstalledApp installedApp;
 
     final Set<String> notFoundClassSet = new HashSet<>();
 
@@ -105,6 +106,10 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         this.emulator = emulator;
         this.localRefs = new LocalRefs(emulator, globalObjectMap);
         this.apk = apkFile == null ? null : ApkFactory.createApk(apkFile);
+        this.installedApp = new InstalledApp(this, emulator.is64Bit());
+        if (apk != null) {
+            emulator.getSyscallHandler().addIOResolver(installedApp);
+        }
     }
 
     private RuntimeMembers members;
@@ -514,7 +519,23 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         }
     }
 
-    abstract byte[] loadLibraryData(Apk apk, String soName);
+    /**
+     * @return where an APK has libraries for this process, the best ones first
+     */
+    final String[] getLibraryDirectories() {
+        return emulator.is64Bit() ? new String[]{"lib/arm64-v8a"} : new String[]{"lib/armeabi-v7a", "lib/armeabi"};
+    }
+
+    final byte[] loadLibraryData(Apk apk, String soName) {
+        for (String directory : getLibraryDirectories()) {
+            byte[] data = apk.getFileData(directory + "/" + soName);
+            if (data != null) {
+                log.debug("resolve {} library: {}", directory, soName);
+                return data;
+            }
+        }
+        return null;
+    }
 
     @Override
     public LibraryFile findLibrary(String soName) {
@@ -543,6 +564,16 @@ public abstract class BaseVM implements VM, DvmClassFactory {
             splits = ApkFactory.findSplits(apk);
         }
         return splits;
+    }
+
+    /**
+     * @return the APK, and the others that are installed with it
+     */
+    final List<Apk> getApks() {
+        List<Apk> apks = new ArrayList<>();
+        apks.add(apk);
+        apks.addAll(getSplits());
+        return apks;
     }
 
     @Override

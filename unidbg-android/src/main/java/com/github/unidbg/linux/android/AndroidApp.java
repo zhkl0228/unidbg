@@ -116,18 +116,18 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
          * The libraries can be in a split, next to an APK that has none itself.
          */
         private static boolean hasLibraries64(Apk apk) {
-            List<Apk> apks = apk.hasDirectory("lib") ? Collections.singletonList(apk) : ApkFactory.findSplits(apk);
-            if (hasDirectory(apks, "lib/arm64-v8a")) {
+            List<Apk> apks = hasDirectory(apk, "lib") ? Collections.singletonList(apk) : ApkFactory.findSplits(apk);
+            if (apks.stream().anyMatch(split -> hasDirectory(split, "lib/arm64-v8a"))) {
                 return true;
             }
-            if (hasDirectory(apks, "lib/armeabi-v7a") || hasDirectory(apks, "lib/armeabi")) {
+            if (apks.stream().anyMatch(split -> hasDirectory(split, "lib/armeabi-v7a") || hasDirectory(split, "lib/armeabi"))) {
                 return false;
             }
             throw new IllegalArgumentException(apk + " has no libraries for ARM, nor has a split of it: call set64Bit for one from elsewhere");
         }
 
-        private static boolean hasDirectory(List<Apk> apks, String path) {
-            return apks.stream().anyMatch(apk -> apk.hasDirectory(path));
+        private static boolean hasDirectory(Apk apk, String path) {
+            return !apk.list(path).isEmpty();
         }
 
         private AndroidEmulator createEmulator64() {

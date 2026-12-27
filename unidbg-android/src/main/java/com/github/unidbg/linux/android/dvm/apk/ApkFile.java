@@ -12,6 +12,8 @@ import java.nio.ByteOrder;
 import java.security.cert.CertificateException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 class ApkFile implements Apk {
@@ -109,20 +111,30 @@ class ApkFile implements Apk {
         return this.signatures;
     }
 
-    private String packageName;
+    private PackageId packageId;
 
-    @Override
-    public String getPackageName() {
-        if (packageName == null) {
-            PackageId id = PackageId.read(this);
-            packageName = id == null ? null : id.packageName;
+    private PackageId getPackageId() {
+        if (packageId == null) {
+            packageId = PackageId.read(this);
         }
-        return packageName;
+        return packageId;
     }
 
     @Override
-    public File getParentFile() {
-        return apkFile.getAbsoluteFile().getParentFile();
+    public String getPackageName() {
+        PackageId id = getPackageId();
+        return id == null ? null : id.packageName;
+    }
+
+    @Override
+    public String getSplitName() {
+        PackageId id = getPackageId();
+        return id == null ? null : id.splitName;
+    }
+
+    @Override
+    public File getFile() {
+        return apkFile;
     }
 
     @Override
@@ -135,9 +147,11 @@ class ApkFile implements Apk {
     }
 
     @Override
-    public boolean hasDirectory(String path) {
+    public List<String> list(String directory) {
+        String prefix = directory + "/";
         try (ZipFile zip = new ZipFile(apkFile)) {
-            return zip.stream().anyMatch(entry -> entry.getName().startsWith(path + "/"));
+            return zip.stream().map(ZipEntry::getName).filter(name -> name.startsWith(prefix) && name.length() > prefix.length())
+                    .map(name -> name.substring(prefix.length()).split("/")[0]).distinct().sorted().collect(Collectors.toList());
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

@@ -22,7 +22,7 @@ ThreadLocalsTest ThreadStacksTest TimersTest UdpTest WithoutThreadsTest
 AndroidAppTest
 
 # com.github.unidbg.linux.android.dvm
-ApkManifestTest DirectByteBufferTest JniFunctionsTest JniIdTest JniLocalRefTest JniNestedCallTest JniStringTest
+ApkManifestTest DirectByteBufferTest InstalledAppTest JniFunctionsTest JniIdTest JniLocalRefTest JniNestedCallTest JniStringTest
 ReleasedCopiesTest SplitApkTest
 
 # com.github.unidbg.ios

@@ -131,6 +131,7 @@ public class ElfDynamicStructure {
 	public static final int DF_1_GLOBAL = 0x00000002; /* Set RTLD_GLOBAL for this object. */
 	public static final int DF_1_GROUP = 0x00000004; /* Set RTLD_GROUP for this object. */
 	public static final int DF_1_NODELETE = 0x00000008; /* Set RTLD_NODELETE for this object. */
+	public static final int DF_1_PIE = 0x08000000; /* A program that may be loaded anywhere. */
 
 	/** For the {@link #DT_STRTAB}. Mandatory. */
 	public long dt_strtab_offset;
@@ -153,6 +154,9 @@ public class ElfDynamicStructure {
 	private long symbolOffset;
 
 	private long hashOffset, gnuHashOffset;
+
+	private long versionsOffset, versionDefinitionsOffset;
+	private int numVersionDefinitions;
 
 	private long relOffset;
 	private int relSize, relEntrySize;
@@ -243,6 +247,15 @@ public class ElfDynamicStructure {
 			case DT_GNU_HASH:
 				gnuHashOffset = d_val_or_ptr;
 				break;
+			case DT_VERSYM:
+				versionsOffset = d_val_or_ptr;
+				break;
+			case DT_VERDEF:
+				versionDefinitionsOffset = d_val_or_ptr;
+				break;
+			case DT_VERDEFNUM:
+				numVersionDefinitions = (int) d_val_or_ptr;
+				break;
 			case DT_RELA:
             case DT_REL:
                 relOffset = d_val_or_ptr;
@@ -286,11 +299,8 @@ public class ElfDynamicStructure {
 				break;
 			case DT_RELRENT:
 			case DT_ANDROID_RELRENT:
-			case DT_VERSYM:
 			case DT_RELACOUNT:
 			case DT_RELCOUNT:
-			case DT_VERDEF:
-			case DT_VERDEFNUM:
 			case DT_VERNEEDED:
 			case DT_VERNEEDNUM:
 			case DT_AUXILIARY:
@@ -314,12 +324,19 @@ public class ElfDynamicStructure {
 		}
 
 		final MemoizedObject<HashTable> hashTable = hashTable(elfFile, parser);
+		final MemoizedObject<ElfSymbolVersions> versions = versionsOffset == 0 ? null : new MemoizedObject<ElfSymbolVersions>() {
+			@Override
+			protected ElfSymbolVersions computeValue() throws ElfException, IOException {
+				long definitions = numVersionDefinitions == 0 ? 0 : elfFile.virtualMemoryAddrToFileOffset(versionDefinitionsOffset);
+				return new ElfSymbolVersions(parser, elfFile.virtualMemoryAddrToFileOffset(versionsOffset), definitions, numVersionDefinitions, dtStringTable.getValue());
+			}
+		};
 
 		if (symbolOffset > 0) {
 			symbolStructure = new MemoizedObject<ElfSymbolStructure>() {
 				@Override
 				protected ElfSymbolStructure computeValue() throws ElfException, IOException {
-					return new ElfSymbolStructure(parser, elfFile.virtualMemoryAddrToFileOffset(symbolOffset), symbolEntrySize, dtStringTable, hashTable);
+					return new ElfSymbolStructure(parser, elfFile.virtualMemoryAddrToFileOffset(symbolOffset), symbolEntrySize, dtStringTable, hashTable, versions);
 				}
 			};
 		}
@@ -489,6 +506,11 @@ public class ElfDynamicStructure {
 
 	public int getFiniArraySize() {
 		return finiArraySize;
+	}
+
+	/** @return whether the linker marked it as a program, which older ones did not */
+	public boolean isProgram() {
+		return (flags1 & DF_1_PIE) != 0;
 	}
 
 	/** @return whether the library asks to stay when it is closed */

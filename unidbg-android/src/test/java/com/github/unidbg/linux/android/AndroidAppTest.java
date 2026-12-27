@@ -20,6 +20,8 @@ import com.github.unidbg.linux.android.dvm.apk.SplitApkTest;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.unix.UnixSyscallHandler;
+import net.fornwall.jelf.ElfFile;
+import net.fornwall.jelf.ElfSegment;
 import org.apache.commons.io.FileUtils;
 import org.junit.Rule;
 import org.junit.Test;
@@ -29,6 +31,8 @@ import unicorn.ArmConst;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
@@ -85,6 +89,32 @@ public class AndroidAppTest extends AbstractJni {
         @Override
         protected boolean handleUnknownSyscall(Emulator<?> emulator, int NR) {
             return answer(emulator, NR, ArmConst.UC_ARM_REG_R0);
+        }
+    }
+
+    /** With a newer NDK a program has no such array, and only a flag tells that it is one. */
+    @Test
+    public void programWithoutPreInitArray() throws IOException {
+        for (String abi : new String[]{ARM64, ARM}) {
+            boolean is64Bit = ARM64.equals(abi);
+            ByteBuffer data = ByteBuffer.wrap(FileUtils.readFileToByteArray(binary(abi, "app_program"))).order(ByteOrder.LITTLE_ENDIAN);
+            ElfFile elfFile = ElfFile.fromBuffer(data.duplicate().order(ByteOrder.LITTLE_ENDIAN));
+            int size = is64Bit ? 8 : 4;
+            int removed = 0;
+            for (int i = 0; i < elfFile.num_ph; i++) {
+                ElfSegment segment = elfFile.getProgramHeader(i);
+                for (long offset = segment.offset; segment.type == ElfSegment.PT_DYNAMIC && offset < segment.offset + segment.file_size; offset += 2 * size) {
+                    int tag = data.getInt((int) offset);
+                    if (tag == 32 || tag == 33) { // DT_PREINIT_ARRAY, DT_PREINIT_ARRAYSZ
+                        data.putInt((int) offset, 21); // DT_DEBUG
+                        removed++;
+                    }
+                }
+            }
+            assertEquals(2, removed);
+            File program = new File(folder.newFolder(), "app_program");
+            FileUtils.writeByteArrayToFile(program, data.array());
+            check(program, is64Bit, null, app -> assertEquals(111, app.run("auxv")));
         }
     }
 
@@ -177,6 +207,7 @@ public class AndroidAppTest extends AbstractJni {
                 assertEquals(11, app.run("-v", "a.txt"));
                 assertEquals(5, app.run("exit"));
                 assertEquals(6, app.run("thread"));
+                assertEquals(111, app.run("auxv"));
                 IllegalStateException failure = assertThrows(IllegalStateException.class, () -> app.run("crash"));
                 assertNotNull(failure.getCause());
             });

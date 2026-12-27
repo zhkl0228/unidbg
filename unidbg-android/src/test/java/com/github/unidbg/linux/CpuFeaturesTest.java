@@ -45,6 +45,11 @@ public class CpuFeaturesTest extends NativeLibraryTest {
     }
 
     @Test
+    public void processAuxv() throws IOException {
+        check(0, "process_auxv");
+    }
+
+    @Test
     public void instructions() throws IOException {
         check(0, "instructions");
     }

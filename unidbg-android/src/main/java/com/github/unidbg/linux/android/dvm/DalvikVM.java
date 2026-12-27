@@ -5,7 +5,6 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.arm.context.EditableArm32RegisterContext;
 import com.github.unidbg.arm.context.RegisterContext;
-import com.github.unidbg.linux.android.dvm.apk.Apk;
 import com.github.unidbg.linux.android.dvm.array.ArrayObject;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -896,18 +895,4 @@ public class DalvikVM extends BaseVM implements VM {
         return _JNIEnv;
     }
 
-    byte[] loadLibraryData(Apk apk, String soName) {
-        byte[] soData = apk.getFileData("lib/armeabi-v7a/" + soName);
-        if (soData != null) {
-            if (log.isDebugEnabled()) {
-                log.debug("resolve armeabi-v7a library: {}", soName);
-            }
-            return soData;
-        }
-        soData = apk.getFileData("lib/armeabi/" + soName);
-        if (soData != null && log.isDebugEnabled()) {
-            log.debug("resolve armeabi library: {}", soName);
-        }
-        return soData;
-    }
 }

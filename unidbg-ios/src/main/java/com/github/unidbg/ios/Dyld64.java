@@ -27,6 +27,7 @@ import unicorn.Arm64Const;
 
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.Supplier;
 
 public class Dyld64 extends Dyld {
 
@@ -361,6 +362,14 @@ public class Dyld64 extends Dyld {
                     module.getUnwindInfo(new DyldUnwindSections(info));
                     return 1;
                 }
+            }
+        });
+
+        callNextInitializer = svcMemory.registerSvc(new Arm64Svc("dyld_call_next_initializer") {
+            @Override
+            public long handle(Emulator<?> emulator) {
+                callNextInitializer(emulator);
+                return 0;
             }
         });
 
@@ -729,12 +738,37 @@ public class Dyld64 extends Dyld {
             if (mm.symbolNotBound.isEmpty()) {
                 mm.initialize(module -> {
                     addLoadCall(emulator, module, calls);
-                    calls.addAll(module.takeInitCalls(emulator));
+                    calls.add(createNextCall(module.takeInitCalls(emulator)));
                 });
             }
             addLoadCall(emulator, mm, calls);
         }
         return calls;
+    }
+
+    private final Map<Integer, Supplier<long[]>> initCalls = new HashMap<>();
+    private int lastInitCalls;
+    private final UnidbgPointer callNextInitializer;
+
+    /**
+     * @param initializers gives the initializers of a module one after the other
+     * @return the call of a function that has the next one of them called right after it, and then this again
+     */
+    private long[] createNextCall(Supplier<long[]> initializers) {
+        initCalls.put(++lastInitCalls, initializers);
+        return new long[]{callNextInitializer.peer, lastInitCalls};
+    }
+
+    private void callNextInitializer(Emulator<?> emulator) {
+        EditableArm64RegisterContext context = emulator.getContext();
+        int id = context.getIntArg(0);
+        long[] call = initCalls.get(id).get();
+        if (call == null) {
+            initCalls.remove(id);
+        } else {
+            Pointer pointer = pushCall(context.getStackPointer(), callNextInitializer.peer, id);
+            context.setStackPointer(pushCall(pointer, call));
+        }
     }
 
     private void addLoadCall(Emulator<?> emulator, MachOModule module, List<long[]> calls) {

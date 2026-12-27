@@ -2,6 +2,7 @@ package com.github.unidbg.linux;
 
 import com.github.unidbg.Alignment;
 import com.github.unidbg.Emulator;
+import com.github.unidbg.InitCalls;
 import com.github.unidbg.Module;
 import com.github.unidbg.Symbol;
 import com.github.unidbg.arm.ARM;
@@ -171,21 +172,9 @@ public class LinuxModule extends Module {
         initialized = true;
         initSkipped = false;
 
-        int index = 0;
-        for (InitFunction initFunction : takeInitFunctions()) {
-            long initAddress = initFunction.getAddress();
-            if (initFunctionFilter != null && !initFunctionFilter.accept(emulator, initAddress)) {
-                continue;
-            }
-            if (initFunctionListener != null) {
-                initFunctionListener.onPreCallInitFunction(this, initAddress, index);
-            }
-            initAddress = initFunction.call(emulator);
-            if (initFunctionListener != null) {
-                initFunctionListener.onPostCallInitFunction(this, initAddress, index);
-            }
-            index++;
-        }
+        InitCalls calls = new InitCalls(emulator);
+        calls.add(this, initFunctionFilter, takeInitFunctions());
+        calls.run();
     }
 
     private boolean isSymbolMissing() {
@@ -215,41 +204,32 @@ public class LinuxModule extends Module {
     }
 
     /**
-     * @return the addresses of the init functions that dlopen has to call, in this order: first those of the libraries
-     * this one needs
+     * @return what dlopen has to call, in this order: first the init functions of the libraries this one needs
      */
-    public List<Long> takeInitAddresses(Emulator<?> emulator) {
-        List<Long> list = new ArrayList<>();
-        takeInitAddresses(emulator, list, new HashSet<>());
-        return list;
+    public InitCalls takeInitCalls(Emulator<?> emulator) {
+        InitCalls calls = new InitCalls(emulator);
+        takeInitCalls(calls, new HashSet<>());
+        return calls;
     }
 
-    private void takeInitAddresses(Emulator<?> emulator, List<Long> list, Set<Module> visited) {
+    private void takeInitCalls(InitCalls calls, Set<Module> visited) {
         if (!visited.add(this)) {
             return;
         }
         for (Module needed : getNeededLibraries()) {
-            ((LinuxModule) needed).takeInitAddresses(emulator, list, visited);
+            ((LinuxModule) needed).takeInitCalls(calls, visited);
         }
         if (isSymbolMissing()) {
             return;
         }
         initialized = !initSkipped;
-        for (InitFunction initFunction : takeInitFunctions()) {
-            long address = initFunction.getAddress();
-            if (!isFunction(emulator, address)) {
-                continue;
-            }
-            if (initFunctionFilter == null || initFunctionFilter.accept(emulator, address)) {
-                list.add(address);
-            }
-        }
+        calls.add(this, initFunctionFilter, takeInitFunctions());
     }
 
     /**
      * The linker skips both numbers in the array.
      */
-    private static boolean isFunction(Emulator<?> emulator, long address) {
+    static boolean isFunction(Emulator<?> emulator, long address) {
         return address != 0 && (emulator.is64Bit() ? address : (int) address) != -1;
     }
 
@@ -319,7 +299,7 @@ public class LinuxModule extends Module {
         }
         if (pathMemory == null) {
             LibraryFile file = getLibraryFile();
-            String path = file == null ? "/system/" + (emulator.is64Bit() ? "lib64/" : "lib/") + name : file.getMapRegionName();
+            String path = file instanceof GuestLibraryFile ? file.getPath() : file != null ? file.getMapRegionName() : "/system/" + (emulator.is64Bit() ? "lib64/" : "lib/") + name;
             byte[] data = (path + '\0').getBytes(StandardCharsets.UTF_8);
             pathMemory = emulator.getSvcMemory().allocate(data.length, "LinuxModule.path: " + path);
             pathMemory.write(data);
@@ -357,6 +337,22 @@ public class LinuxModule extends Module {
                 return findDependencySymbolByName(name);
             }
             return null;
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * @param version null for the default one
+     * @return null when the library itself does not have it
+     */
+    Symbol findSymbol(String name, String version) {
+        if (version == null) {
+            return findSymbolByName(name, false);
+        }
+        try {
+            ElfSymbol elfSymbol = dynsym == null ? null : dynsym.getELFSymbolByName(name, version);
+            return elfSymbol != null && !elfSymbol.isUndef() ? new LinuxSymbol(this, elfSymbol) : findRegisteredSymbol(name);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

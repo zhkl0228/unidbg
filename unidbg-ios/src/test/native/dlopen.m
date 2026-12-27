@@ -115,6 +115,15 @@ API int dlopen_init_order(void) {
   return 0;
 }
 
+// An initializer may change which ones come after it
+API int dlopen_init_steps(void) {
+  void *library = dlopen("libinit_steps.dylib", RTLD_NOW);
+  CHECK(library);
+  int (*get_steps)(void) = dlsym(library, "get_steps");
+  CHECK(get_steps && get_steps() == 123);
+  return 0;
+}
+
 // What went wrong is told once, for names of any length as well
 API int dlopen_errors(void) {
   char name[400] = "/unidbg/";

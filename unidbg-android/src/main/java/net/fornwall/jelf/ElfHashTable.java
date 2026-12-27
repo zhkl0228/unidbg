@@ -1,6 +1,7 @@
 package net.fornwall.jelf;
 
 import java.io.IOException;
+import java.util.function.IntPredicate;
 
 class ElfHashTable implements HashTable {
 
@@ -52,12 +53,8 @@ class ElfHashTable implements HashTable {
 		return h;
 	}
 
-	/**
-	 * This method doesn't work every time and is unreliable. Use ELFSection.getELFSymbol(String) to retrieve symbols by
-	 * name. NOTE: since this method is currently broken it will always return null.
-	 */
 	@Override
-	public ElfSymbol getSymbol(ElfSymbolStructure symbolStructure, String symbolName) throws IOException {
+	public ElfSymbol getSymbol(ElfSymbolStructure symbolStructure, String symbolName, IntPredicate filter) throws IOException {
 		if (symbolName == null) {
 			return null;
 		}
@@ -67,7 +64,7 @@ class ElfHashTable implements HashTable {
 		int index = buckets[(int)hash % num_buckets];
 		while(index != 0) {
 			ElfSymbol symbol = symbolStructure.getELFSymbol(index);
-			if (symbolName.equals(symbol.getName())) {
+			if (symbolName.equals(symbol.getName()) && filter.test(index)) {
 				return symbol;
 			}
 			index = chains[index];

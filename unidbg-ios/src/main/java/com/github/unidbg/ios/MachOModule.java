@@ -3,6 +3,7 @@ package com.github.unidbg.ios;
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Alignment;
 import com.github.unidbg.Emulator;
+import com.github.unidbg.InitCalls;
 import com.github.unidbg.Module;
 import com.github.unidbg.Symbol;
 import com.github.unidbg.Utils;
@@ -21,7 +22,6 @@ import com.github.unidbg.memory.MemRegion;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.github.unidbg.spi.InitFunction;
 import com.github.unidbg.spi.InitFunctionFilter;
 import com.github.unidbg.spi.LibraryFile;
 import com.github.unidbg.thread.Task;
@@ -41,6 +41,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -51,6 +52,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
 
@@ -67,8 +69,8 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     final MachO.DyldInfoCommand dyldInfoCommand;
     final MachO.LinkeditDataCommand chainedFixups;
 
-    final List<InitFunction> routines;
-    final List<InitFunction> initFunctionList;
+    final List<MachOModuleInit> routines;
+    final List<MachOModuleInit> initFunctionList;
 
     public final long machHeader;
     public final long slide;
@@ -171,7 +173,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         return ret;
     }
 
-    private final List<InitFunction> allInitFunctionList;
+    private final List<MachOModuleInit> allInitFunctionList;
 
     static long computeSlide(Emulator<?> emulator, long machHeader) {
         Pointer pointer = UnidbgPointer.pointer(emulator, machHeader);
@@ -234,7 +236,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         this.log = LoggerFactory.getLogger("com.github.unidbg.ios." + name);
         this.routines = machO == null ? Collections.emptyList() : parseRoutines(machO);
         this.initFunctionList = machO == null ? Collections.emptyList() : parseInitFunction(machO, buffer.duplicate(), name, emulator);
-        List<InitFunction> allInitFunctionList = new ArrayList<>(routines.size() + initFunctionList.size());
+        List<MachOModuleInit> allInitFunctionList = new ArrayList<>(routines.size() + initFunctionList.size());
         allInitFunctionList.addAll(routines);
         allInitFunctionList.addAll(initFunctionList);
         this.allInitFunctionList = Collections.unmodifiableList(allInitFunctionList);
@@ -382,40 +384,30 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         if (loader.executableModule == null) {
             vars.setPointer(0, UnidbgPointer.pointer(emulator, machHeader)); // _NSGetMachExecuteHeader
         }
-        callInitFunctions(emulator, routines);
-        callInitFunctions(emulator, initFunctionList);
+        log.debug("callInitFunctions name={}", name);
+        createInitCalls(emulator).run();
     }
 
-    private void callInitFunctions(Emulator<?> emulator, List<InitFunction> functions) {
-        if (log.isDebugEnabled() && !functions.isEmpty()) {
-            log.debug("callInitFunctions name={}", name);
+    private InitCalls createInitCalls(Emulator<?> emulator) {
+        InitCalls calls = new InitCalls(emulator);
+        for (List<MachOModuleInit> functions : Arrays.asList(routines, initFunctionList)) {
+            calls.add(this, initFunctionFilter, functions);
+            functions.clear();
         }
-
-        while (!functions.isEmpty()) {
-            InitFunction function = functions.remove(0);
-            if (initFunctionFilter == null || initFunctionFilter.accept(emulator, function.getAddress())) {
-                function.call(emulator);
-            }
-        }
+        return calls;
     }
 
     /**
      * Takes the functions that initialize this module, for a guest that calls them itself.
      *
-     * @return for each the function and its arguments (int argc, const char* argv[], const char* envp[], const char* apple[], const struct ProgramVars* vars)
+     * @return gives the next one when the one before has returned, null when there is no other: the function and its arguments (int argc, const char* argv[], const char* envp[], const char* apple[], const struct ProgramVars* vars)
      */
-    final List<long[]> takeInitCalls(Emulator<?> emulator) {
-        List<InitFunction> functions = new ArrayList<>(routines);
-        functions.addAll(initFunctionList);
-        routines.clear();
-        initFunctionList.clear();
-        List<long[]> calls = new ArrayList<>(functions.size());
-        for (InitFunction function : functions) {
-            if (initFunctionFilter == null || initFunctionFilter.accept(emulator, function.getAddress())) {
-                calls.add(new long[]{function.getAddress(), program.argc, program.argv.peer, program.envp.peer, program.apple.peer, vars.peer});
-            }
-        }
-        return calls;
+    final Supplier<long[]> takeInitCalls(Emulator<?> emulator) {
+        InitCalls calls = createInitCalls(emulator);
+        return () -> {
+            long address = calls.next();
+            return address == 0 ? null : new long[]{address, program.argc, program.argv.peer, program.envp.peer, program.apple.peer, vars.peer};
+        };
     }
 
     private void processExportNode(Logger log, ByteBuffer buffer, byte[] cummulativeString, int curStrOffset, Map<String, ExportSymbol> map) {
@@ -608,8 +600,8 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         return null;
     }
 
-    private List<InitFunction> parseRoutines(MachO machO) {
-        List<InitFunction> routines = new ArrayList<>();
+    private List<MachOModuleInit> parseRoutines(MachO machO) {
+        List<MachOModuleInit> routines = new ArrayList<>();
         for (MachO.LoadCommand command : machO.loadCommands()) {
             switch (command.type()) {
                 case ROUTINES: {
@@ -618,7 +610,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
                     if (log.isDebugEnabled()) {
                         log.debug("parseRoutines address=0x{}", Long.toHexString(address));
                     }
-                    routines.add(new MachOModuleInit(this, program, vars, "Routine", base + address));
+                    routines.add(new MachOModuleInit(this, program, vars, "Routine", base + address, null));
                     break;
                 }
                 case ROUTINES_64: {
@@ -627,7 +619,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
                     if (log.isDebugEnabled()) {
                         log.debug("parseRoutines64 address=0x{}", Long.toHexString(address));
                     }
-                    routines.add(new MachOModuleInit(this, program, vars, "Routine", base + address));
+                    routines.add(new MachOModuleInit(this, program, vars, "Routine", base + address, null));
                     break;
                 }
             }
@@ -635,27 +627,27 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         return routines;
     }
 
-    private List<InitFunction> parseInitFunction(MachO machO, ByteBuffer buffer, String libName, Emulator<?> emulator) {
-        List<InitFunction> initFunctionList = new ArrayList<>();
+    private List<MachOModuleInit> parseInitFunction(MachO machO, ByteBuffer buffer, String libName, Emulator<?> emulator) {
+        List<MachOModuleInit> initFunctionList = new ArrayList<>();
         for (MachO.LoadCommand command : machO.loadCommands()) {
             switch (command.type()) {
                 case SEGMENT:
                     MachO.SegmentCommand segmentCommand = (MachO.SegmentCommand) command.body();
                     for (MachO.SegmentCommand.Section section : segmentCommand.sections()) {
-                        parseInitFunction(buffer, libName, emulator, initFunctionList, section.flags(), section.size(), section.offset());
+                        parseInitFunction(buffer, libName, emulator, initFunctionList, section.flags(), section.size(), section.offset(), section.addr());
                     }
                     break;
                 case SEGMENT_64:
                     MachO.SegmentCommand64 segmentCommand64 = (MachO.SegmentCommand64) command.body();
                     for (MachO.SegmentCommand64.Section64 section : segmentCommand64.sections()) {
-                        parseInitFunction(buffer, libName, emulator, initFunctionList, section.flags(), section.size(), section.offset());
+                        parseInitFunction(buffer, libName, emulator, initFunctionList, section.flags(), section.size(), section.offset(), section.addr());
                     }
             }
         }
         return initFunctionList;
     }
 
-    private void parseInitFunction(ByteBuffer buffer, String libName, Emulator<?> emulator, List<InitFunction> initFunctionList, long flags, long size, long offset) {
+    private void parseInitFunction(ByteBuffer buffer, String libName, Emulator<?> emulator, List<MachOModuleInit> initFunctionList, long flags, long size, long offset, long sectionAddress) {
         long type = flags & SECTION_TYPE;
         if (type == S_MOD_INIT_FUNC_POINTERS) {
             long elementCount = size / emulator.getPointerSize();
@@ -667,7 +659,8 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
                 if (log.isDebugEnabled()) {
                     log.debug("parseInitFunction libName={}, address=0x{}, offset=0x{}, elementCount={}", libName, Long.toHexString(address), Long.toHexString(offset), elementCount);
                 }
-                initFunctionList.add(new MachOModuleInit(this, program, vars, "Init", base + address));
+                UnidbgPointer pointer = UnidbgPointer.pointer(emulator, base + sectionAddress + (long) i * emulator.getPointerSize());
+                initFunctionList.add(new MachOModuleInit(this, program, vars, "Init", base + address, pointer));
             }
         } else if (type == S_INIT_FUNC_OFFSETS) {
             long elementCount = size / 4;
@@ -681,7 +674,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
                 if (log.isDebugEnabled()) {
                     log.debug("parseInitOffset libName={}, func_offset=0x{}, func_addr=0x{}, offset=0x{}, elementCount={}", libName, Long.toHexString(initOffset), Long.toHexString(address), Long.toHexString(offset), elementCount);
                 }
-                initFunctionList.add(new MachOModuleInit(this, program, vars, "InitOffset", address));
+                initFunctionList.add(new MachOModuleInit(this, program, vars, "InitOffset", address, null));
             }
         }
     }
@@ -876,8 +869,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
                 }
             }
             for (int i = 0; i < allInitFunctionList.size(); i++) {
-                InitFunction initFunction = allInitFunctionList.get(i);
-                long address = initFunction.getAddress();
+                long address = allInitFunctionList.get(i).getAddressInFile();
                 if (addr >= address && (symbol == null || address > symbol.getAddress())) {
                     symbol = new ExportSymbol("InitFunc_" + i, address, this, 0, com.github.unidbg.ios.MachO.EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE);
                 }

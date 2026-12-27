@@ -13,16 +13,20 @@ import java.nio.ByteBuffer;
 final class GuestLibraryFile implements LibraryFile {
 
     private final String path;
+    private final String filePath;
     private final byte[] data;
     private final Inode inode;
     private final long offset;
 
     /**
-     * @param inode  of the file, null when it has none
-     * @param offset of the library in the file
+     * @param path     that the linker knows the library by, which goes on behind that of the file for one in an APK
+     * @param filePath that of the file
+     * @param inode    of the file, null when it has none
+     * @param offset   of the library in the file
      */
-    GuestLibraryFile(String path, byte[] data, Inode inode, long offset) {
+    GuestLibraryFile(String path, String filePath, byte[] data, Inode inode, long offset) {
         this.path = path;
+        this.filePath = filePath;
         this.data = data;
         this.inode = inode;
         this.offset = offset;
@@ -31,8 +35,16 @@ final class GuestLibraryFile implements LibraryFile {
     /**
      * Another file may have the path of one that was deleted, and a file more than one path.
      */
-    boolean isSame(String path, Inode inode, long offset) {
-        return this.offset == offset && this.inode == inode && (inode != null || this.path.equals(path));
+    boolean isSame(GuestLibraryFile other) {
+        return offset == other.offset && inode == other.inode && (inode != null || path.equals(other.path));
+    }
+
+    long getOffset() {
+        return offset;
+    }
+
+    byte[] getData() {
+        return data;
     }
 
     @Override
@@ -42,7 +54,7 @@ final class GuestLibraryFile implements LibraryFile {
 
     @Override
     public String getMapRegionName() {
-        return path;
+        return filePath;
     }
 
     @Override

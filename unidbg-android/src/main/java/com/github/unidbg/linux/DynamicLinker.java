@@ -5,9 +5,9 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.LibraryResolver;
 import com.github.unidbg.Module;
 import com.github.unidbg.Symbol;
+import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.linux.AndroidFileIO;
-import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.spi.LibraryFile;
 import org.apache.commons.io.FilenameUtils;
@@ -64,19 +64,10 @@ public final class DynamicLinker {
         LinuxModule loaded = findLoaded(name);
         LibraryFile file = null;
         if (loaded == null) {
-            AndroidFileIO opened = options.isFromDescriptor() ? handler.getFileIO(options.fd) : openFile(name);
+            GuestLibraryFile opened = options.isFromDescriptor() ? readLibrary(name, options) : openLibrary(name);
             if (opened != null) {
-                try {
-                    String path = handler.getDescriptorPath(emulator, opened);
-                    byte[] content = readContent(path, opened);
-                    Inode inode = opened.getInode(emulator);
-                    loaded = options.isForced() ? null : findSame(path, content, inode, options.getOffset());
-                    file = loaded == null ? createLibraryFile(path, content, inode, options.getOffset()) : null;
-                } finally {
-                    handler.closeUnused(opened);
-                }
-            } else if (options.isFromDescriptor()) {
-                throw new LinkerException("unable to stat file for the library \"" + name + "\": Bad file descriptor");
+                loaded = options.isForced() ? null : findSame(opened);
+                file = opened;
             } else {
                 loaded = loader.getModule(FilenameUtils.getName(name)); // Java may have it from anywhere
                 file = loaded == null ? findLibrary(name) : null;
@@ -88,6 +79,9 @@ public final class DynamicLinker {
         }
         if (file == null) {
             throw new LinkerException("library \"" + name + "\" not found");
+        }
+        if (file instanceof GuestLibraryFile) {
+            checkHeader((GuestLibraryFile) file);
         }
         if ((flags & RTLD_NOLOAD) != 0) {
             throw new LinkerException("library \"" + name + "\" wasn't loaded and RTLD_NOLOAD prevented it");
@@ -121,9 +115,41 @@ public final class DynamicLinker {
         return name.indexOf('/') != -1;
     }
 
+    private GuestLibraryFile readLibrary(String name, LoadOptions options) throws LinkerException {
+        AndroidFileIO file = handler.getFileIO(options.fd);
+        if (file == null) {
+            throw new LinkerException("unable to stat file for the library \"" + name + "\": Bad file descriptor");
+        }
+        return readLibrary(file, options.getOffset());
+    }
+
     /**
      * @return null when the name is not that of a file that native code can open
      */
+    private GuestLibraryFile openLibrary(String name) throws LinkerException {
+        int separator = goesByName() ? -1 : name.indexOf(ARCHIVE_SEPARATOR);
+        AndroidFileIO archive = separator == -1 ? null : openFile(name.substring(0, separator));
+        if (archive != null) {
+            try {
+                GuestLibraryFile library = readStoredLibrary(archive, name.substring(separator + ARCHIVE_SEPARATOR.length()));
+                if (library != null) {
+                    return library;
+                }
+            } finally {
+                handler.closeUnused(archive);
+            }
+        }
+        AndroidFileIO file = openFile(name);
+        if (file == null) {
+            return null;
+        }
+        try {
+            return readLibrary(file, 0);
+        } finally {
+            handler.closeUnused(file);
+        }
+    }
+
     private AndroidFileIO openFile(String name) {
         if (!isPath(name)) {
             return null;
@@ -132,28 +158,55 @@ public final class DynamicLinker {
         return result.isSuccess() ? result.io : null;
     }
 
-    private byte[] readContent(String path, AndroidFileIO file) throws LinkerException {
-        byte[] content = ((AndroidSyscallHandler) emulator.getSyscallHandler()).readContent(emulator, file);
+    private static final String ARCHIVE_SEPARATOR = "!/"; // since Android 6
+
+    /**
+     * Takes a library that an APK has as it is, at the start of a page: the linker maps it from there.
+     *
+     * @return null when there is no such
+     */
+    private GuestLibraryFile readStoredLibrary(AndroidFileIO archive, String entryName) {
+        ArchiveEntry entry = ArchiveEntry.find((buffer, size, offset) -> handler.pread(emulator, archive, buffer, size, offset), archive.lseek(0, FileIO.SEEK_END), entryName);
+        if (entry == null || !entry.isStored() || entry.getOffset() % emulator.getPageSize() != 0) {
+            return null;
+        }
+        String path = AndroidSyscallHandler.getDescriptorPath(emulator, archive);
+        return new GuestLibraryFile(path + ARCHIVE_SEPARATOR + entryName, path, entry.read(), archive.getInode(emulator), entry.getOffset());
+    }
+
+    private GuestLibraryFile readLibrary(AndroidFileIO file, long offset) throws LinkerException {
+        String path = AndroidSyscallHandler.getDescriptorPath(emulator, file);
+        byte[] content = handler.readContent(emulator, file);
         if (content == null) {
             throw new LinkerException("can't read file \"" + path + "\"");
         }
-        return content;
+        if (offset % emulator.getPageSize() != 0) {
+            throw new LinkerException("file offset for the library \"" + path + "\" is not page-aligned: " + offset);
+        }
+        if (offset < 0) {
+            throw new LinkerException("file offset for the library \"" + path + "\" is negative: " + offset);
+        }
+        if (offset >= content.length) {
+            throw new LinkerException("file offset for the library \"" + path + "\" >= file size: " + offset + " >= " + content.length);
+        }
+        byte[] library = offset == 0 ? content : Arrays.copyOfRange(content, (int) offset, content.length);
+        return new GuestLibraryFile(path, path, library, file.getInode(emulator), offset);
     }
 
     /**
      * @return the library that is loaded from the file already, null without one
      */
-    private LinuxModule findSame(String path, byte[] content, Inode inode, long offset) {
+    private LinuxModule findSame(GuestLibraryFile opened) {
         for (LinuxModule module : loader.getModules()) {
             LibraryFile file = module.getLibraryFile();
-            if (file instanceof GuestLibraryFile ? ((GuestLibraryFile) file).isSame(path, inode, offset) : file != null && offset == 0 && file.getPath().equals(path)) {
+            if (file instanceof GuestLibraryFile ? ((GuestLibraryFile) file).isSame(opened) : file != null && file.getPath().equals(opened.getPath()) && opened.getOffset() == 0) {
                 return module;
             }
         }
         // One that Java loaded has the path of the device only by chance: its content tells
-        LinuxModule module = loader.getModule(FilenameUtils.getName(path));
+        LinuxModule module = loader.getModule(opened.getName());
         LibraryFile file = module == null ? null : module.getLibraryFile();
-        return file == null || file instanceof GuestLibraryFile || offset != 0 || file.getFileSize() != content.length || !hasContent(file, content) ? null : module;
+        return file == null || file instanceof GuestLibraryFile || file.getFileSize() != opened.getFileSize() || !hasContent(file, opened.getData()) ? null : module;
     }
 
     private static boolean hasContent(LibraryFile file, byte[] content) {
@@ -169,22 +222,9 @@ public final class DynamicLinker {
     private static final byte[] MAGIC = {0x7f, 'E', 'L', 'F'};
     private static final int ET_DYN = 3;
 
-    private LibraryFile createLibraryFile(String path, byte[] content, Inode inode, long offset) throws LinkerException {
-        if (offset % emulator.getPageSize() != 0) {
-            throw new LinkerException("file offset for the library \"" + path + "\" is not page-aligned: " + offset);
-        }
-        if (offset < 0) {
-            throw new LinkerException("file offset for the library \"" + path + "\" is negative: " + offset);
-        }
-        if (offset >= content.length) {
-            throw new LinkerException("file offset for the library \"" + path + "\" >= file size: " + offset + " >= " + content.length);
-        }
-        byte[] library = offset == 0 ? content : Arrays.copyOfRange(content, (int) offset, content.length);
-        checkHeader(path, library);
-        return new GuestLibraryFile(path, library, inode, offset);
-    }
-
-    private void checkHeader(String path, byte[] library) throws LinkerException {
+    private void checkHeader(GuestLibraryFile file) throws LinkerException {
+        String path = file.getPath();
+        byte[] library = file.getData();
         if (library.length < (emulator.is64Bit() ? HEADER_SIZE_64 : HEADER_SIZE_32)) {
             throw new LinkerException("\"" + path + "\" is too small to be an ELF executable: only found " + library.length + " bytes");
         }
@@ -256,8 +296,8 @@ public final class DynamicLinker {
     /**
      * Takes a library away that {@link #release} gave, once its destructors have run.
      */
-    public void unload(long handle) {
-        loader.unload(find(handle));
+    public void unload(LinuxModule module) {
+        loader.unload(module);
     }
 
     private LinuxModule find(long handle) {
@@ -275,21 +315,22 @@ public final class DynamicLinker {
     }
 
     /**
-     * @param caller the address of the code that asks, for RTLD_NEXT
+     * @param version null for the default one
+     * @param caller  the address of the code that asks, for RTLD_NEXT
      */
-    public Symbol findSymbol(long handle, String name, long caller) {
+    public Symbol findSymbol(long handle, String name, String version, long caller) {
         long next = emulator.is64Bit() ? -1 : -2;
         if ((emulator.is64Bit() ? handle : (int) handle) != next) {
-            return loader.dlsym(handle, name);
+            return loader.dlsym(handle, name, version);
         }
         LinuxModule module = (LinuxModule) loader.findModuleByAddress(caller);
         if (module == null) {
             return null;
         }
-        Symbol symbol = findInTree(module, name, module);
+        Symbol symbol = findInTree(module, name, version, module);
         for (LinuxModule other : loader.getModules()) {
             if (symbol == null && other != module) {
-                symbol = other.findSymbolByName(name, false);
+                symbol = other.findSymbol(name, version);
             }
         }
         return loader.callHooks(symbol, name);
@@ -298,8 +339,8 @@ public final class DynamicLinker {
     /**
      * Looks in a library, and since Android 5 in what it needs as well.
      */
-    Symbol findInLibrary(LinuxModule module, String name) {
-        return goesByName() ? module.findSymbolByName(name, false) : findInTree(module, name, null);
+    Symbol findInLibrary(LinuxModule module, String name, String version) {
+        return goesByName() ? module.findSymbol(name, version) : findInTree(module, name, version, null);
     }
 
     /**
@@ -307,7 +348,7 @@ public final class DynamicLinker {
      *
      * @param except a library to leave out, null for none
      */
-    private static Symbol findInTree(LinuxModule root, String name, LinuxModule except) {
+    private static Symbol findInTree(LinuxModule root, String name, String version, LinuxModule except) {
         Queue<LinuxModule> queue = new ArrayDeque<>();
         Set<LinuxModule> seen = new HashSet<>();
         queue.add(root);
@@ -316,7 +357,7 @@ public final class DynamicLinker {
             if (!seen.add(module)) {
                 continue;
             }
-            Symbol symbol = module == except ? null : module.findSymbolByName(name, false);
+            Symbol symbol = module == except ? null : module.findSymbol(name, version);
             if (symbol != null) {
                 return symbol;
             }
