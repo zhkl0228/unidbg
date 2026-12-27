@@ -103,6 +103,24 @@ public class Android16Test extends NativeLibraryTest {
         }
     }
 
+    /** In a directory pulled from a device, libcrypto.so is beside the libc.so of that device. */
+    @Test
+    public void libcBesideTheLibrary() throws IOException {
+        for (int[] sdk : new int[][]{{36, 23}, {23, 36}}) { // of the files, and of the emulator
+            for (BackendFactory factory : TestBackends.of(true)) {
+                try (AndroidEmulator emulator = AndroidEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
+                    emulator.getMemory().setLibraryResolver(new AndroidResolver(sdk[1]));
+                    File dir = new File("src/main/resources/android/sdk" + sdk[0] + "/lib64");
+                    emulator.getMemory().load(new File(dir, "libssl.so"));
+                    Module libc = emulator.getMemory().findModule("libc.so"), crypto = emulator.getMemory().findModule("libcrypto.so");
+                    assertEquals("libc.so is that of the emulator", sdk[1] == 36, libc.findSymbolByName("mallopt", false) != null);
+                    assertEquals("libcrypto.so is the one beside the library", sdk[0] == 36, crypto.findSymbolByName("SHA512_256", false) != null);
+                    assertTrue(libc.callFunction(emulator, "malloc", 30).longValue() != 0);
+                }
+            }
+        }
+    }
+
     @Test
     public void only64Bit() throws IOException {
         try (AndroidEmulator emulator = AndroidEmulatorBuilder.for32Bit().addBackendFactory(new Unicorn2Factory(false)).build()) {
