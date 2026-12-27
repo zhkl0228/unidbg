@@ -134,8 +134,8 @@ take out what gets done, and add what a change leaves open.
   access control list, and none can be set.
 - The class of data protection of a file is only told: the emulated device is always unlocked, so that every file can be read.
 - What is told about a volume, such as how much of it is free, is that of an iPhone 5s and never changes.
-- `/var` and `/tmp` are directories of their own, where a device has links to those in `/private`: a file in one of them is
-  not in the other, unlike what `NSURL` and `realpath` give on a device.
+- `/var`, `/etc` and `/tmp` are directories, where a device has links to those in `/private`. A file is found under both names,
+  but `lstat` tells of no link, `realpath` and `F_GETPATH` keep `/var`, and a list of `/private/var` misses what is in `/var`.
 - A signal without a handler does not end or stop the process, `SIGPIPE` neither: the log warns of it.
 - A fault goes to the handler of the signal only: `task_set_exception_ports` succeeds without an effect, so a crash reporter
   that waits for Mach exceptions hears of none.

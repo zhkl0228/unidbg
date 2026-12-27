@@ -16,6 +16,7 @@ import com.github.unidbg.memory.Memory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
+import org.apache.commons.io.FileUtils;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -263,6 +264,45 @@ public class DarwinFileSystemTest {
             Files.write(tmp.resolve("file"), new byte[5]);
             assertEquals(0, call("_rename", "/tmp/file", "/tmp/renamed"));
             checkStat("/tmp/renamed", IO.S_IFREG | 0644, 0, 0, 0);
+        });
+    }
+
+    private void sameFile(String... paths) {
+        long number = stat("_stat", paths[0]).st_ino;
+        for (String path : paths) {
+            assertEquals(path, number, stat("_stat", path).st_ino);
+        }
+    }
+
+    /** /var, /etc and /tmp are the same directories as those in /private. */
+    @Test
+    public void otherNames() throws IOException {
+        File rootDir = folder.newFolder();
+        for (String path : new String[]{"private/var/mobile/own", "var/mobile/plain", "private/etc/own", "etc/plain", "private/var/tmp/own", "var/tmp/plain"}) {
+            FileUtils.writeStringToFile(new File(rootDir, path), path, StandardCharsets.UTF_8); // a harness may have them in both
+        }
+        check(new DynarmicFactory(false), rootDir, () -> {
+            for (String name : new String[]{"own", "plain"}) {
+                sameFile("/var/mobile/" + name, "/private/var/mobile/" + name);
+                sameFile("/etc/" + name, "/private/etc/" + name);
+                sameFile("/tmp/" + name, "/var/tmp/" + name, "/private/var/tmp/" + name);
+            }
+            assertEquals("private/etc/own", read(call("_open", "/etc/own", IOConstants.O_RDONLY), 100));
+
+            create("/private/var/mobile/new", "content");
+            sameFile("/var/mobile/new", "/private/var/mobile/new");
+            create("/tmp/new", "content");
+            sameFile("/tmp/new", "/var/tmp/new", "/private/var/tmp/new");
+            assertEquals(0, call("_mkdir", "/var/directory", 0700));
+            failed(UnixEmulator.EEXIST, "_mkdir", "/private/var/directory", 0700);
+            assertEquals(0, call("_rename", "/private/var/directory", "/private/var/tmp/moved"));
+            assertEquals(0, call("_rename", "/var/mobile/new", "/tmp/moved/file"));
+            sameFile("/tmp/moved/file", "/private/var/tmp/moved/file");
+            assertEquals(0, call("_unlink", "/var/tmp/moved/file"));
+            UnidbgPointer buffer = UnidbgPointer.pointer(emulator, function("_malloc", 0x100));
+            for (String missing : new String[]{"/tmp/moved/file", "/var/directory", "/private/var/directory", "/var/mobile/new/x", "/private/x", "/private/tmp/new", "/various", "/etc/x"}) {
+                failed(UnixEmulator.ENOENT, "_stat", missing, buffer);
+            }
         });
     }
 

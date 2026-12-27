@@ -18,6 +18,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 
 public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> implements FileSystem<DarwinFileIO>, IOConstants {
 
@@ -36,6 +37,35 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
             FileUtils.forceMkdir(new File(rootDir, volume.getMountPoint()));
         }
         FileUtils.forceMkdir(new File(rootDir, HOME_DIR));
+    }
+
+    private static boolean isIn(String path, String directory) {
+        return path.equals(directory) || path.startsWith(directory + "/");
+    }
+
+    /**
+     * On a device /var, /etc and /tmp are links to /private/var, /private/etc and /private/var/tmp. Here they are directories,
+     * as a root directory may have files under both names, and what one of them does not have is looked for in the other.
+     */
+    @Override
+    protected String getOtherName(String path) {
+        if (isIn(path, "/private/var") || isIn(path, "/private/etc")) {
+            return path.substring("/private".length());
+        }
+        String[] names = {};
+        if (isIn(path, "/tmp")) {
+            names = new String[]{"/var" + path, "/private/var" + path};
+        } else if (isIn(path, "/var/tmp")) {
+            names = new String[]{path.substring("/var".length()), "/private" + path};
+        } else if (isIn(path, "/var") || isIn(path, "/etc")) {
+            names = new String[]{"/private" + path};
+        }
+        for (String name : names) {
+            if (Files.exists(new File(rootDir, name).toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                return name;
+            }
+        }
+        return null;
     }
 
     @Override
