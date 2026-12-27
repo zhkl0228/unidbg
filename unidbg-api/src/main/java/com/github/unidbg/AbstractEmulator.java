@@ -362,7 +362,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         if (main == null) {
             return false;
         } else {
-            callGuest(() -> runKeepingStackPoint(main));
+            callGuest(() -> threadDispatcher.runMainForResult(main));
             return true;
         }
     }
@@ -404,6 +404,14 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
     private static final int RED_ZONE = 128;
 
     /**
+     * @param sp the stack pointer of code that waits
+     * @return where the stack begins for what runs on top of it
+     */
+    public static long getStackPointBelow(long sp) {
+        return (sp - RED_ZONE) & -16L;
+    }
+
+    /**
      * The thread whose call into the guest has not returned yet.
      */
     private final AtomicReference<Thread> caller = new AtomicReference<>();
@@ -441,7 +449,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         Runnable resume = backend.suspendRun();
         running = false;
         try {
-            memory.setStackPoint((sp - RED_ZONE) & -16L);
+            memory.setStackPoint(getStackPointBelow(sp));
             return threadDispatcher.callGuest(call);
         } finally {
             memory.setStackPoint(spBackup);
@@ -454,18 +462,8 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
     protected final Number runMainForResult(MainTask task) {
         return callGuest(() -> {
             notifyMcpExecutionStarted(task.getAddress());
-            return runKeepingStackPoint(task);
-        });
-    }
-
-    private Number runKeepingStackPoint(MainTask task) {
-        Memory memory = getMemory();
-        long spBackup = memory.getStackPoint();
-        try {
             return threadDispatcher.runMainForResult(task);
-        } finally {
-            memory.setStackPoint(spBackup);
-        }
+        });
     }
 
     private void notifyMcpExecutionStarted(long address) {

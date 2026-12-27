@@ -83,8 +83,6 @@ import com.github.unidbg.ios.struct.kernel.VmRegion64Reply;
 import com.github.unidbg.ios.struct.kernel.VmRegion64Request;
 import com.github.unidbg.ios.struct.kernel.VmRegionRecurse64Reply;
 import com.github.unidbg.ios.struct.kernel.VmRegionRecurse64Request;
-import com.github.unidbg.ios.struct.kernel.VmRemapReply;
-import com.github.unidbg.ios.struct.kernel.VmRemapRequest;
 import com.github.unidbg.ios.struct.sysctl.*;
 import com.github.unidbg.ios.thread.SequenceWaiter;
 import com.github.unidbg.ios.thread.WorkqueueThread;
@@ -790,6 +788,12 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 482: // thread_selfusage
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, MachTime.toTicks(emulator.getThreadDispatcher().getRunNanos(emulator.get(Task.TASK_KEY))));
                     return;
+                case 499: // work_interval_ctl
+                    if (emulator.getContext().getIntArg(0) == WORK_INTERVAL_OPERATION_CREATE2) {
+                        returnResult(emulator, -UnixEmulator.EPERM); // an app has no com.apple.private.kernel.work-interval
+                        return;
+                    }
+                    break;
                 case 501:
                     returnResult(emulator, necp_open(emulator));
                     return;
@@ -2121,14 +2125,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         long size = context.getLongArg(2);
         int set_maximum = context.getIntArg(3);
         int new_protection = context.getIntArg(4);
-        long alignedLength = ARM.alignSize(size, emulator.getPageSize());
         if (log.isDebugEnabled()) {
             log.debug("_kernelrpc_mach_vm_protect_trap target={}, address=0x{}, size=0x{}, set_maximum={}, new_protection=0x{}", target, Long.toHexString(address), Long.toHexString(size), set_maximum, Integer.toHexString(new_protection));
         }
-        if (address % emulator.getPageSize() != 0) {
-            throw new UnsupportedOperationException("address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size));
-        }
-        return emulator.getMemory().mprotect(address, (int) alignedLength, new_protection);
+        long offset = address % emulator.getPageSize(); // unlike mprotect it takes any range, and does all pages with a part of it
+        return emulator.getMemory().mprotect(address - offset, offset + size, new_protection);
     }
 
     private static boolean isTooLarge(long size) {
@@ -2610,43 +2611,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 return MACH_MSG_SUCCESS;
             }
             case 4813: // _kernelrpc_mach_vm_remap
-            {
-                VmRemapRequest args = new VmRemapRequest(request);
-                args.unpack();
-                if (log.isDebugEnabled()) {
-                    log.debug("_kernelrpc_mach_vm_remap args={}, lr={}", args, UnidbgPointer.register(emulator, Arm64Const.UC_ARM64_REG_LR));
-                }
-
-                if ((args.anywhere != MachO.VM_FLAGS_OVERWRITE && args.anywhere != MachO.VM_FLAGS_FIXED) ||
-                        args.mask != 0) {
-                    throw new UnsupportedOperationException("_kernelrpc_mach_vm_remap anywhere=0x" + Integer.toHexString(args.anywhere) + ", mask=0x" + Long.toHexString(args.mask));
-                }
-
-                MachOLoader loader = (MachOLoader) emulator.getMemory();
-                loader.remap(args);
-                if (args.copy != 0) {
-                    byte[] data = backend.mem_read(args.getSourceAddress(), args.size);
-                    loader.pointer(args.target_address).write(data);
-                }
-
-                VmRemapReply reply = new VmRemapReply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
-                reply.body.msgh_descriptor_count = 1;
-                reply.retCode = 0;
-                reply.target_address1 = (int) args.target_address;
-                reply.target_address2 = (int) (args.target_address >> 32);
-                reply.cur_protection = args.inheritance;
-                reply.max_protection = args.inheritance;
-                reply.pack();
-
-                if (log.isDebugEnabled()) {
-                    log.debug("_kernelrpc_mach_vm_remap reply={}, header={}", reply, header);
-                }
-                return MACH_MSG_SUCCESS;
-            }
+                return vm_remap(emulator, request, header);
             case 4815: // vm_region_recurse_64
             {
                 VmRegionRecurse64Request args = new VmRegionRecurse64Request(request);
@@ -3400,13 +3365,15 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             return -UnixEmulator.EINVAL;
         }
         try {
-            byte[] match = new NetworkPolicyFile(getNetworkInterfaces()).match(parameters.getByteArray(0, (int) size), version);
+            byte[] match = new NetworkPolicyFile(getNetworkInterfaces(), getDynamicStore()).match(parameters.getByteArray(0, (int) size), version);
             result.write(0, match, 0, match.length);
             return 0;
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
     }
+
+    private static final int WORK_INTERVAL_OPERATION_CREATE2 = 4;
 
     private int necp_open(Emulator<?> emulator) {
         int flags = emulator.getContext().getIntArg(0);
@@ -3415,7 +3382,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             return -UnixEmulator.EACCES; // an app may not watch others
         }
         try {
-            int fd = addFileIO(new NetworkPolicyFile(getNetworkInterfaces()));
+            int fd = addFileIO(new NetworkPolicyFile(getNetworkInterfaces(), getDynamicStore()));
             setCloseOnExec(fd, true);
             return fd;
         } catch (IOException e) {

@@ -4,6 +4,7 @@ import com.dd.plist.NSDictionary;
 import com.dd.plist.PropertyListParser;
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
+import com.github.unidbg.Module;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.Cpsr;
 import com.github.unidbg.arm.context.RegisterContext;
@@ -33,7 +34,9 @@ import com.github.unidbg.ios.mach.CaptiveService;
 import com.github.unidbg.ios.mach.CellularPolicyService;
 import com.github.unidbg.ios.mach.CommCenterServer;
 import com.github.unidbg.ios.mach.CommCenterService;
+import com.github.unidbg.ios.mach.DisplayService;
 import com.github.unidbg.ios.mach.DynamicStore;
+import com.github.unidbg.ios.mach.EventService;
 import com.github.unidbg.ios.mach.GestaltService;
 import com.github.unidbg.ios.mach.Mach;
 import com.github.unidbg.ios.iokit.Battery;
@@ -49,10 +52,13 @@ import com.github.unidbg.ios.mach.MachMessenger;
 import com.github.unidbg.ios.mach.MachPort;
 import com.github.unidbg.ios.mach.NotificationCenter;
 import com.github.unidbg.ios.mach.Telephony;
+import com.github.unidbg.ios.mach.SilentService;
 import com.github.unidbg.ios.mach.TypeService;
+import com.github.unidbg.ios.mach.WorkspaceService;
 import com.github.unidbg.ios.mach.PortSpace;
 import com.github.unidbg.ios.mach.NameServerService;
 import com.github.unidbg.ios.mach.PowerService;
+import com.github.unidbg.ios.mach.ProfileService;
 import com.github.unidbg.ios.mach.RenderServer;
 import com.github.unidbg.ios.mach.SemaphorePort;
 import com.github.unidbg.ios.mach.TaskRequests;
@@ -76,6 +82,8 @@ import com.github.unidbg.ios.struct.attr.AttrList;
 import com.github.unidbg.ios.struct.attr.AttributeSet;
 import com.github.unidbg.ios.struct.kernel.Stat64;
 import com.github.unidbg.ios.struct.kernel.StatFS;
+import com.github.unidbg.ios.struct.kernel.VmRemapReply;
+import com.github.unidbg.ios.struct.kernel.VmRemapRequest;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupReply;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupRequest;
 import com.github.unidbg.ios.thread.BsdThread;
@@ -112,6 +120,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -237,7 +246,20 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * What SIGABRT does without a handler.
      */
     private void abort(Emulator<?> emulator) {
-        end(emulator, abortReason == null ? "The guest called abort(), and may have written the reason to its standard error or its log" : "The guest called abort() with a reason: " + abortReason);
+        String reason = abortReason == null ? getCrashReason(emulator) : abortReason;
+        end(emulator, reason == null ? "The guest called abort(), and may have written the reason to its standard error or its log" : "The guest called abort() with a reason: " + reason);
+    }
+
+    @Override
+    protected final String getCrashReason(Emulator<?> emulator) {
+        List<String> reasons = new ArrayList<>();
+        for (Module module : emulator.getMemory().getLoadedModules()) {
+            if (!module.isVirtual()) {
+                ((MachOModule) module).getCrashMessages().stream().filter(message -> !message.endsWith("abort() called")). // by abort itself, without any other
+                        forEach(message -> reasons.add(module.name + ": " + message));
+            }
+        }
+        return reasons.isEmpty() ? null : String.join("; ", reasons);
     }
 
     /**
@@ -1736,6 +1758,8 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
                 return new MachPort(name, new CaptiveService());
             case RenderServer.SERVICE_NAME:
                 return new MachPort(name, new RenderServer(systemVersion));
+            case DisplayService.SERVICE_NAME:
+                return new MachPort(name, new DisplayService(systemVersion));
             case TypeService.SERVICE_NAME:
                 return new MachPort(name, systemVersion < 10 ? new LsdService(identifiers, typeDatabaseSupplier) : typeServiceSupplier.get());
             case AuthenticationService.SERVICE_NAME:
@@ -1746,8 +1770,20 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
                 return new MachPort(name, new PowerService(registrySupplier, systemVersion));
             case CellularPolicyService.SERVICE_NAME:
                 return new MachPort(name, new CellularPolicyService(systemVersion));
+            case ProfileService.SERVICE_NAME:
+                return new MachPort(name, new ProfileService());
             case GestaltService.SERVICE_NAME:
                 return new MachPort(name, new GestaltService(parseEntitlements(emulator), registrySupplier, telephony));
+            case "com.apple.assertiond.processinfoservice":
+            case "com.apple.backboard.hid.focus":
+                return new MachPort(name, new SilentService(name));
+            case WorkspaceService.SERVICE_NAME: {
+                String identifier = identifierSupplier.get();
+                return identifier == null ? null : new MachPort(name, new WorkspaceService(identifier, systemVersion, emulator.getThreadDispatcher()::detachMain));
+            }
+            case "PurpleSystemAppPort":
+            case "PurpleWorkspacePort":
+                return new MachPort(name, new EventService(emulator.getThreadDispatcher()::detachMain));
             default:
                 return null;
         }
@@ -1799,15 +1835,18 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * registry, which the library of a firmware asks the kernel for.
      */
     final void startServices(Emulator<DarwinFileIO> emulator) {
-        servicePorts.put(BOOTSTRAP_NAME, new MachPort(BOOTSTRAP_NAME, new Launchd(name -> lookUpService(emulator, name))));
+        servicePorts.put(BOOTSTRAP_NAME, new MachPort(BOOTSTRAP_NAME, new Launchd(name -> lookUpService(emulator, name), name ->
+                getKernelVersion(emulator) < 8 && name.equals(identifierSupplier.get()) ? EventService.createPort() : null)));
         registrySupplier = () -> getRegistry(emulator);
         typeServiceSupplier = () -> new TypeService(getApp(emulator), path -> readFile(emulator, path), path -> getMode(emulator, path));
-        typeDatabaseSupplier = () -> createTypeDatabase(emulator);
+        typeDatabaseSupplier = () -> getTypeDatabase(emulator);
+        identifierSupplier = () -> getBundleIdentifier(emulator);
         servicePorts.put(IOKitServer.PORT_NAME, new MachPort(IOKitServer.PORT_NAME, new IOKitServer(registrySupplier)));
     }
 
     private Supplier<TypeService> typeServiceSupplier; // null without a firmware, as the next ones
     private Supplier<byte[]> typeDatabaseSupplier;
+    private Supplier<String> identifierSupplier;
 
     /**
      * @return the bundle of the program, null when it is not an app
@@ -1817,9 +1856,26 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         return folder.endsWith(".app/") && lookup(emulator, folder + "Info.plist").isSuccess() ? folder.substring(0, folder.length() - 1) : null;
     }
 
-    private byte[] createTypeDatabase(Emulator<DarwinFileIO> emulator) {
+    /**
+     * @return the CFBundleIdentifier of the app, null when the program is not one
+     */
+    private String getBundleIdentifier(Emulator<DarwinFileIO> emulator) {
         String app = getApp(emulator);
-        return TypeDatabase.create(((MachOLoader) emulator.getMemory()).firmware, app, app == null ? null : readFile(emulator, app + "/Info.plist"));
+        try {
+            return app == null ? null : ((NSDictionary) PropertyListParser.parse(readFile(emulator, app + "/Info.plist"))).get("CFBundleIdentifier").toString();
+        } catch (Exception e) {
+            throw new IllegalStateException(app, e);
+        }
+    }
+
+    private byte[] typeDatabase; // which takes a second emulator to make, and an app asks for it twice
+
+    private byte[] getTypeDatabase(Emulator<DarwinFileIO> emulator) {
+        if (typeDatabase == null) {
+            String app = getApp(emulator);
+            typeDatabase = TypeDatabase.create(((MachOLoader) emulator.getMemory()).firmware, app, app == null ? null : readFile(emulator, app + "/Info.plist"));
+        }
+        return typeDatabase;
     }
 
     /**
@@ -1861,6 +1917,27 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     private static final int READ_SIZE = 0x100000;
+
+    final int vm_remap(Emulator<?> emulator, Pointer request, MachMsgHeader header) {
+        VmRemapRequest args = new VmRemapRequest(request);
+        args.unpack();
+        log.debug("vm_remap args={}", args);
+        if (args.anywhere != MachO.VM_FLAGS_OVERWRITE && args.anywhere != MachO.VM_FLAGS_FIXED || args.mask != 0) {
+            throw new UnsupportedOperationException("vm_remap anywhere=0x" + Integer.toHexString(args.anywhere) + ", mask=0x" + Long.toHexString(args.mask));
+        }
+        int prot = ((MachOLoader) emulator.getMemory()).remap(args.target_address, args.getSourceAddress(), args.size);
+
+        VmRemapReply reply = new VmRemapReply(request);
+        header.toReply(false, reply.size());
+        reply.NDR = args.NDR;
+        reply.retCode = Mach.KERN_SUCCESS;
+        reply.target_address1 = (int) args.target_address;
+        reply.target_address2 = (int) (args.target_address >> 32);
+        reply.cur_protection = prot;
+        reply.max_protection = prot;
+        reply.pack();
+        return MACH_MSG_SUCCESS;
+    }
 
     final int vproc_mig_look_up2(Emulator<?> emulator, Pointer request, MachMsgHeader header) {
         VprocMigLookupRequest args = new VprocMigLookupRequest(request);

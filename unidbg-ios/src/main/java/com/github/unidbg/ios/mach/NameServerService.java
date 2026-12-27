@@ -10,7 +10,9 @@ import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.function.ToIntFunction;
 
@@ -55,6 +57,22 @@ public final class NameServerService extends XpcService {
         this.store = store;
         this.interfaces = interfaces;
         this.systemVersion = systemVersion;
+    }
+
+    /**
+     * @return the agents for the resolvers of the configuration: the first one that is for a name is the one of its path
+     */
+    public static List<NetworkAgent> createAgents(DynamicStore store) {
+        NSDictionary dns = (NSDictionary) store.get("State:/Network/Global/DNS");
+        if (dns == null) {
+            return Collections.emptyList();
+        }
+        List<NetworkAgent> agents = new ArrayList<>();
+        for (String domain : MULTICAST_DOMAINS) {
+            agents.add(NetworkAgent.createMulticast(domain));
+        }
+        agents.add(NetworkAgent.createDefault(dns.get("ServerAddresses")));
+        return agents;
     }
 
     @Override

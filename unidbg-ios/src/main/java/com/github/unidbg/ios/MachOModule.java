@@ -25,6 +25,7 @@ import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.InitFunctionFilter;
 import com.github.unidbg.spi.LibraryFile;
 import com.github.unidbg.thread.Task;
+import com.github.unidbg.utils.Inspector;
 import com.github.unidbg.virtualmodule.VirtualSymbol;
 import com.github.zhkl0228.demumble.DemanglerFactory;
 import com.github.zhkl0228.demumble.GccDemangler;
@@ -923,6 +924,39 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
             }
         }
         return new byte[16];
+    }
+
+    private static final int CRASH_INFO_VERSION = 5;
+
+    /**
+     * What the library tells the report of a crash, before it calls abort or traps: a struct crashreporter_annotations_t, which
+     * the libraries of Apple have in a section of their own since iOS 9.
+     */
+    final List<String> getCrashMessages() {
+        List<String> messages = new ArrayList<>();
+        for (MachO.LoadCommand command : machO.loadCommands()) {
+            if (command.type() == MachO.LoadCommandType.SEGMENT_64) {
+                for (MachO.SegmentCommand64.Section64 section : ((MachO.SegmentCommand64) command.body()).sections()) {
+                    if ("__crash_info".equals(section.sectName())) {
+                        addCrashMessages(messages, UnidbgPointer.pointer(emulator, slide + section.addr()));
+                    }
+                }
+            }
+        }
+        return messages;
+    }
+
+    private void addCrashMessages(List<String> messages, UnidbgPointer info) {
+        if (info.getLong(0) != CRASH_INFO_VERSION) {
+            log.warn("Unknown version of what {} tells about a crash: {}", name, Inspector.inspectString(info.getByteArray(0, 64), "__crash_info"));
+            return;
+        }
+        for (int offset : new int[]{8, 32}) { // message and message2
+            UnidbgPointer message = info.getPointer(offset);
+            if (message != null) {
+                messages.add(message.getString(0).trim());
+            }
+        }
     }
 
     /**

@@ -3034,8 +3034,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     @Override
-    protected final boolean isOpenElsewhere(AndroidFileIO file) {
-        return super.isOpenElsewhere(file) || childProcesses.isOpenInParent(file);
+    protected final boolean isUnused(AndroidFileIO file) {
+        return super.isUnused(file) && childProcesses.isUnusedByParents(file);
     }
 
     /**

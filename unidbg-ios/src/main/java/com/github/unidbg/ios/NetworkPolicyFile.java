@@ -4,6 +4,9 @@ import com.github.unidbg.file.ios.DatalessFileIO;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.kevent.KEventSource;
+import com.github.unidbg.ios.mach.DynamicStore;
+import com.github.unidbg.ios.mach.NameServerService;
+import com.github.unidbg.ios.mach.NetworkAgent;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
@@ -26,9 +29,9 @@ import java.util.UUID;
 
 /**
  * What necp_open gives, for the "Network Extension Control Policies" since iOS 10: libnetwork describes a connection that it is
- * about to make, and is told of the path that it would take, as bsd/net/necp_client.c of xnu has it. There are no policies and
- * no network agents here, such as those of a VPN, so the path is the route to the address. In iOS 8 and 9 it asks for the policy
- * itself, with some of the same parameters.
+ * about to make, and is told of the path that it would take, as bsd/net/necp_client.c of xnu has it. The only policies are those
+ * of configd, which add the agent with the servers for names, and there is no agent as that of a VPN, so the path is the route to
+ * the address. In iOS 8 and 9 it asks for the policy itself, with some of the same parameters.
  */
 final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
 
@@ -40,6 +43,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     private static final int ACTION_REMOVE = 2;
     private static final int ACTION_COPY_PARAMETERS = 3;
     private static final int ACTION_COPY_RESULT = 4;
+    private static final int ACTION_COPY_AGENT = 8;
     private static final int ACTION_COPY_INTERFACE = 9;
     private static final int ACTION_COPY_UPDATED_RESULT = 16;
     private static final int ACTION_ADD_FLOW = 17;
@@ -84,6 +88,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     private static final int RESULT_POLICY_RESULT = 2;
     private static final int RESULT_POLICY_RESULT_PARAMETER = 3;
     private static final int RESULT_INTERFACE_INDEX = 5;
+    private static final int RESULT_AGENT = 6;
     private static final int RESULT_FLAGS = 7;
     private static final int RESULT_INTERFACE = 8;
     private static final int RESULT_EFFECTIVE_MTU = 10;
@@ -97,7 +102,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     private static final int POLICY_RESULT_NONE = 0;
     private static final int POLICY_RESULT_SOCKET_SCOPED = 12;
 
-    private static final int GENERATION = 1; // of an interface, which none of them changes
+    private static final int GENERATION = 1; // of an interface or an agent, which none of them changes
 
     private static final int UUID_SIZE = 16;
     private static final int FLOW_ID = 0x1; // in the byte at 9
@@ -123,12 +128,14 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     private static final int MATCH_INTERFACE_OFFSET = 40;
 
     private final List<DarwinInterface> interfaces;
+    private final DynamicStore store;
     private final Map<ByteBuffer, Client> clients = new LinkedHashMap<>(); // by their id
     private final Map<ByteBuffer, Client> flows = new LinkedHashMap<>(); // the client of each
 
-    NetworkPolicyFile(List<DarwinInterface> interfaces) {
+    NetworkPolicyFile(List<DarwinInterface> interfaces, DynamicStore store) {
         super(IOConstants.O_RDONLY);
         this.interfaces = interfaces;
+        this.store = store;
     }
 
     /**
@@ -147,7 +154,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     }
 
     /**
-     * @param id     of a client or an interface
+     * @param id     of a client, an agent or an interface
      * @param buffer that takes or gives what the action is about
      */
     int doAction(int action, Pointer id, int idSize, Pointer buffer, int size) {
@@ -187,6 +194,8 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
             }
             case ACTION_REMOVE_FLOW:
                 return flows.remove(ByteBuffer.wrap(id.getByteArray(0, UUID_SIZE))) == null ? -UnixEmulator.ENOENT : 0;
+            case ACTION_COPY_AGENT:
+                return copyAgent(id.getByteArray(0, UUID_SIZE), buffer, size);
             case ACTION_COPY_INTERFACE:
                 return copyInterface(id.getInt(0), buffer, size);
             default:
@@ -223,6 +232,20 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
         buffer.write(0, data, 0, data.length);
         client.read |= action != ACTION_COPY_PARAMETERS;
         return data.length;
+    }
+
+    private int copyAgent(byte[] uuid, Pointer buffer, int size) {
+        for (NetworkAgent agent : NameServerService.createAgents(store)) {
+            if (Arrays.equals(uuid, agent.getUuid())) {
+                byte[] data = agent.getData();
+                if (size < data.length) {
+                    return -UnixEmulator.EINVAL;
+                }
+                buffer.write(0, data, 0, data.length);
+                return 0;
+            }
+        }
+        return -UnixEmulator.ENOENT;
     }
 
     private int copyInterface(int index, Pointer buffer, int size) {
@@ -264,6 +287,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
 
     private static final class Parameters {
         InetAddress local, remote;
+        String domain; // the name of the other side, null for none
         String boundInterface;
         int requiredType; // 0 for any
         final List<Integer> prohibitedTypes = new ArrayList<>();
@@ -290,13 +314,12 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
             switch (type) {
                 case PARAMETER_APPLICATION: // these are for the policies
                 case PARAMETER_REAL_APPLICATION:
-                case PARAMETER_DOMAIN:
                 case PARAMETER_ACCOUNT:
                 case PARAMETER_PID:
                 case PARAMETER_UID:
                 case PARAMETER_TRAFFIC_CLASS:
                 case PARAMETER_IP_PROTOCOL:
-                case PARAMETER_PROHIBIT_AGENT: // there is no agent that could be avoided
+                case PARAMETER_PROHIBIT_AGENT: // no interface has an agent that could be avoided
                 case PARAMETER_PROHIBIT_AGENT_TYPE:
                 case PARAMETER_PREFER_AGENT:
                 case PARAMETER_PREFER_AGENT_TYPE:
@@ -307,6 +330,9 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
                 case PARAMETER_OF_LIBNETWORK_1:
                 case PARAMETER_OF_LIBNETWORK_2:
                 case PARAMETER_URL:
+                    break;
+                case PARAMETER_DOMAIN:
+                    domain = toText(value);
                     break;
                 case PARAMETER_REQUIRE_AGENT:
                 case PARAMETER_REQUIRE_AGENT_TYPE:
@@ -432,6 +458,12 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
         if (path != null) {
             put(result, RESULT_INTERFACE_INDEX, path.index);
             put(result, RESULT_EFFECTIVE_MTU, path.mtu);
+        }
+        if (possible) {
+            NameServerService.createAgents(store).stream().filter(agent -> agent.isFor(parameters.domain)).findFirst().
+                    ifPresent(agent -> put(result, RESULT_AGENT, ByteBuffer.allocate(4 + UUID_SIZE).order(ByteOrder.LITTLE_ENDIAN).putInt(GENERATION).put(agent.getUuid()).array()));
+        }
+        if (path != null) {
             put(result, RESULT_INTERFACE, ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(GENERATION).putInt(path.index).array());
         }
         log.debug("The path to {} is {}, flags=0x{}, scope={}", parameters.remote, path, Integer.toHexString(flags), scope);

@@ -1,5 +1,7 @@
 package com.github.unidbg.ios.mach;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -22,17 +24,31 @@ public abstract class XpcService implements MachService {
     }
 
     /**
-     * @param request the values are byte[], Boolean, Double, List, Long, Map and String
-     * @return the reply, with values of the same kinds; null for a request that wants none
+     * @param request the values are byte[], Boolean, Double, List, Long, Map, PortRight and String
+     * @return the reply, with values of the same kinds; null for no answer
      */
     protected abstract Map<String, Object> answer(Map<String, Object> request);
 
     /**
      * @param request one that has been answered
-     * @return what the client is told next without having asked for it, null for nothing
+     * @return what the client is told next without having asked for it
      */
-    protected Map<String, Object> createEvent(Map<String, Object> request) {
-        return null;
+    protected List<Map<String, Object>> createEvents(Map<String, Object> request) {
+        return Collections.emptyList();
+    }
+
+    /**
+     * @param event one of {@link #createEvents}
+     * @return whether the client answers it
+     */
+    protected boolean isAnswered(Map<String, Object> event) {
+        return false;
+    }
+
+    /**
+     * @param event one that is answered
+     */
+    protected void handleAnswer(Map<String, Object> event, Map<String, Object> answer) {
     }
 
     private class Connection implements MachService {
@@ -48,12 +64,22 @@ public abstract class XpcService implements MachService {
             if (request.id != REQUEST) {
                 throw new UnsupportedOperationException("Unknown message of a connection: " + request);
             }
-            XpcDictionary.Format format = XpcDictionary.Format.of(request.body);
-            Map<String, Object> dictionary = XpcDictionary.parse(request.body), reply = answer(dictionary), event = createEvent(dictionary);
-            if (event != null) {
-                client.port.send(XpcDictionary.createMessage(format, REQUEST, client.port.copySend(), event, MachMessage.KERNEL_SENDER));
+            XpcDictionary.Format format = XpcDictionary.Format.of(request);
+            Map<String, Object> dictionary = XpcDictionary.parse(request), reply = answer(dictionary);
+            createEvents(dictionary).forEach(event -> send(format, event));
+            if (reply != null) {
+                return XpcDictionary.createMessage(format, REPLY, request.reply, reply, MachMessage.KERNEL_SENDER);
             }
-            return request.reply.isValid() ? XpcDictionary.createMessage(format, REPLY, request.reply, reply, MachMessage.KERNEL_SENDER) : null;
+            request.reply.release(); // which tells a client that waits
+            return null;
+        }
+
+        private void send(XpcDictionary.Format format, Map<String, Object> event) {
+            PortRight reply = isAnswered(event) ? new MachPort("reply", answer -> {
+                handleAnswer(event, XpcDictionary.parse(answer));
+                return null;
+            }).makeSendOnce() : PortRight.NONE;
+            client.port.send(XpcDictionary.createMessage(format, REQUEST, client.port.copySend(), reply, event, MachMessage.KERNEL_SENDER));
         }
 
         @Override

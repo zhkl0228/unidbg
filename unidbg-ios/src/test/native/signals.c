@@ -422,3 +422,18 @@ API int handled_reason() {
 API int terminate_with_reason() {
   return syscall(SYS_terminate_with_payload, getpid(), 8, 0x5ull, NULL, 0, NULL, 0ull);
 }
+
+// Where a library of Apple leaves the reason for the report of a crash
+__attribute__((section("__DATA,__crash_info"))) static struct {
+  uint64_t version;
+  const char *message, *signature;
+  uint64_t backtrace;
+  const char *message2;
+  uint64_t thread, dialog_mode, abort_cause;
+} volatile crash_info = {5};
+
+API int abort_with_message() {
+  crash_info.message = "a first message\n";
+  crash_info.message2 = "and a second";
+  abort();
+}

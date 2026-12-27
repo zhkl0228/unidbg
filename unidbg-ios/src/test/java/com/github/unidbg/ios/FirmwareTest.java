@@ -3,22 +3,32 @@ package com.github.unidbg.ios;
 import com.dd.plist.NSDictionary;
 import com.dd.plist.PropertyListParser;
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.BackendFactory;
+import com.github.unidbg.debugger.Breaker;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.firmware.Firmware;
 import com.github.unidbg.ios.mach.Telephony;
 import com.github.unidbg.memory.SvcMemory;
+import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixSyscallHandler;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeNotNull;
+import static org.junit.Assume.assumeTrue;
 
 /**
  * The libraries of a {@link Firmware}. They are too large for every run, so -Dtest.firmware names the IPSW or the directory with its
@@ -37,6 +47,9 @@ public class FirmwareTest extends AbstractNativeTest {
 
     private File directory;
     private String build;
+
+    @Rule
+    public final TemporaryFolder folder = new TemporaryFolder();
 
     @Before
     public void findFirmware() throws Exception {
@@ -100,6 +113,75 @@ public class FirmwareTest extends AbstractNativeTest {
         check("wifi");
         arguments = new Object[]{getMajorVersion()};
         check("name_servers");
+    }
+
+    @Test
+    public void crashReasons() throws IOException {
+        assumeTrue(getMajorVersion() >= 9); // before that the libraries leave none
+        for (BackendFactory factory : backendFactories()) {
+            try (DarwinApp app = DarwinApp.builder(new File("src/test/resources/example_binaries/libfirmware.dylib")).setFirmware(new File(FIRMWARE)).addBackendFactory(factory).open()) {
+                app.load();
+                IllegalStateException failure = assertThrows(IllegalStateException.class, () -> app.call("uncaught_exception"));
+                assertTrue(failure.getMessage(), failure.getMessage().contains("libc++abi.dylib: terminating with uncaught exception of type NSException"));
+                if (getMajorVersion() >= 10) {
+                    DarwinSyscallHandler handler = (DarwinSyscallHandler) app.getEmulator().getSyscallHandler();
+                    handler.setBreaker(new FailingBreaker(app.getEmulator()));
+                    assertThrows(IllegalStateException.class, () -> app.call("wait_for_own_queue"));
+                    String reason = handler.getCrashReason(app.getEmulator());
+                    assertTrue(reason, reason.contains("sync called on queue already owned by current thread"));
+                }
+            }
+        }
+    }
+
+    private static void call(DarwinApp app, String function) {
+        assertEquals(function + " on " + app.getEmulator().getBackend().getClass().getSimpleName(), 0, app.call(function).intValue());
+    }
+
+    /**
+     * The functions are in src/test/native/launch.m
+     */
+    @Test
+    public void launch() throws Exception {
+        File ipa = folder.newFile("Launch.ipa");
+        DarwinAppTest.writeIpa(ipa, "Launch");
+        for (BackendFactory factory : backendFactories()) {
+            try (DarwinApp app = DarwinApp.builder(ipa).setFirmware(new File(FIRMWARE)).addBackendFactory(factory).open()) {
+                assertEquals(0, app.run());
+                call(app, "launched");
+                call(app, "main_queue");
+                call(app, "views");
+                int before = app.call("ticks").intValue();
+                for (int i = 0; i < 20 && app.call("ticks").intValue() < before + 2; i++) { // the keyboard and the layout come first
+                    app.getEmulator().getThreadDispatcher().runThreads(500, TimeUnit.MILLISECONDS);
+                }
+                int ticks = app.call("ticks").intValue();
+                assertTrue(before + " and " + ticks, ticks >= before + 2);
+                call(app, "launched");
+            }
+        }
+    }
+
+    /**
+     * In place of the debugger, which would wait for commands.
+     */
+    private static final class FailingBreaker implements Breaker {
+        private final Emulator<?> emulator;
+
+        FailingBreaker(Emulator<?> emulator) {
+            this.emulator = emulator;
+        }
+
+        @Override
+        public void debug(String reason) {
+            throw new UnsupportedOperationException(reason);
+        }
+
+        @Override
+        public void brk(UnidbgPointer pc, int svcNumber) {
+            emulator.getBackend().emu_stop();
+            throw new BackendException("Trap at " + pc);
+        }
     }
 
     @Test

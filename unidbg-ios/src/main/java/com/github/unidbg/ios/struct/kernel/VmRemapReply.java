@@ -12,9 +12,7 @@ public class VmRemapReply extends UnidbgStructure {
         super(p);
     }
 
-    public MachMsgBody body;
-
-    public int pad;
+    public NDR_record NDR;
     public int retCode;
     public int target_address1;
     public int target_address2;
@@ -23,7 +21,7 @@ public class VmRemapReply extends UnidbgStructure {
 
     @Override
     protected List<String> getFieldOrder() {
-        return Arrays.asList("body", "pad", "retCode", "target_address1", "target_address2", "cur_protection", "max_protection");
+        return Arrays.asList("NDR", "retCode", "target_address1", "target_address2", "cur_protection", "max_protection");
     }
 
 }

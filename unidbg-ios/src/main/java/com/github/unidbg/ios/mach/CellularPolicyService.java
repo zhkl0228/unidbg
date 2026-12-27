@@ -48,19 +48,19 @@ public final class CellularPolicyService extends XpcService {
      * A new client is told at once, and nothing changes after that. Up to iOS 10 it gets those that are not allowed.
      */
     @Override
-    protected Map<String, Object> createEvent(Map<String, Object> request) {
+    protected List<Map<String, Object>> createEvents(Map<String, Object> request) {
         if (!REGISTER.equals(request.get("kRequest"))) {
-            return null;
+            return Collections.emptyList();
         }
         Map<String, Object> event = new HashMap<>();
         if (systemVersion < 11) {
             event.put("kCUPolicyBlacklistNotification", true);
             event.put("kCUPolicyBlacklist", Collections.emptyList());
-            return event;
+            return Collections.singletonList(event);
         }
         event.put("kDataUsagePolicyNotification", true);
         event.put(POLICIES, createPolicies());
-        return event;
+        return Collections.singletonList(event);
     }
 
     private static List<?> createPolicies() {

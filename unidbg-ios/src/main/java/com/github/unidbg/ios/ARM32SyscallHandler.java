@@ -78,8 +78,6 @@ import com.github.unidbg.ios.struct.kernel.VmRegionRecurse32Reply;
 import com.github.unidbg.ios.struct.kernel.VmRegionRecurse32Request;
 import com.github.unidbg.ios.struct.kernel.VmRegionReply;
 import com.github.unidbg.ios.struct.kernel.VmRegionRequest;
-import com.github.unidbg.ios.struct.kernel.VmRemapReply;
-import com.github.unidbg.ios.struct.kernel.VmRemapRequest;
 import com.github.unidbg.ios.struct.kernel.VprocMigLookupData;
 import com.github.unidbg.ios.struct.sysctl.IfMsgHeader;
 import com.github.unidbg.ios.struct.sysctl.KInfoProc32;
@@ -2051,43 +2049,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 return MACH_MSG_SUCCESS;
             }
             case 4813: // _kernelrpc_mach_vm_remap
-            {
-                VmRemapRequest args = new VmRemapRequest(request);
-                args.unpack();
-                if (log.isDebugEnabled()) {
-                    log.debug("_kernelrpc_mach_vm_remap args={}, lr={}", args, UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_LR));
-                }
-
-                if ((args.anywhere != MachO.VM_FLAGS_OVERWRITE && args.anywhere != MachO.VM_FLAGS_FIXED) ||
-                        args.mask != 0) {
-                    throw new UnsupportedOperationException("_kernelrpc_mach_vm_remap anywhere=0x" + Integer.toHexString(args.anywhere) + ", mask=0x" + Long.toHexString(args.mask));
-                }
-
-                MachOLoader loader = (MachOLoader) emulator.getMemory();
-                loader.remap(args);
-                if (args.copy != 0) {
-                    byte[] data = backend.mem_read(args.getSourceAddress(), args.size);
-                    loader.pointer(args.target_address).write(data);
-                }
-
-                VmRemapReply reply = new VmRemapReply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
-                reply.body.msgh_descriptor_count = 1;
-                reply.retCode = 0;
-                reply.target_address1 = (int) args.target_address;
-                reply.target_address2 = (int) (args.target_address >> 32);
-                reply.cur_protection = args.inheritance;
-                reply.max_protection = args.inheritance;
-                reply.pack();
-
-                if (log.isDebugEnabled()) {
-                    log.debug("_kernelrpc_mach_vm_remap reply={}, header={}", reply, header);
-                }
-                return MACH_MSG_SUCCESS;
-            }
+                return vm_remap(emulator, request, header);
             case 404: { // vproc_mig_look_up2
                 int result = vproc_mig_look_up2(emulator, request, header);
                 if (result == MACH_MSG_SUCCESS && (header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0) { // it has the port

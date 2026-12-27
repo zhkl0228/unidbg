@@ -56,6 +56,11 @@ final class SharedCacheLoader extends MachOLoader {
         ((DarwinSyscallHandler) syscallHandler).startServices(emulator);
     }
 
+    @Override
+    public boolean isUsingFirmware() {
+        return true;
+    }
+
     /**
      * As osfmk/arm/cpu_capabilities.h of xnu-4903 describes the page. There is nothing about the time in it, so the libraries ask the
      * kernel for that.
@@ -175,7 +180,29 @@ final class SharedCacheLoader extends MachOLoader {
     @Override
     LibraryFile findSystemLibrary(String path) {
         LibraryFile image = cache.getImage(path);
-        return image == null ? super.findSystemLibrary(path) : image;
+        if (image != null) {
+            return image;
+        }
+        File file = new File(firmware, path);
+        return file.isFile() ? new FirmwareLibrary(file, path) : super.findSystemLibrary(path);
+    }
+
+    /**
+     * One of the few libraries that the cache does not have, as the one with the methods that libobjc of iOS 12 makes of blocks.
+     */
+    private static final class FirmwareLibrary extends MachOLibraryFile {
+
+        private final String path;
+
+        FirmwareLibrary(File file, String path) {
+            super(file);
+            this.path = path;
+        }
+
+        @Override
+        public String getPath() {
+            return path;
+        }
     }
 
     @Override

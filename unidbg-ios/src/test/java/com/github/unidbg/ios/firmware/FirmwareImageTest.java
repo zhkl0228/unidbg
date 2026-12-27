@@ -235,7 +235,7 @@ public class FirmwareImageTest {
         files.put("System/Library/CoreServices/SystemVersion.plist", VERSION);
         files.put("System/Library/CoreServices/SystemVersion.plist.other", VERSION);
         files.put("private/etc/empty", new byte[0]);
-        files.put("usr/lib/libother.dylib", new byte[5000]);
+        files.put("usr/libexec/other", new byte[5000]);
         files.put("usr/share/icu/icudt.dat", ICU_DATA);
         files.put("usr/share/zoneinfo.default/Africa/Abidjan", TIME_ZONE);
         return files;

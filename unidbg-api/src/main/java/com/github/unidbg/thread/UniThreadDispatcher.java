@@ -2,7 +2,9 @@ package com.github.unidbg.thread;
 
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.EndedCall;
+import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
+import com.github.unidbg.memory.Memory;
 import com.github.unidbg.signal.AlternateStack;
 import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
@@ -243,12 +245,31 @@ public class UniThreadDispatcher implements ThreadDispatcher {
 
         log.debug("runMainForResult main={}", main);
 
+        Memory memory = emulator.getMemory();
+        long sp = memory.getStackPoint();
+        Task below = null;
+        if (caller == null) {
+            below = detachedTask;
+            detaching = false;
+        }
+        if (below != null) {
+            waitingTasks.add(below);
+        }
         Number ret;
         try {
             ret = run(main, 0, null);
         } finally {
             threads.remove(main);
+            waitingTasks.remove(below);
+            memory.setStackPoint(sp);
         }
+        if (below != null && exit != null) {
+            remove(below);
+        }
+        if (main == detachedTask) {
+            detachedStackPoint = sp;
+        }
+        limitStack();
         for (Task task : new ArrayList<>(taskList)) {
             if (task.isFinish()) {
                 remove(task);
@@ -275,7 +296,53 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         if (timeout <= 0 || unit == null) {
             throw new IllegalArgumentException("Invalid timeout.");
         }
-        run(null, timeout, unit);
+        emulator.callGuest(() -> {
+            Backend backend = emulator.getBackend();
+            long context = backend.context_alloc();
+            backend.context_save(context);
+            try {
+                run(null, timeout, unit);
+                limitStack();
+            } finally {
+                backend.context_restore(context); // what Java calls next runs on the main thread, not on the one that was the last to run
+                backend.context_free(context);
+            }
+            return null;
+        });
+    }
+
+    /**
+     * The task of the main thread whose call has returned while its code waits, null without one.
+     */
+    private MainTask detachedTask;
+    private long detachedStackPoint; // before its call
+    private boolean detaching;
+
+    /**
+     * What the code of the main thread waits for may be another thread, so it only counts as idle when no thread runs, or after this
+     * time.
+     */
+    private static final long MAX_WAIT = TimeUnit.SECONDS.toNanos(1);
+
+    @Override
+    public void detachMain() {
+        detaching = true;
+    }
+
+    /**
+     * Has what Java calls next use the stack below that of the detached task, or all of it again when that has ended.
+     */
+    private void limitStack() {
+        if (detachedTask == null) {
+            return;
+        }
+        if (taskList.contains(detachedTask)) {
+            emulator.getMemory().setStackPoint(AbstractEmulator.getStackPointBelow(detachedTask.getStackPointer().peer));
+        } else {
+            emulator.getMemory().setStackPoint(detachedStackPoint);
+            results.remove(detachedTask);
+            detachedTask = null;
+        }
     }
 
     /**
@@ -418,6 +485,15 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         }
     }
 
+    /**
+     * The registers of the main thread, when another thread ran after it, are those that the next call of Java needs.
+     */
+    private void restore(MainTask main) {
+        if (main != null && main.isContextSaved()) {
+            main.restoreContext(emulator);
+        }
+    }
+
     private EndedCall exit;
 
     @Override
@@ -429,7 +505,8 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     /**
      * Only the code that called Java, if this runs what that calls, goes on once Java returns.
      */
-    private void removeTasks() {
+    private void removeTasks(MainTask main) {
+        restore(main);
         taskList.addAll(threadTaskList);
         threadTaskList.clear();
         for (Task task : new ArrayList<>(taskList)) {
@@ -450,6 +527,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             long start = System.currentTimeMillis();
             long lastRuns = runs;
             long lastRunNanos = System.nanoTime();
+            long lastMainNanos = lastRunNanos;
             while (true) {
                 if (taskList.isEmpty()) {
                     return null; // the last thread ended in an earlier run
@@ -468,7 +546,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                     }
                     boolean interrupted = !runSignalHandlers(task);
                     if (exit != null) {
-                        removeTasks();
+                        removeTasks(main);
                         return exit;
                     }
                     if (interrupted) {
@@ -494,7 +572,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                             this.runningTask.popContext(emulator);
                         }
                         if (exit != null) {
-                            removeTasks();
+                            removeTasks(main);
                             return exit;
                         }
                         if (results.containsKey(main)) {
@@ -508,6 +586,18 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                         } else {
                             log.debug("Skip dispatch task={}", task);
                         }
+                    }
+                }
+
+                if (detaching && main != null && !threads.containsKey(main)) {
+                    long now = System.nanoTime();
+                    if (main.canDispatch()) {
+                        lastMainNanos = now;
+                    } else if (runs == lastRuns || now - lastMainNanos > MAX_WAIT) {
+                        detaching = false;
+                        detachedTask = main;
+                        restore(main);
+                        return 0;
                     }
                 }
 

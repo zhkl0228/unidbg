@@ -9,6 +9,8 @@
 #import <UIKit/UIKit.h>
 
 #include "io_test.h"
+#include <arpa/inet.h>
+#include <dlfcn.h>
 #include <net/if.h>
 #include <sys/socket.h>
 
@@ -155,6 +157,28 @@ typedef struct { // dns_config_t
 #pragma pack()
 extern config_t *dns_configuration_copy(void) __attribute__((weak_import));
 extern void dns_configuration_free(config_t *) __attribute__((weak_import));
+extern id nw_path_create_default_evaluator(void) __attribute__((weak_import, ns_returns_retained)); // these are there since iOS 10
+extern id nw_path_create_evaluator_for_endpoint(id endpoint, id parameters) __attribute__((weak_import, ns_returns_retained));
+extern id nw_path_evaluator_copy_path(id evaluator) __attribute__((weak_import, ns_returns_retained));
+extern id nw_endpoint_create_host(const char *name, const char *port) __attribute__((weak_import, ns_returns_retained));
+extern bool nw_path_has_dns(id path) __attribute__((weak_import));
+@interface NSObject (NWPath)
+- (id)initWithPath:(id)path;
+- (NSArray *)dnsServersAsStrings;
+@end
+
+// The path to a name knows of the servers that it is asked for, which are not those of .local
+static int path_servers(NSString *server) {
+  id path = nw_path_evaluator_copy_path(nw_path_create_default_evaluator());
+  CHECK(path && nw_path_has_dns(path));
+  CHECK(dlopen("/System/Library/PrivateFrameworks/Network.framework/Network", RTLD_LAZY) || dlopen("/System/Library/Frameworks/Network.framework/Network", RTLD_LAZY));
+  IS(@[server], [[[NSClassFromString(@"NWPath") alloc] initWithPath:path] dnsServersAsStrings]);
+  path = nw_path_evaluator_copy_path(nw_path_create_evaluator_for_endpoint(nw_endpoint_create_host("www.example.com", "443"), nil));
+  CHECK(path && nw_path_has_dns(path));
+  path = nw_path_evaluator_copy_path(nw_path_create_evaluator_for_endpoint(nw_endpoint_create_host("printer.local", "631"), nil));
+  CHECK(path && !nw_path_has_dns(path));
+  return 0;
+}
 
 // Each question about a name goes to the router of the network, and those for .local to all
 API int name_servers(int version) {
@@ -169,6 +193,12 @@ API int name_servers(int version) {
     CHECK(scoped->n_nameserver == 1 && scoped->flags == (version < 10 ? 3 : 0x1002) && scoped->if_index == first->if_index);
     CHECK(version < 9 || (!strcmp(first->cid, "Default: 0") && !strcmp(local->cid, "Multicast DNS: 0") && !strncmp(scoped->cid, "Scoped: ", 8)));
     CHECK(version < 11 || !strcmp(scoped->if_name, "en0"));
+    if (version >= 10) {
+      int line = path_servers(@(inet_ntoa(((struct sockaddr_in *) first->nameserver[0])->sin_addr)));
+      if (line) {
+        return line;
+      }
+    }
     dns_configuration_free(config);
 
     SCNetworkReachabilityRef name = SCNetworkReachabilityCreateWithName(NULL, "localhost");
@@ -177,5 +207,18 @@ API int name_servers(int version) {
     CHECK((flags & ~kSCNetworkReachabilityFlagsIsDirect) == (kSCNetworkReachabilityFlagsReachable | (version == 9 ? 0 : kSCNetworkReachabilityFlagsIsLocalAddress)));
     CFRelease(name);
   }
+  return 0;
+}
+
+API int uncaught_exception() {
+  @throw [NSException exceptionWithName:@"TestException" reason:@"nobody catches it" userInfo:nil];
+}
+
+// libdispatch does not wait for itself since iOS 10, but traps
+API int wait_for_own_queue() {
+  dispatch_queue_t queue = dispatch_queue_create("own", NULL);
+  dispatch_sync(queue, ^{
+    dispatch_sync(queue, ^{});
+  });
   return 0;
 }

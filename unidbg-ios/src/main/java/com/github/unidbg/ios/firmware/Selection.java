@@ -7,18 +7,45 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * What the emulator reads of a system: the libraries, which all are in the first file, and their resources. There are no links
- * among them, as Windows has none for everybody.
+ * What the emulator reads of a system: the libraries, nearly all of which are in the first file, and their resources. There are no
+ * links among them, as Windows has none for everybody.
  */
 final class Selection {
 
     private static final String[] PATHS = {
             "System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64",
             Firmware.SYSTEM_VERSION,
+            "System/Library/ColorSync",
             "System/Library/CoreServices/MobileCoreTypes.bundle",
+            "System/Library/CoreServices/SpringBoard.app/US.uchr", // the keyboard that the system begins with
+            "System/Library/CoreServices/SystemVersion.bundle",
+            "System/Library/Fonts",
             "System/Library/Frameworks",
+            "System/Library/KeyboardLayouts",
+            "System/Library/LinguisticData/Cyrl", // what is typed is looked at; all the languages have 600 MB
+            "System/Library/LinguisticData/Info.plist",
+            "System/Library/LinguisticData/Latn",
+            "System/Library/LinguisticData/RequiredAssets_en.bundle",
+            "System/Library/LinguisticData/en",
+            "System/Library/LinguisticData/zh",
+            "System/Library/PrivateFrameworks/BackBoardServices.framework", // these are the ones that UIKit needs
+            "System/Library/PrivateFrameworks/CoreNLP.framework",
+            "System/Library/PrivateFrameworks/CorePhoneNumbers.framework",
+            "System/Library/PrivateFrameworks/FontServices.framework",
+            "System/Library/PrivateFrameworks/LanguageModeling.framework",
+            "System/Library/PrivateFrameworks/Lexicon.framework",
+            "System/Library/PrivateFrameworks/ManagedConfiguration.framework",
+            "System/Library/PrivateFrameworks/MobileIcons.framework",
+            "System/Library/PrivateFrameworks/TextInput.framework",
+            "System/Library/PrivateFrameworks/TextInputUI.framework",
+            "System/Library/PrivateFrameworks/UIFoundation.framework",
+            "System/Library/PrivateFrameworks/UIKitCore.framework", // what UIKit.framework has before iOS 12
             "System/Library/Security",
             "System/Library/SystemConfiguration",
+            "System/Library/TextInput/TextInput_emoji.bundle",
+            "System/Library/TextInput/TextInput_en.bundle",
+            "System/Library/TextInput/TextInput_intl.bundle",
+            "usr/lib", // a few libraries are not in the cache
             "usr/share",
     };
 
@@ -40,6 +67,13 @@ final class Selection {
      */
     void add(String source, String target) {
         sources.put(target, source);
+    }
+
+    /**
+     * @return what tells whether files that were unpacked before are those of today
+     */
+    static String describe() {
+        return String.join("\n", new Selection().sources.keySet());
     }
 
     /**

@@ -82,14 +82,18 @@ public class DarwinAppTest {
 
     private File createIpa() throws IOException {
         File ipa = folder.newFile("App.ipa");
+        writeIpa(ipa, "App");
+        return ipa;
+    }
+
+    static void writeIpa(File ipa, String executable) throws IOException {
         String info = "<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>App</string>" +
                 "<key>CFBundleIdentifier</key><string>com.github.unidbg.app</string><key>CFBundleVersion</key><string>1</string></dict></plist>";
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(ipa.toPath()))) {
             add(zip, "Info.plist", info.getBytes(StandardCharsets.UTF_8));
-            add(zip, "App", FileUtils.readFileToByteArray(new File(BINARIES, "App")));
+            add(zip, "App", FileUtils.readFileToByteArray(new File(BINARIES, executable)));
             add(zip, "data.txt", "of the app".getBytes(StandardCharsets.UTF_8));
         }
-        return ipa;
     }
 
     private static void add(ZipOutputStream zip, String name, byte[] data) throws IOException {

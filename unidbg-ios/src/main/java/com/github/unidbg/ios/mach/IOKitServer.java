@@ -29,7 +29,7 @@ import java.util.function.Supplier;
  * The part of the kernel that the IOKit of a firmware talks to, IOUserClient.cpp: the port for the registry, and one for each
  * object that the process has a name of. The messages are those of device/device.defs. Those of iOS 7 have properties as
  * XML, and a short dictionary to look for as a string; later ones have all of it binary. Nothing changes in the registry, no driver
- * lets anybody open it, and no notification ever comes.
+ * but the {@link KeyStore} lets anybody open it, and no notification ever comes.
  */
 public final class IOKitServer implements MachService, IOReturn, Mach {
 
@@ -115,7 +115,7 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
         }
     }
 
-    private static UnsupportedOperationException createException(MachMessage request, Object target) {
+    static UnsupportedOperationException createException(MachMessage request, Object target) {
         return new UnsupportedOperationException("Unknown request for " + target + ": " + request + ", body=" + Arrays.toString(request.getBody()));
     }
 
@@ -123,7 +123,7 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
         return MachMessage.readString(arguments).getBytes(StandardCharsets.UTF_8);
     }
 
-    private static byte[] readData(ByteBuffer arguments) {
+    static byte[] readData(ByteBuffer arguments) {
         byte[] data = new byte[arguments.getInt()];
         arguments.get(data);
         arguments.position((arguments.position() + 3) & -4);
@@ -142,7 +142,7 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
         return Arrays.copyOf(bytes, bytes.length + 1);
     }
 
-    private static int align(int size) {
+    static int align(int size) {
         return (size + 3) & -4;
     }
 
@@ -250,7 +250,7 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
     /**
      * What an io_object_t is a name of.
      */
-    private abstract static class KernelObject implements MachService {
+    abstract static class KernelObject implements MachService {
 
         private final List<String> classes;
 
@@ -370,6 +370,9 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
                     return request.createReply(KERN_SUCCESS, KERN_SUCCESS, matches(request.getMemory(0)));
                 case 2862: // io_service_open_extended
                     request.releaseDescriptors();
+                    if (entry.getClasses().contains(KeyStore.DRIVER)) {
+                        return request.createReply(new MachPort(KeyStore.DRIVER, new KeyStore()).makeSend(), KERN_SUCCESS);
+                    }
                     log.info("Nobody can open {}", entry);
                     return request.createReply(getNoRight(), kIOReturnUnsupported);
                 case 2869: // io_service_add_interest_notification

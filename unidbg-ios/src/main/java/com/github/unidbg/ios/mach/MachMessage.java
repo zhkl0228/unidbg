@@ -118,10 +118,18 @@ public final class MachMessage implements Mach {
      * @return the arguments of a mig routine that are neither rights nor memory, one behind the other
      */
     ByteBuffer getArguments() {
-        ByteBuffer arguments = ByteBuffer.wrap(body);
-        int start = (complex ? COUNT_SIZE + descriptors.stream().mapToInt(MessageDescriptor::getSize).sum() : 0) + NDR_SIZE;
-        arguments.position(Math.min(start, body.length)); // without any there is no NDR either
+        ByteBuffer arguments = getContent();
+        arguments.position(Math.min(NDR_SIZE, arguments.limit())); // without any there is no NDR either
         return arguments.slice().order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    /**
+     * @return the body without the descriptors
+     */
+    ByteBuffer getContent() {
+        ByteBuffer content = ByteBuffer.wrap(body);
+        content.position(complex ? COUNT_SIZE + descriptors.stream().mapToInt(MessageDescriptor::getSize).sum() : 0);
+        return content.slice().order(ByteOrder.LITTLE_ENDIAN);
     }
 
     /**

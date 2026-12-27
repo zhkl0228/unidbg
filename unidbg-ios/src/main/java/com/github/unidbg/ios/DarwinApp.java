@@ -239,7 +239,7 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
     }
 
     /**
-     * That of an app calls the UIApplicationMain of unidbg, which returns.
+     * That of an app calls the UIApplicationMain of unidbg, which returns, or the one of the firmware, see {@link LoadedIpa#callEntry}.
      */
     @Override
     protected int runMain(String... args) {

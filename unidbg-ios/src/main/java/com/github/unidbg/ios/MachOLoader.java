@@ -9,7 +9,6 @@ import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.ArmHook;
 import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.arm.HookStatus;
-import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.context.Arm32RegisterContext;
 import com.github.unidbg.arm.context.Arm64RegisterContext;
 import com.github.unidbg.file.FileIO;
@@ -22,7 +21,6 @@ import com.github.unidbg.ios.patch.LibDyldPatcher;
 import com.github.unidbg.ios.struct.kernel.Pthread;
 import com.github.unidbg.ios.struct.kernel.Pthread32;
 import com.github.unidbg.ios.struct.kernel.Pthread64;
-import com.github.unidbg.ios.struct.kernel.VmRemapRequest;
 import com.github.unidbg.ios.struct.sysctl.DyldAllImageInfos64;
 import com.github.unidbg.memory.MemRegion;
 import com.github.unidbg.memory.Memory;
@@ -2576,20 +2574,32 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
     }
 
+    /**
+     * @return whether the libraries are those of a system, and not the ones that unidbg has
+     */
+    public boolean isUsingFirmware() {
+        return false;
+    }
+
     public Module getExecutableModule() {
         return executableModule;
     }
 
-    final void remap(VmRemapRequest args) {
-        if (isMapped(args.target_address, args.size)) {
-            munmap(args.target_address, args.size);
+    /**
+     * Maps what is at another address once more, with its protection. It is not the same memory: what is written at one address later is
+     * not seen at the other.
+     *
+     * @return the protection
+     */
+    final int remap(long target, long source, long size) {
+        byte[] content = backend.mem_read(source, size);
+        int prot = getMemoryMap().stream().filter(map -> source >= map.base && source < map.base + map.size).findFirst().orElseThrow(IllegalStateException::new).prot;
+        if (isMapped(target, size)) {
+            munmap(target, size);
         }
-        int prot = UnicornConst.UC_PROT_ALL;
-        try {
-            mapMemory(args.target_address, args.size, prot);
-        } catch (BackendException e) {
-            throw new IllegalStateException("remap target_address=0x" + Long.toHexString(args.target_address) + ", size=" + args.size, e);
-        }
+        mapMemory(target, size, prot);
+        backend.mem_write(target, content);
+        return prot;
     }
 
     @Override

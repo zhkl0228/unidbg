@@ -84,23 +84,23 @@ public abstract class NsXpcService extends XpcService {
     }
 
     @Override
-    protected final Map<String, Object> createEvent(Map<String, Object> request) {
+    protected final List<Map<String, Object>> createEvents(Map<String, Object> request) {
         Map<?, ?> content = (Map<?, ?>) request.get(OLDER_CONTENT);
         if (content == null) {
-            return null;
+            return Collections.emptyList();
         }
         if (!OLDER_KEYS.containsAll(request.keySet()) || !content.keySet().equals(Collections.singleton(OLDER_ROOT))) {
             throw new UnsupportedOperationException("Unknown request: " + request);
         }
         byte[] reply = invoke((byte[]) content.get(OLDER_ROOT), (Long) request.get(OLDER_PROXY_NUMBER), (String) request.get(OLDER_REPLY_TYPES));
         if (reply == null) {
-            return null;
+            return Collections.emptyList();
         }
         Map<String, Object> message = new LinkedHashMap<>();
         message.put(OLDER_CONTENT, Collections.singletonMap(OLDER_ROOT, reply));
         message.put(OLDER_SEQUENCE, new XpcDictionary.Unsigned((Long) request.get(OLDER_SEQUENCE)));
         message.put(OLDER_REPLY, true);
-        return message;
+        return Collections.singletonList(message);
     }
 
     /**

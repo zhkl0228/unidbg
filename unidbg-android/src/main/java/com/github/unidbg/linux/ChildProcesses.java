@@ -108,10 +108,10 @@ final class ChildProcesses {
     }
 
     /**
-     * @return whether a parent has the file open
+     * @return whether no parent has the file open
      */
-    boolean isOpenInParent(AndroidFileIO file) {
-        return running.stream().anyMatch(child -> child.parentFiles.containsValue(file));
+    boolean isUnusedByParents(AndroidFileIO file) {
+        return running.stream().noneMatch(child -> child.parentFiles.containsValue(file));
     }
 
     /**

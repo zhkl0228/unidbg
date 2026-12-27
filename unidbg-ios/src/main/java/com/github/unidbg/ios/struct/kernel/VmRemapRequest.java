@@ -26,7 +26,7 @@ public class VmRemapRequest extends UnidbgStructure {
     public int inheritance;
 
     public long getSourceAddress() {
-        return src_address1 | ((long) src_address2 << 32L);
+        return (src_address1 & 0xffffffffL) | ((long) src_address2 << 32L);
     }
 
     @Override

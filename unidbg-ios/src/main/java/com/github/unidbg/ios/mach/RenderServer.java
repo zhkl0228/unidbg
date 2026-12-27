@@ -20,7 +20,17 @@ public final class RenderServer implements MachService {
 
     public static final String SERVICE_NAME = "com.apple.CARenderServer";
 
+    private static final int PID = 28;
+
+    private static final int PING = 40200;
+    private static final int REGISTER_CLIENT = 40202, REGISTER_CLIENT_WITH_OPTIONS = 40203;
+    private static final int DELETE_CLIENT = 40204;
+    private static final int SET_FENCE = 40207; // up to iOS 9, by a number instead of a port
+    private static final int SET_FENCE_AND_WAIT = 40211; // since iOS 12
+
     private static final int DISPLAY_OFFSET = 1; // from the request for the displays to the one for one display
+    private static final int NO_ALIGNMENT = 0; // which up to iOS 8 no client asks for
+    private static final int NEEDED_ALIGNMENT = 4;
 
     private static final int DISPLAY_ID = 1;
 
@@ -28,6 +38,7 @@ public final class RenderServer implements MachService {
     private static final int PANEL_MODE_9 = 1; // up to iOS 9, where a mode is a number
 
     private final int systemVersion;
+    private int lastContext;
 
     /**
      * @param systemVersion the major version of the libraries
@@ -52,8 +63,48 @@ public final class RenderServer implements MachService {
         }
     }
 
+    /**
+     * The next one is the message that sets such a fence.
+     */
+    private int getCreateFencePortId() {
+        return systemVersion == 10 ? 40207 : systemVersion < 12 ? 40208 : 40209;
+    }
+
+    private int getNeededAlignmentId() {
+        switch (systemVersion) {
+            case 7:
+            case 8:
+                return NO_ALIGNMENT;
+            case 9:
+                return 40233;
+            case 10:
+                return 40232;
+            case 11:
+                return 40234;
+            default:
+                return 40241;
+        }
+    }
+
     @Override
     public MachMessage handle(MachMessage request) {
+        if (request.id == PING || systemVersion >= 12 && request.id == SET_FENCE_AND_WAIT) {
+            request.releaseDescriptors();
+            return request.createReply(Mach.KERN_SUCCESS);
+        }
+        if (request.id == REGISTER_CLIENT || request.id == REGISTER_CLIENT_WITH_OPTIONS) {
+            return request.createReply(new MachPort("render context", new RenderContext(this, request)).makeSend(), ++lastContext, PID);
+        }
+        if (request.id == getCreateFencePortId()) { // to have what several clients draw appear at once
+            return request.createReply(new MachPort("render fence", null).makeSend());
+        }
+        if (request.id == DELETE_CLIENT || request.id == getCreateFencePortId() + 1 || systemVersion < 10 && request.id == SET_FENCE) {
+            request.releaseDescriptors();
+            return null; // which nobody waits for: nothing is drawn, with a fence or without
+        }
+        if (request.id == getNeededAlignmentId()) {
+            return request.createReply(Mach.KERN_SUCCESS, NEEDED_ALIGNMENT);
+        }
         switch (request.id - getDisplaysId()) {
             case 0: {
                 byte[] displays = new NSArray(describeDisplay()).toXMLPropertyList().getBytes(StandardCharsets.UTF_8);

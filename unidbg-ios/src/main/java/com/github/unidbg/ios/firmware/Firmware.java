@@ -9,6 +9,7 @@ import java.io.UncheckedIOException;
 import java.net.URL;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -22,13 +23,13 @@ public enum Firmware {
 
     /**
      * The system whose libraries unidbg has a part of, here with all of them, and with its own Objective-C runtime. Of the package
-     * that a device takes for an update 0.3 GB are downloaded, and 0.7 GB are kept.
+     * that a device takes for an update 0.4 GB are downloaded, and 1 GB is kept.
      */
     IOS_7_1_2("7.1.2", "11D257", "iPhone6,2",
             "https://secure-appldnld.apple.com/iOS7.1/031-5044.20140630.FhwIU/com_apple_MobileAsset_SoftwareUpdate/38e8a0a16a35012113e75081634542b51e8e61db.zip"),
 
     /**
-     * Of its package 1.3 GB are downloaded, which need that much on the disk until they are unpacked, and 0.9 GB are kept.
+     * Of its package 1.3 GB are downloaded, which need that much on the disk until they are unpacked, and 1.2 GB are kept.
      */
     IOS_8_4_1("8.4.1", "12H321", "iPhone6,2",
             "https://secure-appldnld.apple.com/ios8.4.1/031-31060-20150812-907F8D84-3D00-11E5-871A-012E3A53DB92/com_apple_MobileAsset_SoftwareUpdate/aa22c984dfe66e24bfdafc6ac3a058f5591bf3af.zip"),
@@ -41,19 +42,19 @@ public enum Firmware {
 
     /**
      * Of its IPSW 2.4 GB are downloaded, as the image of the system is compressed in it. That takes 4.8 GB on the disk until it is
-     * unpacked, and 1.1 GB are kept.
+     * unpacked, and 1.4 GB are kept.
      */
     IOS_10_3_3("10.3.3", "14G60", "iPhone6,2",
             "https://secure-appldnld.apple.com/ios10.3.3/091-23133-20170719-CA8E78E6-6977-11E7-968B-2B9100BA0AE3/iPhone_4.0_64bit_10.3.3_14G60_Restore.ipsw"),
 
     /**
-     * Of its IPSW 0.7 GB are downloaded, and 1.5 GB are kept.
+     * Of its IPSW 0.9 GB are downloaded, and 1.9 GB are kept.
      */
     IOS_11_4_1("11.4.1", "15G77", "iPhone6,2",
             "https://updates.cdn-apple.com/2018/ios/091-74856-20180709-813FF9AE-7C1C-11E8-8A6E-A95B544C24EB/iPhone_4.0_64bit_11.4.1_15G77_Restore.ipsw"),
 
     /**
-     * The last system of the iPhone 5s. Of its IPSW 0.8 GB are downloaded, and 1.7 GB are kept.
+     * The last system of the iPhone 5s. Of its IPSW 1 GB is downloaded, and 2.2 GB are kept.
      */
     IOS_12_5_8("12.5.8", "16H88", "iPhone6,2",
             "https://updates.cdn-apple.com/2026WinterFCS/fullrestores/047-28551/FB7714DB-6E9C-4750-8012-082B09341569/iPhone_4.0_64bit_12.5.8_16H88_Restore.ipsw");
@@ -113,7 +114,7 @@ public enum Firmware {
      */
     public File getFiles() {
         File directory = getDirectory();
-        if (!directory.exists()) {
+        if (!isComplete(directory)) {
             unpack(directory, () -> new HttpStorage(new URL(url)), "Downloading");
         }
         return directory;
@@ -129,10 +130,26 @@ public enum Firmware {
             return file.getAbsoluteFile();
         }
         File directory = firmware.getDirectory();
-        if (!directory.exists()) {
+        if (!isComplete(directory)) {
             firmware.unpack(directory, () -> new FileStorage(file), "Unpacking");
         }
         return directory;
+    }
+
+    private static Path getList(File directory) {
+        return new File(directory.getPath() + ".list").toPath();
+    }
+
+    /**
+     * An older version of unidbg may have unpacked less.
+     */
+    private static boolean isComplete(File directory) {
+        try {
+            Path list = getList(directory);
+            return directory.exists() && Files.exists(list) && new String(Files.readAllBytes(list), StandardCharsets.UTF_8).equals(Selection.describe());
+        } catch (IOException e) {
+            throw new UncheckedIOException("Read what was unpacked to " + directory, e);
+        }
     }
 
     private interface Source {
@@ -147,17 +164,23 @@ public enum Firmware {
             Files.createDirectories(directory.getParentFile().toPath());
             Path lockFile = new File(directory.getPath() + ".lock").toPath();
             try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE); FileLock ignored = lock(channel, directory)) {
-                if (directory.exists()) {
+                if (isComplete(directory)) {
                     return;
                 }
-                Progress.print(action + " " + this + " to " + directory + ", which is only done once");
                 Path part = new File(directory.getPath() + ".part").toPath();
+                if (directory.exists()) {
+                    Progress.print(action + " what " + directory + " does not have yet of " + this);
+                    Files.move(directory.toPath(), part);
+                } else {
+                    Progress.print(action + " " + this + " to " + directory + ", which is only done once");
+                }
                 File image = new File(directory.getPath() + ".image");
                 try (Storage storage = source.open()) {
                     Progress.print("Read the list of files of " + storage);
                     SystemPackage.open(storage).copy(part, image, action);
                 }
                 Files.move(part, directory.toPath());
+                Files.write(getList(directory), Selection.describe().getBytes(StandardCharsets.UTF_8));
                 Files.deleteIfExists(image.toPath());
             }
         } catch (IOException e) {

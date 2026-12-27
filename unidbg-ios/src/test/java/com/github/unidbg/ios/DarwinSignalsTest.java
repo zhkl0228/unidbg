@@ -43,6 +43,7 @@ public class DarwinSignalsTest extends AbstractNativeTest {
         check("handled_abort", "handled_reason");
         for (BackendFactory factory : backendFactories()) {
             assertFails(factory, "abort_with_reason_of_library", "The guest called abort() with a reason: a reason, namespace=8, code=0x5, payload=01020304");
+            assertFails(factory, "abort_with_message", "The guest called abort() with a reason: libsignals.dylib: a first message; libsignals.dylib: and a second");
             assertFails(factory, "terminate_with_reason", "The guest ended itself with a reason: none, namespace=8, code=0x5, payload=none");
         }
     }

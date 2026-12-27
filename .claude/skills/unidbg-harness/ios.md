@@ -52,7 +52,7 @@ In what follows `emulator` is `app.getEmulator()`, `memory` is `emulator.getMemo
 An IPA:
 
 - The app is found as the first `Payload/<name>.app/` in the IPA. Its files are in a directory of the root directory that has the name of its `CFBundleVersion`; the bundle lives at `/var/containers/Bundle/Application/<UUID>/<name>.app` and the home directory at `/var/mobile/Containers/Data/Application/<UUID>`, with UUIDs derived from the bundle, so they stay the same from run to run.
-- `app.run()` runs `main()`. The stub `UIApplicationMain` creates the app delegate, calls `application:didFinishLaunchingWithOptions:` only after `app.getIpa().setCallFinishLaunchingWithOptions(true)`, and returns. Skip `app.run()` when the target does not depend on what launching sets up.
+- `app.run()` runs `main()`. Without a firmware the stub `UIApplicationMain` creates the app delegate, calls `application:didFinishLaunchingWithOptions:` only after `app.getIpa().setCallFinishLaunchingWithOptions(true)`, and returns. Skip `app.run()` when the target does not depend on what launching sets up.
 - Device values the stub `UIDevice` reports: `app.getIpa()` has `setModel`, `setName`, `setIdentifierForVendor`, `setAdvertisingIdentifier`, `setCarrierName`, called between `app.load()` and `app.run()`.
 
 One binary:
@@ -68,12 +68,12 @@ One binary:
 
 | `Firmware` | downloaded | kept |
 |---|---|---|
-| `IOS_12_5_8` | 0.8 GB | 1.7 GB |
-| `IOS_11_4_1` | 0.7 GB | 1.5 GB |
-| `IOS_10_3_3` | 2.4 GB, which take 4.8 GB on the disk until they are unpacked | 1.1 GB |
-| `IOS_9_3_5` | 1.3 GB, which stay on the disk until they are unpacked | 0.9 GB |
-| `IOS_8_4_1` | 1.3 GB, which stay on the disk until they are unpacked | 0.9 GB |
-| `IOS_7_1_2` | 0.3 GB | 0.7 GB |
+| `IOS_12_5_8` | 1.0 GB | 2.2 GB |
+| `IOS_11_4_1` | 0.9 GB | 1.9 GB |
+| `IOS_10_3_3` | 2.4 GB, which take 4.8 GB on the disk until they are unpacked | 1.4 GB |
+| `IOS_9_3_5` | 1.3 GB, which stay on the disk until they are unpacked | 1.3 GB |
+| `IOS_8_4_1` | 1.3 GB, which stay on the disk until they are unpacked | 1.2 GB |
+| `IOS_7_1_2` | 0.4 GB | 1.0 GB |
 
 ```java
 DarwinApp app = DarwinApp.builder(new File("Foo.ipa")).setFirmware(Firmware.IOS_12_5_8).open();
@@ -85,10 +85,10 @@ handler.getIdentifiers().setIdentifierForVendor(UUID.fromString("..."));   // an
 - `setFirmware(new File("iPhone_4.0_64bit_12.5.8_16H88_Restore.ipsw"))` takes an IPSW that is there already, and also a directory with its files, for a host without a network. That of iOS 7, 8 or 9 is encrypted: take the ZIP file of the update for it, whose address is in `Firmware`. Only the systems in the enum `Firmware`, which unidbg was tested with, can be set. An interrupted download goes on with the next run.
 - The system says that it is the version of the firmware, so leave out `setSystemVersion`. The device is still the iPhone 5s of the registry below, whose two files can be replaced here too.
 - A binary whose minimum version is newer than the firmware may not run: relative method lists, constant arrays and dictionaries, and functions added since are not there. A WARN tells of it when it is loaded. Take the libraries of 7.1.2 for it.
-- `app.run()` of an app fails, as the real `UIApplicationMain` wants the screen of a device. `app.load()` and calls work.
+- `app.run()` of an app launches it with the real `UIApplicationMain`, and returns 0 once the app is active and its main thread waits: the delegate got `application:didFinishLaunchingWithOptions:` and `applicationDidBecomeActive:`, and the window has its views. Nothing is shown. Calls run on the main thread, and what the app put off meanwhile, such as timers, blocks for the main queue and answers of the network, runs in `app.getEmulator().getThreadDispatcher().runThreads(2, TimeUnit.SECONDS)`. Launching takes some seconds, so skip `app.run()` when the target does not depend on it.
 - `os_log` and `Logger` show their messages only with `addEnv("OS_ACTIVITY_DT_MODE=enable")`, `NSLog` always.
 - The thread dispatcher has to stay on. An offset to hook inside a system library is that of the shared cache.
-- Each emulator takes 1 GB of memory more. The values that the stubs have, such as `app.getIpa().setModel`, do not count.
+- Each emulator takes 1 GB of memory more. The values of the stubs, such as `app.getIpa().setModel`, are not for them: `app.run()` throws when one is set.
 
 `DarwinApp` only puts together what can be used by itself as well: `IpaLoader64` with an `EmulatorConfigurator`, `DarwinEmulatorBuilder` with `memory.setLibraryResolver(new DarwinResolver())`, `emulator.loadLibrary(file)`, `BundleLoader` for a `.framework` directory. An older harness that does it step by step needs no change. In one without the thread dispatcher `memory.addHookListener(new SymbolResolver(emulator))` runs the blocks of `dispatch_group_async` at once. With `DarwinApp` the `exit` of the target ends the call that is running, and its `abort` fails it; with the older ones `exit` ends the process of Java and `abort` opens the debugger.
 

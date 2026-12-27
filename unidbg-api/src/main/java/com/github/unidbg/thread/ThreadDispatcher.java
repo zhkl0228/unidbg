@@ -26,6 +26,12 @@ public interface ThreadDispatcher extends SignalOps {
     void runThreads(long timeout, TimeUnit unit);
 
     /**
+     * Has the call of a function that never returns, as the main function of an app, return 0 once its code waits. The code stays
+     * on the main thread: it goes on in {@link #runThreads}, and what Java calls runs on top of it.
+     */
+    void detachMain();
+
+    /**
      * Ends the process, whose threads are gone then. What runs does not go on, and the call into the guest returns the status.
      */
     void exitProcess(int status);

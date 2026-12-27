@@ -112,7 +112,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
      * @return whether it did
      */
     public final boolean closeUnused(T file) {
-        boolean unused = !fdMap.containsValue(file) && !isOpenElsewhere(file);
+        boolean unused = isUnused(file);
         if (unused) {
             file.close();
         }
@@ -132,10 +132,10 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     }
 
     /**
-     * @return whether the file is open without a descriptor of this process, such as in another process of the guest
+     * @return whether the file is open nowhere: neither by a descriptor of this process, nor without one, such as in another process of the guest
      */
-    protected boolean isOpenElsewhere(T file) {
-        return sentFiles.contains(file);
+    protected boolean isUnused(T file) {
+        return !fdMap.containsValue(file) && !sentFiles.contains(file);
     }
 
     /**
@@ -246,8 +246,19 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
                 backend.emu_stop();
                 throw fault;
             }
+            String reason = getCrashReason(emulator);
+            if (reason != null) {
+                log.warn("The guest traps at {}, and gives a reason: {}", pc, reason);
+            }
         }
         createBreaker(emulator).brk(pc, number);
+    }
+
+    /**
+     * @return what the libraries of the guest tell about its end, null for nothing
+     */
+    protected String getCrashReason(Emulator<?> emulator) {
+        return null;
     }
 
     /**

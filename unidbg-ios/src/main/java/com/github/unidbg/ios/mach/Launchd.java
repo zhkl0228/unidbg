@@ -4,18 +4,23 @@ import com.github.unidbg.ios.mach.XpcDictionary.Unsigned;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
 
 /**
  * What the bootstrap port leads to. Since iOS 8 libxpc sends launchd dictionaries, which have the numbers of a subsystem and of
- * a routine. Up to iOS 7 they are mig routines, of which there is only the one for bootstrap_look_up.
+ * a routine. Up to iOS 7 they are mig routines.
  */
-public final class Launchd implements MachService {
+public final class Launchd implements MachService, Mach {
 
     private static final Logger log = LoggerFactory.getLogger(Launchd.class);
 
+    private static final int CHECK_IN_7 = 402; // job_mig_check_in2
+    private static final int REGISTER_7 = 403; // job_mig_register2
     private static final int LOOK_UP_7 = 404; // job_mig_look_up2
 
     private static final int REQUEST = 0x10000000;
@@ -32,10 +37,14 @@ public final class Launchd implements MachService {
      * Of the subsystem and the routine.
      */
     private static final int LOOK_UP = 5000 + 207; // for bootstrap_look_up
+    private static final int REGISTER = 5000 + 204; // for bootstrap_register
+    private static final int CHECK_IN = 5000 + 206; // for bootstrap_check_in
     private static final int BOOTSTRAP = 3000 + 800; // with the services at some paths
     private static final int ENTER_DOMAIN = 3000 + 802; // the libraries and the environment that the process has started with
     private static final int GET_SERVICES = 3000 + 803; // which are those of the process alone
     private static final int CONNECT = 3000 + 804; // for a connection
+
+    private static final int COPY_BOOTSTRAP = 2000 + 711; // what the process that has started it wants it to know
 
     /**
      * What launchd fails with.
@@ -45,21 +54,32 @@ public final class Launchd implements MachService {
     private static final long BOOTSTRAP_UNKNOWN_SERVICE = 1102;
 
     private final Function<String, MachPort> services;
+    private final Function<String, PortRight> ports;
+    private final Map<String, PortRight> registered = new HashMap<>(); // what the process has given a name
 
     /**
      * @param services gives the port of a service, null when there is none of the name
+     * @param ports gives a port that launchd has made for the process to receive from, null when there is none of the name
      */
-    public Launchd(Function<String, MachPort> services) {
+    public Launchd(Function<String, MachPort> services, Function<String, PortRight> ports) {
         this.services = services;
+        this.ports = ports;
     }
 
     @Override
     public MachMessage handle(MachMessage request) {
         switch (request.id) {
             case LOOK_UP_7: {
-                MachPort service = services.apply(MachMessage.readString(request.getArguments(), SERVICE_NAME_SIZE));
-                return service == null ? request.createReply((int) BOOTSTRAP_UNKNOWN_SERVICE) : request.createReply(service.makeSend());
+                PortRight service = findService(MachMessage.readString(request.getArguments(), SERVICE_NAME_SIZE));
+                return service == null ? request.createReply((int) BOOTSTRAP_UNKNOWN_SERVICE) : request.createReply(service);
             }
+            case CHECK_IN_7: {
+                PortRight port = ports.apply(MachMessage.readString(request.getArguments(), SERVICE_NAME_SIZE));
+                return port == null ? request.createReply((int) BOOTSTRAP_UNKNOWN_SERVICE) : request.createReply(port, 0, 0, 0, 0); // the uuid_t of the instance: it is the only one
+            }
+            case REGISTER_7:
+                registered.put(MachMessage.readString(request.getArguments(), SERVICE_NAME_SIZE), request.getRight(0));
+                return request.createReply(KERN_SUCCESS);
             case REQUEST:
                 return answer(request);
             default:
@@ -67,8 +87,20 @@ public final class Launchd implements MachService {
         }
     }
 
+    /**
+     * @return a right for who asks, null when there is no service of the name
+     */
+    private PortRight findService(String name) {
+        PortRight right = registered.get(name);
+        if (right != null) {
+            return right.port.copySend();
+        }
+        MachPort service = services.apply(name);
+        return service == null ? null : service.makeSend();
+    }
+
     private MachMessage answer(MachMessage request) {
-        Map<String, Object> arguments = XpcDictionary.parse(request.body);
+        Map<String, Object> arguments = XpcDictionary.parse(request);
         log.debug("handle request={}, arguments={}", request, arguments);
         Map<String, Object> reply = new HashMap<>();
         answer(arguments, reply);
@@ -78,7 +110,7 @@ public final class Launchd implements MachService {
         // Who has asked, so that libxpc can tell that it is the reply to its own request
         reply.put("req_pid", new Unsigned(request.sender[7]));
         reply.put("rec_execcnt", new Unsigned(request.sender[9]));
-        return XpcDictionary.createMessage(XpcDictionary.Format.of(request.body), REPLY, request.reply, reply, SENDER);
+        return XpcDictionary.createMessage(XpcDictionary.Format.of(request), REPLY, request.reply, reply, SENDER);
     }
 
     private void answer(Map<String, Object> arguments, Map<String, Object> reply) {
@@ -86,12 +118,25 @@ public final class Launchd implements MachService {
         switch ((int) routine) {
             case LOOK_UP:
             case CONNECT: {
-                MachPort service = services.apply((String) arguments.get("name"));
+                PortRight service = findService((String) arguments.get("name"));
                 if (service == null) {
                     reply.put("error", routine == LOOK_UP ? BOOTSTRAP_UNKNOWN_SERVICE : UNKNOWN_SERVICE);
                 } else {
-                    reply.put("port", service.makeSend());
+                    reply.put("port", service);
                 }
+                break;
+            }
+            case REGISTER:
+                registered.put((String) arguments.get("name"), (PortRight) arguments.get("port"));
+                break;
+            case CHECK_IN: // none is made for the process, which registers one of its own then
+                reply.put("error", BOOTSTRAP_UNKNOWN_SERVICE);
+                break;
+            case COPY_BOOTSTRAP: {
+                ByteBuffer creator = MachMessage.allocate(32); // audit_token_t
+                Arrays.stream(SENDER).skip(2).forEach(creator::putInt);
+                reply.put("bootstrap", Collections.emptyMap());
+                reply.put("creator", creator.array());
                 break;
             }
             case ENTER_DOMAIN:

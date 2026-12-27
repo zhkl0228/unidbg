@@ -83,6 +83,9 @@ public final class CommCenterServer extends XpcService {
                     return Collections.singletonMap("kCarrierSettingsKey", telephony.isAllowsVoip());
                 }
                 break;
+            case "kCallModelGetNextCallInfo":
+            case "kCallModelGetAllCallInfo":
+                return Collections.emptyMap(); // there is no call
             case "kPostponementGetStatus":
                 return Collections.singletonMap("kPostponementInfoDictionary", Collections.singletonMap("kCTPostponementStatus", "kCTPostponementStatusActivated"));
             case "kSubscriberGetProperty":

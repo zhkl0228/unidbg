@@ -4,10 +4,10 @@ import com.github.unidbg.utils.Inspector;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -47,8 +47,8 @@ final class XpcDictionary {
         /**
          * @return the format of a message, for a reply to it
          */
-        static Format of(byte[] message) {
-            return read(ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN));
+        static Format of(MachMessage message) {
+            return read(message.getContent());
         }
     }
 
@@ -64,6 +64,7 @@ final class XpcDictionary {
     private static final int MACH_SEND = 0xd000;
     private static final int ARRAY = 0xe000;
     private static final int DICTIONARY = 0xf000;
+    private static final int ENDPOINT = 0x12000; // a right that a connection can be made with
 
     private XpcDictionary() {
     }
@@ -80,18 +81,25 @@ final class XpcDictionary {
         }
     }
 
+    /**
+     * @return the dictionary, whose values may be rights to ports: those belong to the caller
+     */
     @SuppressWarnings("unchecked")
-    static Map<String, Object> parse(byte[] message) {
-        ByteBuffer buffer = ByteBuffer.wrap(message).order(ByteOrder.LITTLE_ENDIAN);
+    static Map<String, Object> parse(MachMessage message) {
+        ByteBuffer buffer = message.getContent();
         Format.read(buffer);
-        Map<String, Object> dictionary = (Map<String, Object>) read(buffer);
-        if (buffer.hasRemaining()) {
-            throw new IllegalStateException(Inspector.inspectString(message, "XPC message has " + buffer.remaining() + " bytes more"));
+        Iterator<MessageDescriptor> descriptors = message.descriptors.iterator();
+        Map<String, Object> dictionary = (Map<String, Object>) read(buffer, descriptors);
+        if (buffer.hasRemaining() || descriptors.hasNext()) {
+            throw new IllegalStateException(Inspector.inspectString(message.body, "XPC message has " + buffer.remaining() + " bytes more"));
         }
         return dictionary;
     }
 
-    private static Object read(ByteBuffer buffer) {
+    /**
+     * @param descriptors which the values that are not in the bytes take, one after the other
+     */
+    private static Object read(ByteBuffer buffer, Iterator<MessageDescriptor> descriptors) {
         int type = buffer.getInt();
         switch (type) {
             case NULL:
@@ -111,12 +119,15 @@ final class XpcDictionary {
             }
             case UUID:
                 return readUUID(buffer);
+            case MACH_SEND:
+            case ENDPOINT:
+                return ((MessageDescriptor.Right) descriptors.next()).getRight();
             case ARRAY: {
                 int end = buffer.getInt() + buffer.position();
                 int count = buffer.getInt();
                 List<Object> array = new ArrayList<>();
                 for (int i = 0; i < count; i++) {
-                    array.add(read(buffer));
+                    array.add(read(buffer, descriptors));
                 }
                 checkEnd(buffer, end);
                 return array;
@@ -127,7 +138,7 @@ final class XpcDictionary {
                 Map<String, Object> dictionary = new LinkedHashMap<>();
                 for (int i = 0; i < count; i++) {
                     String key = readKey(buffer);
-                    dictionary.put(key, read(buffer));
+                    dictionary.put(key, read(buffer, descriptors));
                 }
                 checkEnd(buffer, end);
                 return dictionary;
@@ -172,13 +183,20 @@ final class XpcDictionary {
      * @return the message with a dictionary, which may have rights to ports among its values
      */
     static MachMessage createMessage(Format format, int id, PortRight destination, Map<String, Object> dictionary, int[] sender) {
+        return createMessage(format, id, destination, PortRight.NONE, dictionary, sender);
+    }
+
+    /**
+     * @param reply where the answer goes, {@link PortRight#NONE} for a message that wants none
+     */
+    static MachMessage createMessage(Format format, int id, PortRight destination, PortRight reply, Map<String, Object> dictionary, int[] sender) {
         Writer writer = new Writer();
         writer.putInt(format.magic);
         writer.putInt(format.version);
         writer.write(dictionary);
         int count = writer.rights.size();
         if (count == 0) {
-            return new MachMessage(id, 0, false, destination, PortRight.NONE, PortRight.NONE, writer.toByteArray(), Collections.emptyList(), sender);
+            return new MachMessage(id, 0, false, destination, reply, PortRight.NONE, writer.toByteArray(), Collections.emptyList(), sender);
         }
         ByteBuffer body = MachMessage.allocate(4 + count * MessageDescriptor.Right.SIZE + writer.size()).putInt(count);
         List<MessageDescriptor> descriptors = new ArrayList<>();
@@ -187,7 +205,7 @@ final class XpcDictionary {
             body.position(body.position() + MessageDescriptor.Right.SIZE);
         }
         body.put(writer.toByteArray());
-        return new MachMessage(id, 0, true, destination, PortRight.NONE, PortRight.NONE, body.array(), descriptors, sender);
+        return new MachMessage(id, 0, true, destination, reply, PortRight.NONE, body.array(), descriptors, sender);
     }
 
     private static class Writer extends ByteArrayOutputStream {
@@ -238,6 +256,9 @@ final class XpcDictionary {
             } else if (value instanceof Unsigned) {
                 putInt(UINT64);
                 putLong(((Unsigned) value).value);
+            } else if (value instanceof Double) {
+                putInt(DOUBLE);
+                putLong(Double.doubleToLongBits((Double) value));
             } else if (value instanceof PortRight) {
                 putInt(MACH_SEND);
                 rights.add((PortRight) value);

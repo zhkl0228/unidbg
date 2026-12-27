@@ -368,18 +368,25 @@ iOS 7.1 has.
 - No other version was tried, neither another one of these systems. One that works goes into the enum `Firmware`, which lets
   no other be set.
 - The image in an IPSW up to iOS 9 is encrypted, and has HFS+ in place of APFS, so only the packages of updates can be read.
-- `UIApplicationMain` fails, as `backboardd` is not there: `run()` of an app ends with the exception of `BackBoardServices`. The
-  functions and methods of an app that is only loaded can be called.
+- `UIApplicationMain` launches an app and has its scene active, but nothing is drawn on the screen: the render server takes what
+  it gets and drops it. A view draws into a context of its own all right. There are no touches, no rotation, and the app never
+  leaves the foreground.
 - These daemons are asked and not there: `logd`, `cfprefsd` (CoreFoundation reads and writes the files itself then), `pasted` for
-  the pasteboard, `containermanagerd`, `profiled` and `backboardd`. The interfaces of those that are there throw or fail with
-  a WARN for what no library has asked so far.
+  the pasteboard, `containermanagerd`, `profiled`, `mediaserverd`, `aggregated`, and of SpringBoard and `backboardd` the status
+  bar, the keyboard of another process and the events of the hardware. The interfaces of those that are there throw or fail
+  with a WARN for what no library has asked so far.
+- What the unpacked directory has besides the cache is chosen by what UIKit has asked for: `LinguisticData` has English and
+  Chinese only, as all languages take 0.6 GB, and most private frameworks lack their resources.
 - The WiFi network, the right to use the location, which nobody was asked for yet, and the finger that is always the right one are
   fixed. The carrier, its SIM and the identifiers of `UIDevice` and `ASIdentifierManager` can be set.
 - `os_log` only writes to the standard error with `OS_ACTIVITY_DT_MODE` in the environment, and `NSLog` always.
-- The volumes are still those of iOS 7.1.2, HFS with its name, and `nw_path_has_dns` tells that there is no server for names.
+- The volumes are still those of iOS 7.1.2, HFS with its name.
 - `TCP_INFO` tells of no round trip times and counts a packet for each call.
-- Every emulator has a copy of 1 GB, as a `Backend` cannot map the memory of a file. `uc_mem_map_ptr` of unicorn2, KVM and the
-  hypervisor could, and then share what is not written.
+- Every emulator has a copy of the cache, 309 MB for iOS 7.1.2 up to 1023 MB for 12.5.8, as a `Backend` cannot map a file. A new
+  method of it could map one privately: `uc_mem_map_ptr` of unicorn2, a memory slot of KVM, `hv_vm_map` of the hypervisor, which
+  needs offsets of 16 KB, and the page table of dynarmic, with a copy as the fallback. Only the data mapping has pointers to
+  decode since iOS 10, 152 MB of the 1023. It is worth it for many emulators in one process: a single one, the usual case, saves
+  at most a part of the 1.3 seconds of its start.
 - Inside of the cache the images are bound to each other already, so a `HookListener` sees only the symbols of the target. An
   inline hook reaches the others.
 
