@@ -1199,6 +1199,7 @@ static const struct {
   uint16_t offset;
   uint8_t value;
 } kCommPageFields[] = {
+    {0x21, 0}, // bits 8 to 15 of the CPU's capabilities: without kHasEvent (0x1000) a spin lock yields, and does not wait with WFE
     {0x22, 1}, // uint8_t number of configured CPUs
     {0x34, 1}, // uint8_t number of active CPUs (hw.activecpu)
     {0x35, 1}, // uint8_t number of physical CPUs (hw.physicalcpu_max)

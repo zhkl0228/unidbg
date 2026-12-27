@@ -3,8 +3,6 @@ package com.github.unidbg.ios;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.unix.UnixEmulator;
@@ -31,7 +29,7 @@ public class PthreadJoinTest {
     private Module module;
 
     private void check(Runnable check) throws IOException {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
+        for (BackendFactory factory : AbstractNativeTest.backendFactories()) {
             try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
                 this.emulator = emulator;
                 Memory memory = emulator.getMemory();

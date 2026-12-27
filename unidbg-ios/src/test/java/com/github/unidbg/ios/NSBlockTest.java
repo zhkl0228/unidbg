@@ -2,8 +2,7 @@ package com.github.unidbg.ios;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
+import com.github.unidbg.arm.backend.KvmFactory;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.classdump.ClassDumper;
 import com.github.unidbg.ios.objc.NSBlock;
@@ -28,7 +27,10 @@ public class NSBlockTest {
     private ObjC objc;
 
     private void check(Runnable check) throws IOException {
-        for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
+        for (BackendFactory factory : AbstractNativeTest.backendFactories()) {
+            if (factory instanceof KvmFactory) { // the blocks call the guest again, which it cannot
+                continue;
+            }
             try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
                 this.emulator = emulator;
                 Memory memory = emulator.getMemory();

@@ -6,8 +6,6 @@ import com.github.unidbg.Symbol;
 import com.github.unidbg.arm.Arm64Hook;
 import com.github.unidbg.arm.HookStatus;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.hook.HookListener;
 import com.github.unidbg.memory.Memory;
@@ -43,7 +41,7 @@ public class FixupsTest {
 
     private void check(List<String> libraries, Check check) throws IOException {
         for (String library : libraries) {
-            for (BackendFactory factory : new BackendFactory[]{new Unicorn2Factory(false), new DynarmicFactory(false)}) {
+            for (BackendFactory factory : AbstractNativeTest.backendFactories()) {
                 try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
                     this.emulator = emulator;
                     Memory memory = emulator.getMemory();

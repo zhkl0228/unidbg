@@ -6,6 +6,20 @@ Thumb EL0.
 
 `MemoryHookTest` compares what the read and write hooks see.
 
+## Nested runs
+
+- Java that native code called cannot call native code again, as it can on unicorn2, dynarmic and hypervisor: a JNI patch,
+  a hook, a breakpoint callback, a block of `ObjC.newBlock`, or `dlopen` of a library with functions that a resolver picks
+  (`STT_GNU_IFUNC`). `isReentrant()` is false, and `AbstractEmulator.emulate` throws `UnsupportedOperationException`.
+- hypervisor got it with `suspendRun` in `8d680a7f`: the callbacks run after the vCPU has left the guest, so the inner run
+  takes the same vCPU, and the outer one gets back its registers and what it was in the middle of. Here that is more, as
+  the vectors keep state in the control page of the guest, of which there is one: the snapshot of the registers of the last
+  trap, `CONTROL_ELR` and `CONTROL_SPSR`, an instruction being stepped over with its watchpoints
+  (`CONTROL_STEP_OVER`), and the entries of the step ring that were not replayed yet. A `KVM_EXIT_MMIO` is only complete
+  after the next `KVM_RUN` (`mmio_pending`), which has to come before the registers are saved.
+- Then `JniNestedCallTest` with KVM among its backends, the part of `PreemptionTest` that asks for `isReentrant()`, and
+  `NSBlockTest` without its exception for KVM. 32-bit code needs the Raspberry Pi.
+
 ## Hooks: what still differs
 
 - A read or write hook that writes the pc and stops the run: the run stops with the pc at the load or store, which did

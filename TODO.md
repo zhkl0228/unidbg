@@ -100,8 +100,6 @@ take out what gets done, and add what a change leaves open.
 - The namespaces of the linker since Android 7 are not there: every library sees every other, and the namespace that
   `android_dlopen_ext` gets does not count. Its flags about the memory of the relocations (`ANDROID_DLEXT_WRITE_RELRO`,
   `ANDROID_DLEXT_USE_RELRO`) have no effect, and the log warns of it.
-- When native code calls `dlopen` for a library with functions that a resolver picks (`STT_GNU_IFUNC`) the KVM backend
-  throws: it does not run a call inside a call.
 - The auxiliary vector does not tell where the linker is (`AT_BASE`), and for an app not where its program is (`AT_PHDR`,
   `AT_ENTRY`): neither of them is in memory.
 - A program that is linked statically does not load, as it has no dynamic section.
