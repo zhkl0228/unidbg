@@ -2,6 +2,7 @@ package com.github.unidbg.linux;
 
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
+import com.github.unidbg.Module;
 import com.github.unidbg.arm.HookStatus;
 import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
@@ -16,6 +17,7 @@ import com.github.unidbg.unix.ThreadJoinVisitor;
 import com.sun.jna.Pointer;
 import org.junit.Test;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -127,6 +129,24 @@ public class Android16Test extends NativeLibraryTest {
                 Pointer pointer = app.call("malloc", 32).getPointer();
                 app.call("free", pointer);
                 assertEquals(Collections.singletonList(pointer), freed);
+            }
+        }
+    }
+
+    /** In a directory pulled from a device, libcrypto.so is beside the libc.so of that device. */
+    @Test
+    public void libcBesideTheLibrary() throws IOException {
+        for (int[] sdk : new int[][]{{36, 23}, {23, 36}}) { // of the files, and of the emulator
+            for (BackendFactory factory : TestBackends.of(true)) {
+                try (AndroidEmulator emulator = AndroidEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
+                    emulator.getMemory().setLibraryResolver(new AndroidResolver(sdk[1]));
+                    File dir = new File("src/main/resources/android/sdk" + sdk[0] + "/lib64");
+                    emulator.getMemory().load(new File(dir, "libssl.so"));
+                    Module libc = emulator.getMemory().findModule("libc.so"), crypto = emulator.getMemory().findModule("libcrypto.so");
+                    assertEquals("libc.so is that of the emulator", sdk[1] == 36, libc.findSymbolByName("mallopt", false) != null);
+                    assertEquals("libcrypto.so is the one beside the library", sdk[0] == 36, crypto.findSymbolByName("SHA512_256", false) != null);
+                    assertTrue(libc.callFunction(emulator, "malloc", 30).longValue() != 0);
+                }
             }
         }
     }

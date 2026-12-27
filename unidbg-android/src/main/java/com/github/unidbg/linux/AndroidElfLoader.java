@@ -59,6 +59,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements Memory, Loader {
 
@@ -798,6 +799,12 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         return named == aligned ? 0 : -UnixEmulator.ENOMEM;
     }
 
+    /**
+     * What a process has only one of, that of its Android version: a copy beside the library, as in a directory pulled from
+     * a device, may be of another version, which the emulator is not set up for.
+     */
+    private static final Set<String> LIBC = new HashSet<>(Arrays.asList("libc.so", "libm.so", "libdl.so"));
+
     private Map<String, Module> loadNeededLibraries(ElfDynamicStructure dynamicStructure, LibraryFile libraryFile, String soName) throws IOException {
         Map<String, Module> neededLibraries = new LinkedHashMap<>(); // the init functions run in this order
         for (String neededLibrary : dynamicStructure.getNeededLibraries()) {
@@ -811,7 +818,13 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 neededLibraries.put(FilenameUtils.getBaseName(loaded.name), loaded);
                 continue;
             }
-            LibraryFile neededLibraryFile = libraryFile.resolveLibrary(emulator, neededLibrary);
+            LibraryFile neededLibraryFile = null;
+            if (libraryResolver != null && LIBC.contains(neededLibrary)) {
+                neededLibraryFile = libraryResolver.resolveLibrary(emulator, neededLibrary);
+            }
+            if (neededLibraryFile == null) {
+                neededLibraryFile = libraryFile.resolveLibrary(emulator, neededLibrary);
+            }
             if (libraryResolver != null && neededLibraryFile == null) {
                 neededLibraryFile = libraryResolver.resolveLibrary(emulator, neededLibrary);
             }
