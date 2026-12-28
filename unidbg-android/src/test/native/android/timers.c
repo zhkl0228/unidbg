@@ -556,16 +556,22 @@ long from_a_thread() {
   return handled * 10 + (handler_thread == getpid());
 }
 
+// For a call that would wait forever if the signal came before it, which it does when the host is that slow: there is another one.
+static void interrupt_after(int millis) {
+  set_interval_timer(ITIMER_REAL, millis, 1000, NULL);
+}
+
 static long read_pipe(int flags) {
   int fds[2];
   char data[4] = {0};
   pipe(fds);
   handle(SIGALRM, flags);
-  set_interval_timer(ITIMER_REAL, 20, 0, NULL);
+  interrupt_after(20);
   long result = error(read(fds[0], data, 4));
+  set_interval_timer(ITIMER_REAL, 0, 0, NULL);
   close(fds[0]);
   close(fds[1]);
-  return handled * 100 + result;
+  return (handled > 0) * 100 + result;
 }
 
 long interrupted_read() {
@@ -603,9 +609,11 @@ long restarted_read() {
 
 long pauses() {
   handle(SIGALRM, SA_RESTART);
-  set_interval_timer(ITIMER_REAL, 10, 0, NULL);
+  interrupt_after(10);
   int result = pause();
-  return handled * 100 + (result == -1) * 10 + (errno == EINTR);
+  int interrupted = errno == EINTR;
+  set_interval_timer(ITIMER_REAL, 0, 0, NULL);
+  return (handled > 0) * 100 + (result == -1) * 10 + interrupted;
 }
 
 // The signal waits for the mask of the call.

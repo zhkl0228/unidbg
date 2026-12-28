@@ -178,19 +178,21 @@ API int with_threads(void) {
 
 API int interrupted(void) {
   struct sigaction action = {.sa_handler = handle};
-  struct itimerval timer = {.it_value = {.tv_usec = 50000}};
+  struct itimerval timer = {.it_value = {.tv_usec = 50000}, .it_interval = {.tv_sec = 1}}, none = {}; // again if it comes before the call
   CHECK(make() == 0);
   handled = 0;
   sigaction(SIGALRM, &action, NULL);
   setitimer(ITIMER_REAL, &timer, NULL);
   FAILS(EINTR, open(PATH, O_RDONLY));
-  CHECK(handled == SIGALRM);
+  CHECK(handled % 100 == SIGALRM);
   FAILS(ENXIO, open(PATH, O_WRONLY | O_NONBLOCK)); // that reader is gone
+  handled = 0;
   setitimer(ITIMER_REAL, &timer, NULL);
   FAILS(EINTR, open(PATH, O_WRONLY));
+  setitimer(ITIMER_REAL, &none, NULL);
   int fd = open(PATH, O_RDONLY | O_NONBLOCK);
   char byte;
-  CHECK(handled == SIGALRM * 101 && fd >= 0 && read(fd, &byte, 1) == 0 && close(fd) == 0);
+  CHECK(handled % 100 == SIGALRM && fd >= 0 && read(fd, &byte, 1) == 0 && close(fd) == 0);
   signal(SIGALRM, SIG_DFL);
   return 0;
 }
