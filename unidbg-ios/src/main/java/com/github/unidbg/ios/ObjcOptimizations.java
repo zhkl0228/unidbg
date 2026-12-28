@@ -19,18 +19,21 @@ final class ObjcOptimizations {
 
     private final Emulator<?> emulator;
     private final DyldSharedCache cache;
-    /** The addresses of the tables. That of the images is objc_headeropt_rw_t. */
-    private final long selectors, classes, protocols, images;
+    /** The addresses of the tables. */
+    private final long selectors, classes, protocols;
+    /** Those of objc_headeropt_ro_t and objc_headeropt_rw_t. */
+    final long images, imageStates;
     /** What the names in the lists of methods are offsets from. */
     final long selectorBase;
 
-    private ObjcOptimizations(Emulator<?> emulator, DyldSharedCache cache, long selectors, long classes, long protocols, long images, long selectorBase) {
+    private ObjcOptimizations(Emulator<?> emulator, DyldSharedCache cache, long selectors, long classes, long protocols, long images, long imageStates, long selectorBase) {
         this.emulator = emulator;
         this.cache = cache;
         this.selectors = selectors;
         this.classes = classes;
         this.protocols = protocols;
         this.images = images;
+        this.imageStates = imageStates;
         this.selectorBase = selectorBase;
     }
 
@@ -38,8 +41,8 @@ final class ObjcOptimizations {
      * @param address of objc_opt_t, from which on its offsets count
      */
     static ObjcOptimizations ofLibrary(Emulator<?> emulator, DyldSharedCache cache, long address) {
-        return new ObjcOptimizations(emulator, cache, readTable(cache, address, 8), readTable(cache, address, 32), readTable(cache, address, 36), readTable(cache, address, 24),
-                address + cache.getBuffer(address + 40).getLong());
+        return new ObjcOptimizations(emulator, cache, readTable(cache, address, 8), readTable(cache, address, 32), readTable(cache, address, 36),
+                readTable(cache, address, 12), readTable(cache, address, 24), address + cache.getBuffer(address + 40).getLong());
     }
 
     private static long readTable(DyldSharedCache cache, long address, int offset) {
@@ -48,9 +51,9 @@ final class ObjcOptimizations {
 
     static ObjcOptimizations ofCache(Emulator<?> emulator, DyldSharedCache cache) {
         ByteBuffer header = cache.getBuffer(cache.getObjcOptimizations());
-        header.position(header.position() + 16);
-        long base = cache.mappings.get(0).address, images = base + header.getLong(), selectors = base + header.getLong();
-        return new ObjcOptimizations(emulator, cache, selectors, base + header.getLong(), base + header.getLong(), images, base + header.getLong());
+        header.position(header.position() + 8); // behind the version and the flags
+        long base = cache.mappings.get(0).address, images = base + header.getLong(), imageStates = base + header.getLong(), selectors = base + header.getLong();
+        return new ObjcOptimizations(emulator, cache, selectors, base + header.getLong(), base + header.getLong(), images, imageStates, base + header.getLong());
     }
 
     /**
@@ -103,8 +106,8 @@ final class ObjcOptimizations {
     /**
      * @param library its index in objc_headeropt_rw_t, where the runtime marks what is loaded
      */
-    private boolean isLoaded(int library) {
-        UnidbgPointer headers = Objects.requireNonNull(UnidbgPointer.pointer(emulator, images));
+    boolean isLoaded(int library) {
+        UnidbgPointer headers = Objects.requireNonNull(UnidbgPointer.pointer(emulator, imageStates));
         return (headers.getLong(8 + (long) library * headers.getInt(4)) & 1) != 0;
     }
 

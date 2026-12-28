@@ -15,10 +15,13 @@ final class SharedCacheImage implements LibraryFile {
     private final String path;
     /** Of its header. */
     final long address;
+    /** Of the path in the cache, which dyld gives to programs. */
+    final long pathAddress;
 
-    SharedCacheImage(DyldSharedCache cache, String path, long address) {
+    SharedCacheImage(DyldSharedCache cache, String path, long pathAddress, long address) {
         this.cache = cache;
         this.path = path;
+        this.pathAddress = pathAddress;
         this.address = address;
     }
 

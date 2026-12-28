@@ -178,12 +178,22 @@ public abstract class Module {
 
     public final UnidbgPointer createPathMemory(SvcMemory svcMemory) {
         if (this.pathPointer == null) {
+            this.pathPointer = findPathMemory();
+        }
+        if (this.pathPointer == null) {
             byte[] bytes = getPath().getBytes(StandardCharsets.UTF_8);
             byte[] path = Arrays.copyOf(bytes, bytes.length + 1);
             this.pathPointer = svcMemory.allocate(path.length, "Module.path: " + getPath());
             this.pathPointer.write(0, path, 0, path.length);
         }
         return this.pathPointer;
+    }
+
+    /**
+     * @return the path in memory that is there already, null when it has to be written
+     */
+    protected UnidbgPointer findPathMemory() {
+        return null;
     }
 
     public static Number emulateFunction(Emulator<?> emulator, long address, Object... args) {

@@ -135,6 +135,17 @@ public class DarwinFileSystemTest {
         });
     }
 
+    /** A file that unidbg has itself is no directory either. */
+    @Test
+    public void openSystemFileAsDirectory() throws IOException {
+        check(() -> {
+            String path = "/System/Library/CoreServices/SystemVersion.plist";
+            assertNotEquals(-1, call("_open", path, IOConstants.O_RDONLY));
+            failed(UnixEmulator.ENOTDIR, "_open", path + "/", IOConstants.O_RDONLY);
+            failed(UnixEmulator.ENOTDIR, "_open", path, IOConstants.O_RDONLY | IOConstants.O_DIRECTORY);
+        });
+    }
+
     /** The attributes of a file follow it, and go with it when another one gets its name. */
     @Test
     public void attributes() throws IOException {

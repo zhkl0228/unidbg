@@ -802,13 +802,16 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, necp_client_action(emulator));
                     return;
                 case 515:
-                    ThreadLocks.returnWordResult(emulator, emulator.getContext().getIntArg(0), ulock_wait(emulator));
+                    ThreadLocks.returnWordResult(emulator, emulator.getContext().getIntArg(0), ulock_wait(emulator, TimeUnit.MICROSECONDS.toNanos(Integer.toUnsignedLong(emulator.getContext().getIntArg(3)))));
                     return;
                 case 516:
                     ThreadLocks.returnWordResult(emulator, emulator.getContext().getIntArg(0), ulock_wake(emulator));
                     return;
                 case 524:
                     returnResult(emulator, setattrlistat(emulator));
+                    return;
+                case 544:
+                    ThreadLocks.returnWordResult(emulator, emulator.getContext().getIntArg(0), ulock_wait(emulator, emulator.getContext().getLongArg(3)));
                     return;
                 case 0x80000000:
                     NR = backend.reg_read(Arm64Const.UC_ARM64_REG_X3).intValue();
@@ -828,7 +831,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             return;
         } catch (LongJumpException e) {
             backend.emu_stop();
-            cancellation.onWait(getThreadId(emulator), cancellation.isCancellationPoint(NR) || NR == 515 && isCancellationPoint(emulator.getContext().getIntArg(0)));
+            cancellation.onWait(getThreadId(emulator), cancellation.isCancellationPoint(NR) || (NR == 515 || NR == 544) && isCancellationPoint(emulator.getContext().getIntArg(0)));
             throw e;
         } catch (MemoryAccessException e) {
             if (swi == DARWIN_SWI_SYSCALL && NR > 0) {
@@ -1409,15 +1412,16 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     /**
      * Waits while a word has a value, until it is woken. That of an os_unfair_lock is the port of the thread that has it, and has
      * its lowest bit cleared. When no other thread can run, the lock is as one whose thread has ended.
+     *
+     * @param nanos how long at most, 0 for as long as it takes
      */
-    private int ulock_wait(Emulator<?> emulator) {
+    private int ulock_wait(Emulator<?> emulator, long nanos) {
         RegisterContext context = emulator.getContext();
         int operation = context.getIntArg(0);
         UnidbgPointer address = context.getPointerArg(1);
         long value = context.getLongArg(2);
-        int micros = context.getIntArg(3);
         if (log.isDebugEnabled()) {
-            log.debug("ulock_wait operation=0x{}, address={}, value=0x{}, micros={}, LR={}", Integer.toHexString(operation), address, Long.toHexString(value), micros, context.getLRPointer());
+            log.debug("ulock_wait operation=0x{}, address={}, value=0x{}, nanos={}, LR={}", Integer.toHexString(operation), address, Long.toHexString(value), nanos, context.getLRPointer());
         }
         if (isCancellationPoint(operation) && cancellation.endsCall(getThreadId(emulator))) {
             return -UnixEmulator.EINTR;
@@ -1433,7 +1437,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 same = address.getLong(0) == value;
                 break;
             default:
-                throw new UnsupportedOperationException("ulock_wait operation=0x" + Integer.toHexString(operation) + ", address=" + address + ", value=0x" + Long.toHexString(value) + ", micros=" + micros);
+                throw new UnsupportedOperationException("ulock_wait operation=0x" + Integer.toHexString(operation) + ", address=" + address + ", value=0x" + Long.toHexString(value) + ", nanos=" + nanos);
         }
         if (!same) {
             return 0;
@@ -1446,7 +1450,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             log.warn("ulock_wait does not wait for {}: no other thread runs meanwhile, LR={}", address, context.getLRPointer());
             return -UnixEmulator.EINTR;
         }
-        return waitForGrant(emulator, locks.waitForWord(address.peer, waited, operation, getLockOwner(emulator), TimeUnit.MICROSECONDS.toNanos(Integer.toUnsignedLong(micros))));
+        return waitForGrant(emulator, locks.waitForWord(address.peer, waited, operation, getLockOwner(emulator), nanos));
     }
 
     private int ulock_wake(Emulator<?> emulator) {
@@ -1778,6 +1782,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int SANDBOX_CHECK = 2;
     private static final int SANDBOX_CONTAINER_PATH = 4;
     private static final int SANDBOX_ISSUE_EXTENSION = 5;
+    private static final int SANDBOX_CONTAINER_EXPECTED = 67;
     private static final int SANDBOX_FILTER_PATH = 1;
     private static final int AMFI_CHECK_DYLD_POLICY = 90; // amfi_check_dyld_policy_self
 
@@ -1806,6 +1811,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 break;
             case SANDBOX_ISSUE_EXTENSION: // its class, the type, a path, flags, the buffer for the token
                 args.getPointer(0x20).setString(0, "invalid"); // what libsandbox makes itself for one that gives nothing: nobody here could use it
+                break;
+            case SANDBOX_CONTAINER_EXPECTED: // whether the process should have a container, whether it has it already
+                args.getPointer(0).setLong(0, isSandboxed() ? 1 : 0);
+                args.getPointer(8).setLong(0, isSandboxed() ? 1 : 0);
                 break;
             case AMFI_CHECK_DYLD_POLICY: // what dyld knows of the program, the buffer for what is allowed
                 args.getPointer(8).setLong(0, 0); // none of what is for development, such as the environment variables of the log
@@ -2073,6 +2082,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             case "hw.model":
             case "hw.target":
                 return Sysctls.ofText(getHwModel());
+            case "hw.targettype":
+                return Sysctls.ofText(getHwModel().substring(0, getHwModel().lastIndexOf("AP"))); // "N53" for "N53AP"
             case "hw.ncpu":
             case "hw.activecpu":
             case "hw.physicalcpu":

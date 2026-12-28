@@ -342,13 +342,13 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      * @param module which the libraries that it needs were initialized for
      */
     private void notifyInitialized(MachOModule module) {
-        module.callObjcNotifyInit(_objcNotifyInit);
+        call(getInitCalls(module));
         call(imageStates.getInitializedCalls(module));
     }
 
     private void call(List<long[]> calls) {
         for (long[] call : calls) {
-            Module.emulateFunction(emulator, call[0], call[1], call[2], call[3]);
+            Module.emulateFunction(emulator, call[0], Arrays.stream(call).skip(1).boxed().toArray());
         }
     }
 
@@ -357,9 +357,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      */
     private void notifyBound() {
         List<MachOModule> modules = new ArrayList<>(this.modules.values());
-        for (MachOModule module : modules) {
-            module.callObjcNotifyMapped(_objcNotifyMapped);
-        }
+        call(getMappedCalls(modules));
         for (MachOModule module : modules) {
             if (!module.isVirtual() && (emulator.is64Bit() || !module.executable)) {
                 notifyAdded(module);
@@ -367,6 +365,33 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
         call(getBulkCalls(modules));
         call(imageStates.getBoundCalls(modules));
+    }
+
+    /**
+     * @return the call that tells the Objective-C runtime of those of the modules that it was not told of yet
+     */
+    final List<long[]> getMappedCalls(Collection<MachOModule> modules) {
+        if (objcCallbacks == null) {
+            return Collections.emptyList();
+        }
+        List<MachOModule> added = modules.stream().filter(module -> !module.isVirtual() && !module.objcNotifyMapped).collect(Collectors.toList());
+        if (added.isEmpty()) {
+            return Collections.emptyList();
+        }
+        added.forEach(module -> module.objcNotifyMapped = true);
+        Collections.reverse(added); // it begins with the last one, which is to be a library that the others need
+        return Collections.singletonList(objcCallbacks.createMappedCall(emulator.getSvcMemory(), added));
+    }
+
+    /**
+     * @return the call that has the Objective-C runtime call the +load methods of the module when it knows it, but has not done so yet
+     */
+    final List<long[]> getInitCalls(MachOModule module) {
+        if (!module.objcNotifyMapped || module.objcNotifyInit) {
+            return Collections.emptyList();
+        }
+        module.objcNotifyInit = true;
+        return Collections.singletonList(objcCallbacks.createInitCall(emulator.getSvcMemory(), module));
     }
 
     /**
@@ -2543,8 +2568,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /** Those of _dyld_register_for_bulk_image_loads. */
     final List<UnidbgPointer> bulkImageCallbacks = new ArrayList<>();
     final ImageStateHandlers imageStates;
-    UnidbgPointer _objcNotifyMapped;
-    UnidbgPointer _objcNotifyInit;
+    ObjcCallbacks objcCallbacks; // null until libobjc is initialized
 
     private void setExecuteModule(MachOModule module) {
         if (executableModule == null) {

@@ -17,7 +17,7 @@ import java.util.Map;
 
 /**
  * The dyld shared cache of a device: the libraries of its system, each at its own address and bound to the others already. This
- * reads those of iOS 7 to 16 for arm64, whose pointers are described by slide info of version 1 or 2. Up to iOS 14 it is a single
+ * reads those of iOS 7 to 17 for arm64, whose pointers are described by slide info of version 1 or 2. Up to iOS 14 it is a single
  * file. Then it has some more next to it, each with its own mappings, and the data of a library is in another one than its code.
  */
 final class DyldSharedCache {
@@ -86,8 +86,9 @@ final class DyldSharedCache {
         for (int i = 0; i < imagesCount; i++) {
             int image = imagesOffset + i * 32;
             long address = buffer.getLong(image);
-            String path = readString(buffer, buffer.getInt(image + 24));
-            images.put(path, new SharedCacheImage(this, path, address));
+            int pathOffset = buffer.getInt(image + 24);
+            String path = readString(buffer, pathOffset);
+            images.put(path, new SharedCacheImage(this, path, mappings.get(0).address + pathOffset, address));
         }
     }
 

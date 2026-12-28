@@ -1,4 +1,4 @@
-# The virtual functions of the class dyld4::APIs in the order of its table, as dyld/DyldAPIs.h of dyld-955 has them. iOS 16 has the last five in addition.
+# The virtual functions of the class dyld4::APIs in the order of its table, as dyld/DyldAPIs.h of dyld-955 has them. iOS 16 has five more, and iOS 17 the last eight.
 _finalizeListTLV
 _instantiateTLVs
 _libdyld_initialize
@@ -115,3 +115,11 @@ _dyld_objc_register_callbacks
 _dyld_has_preoptimized_swift_protocol_conformances
 _dyld_find_protocol_conformance_on_disk
 _dyld_find_foreign_type_protocol_conformance_on_disk
+_dyld_lookup_section_info
+_dyld_pseudodylib_register_callbacks
+_dyld_pseudodylib_deregister_callbacks
+_dyld_pseudodylib_register
+_dyld_pseudodylib_deregister
+_dyld_is_preoptimized_objc_image_loaded
+_dyld_for_objc_header_opt_rw
+_dyld_for_objc_header_opt_ro

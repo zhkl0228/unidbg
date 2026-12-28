@@ -387,9 +387,9 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         }
 
         if (failResult != null && failResult.isFallback()) {
-            return FileResult.success(failResult.io);
+            return pathname.endsWith("/") && !isDirectory(failResult.io) ? FileResult.failed(UnixEmulator.ENOTDIR) : FileResult.success(failResult.io);
         }
-        
+
         String name = pathname.endsWith("/") ? pathname.substring(0, pathname.length() - 1) : pathname;
         if (("/proc/" + emulator.getPid() + "/fd").equals(name) || "/proc/self/fd".equals(name)) {
             return createFdDir(oflags, pathname);

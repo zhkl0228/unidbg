@@ -933,6 +933,9 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     @Override
     protected final int checkOpen(Emulator<DarwinFileIO> emulator, DarwinFileIO file, int oflags) {
+        if ((oflags & IOConstants.O_DIRECTORY) != 0 && !isDirectory(file)) { // of a resolver, which does not look at the flags
+            return UnixEmulator.ENOTDIR;
+        }
         if (file instanceof FifoFileIO) {
             return ((FifoFileIO) file).isRefused() ? UnixEmulator.ENXIO : 0;
         }

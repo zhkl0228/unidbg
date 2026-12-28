@@ -49,6 +49,7 @@ public final class RenderServer implements MachService {
             {40231, 40209, 40244, 40263},
             {40231, 40209, 40249, 40269},
             {40231, 40209, 40252, 40274},
+            {40231, 40209, 40255, 40276},
     };
 
     private static final int DISPLAY_OFFSET = 1; // from the request for the displays to the one for one display
@@ -78,32 +79,34 @@ public final class RenderServer implements MachService {
 
     @Override
     public MachMessage handle(MachMessage request) {
-        if (request.id == PING || systemVersion >= 12 && request.id == SET_FENCE_AND_WAIT) {
+        // Since iOS 17 there is only one way to register, and the numbers from there to that for the displays are one less
+        int id = systemVersion >= 17 && request.id > REGISTER_CLIENT && request.id < getDisplays ? request.id + 1 : request.id;
+        if (id == PING || systemVersion >= 12 && id == SET_FENCE_AND_WAIT) {
             request.releaseDescriptors();
             return request.createReply(Mach.KERN_SUCCESS);
         }
-        if (request.id == REGISTER_CLIENT || request.id == REGISTER_CLIENT_WITH_OPTIONS) {
+        if (id == REGISTER_CLIENT || id == REGISTER_CLIENT_WITH_OPTIONS) {
             return request.createReply(new MachPort("render context", new RenderContext(this, request)).makeSend(), ++lastContext, PID);
         }
-        if (request.id == createFencePort) { // to have what several clients draw appear at once
+        if (id == createFencePort) { // to have what several clients draw appear at once
             PortRight fence = new MachPort("render fence", null).makeSend();
             return systemVersion < 14 ? request.createReply(fence) : request.createReply(fence, ++lastFence, 0); // a number of 64 bits
         }
-        if (request.id == DELETE_CLIENT || systemVersion < 14 && request.id == createFencePort + 1 || systemVersion < 10 && request.id == SET_FENCE) {
+        if (id == DELETE_CLIENT || systemVersion < 14 && id == createFencePort + 1 || systemVersion < 10 && id == SET_FENCE) {
             request.releaseDescriptors();
             return null; // which nobody waits for: nothing is drawn, with a fence or without
         }
-        if (request.id == getNeededAlignment) {
+        if (id == getNeededAlignment) {
             return request.createReply(Mach.KERN_SUCCESS, NEEDED_ALIGNMENT);
         }
-        if (systemVersion >= 14 && request.id == APPLY_FENCES) {
+        if (systemVersion >= 14 && id == APPLY_FENCES) {
             request.releaseDescriptors();
             return request.createReply(new byte[2][0], 0, 0); // none of the fences was there before, with the contexts that have it
         }
-        if (request.id == getMaxSurfaceSize) {
+        if (id == getMaxSurfaceSize) {
             return request.createReply(Mach.KERN_FAILURE); // the app asks IOSurface itself then
         }
-        switch (request.id - getDisplays) {
+        switch (id - getDisplays) {
             case 0: {
                 byte[] displays = new NSArray(describeDisplay()).toXMLPropertyList().getBytes(StandardCharsets.UTF_8);
                 return request.createReply(new byte[][]{displays}, displays.length);

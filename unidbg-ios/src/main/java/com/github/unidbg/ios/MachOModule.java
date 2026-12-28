@@ -19,8 +19,6 @@ import com.github.unidbg.ios.struct.SegmentCommand;
 import com.github.unidbg.ios.struct.SegmentCommand32;
 import com.github.unidbg.ios.struct.SegmentCommand64;
 import com.github.unidbg.memory.MemRegion;
-import com.github.unidbg.memory.MemoryBlock;
-import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.InitFunctionFilter;
 import com.github.unidbg.spi.LibraryFile;
@@ -977,6 +975,12 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     boolean objcNotifyInit;
 
     @Override
+    protected UnidbgPointer findPathMemory() {
+        LibraryFile libraryFile = getLibraryFile();
+        return libraryFile instanceof SharedCacheImage ? UnidbgPointer.pointer(emulator, ((SharedCacheImage) libraryFile).pathAddress) : null;
+    }
+
+    @Override
     public String getPath() {
         return path;
     }
@@ -1228,30 +1232,5 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
             return getRegions().stream().anyMatch(region -> address >= region.begin && address < region.end);
         }
         return super.contains(address);
-    }
-
-    final void callObjcNotifyMapped(UnidbgPointer _objcNotifyMapped) {
-        if (_objcNotifyMapped != null && !objcNotifyMapped) {
-            SvcMemory svcMemory = emulator.getSvcMemory();
-            MemoryBlock block = emulator.getMemory().malloc(emulator.getPointerSize() * 2, true);
-            try {
-                Pointer paths = block.getPointer();
-                Pointer mh = paths.share(emulator.getPointerSize());
-                paths.setPointer(0, createPathMemory(svcMemory));
-                mh.setPointer(0, UnidbgPointer.pointer(emulator, machHeader));
-                Module.emulateFunction(emulator, _objcNotifyMapped.peer, 1, paths, mh);
-                objcNotifyMapped = true;
-            } finally {
-                block.free();
-            }
-        }
-    }
-
-    final void callObjcNotifyInit(UnidbgPointer _objcNotifyInit) {
-        if (_objcNotifyInit != null && !objcNotifyInit && objcNotifyMapped) {
-            SvcMemory svcMemory = emulator.getSvcMemory();
-            Module.emulateFunction(emulator, _objcNotifyInit.peer, createPathMemory(svcMemory), machHeader);
-            objcNotifyInit = true;
-        }
     }
 }

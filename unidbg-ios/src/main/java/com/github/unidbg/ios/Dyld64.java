@@ -2,7 +2,6 @@ package com.github.unidbg.ios;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
-import com.github.unidbg.Svc;
 import com.github.unidbg.Symbol;
 import com.github.unidbg.arm.Arm64Hook;
 import com.github.unidbg.arm.Arm64Svc;
@@ -11,7 +10,6 @@ import com.github.unidbg.arm.context.EditableArm64RegisterContext;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.ios.struct.DyldUnwindSections;
 import com.github.unidbg.memory.Memory;
-import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.struct.DlInfo64;
@@ -648,6 +646,26 @@ public class Dyld64 extends Dyld {
         }
     }
 
+    /**
+     * Where libobjc tells dyld its functions. The first of them gets all the images that are there already.
+     */
+    abstract static class ObjcRegisterSvc extends CallingSvc {
+
+        ObjcRegisterSvc(String name) {
+            super(name);
+        }
+
+        abstract ObjcCallbacks createCallbacks(RegisterContext context);
+
+        @Override
+        public long handle(Emulator<?> emulator) {
+            MachOLoader loader = (MachOLoader) emulator.getMemory();
+            loader.objcCallbacks = createCallbacks(emulator.getContext());
+            pushCalls(emulator, loader.getMappedCalls(loader.modules.values()), 0);
+            return 0;
+        }
+    }
+
     private void dlopenFailed(Emulator<?> emulator, String path) {
         setError("Resolve library " + path + " failed");
         if ("/usr/sbin/aslmanager".equals(path) ||
@@ -684,18 +702,16 @@ public class Dyld64 extends Dyld {
             }
         }
         calls.addAll(loader.getBulkCalls(added));
-        if (loader._objcNotifyMapped != null && !added.isEmpty()) {
-            calls.add(mapForObjc(emulator.getSvcMemory(), added));
-        }
+        calls.addAll(loader.getMappedCalls(added));
         calls.addAll(loader.imageStates.getBoundCalls(added));
         for (MachOModule mm : added) {
             if (mm.symbolNotBound.isEmpty()) {
                 mm.initialize(module -> {
-                    addLoadCall(emulator, module, calls);
+                    addLoadCalls(module, calls);
                     calls.add(createNextCall(module.takeInitCalls(emulator)));
                 });
             }
-            addLoadCall(emulator, mm, calls);
+            addLoadCalls(mm, calls);
         }
         return calls;
     }
@@ -725,21 +741,9 @@ public class Dyld64 extends Dyld {
         }
     }
 
-    private void addLoadCall(Emulator<?> emulator, MachOModule module, List<long[]> calls) {
-        if (loader._objcNotifyInit != null && !module.objcNotifyInit) {
-            calls.add(new long[]{loader._objcNotifyInit.peer, UnidbgPointer.nativeValue(module.createPathMemory(emulator.getSvcMemory())), module.machHeader});
-            module.objcNotifyInit = true;
-        }
+    private void addLoadCalls(MachOModule module, List<long[]> calls) {
+        calls.addAll(loader.getInitCalls(module));
         calls.addAll(loader.imageStates.getInitializedCalls(module));
-    }
-
-    // void (*_dyld_objc_notify_mapped)(unsigned count, const char* const paths[], const struct mach_header* const mh[])
-    private long[] mapForObjc(SvcMemory svcMemory, List<MachOModule> added) {
-        List<MachOModule> modules = new ArrayList<>(added);
-        Collections.reverse(modules);
-        modules.forEach(module -> module.objcNotifyMapped = true);
-        ImageArrays images = new ImageArrays(svcMemory, modules);
-        return new long[]{loader._objcNotifyMapped.peer, images.count, images.paths.peer, images.headers.peer};
     }
 
     /**
@@ -804,121 +808,10 @@ public class Dyld64 extends Dyld {
              */
             if ("__dyld_objc_notify_register".equals(symbolName)) {
                 if (__dyld_objc_notify_register == 0) {
-                    __dyld_objc_notify_register = svcMemory.registerSvc(new Arm64Svc("dyld_objc_notify_register") {
-                        private MemoryBlock block;
-                        private final List<MachOModule> list = new ArrayList<>(10);
-                        private final boolean objcNotifyInit = false;
+                    __dyld_objc_notify_register = svcMemory.registerSvc(new ObjcRegisterSvc("dyld_objc_notify_register") {
                         @Override
-                        public UnidbgPointer onRegister(SvcMemory svcMemory, int svcNumber) {
-                            try (Keystone keystone = new Keystone(KeystoneArchitecture.Arm64, KeystoneMode.LittleEndian)) {
-                                KeystoneEncoded encoded = keystone.assemble(Arrays.asList(
-                                        "sub sp, sp, #0x10",
-                                        "stp x29, x30, [sp]",
-                                        "svc #0x" + Integer.toHexString(svcNumber),
-
-                                        "blr x13", // call (*_dyld_objc_notify_mapped)(unsigned count, const char* const paths[], const struct mach_header* const mh[]);
-
-                                        "ldr x13, [sp]",
-                                        "add sp, sp, #0x8", // manipulated stack in dyld_objc_notify_register
-                                        "cmp x13, #0",
-                                        "b.eq #0x30",
-                                        "adr lr, #-0x10", // jump to ldr x13, [sp]
-                                        "ldp x0, x1, [sp]",
-                                        "add sp, sp, #0x10",
-                                        "br x13", // call _dyld_objc_notify_init
-
-                                        "mov x8, #0",
-                                        "mov x12, #0x" + Integer.toHexString(svcNumber),
-                                        "mov x16, #0x" + Integer.toHexString(Svc.POST_CALLBACK_SYSCALL_NUMBER),
-                                        "svc #0",
-
-                                        "ldp x29, x30, [sp]",
-                                        "add sp, sp, #0x10",
-                                        "ret"));
-                                byte[] code = encoded.getMachineCode();
-                                UnidbgPointer pointer = svcMemory.allocate(code.length, "dyld_objc_notify_register");
-                                pointer.write(0, code, 0, code.length);
-                                if (log.isDebugEnabled()) {
-                                    log.debug("_dyld_objc_notify_register pointer={}", pointer);
-                                }
-                                return pointer;
-                            }
-                        }
-                        @Override
-                        public long handle(Emulator<?> emulator) {
-                            if (block != null) {
-                                throw new IllegalStateException();
-                            }
-
-                            EditableArm64RegisterContext context = emulator.getContext();
-                            UnidbgPointer mapped = context.getPointerArg(0);
-                            UnidbgPointer init = context.getPointerArg(1);
-                            UnidbgPointer unmapped = context.getPointerArg(2);
-                            if (mapped == null || init == null) {
-                                throw new IllegalStateException();
-                            }
-
-                            if (log.isDebugEnabled()) {
-                                log.debug("__dyld_objc_notify_register mapped={}, init={}, unmapped={}", mapped, init, unmapped);
-                            }
-                            MachOLoader loader = (MachOLoader) emulator.getMemory();
-                            loader._objcNotifyMapped = mapped;
-                            loader._objcNotifyInit = init;
-                            for (MachOModule mm : loader.modules.values()) {
-                                if (!mm.isVirtual()) {
-                                    list.add(mm);
-                                }
-                            }
-                            Collections.reverse(list);
-
-                            Pointer pointer = context.getStackPointer();
-                            try {
-                                pointer = pointer.share(-8); // NULL-terminated
-                                pointer.setLong(0, 0);
-
-                                if (objcNotifyInit) {
-                                    for (MachOModule mm : list) {
-                                        // typedef void (*_dyld_objc_notify_init)(const char* path, const struct mach_header* mh);
-                                        pointer = pointer.share(-8);
-                                        pointer.setLong(0, mm.machHeader);
-                                        pointer = pointer.share(-8);
-                                        pointer.setPointer(0, mm.createPathMemory(svcMemory));
-                                        pointer = pointer.share(-8); // _dyld_objc_notify_init
-                                        pointer.setPointer(0, init);
-                                    }
-                                }
-                            } finally {
-                                context.setStackPointer(pointer);
-                            }
-
-                            block = emulator.getMemory().malloc(16 * list.size(), true);
-                            UnidbgPointer paths = block.getPointer();
-                            UnidbgPointer mh = paths.share(8L * list.size(), 8L * list.size());
-                            for (int i = 0; i < list.size(); i++) {
-                                MachOModule mm = list.get(i);
-                                paths.setPointer(i * 8L, mm.createPathMemory(svcMemory));
-                                mh.setLong(i * 8L, mm.machHeader);
-                            }
-
-                            context.setXLong(1, UnidbgPointer.nativeValue(paths));
-                            context.setXLong(2, UnidbgPointer.nativeValue(mh));
-                            context.setXLong(13, UnidbgPointer.nativeValue(mapped));
-                            return list.size();
-                        }
-                        @Override
-                        public void handlePostCallback(Emulator<?> emulator) {
-                            super.handlePostCallback(emulator);
-
-                            if (block == null) {
-                                throw new IllegalStateException();
-                            }
-                            for (MachOModule mm : list) {
-                                mm.objcNotifyMapped = true;
-                                mm.objcNotifyInit = objcNotifyInit;
-                            }
-                            list.clear();
-                            block.free();
-                            block = null;
+                        ObjcCallbacks createCallbacks(RegisterContext context) {
+                            return new ObjcCallbacks(context.getLongArg(0), context.getLongArg(1));
                         }
                     }).peer;
                 }

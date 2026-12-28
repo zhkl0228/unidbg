@@ -85,6 +85,10 @@ public final class FileImage {
         return getBuffer(address).getInt();
     }
 
+    public long readLong(long address) {
+        return getBuffer(address).getLong();
+    }
+
     public String readCString(long address) {
         return readCString(getBuffer(address));
     }
@@ -110,7 +114,7 @@ public final class FileImage {
 
     /** The target of the rebase at the address. */
     public long readRebase(long address) {
-        long raw = getBuffer(address).getLong();
+        long raw = readLong(address);
         if (cache != null) {
             return cache.decodePointer(address, raw);
         }
@@ -141,7 +145,7 @@ public final class FileImage {
         if (pointerFormat == 0) {
             return module.findSymbolNameByAddress(module.base + address);
         }
-        long raw = getBuffer(address).getLong();
+        long raw = readLong(address);
         if (!isBind(raw)) {
             return null;
         }

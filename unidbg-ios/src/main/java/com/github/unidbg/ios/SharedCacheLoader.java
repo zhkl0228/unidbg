@@ -87,6 +87,9 @@ final class SharedCacheLoader extends MachOLoader {
         byte pageShift = (byte) Integer.numberOfTrailingZeros(emulator.getPageSize());
         page.put(0x24, pageShift).put(0x25, pageShift).putShort(0x26, (short) 64); // the size of a line of the cache
         page.putInt(0x2c, 1); // for how long a mutex spins
+        if (version.major >= 17) {
+            page.put(0x2f, (byte) 1); // one cluster of CPUs, all of which belong to that with the number 0
+        }
         page.put(0x34, (byte) 1).put(0x35, (byte) 1).put(0x36, (byte) 1).put(0x37, pageShift); // one CPU
         page.putLong(0x38, MEMORY_SIZE);
         page.putInt(0x80, CPU_FAMILY);

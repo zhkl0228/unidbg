@@ -18,6 +18,9 @@ final class Scene {
     private static final long ACTIVATE = 1; // what the app does with its scene
     private static final long ENCODED = 2, PLAIN = 3, ARCHIVED = 4; // how a setting is written, which it tells since iOS 15
 
+    /** The settings of any scene that this one has, which are known by their names since iOS 17. */
+    private static final String DISPLAY = "displayConfiguration", FRAME = "frame", LEVEL = "level", ORIENTATION = "interfaceOrientation", FOREGROUND = "foreground";
+
     private final int systemVersion;
 
     Scene(int systemVersion) {
@@ -67,7 +70,9 @@ final class Scene {
         Map<String, Object> parameters = createObject("FBSMutableSceneParameters");
         parameters.put("specification", "UIApplicationSceneSpecification");
         parameters.put("settings", createSettings());
-        parameters.put("clientSettings", createClientSettings());
+        if (systemVersion < 17) { // nothing that is as it is by default is sent since
+            parameters.put("clientSettings", createClientSettings());
+        }
         return parameters;
     }
 
@@ -82,9 +87,10 @@ final class Scene {
     }
 
     Map<String, Object> createTransitionContext() {
-        Map<String, Object> context = createObject("UIApplicationSceneTransitionContext"), activate = createObject("BSMutableSettings");
-        activate.put("objects", Collections.singletonList(createSetting(systemVersion < 11 ? 6 : 7, ACTIVATE)));
-        context.put("otherSettings", activate);
+        String className = "UIApplicationSceneTransitionContext";
+        Map<String, Object> context = systemVersion < 17 ? createObject(className) : createCodedObject(className), activate = createObject("BSMutableSettings");
+        activate.put("objects", Collections.singletonList(createSetting(systemVersion < 11 ? 6 : systemVersion < 17 ? 7 : 8, ACTIVATE)));
+        context.put(systemVersion < 17 ? "otherSettings" : "_legacyOtherSettings", activate);
         return context;
     }
 
@@ -96,30 +102,70 @@ final class Scene {
         List<Object> settings = new ArrayList<>();
         int number = 2;
         if (systemVersion >= 11) {
-            settings.add(createDisplaySetting(number++));
+            settings.add(createDisplaySetting(getNumber(DISPLAY, number++)));
         }
         byte[] frame = KeyedArchive.ofRect(Screen.WIDTH / Screen.SCALE, Screen.HEIGHT / Screen.SCALE);
-        settings.add(Arrays.asList(unsigned(number++), frame, systemVersion < 15 ? (Object) false : ARCHIVED));
-        settings.add(createSetting(number++, 1d)); // the level
-        settings.add(createSetting(number, PORTRAIT));
+        settings.add(Arrays.asList(unsigned(getNumber(FRAME, number++)), frame, systemVersion < 15 ? (Object) false : ARCHIVED));
+        settings.add(createSetting(getNumber(LEVEL, number++), 1d));
+        settings.add(createSetting(getNumber(ORIENTATION, number), PORTRAIT));
         Map<String, Object> other = createObject("BSMutableSettings");
         other.put("flags", Arrays.asList(createFlag(6), createFlag(7))); // it is told how the device is held, and may show alerts
         if (systemVersion >= 11) {
             other.put("objects", Collections.singletonList(createSetting(systemVersion == 12 ? 15 : 13, PORTRAIT))); // how the device is held
         }
-        List<Object> flags = systemVersion < 13 ? Collections.emptyList() : Collections.singletonList(createFlag(6)); // it is in the foreground
+        List<Object> flags = systemVersion < 13 ? Collections.emptyList() : Collections.singletonList(createFlag(getNumber(FOREGROUND, 6)));
+        if (systemVersion >= 17) {
+            return createKeyedDiff(settings, flags, other);
+        }
         return createDiff("FBSSceneSettingsDiff", "UIApplicationSceneSettings", settings, flags, other);
+    }
+
+    /**
+     * What an app is told since iOS 17: the settings of any scene with their names, and those that only an app has with numbers.
+     */
+    private Map<String, Object> createKeyedDiff(List<Object> settings, List<Object> flags, Map<String, Object> other) {
+        Map<String, Object> changes = createObject("BSMutableKeyedSettings");
+        changes.put("objects", settings);
+        changes.put("flags", flags);
+        changes.put("BSKeys", Arrays.asList(DISPLAY, FRAME, LEVEL, ORIENTATION, FOREGROUND));
+        Map<String, Object> mainDiff = createCodedObject("BSKeyedSettingsDiff"), otherDiff = createCodedObject("BSSettingsDiff");
+        mainDiff.put("_changes", changes);
+        otherDiff.put("_changes", other);
+        Map<String, Object> diff = createObject("FBSSceneSettingsDiff");
+        diff.put("settingsClass", "UIApplicationSceneSettings");
+        diff.put("mainDiff", mainDiff);
+        diff.put("otherDiff", otherDiff);
+        return diff;
+    }
+
+    /**
+     * @param number until iOS 16
+     * @return since iOS 17 the hash that CoreFoundation has for the name
+     */
+    private long getNumber(String name, int number) {
+        if (systemVersion < 17) {
+            return number;
+        }
+        long hash = name.length();
+        int i = 0;
+        for (; i + 4 <= name.length(); i += 4) {
+            hash = hash * 67503105 + name.charAt(i) * 16974593 + name.charAt(i + 1) * 66049 + name.charAt(i + 2) * 257 + name.charAt(i + 3);
+        }
+        for (; i < name.length(); i++) {
+            hash = hash * 257 + name.charAt(i);
+        }
+        return hash + (hash << (name.length() & 31));
     }
 
     private static Object unsigned(long value) {
         return new XpcDictionary.Unsigned(value);
     }
 
-    private static List<Object> createFlag(int number) {
+    private static List<Object> createFlag(long number) {
         return Arrays.asList(unsigned(number), true);
     }
 
-    private List<Object> createSetting(int number, Object value) {
+    private List<Object> createSetting(long number, Object value) {
         return Arrays.asList(unsigned(number), value, systemVersion < 15 ? (Object) true : PLAIN);
     }
 
@@ -141,7 +187,7 @@ final class Scene {
         return display;
     }
 
-    private List<Object> createDisplaySetting(int number) {
+    private List<Object> createDisplaySetting(long number) {
         Map<String, Object> configuration = createDisplayConfiguration();
         if (systemVersion < 13) {
             return Arrays.asList(unsigned(number), configuration);

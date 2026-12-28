@@ -80,10 +80,17 @@ public enum Firmware {
 
     /**
      * The last one that the iPhone 8 gets. Of its IPSW 2.1 GB are downloaded. The libraries are in an image of their own, which is
-     * compressed: it takes 3.7 GB on the disk until it is unpacked, and 4.2 GB are kept.
+     * compressed: it takes 3.7 GB on the disk until it is unpacked, and 4.4 GB are kept.
      */
     IOS_16_7_16("16.7.16", "20H392", "iPhone10,1",
-            "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77002/0281BFC6-38ED-485A-A8BE-8871861174B1/iPhone_4.7_P3_16.7.16_20H392_Restore.ipsw");
+            "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77002/0281BFC6-38ED-485A-A8BE-8871861174B1/iPhone_4.7_P3_16.7.16_20H392_Restore.ipsw"),
+
+    /**
+     * The last one that the iPad of the 6th generation gets: every iPhone with iOS 17 has a processor with the instructions of arm64e. Of
+     * its IPSW 2.4 GB are downloaded. The image of the libraries takes 4.4 GB on the disk until it is unpacked, and 4.8 GB are kept.
+     */
+    IOS_17_7_12("17.7.12", "21H472", "iPad7,5",
+            "https://updates.cdn-apple.com/2025SpringFCS/fullrestores/142-81490/56AE3A7E-FF33-449E-A895-28A179483909/iPad_64bit_TouchID_ASTC_17.7.12_21H472_Restore.ipsw");
 
     static final String SYSTEM_VERSION = "System/Library/CoreServices/SystemVersion.plist";
 

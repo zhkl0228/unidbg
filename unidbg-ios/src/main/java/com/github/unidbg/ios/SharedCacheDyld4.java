@@ -1,7 +1,6 @@
 package com.github.unidbg.ios;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.context.EditableArm64RegisterContext;
 import com.github.unidbg.arm.context.RegisterContext;
@@ -158,12 +157,13 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
     }
 
     /**
-     * Goes on with the function in x16.
+     * Goes on with the function that the image wants to call. The image has pushed an address of its own and where the function is
+     * in the information for binding.
      */
-    private abstract static class JumpingSvc extends Arm64Svc {
+    private static final class StubBinder extends Arm64Svc {
 
-        JumpingSvc(String name) {
-            super(name);
+        StubBinder() {
+            super("dyld_stub_binder");
         }
 
         @Override
@@ -174,17 +174,6 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
                 pointer.write(code);
                 return pointer;
             }
-        }
-    }
-
-    /**
-     * Goes on with the function that the image wants to call. The image has pushed an address of its own and where the function is
-     * in the information for binding.
-     */
-    private static final class StubBinder extends JumpingSvc {
-
-        StubBinder() {
-            super("dyld_stub_binder");
         }
 
         @Override
@@ -297,7 +286,21 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
     // --- for the Objective-C runtime
 
     private void addForObjc() {
-        add("__dyld_objc_register_callbacks", svcMemory.registerSvc(new CallbacksOfObjc(findFunction("__dyld_objc_notify_register"))));
+        // void (const struct _dyld_objc_callbacks* callbacks)
+        add("__dyld_objc_register_callbacks", svcMemory.registerSvc(new ObjcRegisterSvc("dyld_objc_register_callbacks") {
+            @Override
+            ObjcCallbacks createCallbacks(RegisterContext context) {
+                return readCallbacks(context.getPointerArg(0));
+            }
+        }));
+        add("__dyld_for_objc_header_opt_ro", context -> loader.getObjcOptimizations().images);
+        add("__dyld_for_objc_header_opt_rw", context -> loader.getObjcOptimizations().imageStates);
+        add("__dyld_is_preoptimized_objc_image_loaded", context -> loader.getObjcOptimizations().isLoaded(context.getIntArg(0)) ? 1 : 0);
+        add("__dyld_lookup_section_info", context -> { // struct {void* buffer; size_t size;} (const struct mach_header* mh, _dyld_section_location_info_t info, int kind)
+            long[] section = getSections(context).getOrDefault(SECTIONS[context.getIntArg(2)], NO_SECTION);
+            ((EditableArm64RegisterContext) context).setXLong(1, section[1]);
+            return section[0];
+        });
         add("__dyld_objc_uses_large_shared_cache", context -> 1);
         add("__dyld_is_objc_constant", context -> 0);
         add("__dyld_objc_class_count", context -> loader.getObjcOptimizations().getClassCount());
@@ -310,30 +313,46 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
     }
 
     /**
-     * void _dyld_objc_register_callbacks(const struct _dyld_objc_callbacks* callbacks), which has taken the place of
-     * _dyld_objc_notify_register: the functions are in a struct, with one more, for a class that takes the place of one of the cache.
+     * @param callbacks begins with its version. Behind the two functions that are used there is one for images that are unmapped, and
+     *                  one for classes that take the place of those of the cache
      */
-    private static final class CallbacksOfObjc extends JumpingSvc {
-        private final Pointer register;
-
-        CallbacksOfObjc(Pointer register) {
-            super("dyld_objc_register_callbacks");
-            this.register = register;
+    private ObjcCallbacks readCallbacks(UnidbgPointer callbacks) {
+        long version = callbacks.getLong(0), mapped = callbacks.getLong(8), init = callbacks.getLong(16);
+        if (version == 1) {
+            return new ObjcCallbacks(mapped, init);
         }
+        if (version == 3) { // since iOS 17
+            return new ImageInfoCallbacks(mapped, init, svcMemory);
+        }
+        throw new UnsupportedOperationException("The callbacks of libobjc are of version " + version);
+    }
 
-        @Override
-        public long handle(Emulator<?> emulator) {
-            EditableArm64RegisterContext context = emulator.getContext();
-            UnidbgPointer callbacks = context.getPointerArg(0);
-            long version = callbacks.getLong(0);
-            if (version != 1) {
-                throw new UnsupportedOperationException("The callbacks of libobjc are of version " + version);
+    /** In the order of enum _dyld_section_location_kind. */
+    private static final String[] SECTIONS = {
+            "__swift5_protos", "__swift5_proto", "__swift5_types", "__swift5_replace", "__swift5_replac2", "__swift5_acfuncs",
+            "__objc_imageinfo", "__objc_selrefs", "__objc_msgrefs", "__objc_classrefs", "__objc_superrefs", "__objc_protorefs", "__objc_classlist",
+            "__objc_nlclslist", "__objc_stublist", "__objc_catlist", "__objc_catlist2", "__objc_nlcatlist", "__objc_protolist", "__objc_fork_ok", "__objc_rawisa"
+    };
+    private static final long[] NO_SECTION = {0, 0};
+
+    private final Map<Long, Map<String, long[]>> sections = new HashMap<>(); // by the header
+
+    /**
+     * @param context has the header of an image
+     * @return the address and the size of each of its sections in __TEXT and the segments with data
+     */
+    private Map<String, long[]> getSections(RegisterContext context) {
+        return sections.computeIfAbsent(context.getLongArg(0), header -> {
+            MachOModule module = getModule(context);
+            Map<String, long[]> result = new HashMap<>();
+            for (MachO.LoadCommand command : module.machO.loadCommands()) {
+                if (command.type() == MachO.LoadCommandType.SEGMENT_64) {
+                    MachO.SegmentCommand64 segment = (MachO.SegmentCommand64) command.body();
+                    segment.sections().forEach(section -> result.put(section.sectName(), new long[]{module.base + section.addr(), section.size()}));
+                }
             }
-            context.setXLong(1, callbacks.getLong(16));
-            context.setXLong(2, callbacks.getLong(24));
-            context.setXLong(16, UnidbgPointer.nativeValue(register));
-            return callbacks.getLong(8);
-        }
+            return result;
+        });
     }
 
     private void visit(Emulator<?> emulator, List<Long> objects, UnidbgPointer block) {

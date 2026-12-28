@@ -19,7 +19,8 @@ final class Selection {
             CACHE_DIRECTORY + "/" + CACHE,
             Firmware.SYSTEM_VERSION,
             "System/Library/ColorSync",
-            "System/Library/CoreServices/CoreGlyphs.bundle", // the symbols of UIImage since iOS 13
+            "System/Library/CoreServices/CoreGlyphs.bundle", // the symbols of UIImage since iOS 13, and since iOS 17 in SFSymbols
+            "System/Library/CoreServices/CoreGlyphsPrivate.bundle", // those that only UIKit itself shows
             "System/Library/CoreServices/MobileCoreTypes.bundle",
             "System/Library/CoreServices/SpringBoard.app/US.uchr", // the keyboard that the system begins with
             "System/Library/CoreServices/SystemVersion.bundle",
@@ -40,6 +41,7 @@ final class Selection {
             "System/Library/PrivateFrameworks/Lexicon.framework",
             "System/Library/PrivateFrameworks/ManagedConfiguration.framework",
             "System/Library/PrivateFrameworks/MobileIcons.framework",
+            "System/Library/PrivateFrameworks/SFSymbols.framework",
             "System/Library/PrivateFrameworks/TextInput.framework",
             "System/Library/PrivateFrameworks/TextInputUI.framework",
             "System/Library/PrivateFrameworks/UIFoundation.framework",

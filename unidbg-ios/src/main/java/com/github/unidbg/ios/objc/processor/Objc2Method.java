@@ -37,6 +37,8 @@ final class Objc2Method {
                     methods.add(new Objc2Method(image.readMethodName(method), method + 8 + image.readInt(method + 8)));
                 }
                 break;
+            case 3: // the empty list, which the builder of a dyld shared cache gives to classes without methods
+                break;
             default:
                 throw new IllegalStateException("Unknown method list entsizeAndFlags=0x" + Integer.toHexString(entsizeAndFlags) + " at 0x" + Long.toHexString(list));
         }

@@ -18,7 +18,9 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
+#include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "io_test.h"
 
@@ -276,6 +278,8 @@ API int qos_classes(void) {
   return 0;
 }
 
+#define ULOCK_WAIT2 544 // since iOS 14, which takes nanoseconds
+
 static _Atomic uint32_t word;
 static atomic_int woken;
 
@@ -292,6 +296,9 @@ API int ulocks(void) {
   CHECK(__ulock_wait(1, &word, 1, 0) >= 0); // has another value
   uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
   EXPECT(-ETIMEDOUT, __ulock_wait(1, &word, 2, 50000));
+  CHECK(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start >= 49 * NSEC_PER_MSEC);
+  start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+  EXPECT(-ETIMEDOUT, syscall(ULOCK_WAIT2, 1, &word, 2ULL, 50 * NSEC_PER_MSEC, 0ULL));
   CHECK(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start >= 49 * NSEC_PER_MSEC);
   EXPECT(-ENOENT, __ulock_wake(1, &word, 0));
 

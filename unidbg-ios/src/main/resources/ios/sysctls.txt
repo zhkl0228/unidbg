@@ -245,7 +245,8 @@ hw.product 6.27 "iPhone6,2"
 # The numbers of these are our own
 kern.osproductversion 1.1000 ""
 hw.cpusubfamily 6.1000 4:5
+hw.targettype 6.1001 "N53"
 machdep.cpu.brand_string 7.1000 "Apple processor"
 machdep.virtual_address_size 7.1001 4:47
-# What launchd sets on a device that is not for the development of the system, see os_variant_has_internal_content
-kern.osvariant_status 1.1001 8:8070450536274462760
+# What launchd sets on a device that is not for the development of the system, see os_variant_init_4launchd
+kern.osvariant_status 1.1001 8:8070450536461281320

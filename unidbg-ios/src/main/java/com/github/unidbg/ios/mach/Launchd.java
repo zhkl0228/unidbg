@@ -47,6 +47,7 @@ public final class Launchd implements MachService, Mach {
     private static final int ENTER_DOMAIN = 802; // the libraries and the environment that the process has started with
     private static final int GET_SERVICES = 803; // which are those of the process alone
     private static final int CONNECT = 804; // for a connection
+    private static final int USER_SESSIONS = 904; // whether several people share the device, since iOS 16
 
     /**
      * What launchd fails with.
@@ -145,6 +146,9 @@ public final class Launchd implements MachService, Mach {
                 reply.put("creator", creator.array());
                 break;
             }
+            case USER_SESSIONS:
+                reply.put("enabled", false);
+                break;
             case ENTER_DOMAIN:
             case GET_SERVICES:
                 break;

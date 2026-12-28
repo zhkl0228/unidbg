@@ -43,7 +43,9 @@ public final class TypeService extends NsXpcService {
             case "resolveQueries:legacySPI:completionHandler:":
                 return resolve(getElements(arguments.get(0)));
             case "getResourceValuesForKeys:URL:preferredLocalizations:completionHandler:":
-                return getValues(getElements(arguments.get(0)), (String) ((Map<?, ?>) arguments.get(1)).get("NS.relative"));
+                return getValues(getElements(arguments.get(0)), (Map<?, ?>) arguments.get(1));
+            case "getResourceValuesForKeys:mimic:preferredLocalizations:completionHandler:": // since iOS 17, with what the app knows of the file
+                return getValues(getElements(arguments.get(0)), (Map<?, ?>) ((Map<?, ?>) arguments.get(1)).get("url"));
             case "getTypeRecordWithIdentifier:completionHandler:": // these since iOS 14
                 return Collections.singletonList(records.get((String) arguments.get(0)));
             case "getTypeRecordWithIdentifier:allowUndeclared:completionHandler:": { // since iOS 15
@@ -146,11 +148,11 @@ public final class TypeService extends NsXpcService {
         return elements.isEmpty() ? null : createArray(elements.toArray());
     }
 
-    private List<?> getValues(List<?> keys, String url) {
+    private List<?> getValues(List<?> keys, Map<?, ?> url) {
         if (!FileProperties.KEYS.containsAll(keys)) {
             return null;
         }
-        FileProperties properties = new FileProperties(types, URI.create(url).getPath(), modes);
+        FileProperties properties = new FileProperties(types, URI.create((String) url.get("NS.relative")).getPath(), modes);
         Map<Object, Object> values = new LinkedHashMap<>();
         for (Object key : keys) {
             Object value = properties.get((String) key);

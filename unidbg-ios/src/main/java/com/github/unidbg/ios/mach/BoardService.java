@@ -79,6 +79,8 @@ public final class BoardService extends XpcService {
             case "sceneID:didUpdateClientSettingsWithDiff:transitionContext:": // how the app wants its scene to be shown
             case HANDSHAKE:
                 return null;
+            case "sceneID:didUpdateClientSettingsWithDiff:transitionContext:completion:": // since iOS 17 it is told of an error, there is none
+                return Collections.emptyMap();
             default:
                 log.warn("SpringBoard has no answer to {}: {}", channels.get(request.get(CHANNEL)), request);
                 return null;

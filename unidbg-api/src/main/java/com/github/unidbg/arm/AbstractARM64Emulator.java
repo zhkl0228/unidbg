@@ -50,10 +50,14 @@ public abstract class AbstractARM64Emulator<T extends NewFileIO> extends Abstrac
 
     private static final long LR = 0x7ffff0000L;
 
+    /** A program with several hundred libraries, as every app with the UIKit of a recent iOS, needs more than 32-bit programs do. */
+    private static final long SVC_BASE = 0xfff00000L;
+    private static final int SVC_SIZE = 0xf0000;
+
     private final Dlfcn dlfcn;
 
     public AbstractARM64Emulator(String processName, File rootDir, Family family, Collection<BackendFactory> backendFactories, String... envs) {
-        super(true, processName, 0xfffe0000L, 0x10000, rootDir, family, backendFactories);
+        super(true, processName, SVC_BASE, SVC_SIZE, rootDir, family, backendFactories);
 
         backend.switchUserMode();
 
