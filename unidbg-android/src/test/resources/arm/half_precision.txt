@@ -1,0 +1,221 @@
+1ee20820 fmul h0, h1, h2
+1ee21820 fdiv h0, h1, h2
+1ee22820 fadd h0, h1, h2
+1ee23820 fsub h0, h1, h2
+1ee24820 fmax h0, h1, h2
+1ee25820 fmin h0, h1, h2
+1ee26820 fmaxnm h0, h1, h2
+1ee27820 fminnm h0, h1, h2
+1ee28820 fnmul h0, h1, h2
+1ee0c020 fabs h0, h1
+1ee14020 fneg h0, h1
+1ee1c020 fsqrt h0, h1
+1ee44020 frintn h0, h1
+1ee4c020 frintp h0, h1
+1ee54020 frintm h0, h1
+1ee5c020 frintz h0, h1
+1ee64020 frinta h0, h1
+1ee74020 frintx h0, h1
+1ee7c020 frinti h0, h1
+1fc20c20 fmadd h0, h1, h2, h3
+1fc28c20 fmsub h0, h1, h2, h3
+1fe20c20 fnmadd h0, h1, h2, h3
+1fe28c20 fnmsub h0, h1, h2, h3
+1ee22020 fcmp h1, h2
+1ee22030 fcmpe h1, h2
+1ee02028 fcmp h1, #0.0
+1ee02038 fcmpe h1, #0.0
+1ee21425 fccmp h1, h2, #5, ne
+1ee2043a fccmpe h1, h2, #10, eq
+1ee2cc20 fcsel h0, h1, h2, gt
+1ee2dc20 fcsel h0, h1, h2, le
+1ee00023 fcvtns w3, h1
+9ee00023 fcvtns x3, h1
+1ee10023 fcvtnu w3, h1
+9ee10023 fcvtnu x3, h1
+1ee80023 fcvtps w3, h1
+9ee80023 fcvtps x3, h1
+1ee90023 fcvtpu w3, h1
+9ee90023 fcvtpu x3, h1
+1ef00023 fcvtms w3, h1
+9ef00023 fcvtms x3, h1
+1ef10023 fcvtmu w3, h1
+9ef10023 fcvtmu x3, h1
+1ef80023 fcvtzs w3, h1
+9ef80023 fcvtzs x3, h1
+1ef90023 fcvtzu w3, h1
+9ef90023 fcvtzu x3, h1
+1ee40023 fcvtas w3, h1
+9ee40023 fcvtas x3, h1
+1ee50023 fcvtau w3, h1
+9ee50023 fcvtau x3, h1
+1ed8ec23 fcvtzs w3, h1, #5
+9ed86023 fcvtzs x3, h1, #40
+1ee20060 scvtf h0, w3
+9ee20060 scvtf h0, x3
+1ec2e460 scvtf h0, w3, #7
+1ed9ec23 fcvtzu w3, h1, #5
+9ed96023 fcvtzu x3, h1, #40
+1ee30060 ucvtf h0, w3
+9ee30060 ucvtf h0, x3
+1ec3e460 ucvtf h0, w3, #7
+0e421420 fadd v0.4h, v1.4h, v2.4h
+4e421420 fadd v0.8h, v1.8h, v2.8h
+0ec21420 fsub v0.4h, v1.4h, v2.4h
+4ec21420 fsub v0.8h, v1.8h, v2.8h
+2e421c20 fmul v0.4h, v1.4h, v2.4h
+6e421c20 fmul v0.8h, v1.8h, v2.8h
+2e423c20 fdiv v0.4h, v1.4h, v2.4h
+6e423c20 fdiv v0.8h, v1.8h, v2.8h
+0e423420 fmax v0.4h, v1.4h, v2.4h
+4e423420 fmax v0.8h, v1.8h, v2.8h
+0e420420 fmaxnm v0.4h, v1.4h, v2.4h
+4e420420 fmaxnm v0.8h, v1.8h, v2.8h
+0ec23420 fmin v0.4h, v1.4h, v2.4h
+4ec23420 fmin v0.8h, v1.8h, v2.8h
+0ec20420 fminnm v0.4h, v1.4h, v2.4h
+4ec20420 fminnm v0.8h, v1.8h, v2.8h
+0e420c20 fmla v0.4h, v1.4h, v2.4h
+4e420c20 fmla v0.8h, v1.8h, v2.8h
+0ec20c20 fmls v0.4h, v1.4h, v2.4h
+4ec20c20 fmls v0.8h, v1.8h, v2.8h
+2e421420 faddp v0.4h, v1.4h, v2.4h
+6e421420 faddp v0.8h, v1.8h, v2.8h
+2e423420 fmaxp v0.4h, v1.4h, v2.4h
+6e423420 fmaxp v0.8h, v1.8h, v2.8h
+2e420420 fmaxnmp v0.4h, v1.4h, v2.4h
+6e420420 fmaxnmp v0.8h, v1.8h, v2.8h
+2ec23420 fminp v0.4h, v1.4h, v2.4h
+6ec23420 fminp v0.8h, v1.8h, v2.8h
+2ec20420 fminnmp v0.4h, v1.4h, v2.4h
+6ec20420 fminnmp v0.8h, v1.8h, v2.8h
+5e421c20 fmulx h0, h1, h2
+0e421c20 fmulx v0.4h, v1.4h, v2.4h
+4e421c20 fmulx v0.8h, v1.8h, v2.8h
+5e423c20 frecps h0, h1, h2
+0e423c20 frecps v0.4h, v1.4h, v2.4h
+4e423c20 frecps v0.8h, v1.8h, v2.8h
+5ec23c20 frsqrts h0, h1, h2
+0ec23c20 frsqrts v0.4h, v1.4h, v2.4h
+4ec23c20 frsqrts v0.8h, v1.8h, v2.8h
+5e422420 fcmeq h0, h1, h2
+0e422420 fcmeq v0.4h, v1.4h, v2.4h
+4e422420 fcmeq v0.8h, v1.8h, v2.8h
+7e422420 fcmge h0, h1, h2
+2e422420 fcmge v0.4h, v1.4h, v2.4h
+6e422420 fcmge v0.8h, v1.8h, v2.8h
+7ec22420 fcmgt h0, h1, h2
+2ec22420 fcmgt v0.4h, v1.4h, v2.4h
+6ec22420 fcmgt v0.8h, v1.8h, v2.8h
+7e422c20 facge h0, h1, h2
+2e422c20 facge v0.4h, v1.4h, v2.4h
+6e422c20 facge v0.8h, v1.8h, v2.8h
+7ec22c20 facgt h0, h1, h2
+2ec22c20 facgt v0.4h, v1.4h, v2.4h
+6ec22c20 facgt v0.8h, v1.8h, v2.8h
+7ec21420 fabd h0, h1, h2
+2ec21420 fabd v0.4h, v1.4h, v2.4h
+6ec21420 fabd v0.8h, v1.8h, v2.8h
+5ef8d820 fcmeq h0, h1, #0.0
+0ef8d820 fcmeq v0.4h, v1.4h, #0.0
+4ef8d820 fcmeq v0.8h, v1.8h, #0.0
+7ef8c820 fcmge h0, h1, #0.0
+2ef8c820 fcmge v0.4h, v1.4h, #0.0
+6ef8c820 fcmge v0.8h, v1.8h, #0.0
+5ef8c820 fcmgt h0, h1, #0.0
+0ef8c820 fcmgt v0.4h, v1.4h, #0.0
+4ef8c820 fcmgt v0.8h, v1.8h, #0.0
+7ef8d820 fcmle h0, h1, #0.0
+2ef8d820 fcmle v0.4h, v1.4h, #0.0
+6ef8d820 fcmle v0.8h, v1.8h, #0.0
+5ef8e820 fcmlt h0, h1, #0.0
+0ef8e820 fcmlt v0.4h, v1.4h, #0.0
+4ef8e820 fcmlt v0.8h, v1.8h, #0.0
+5e79a820 fcvtns h0, h1
+0e79a820 fcvtns v0.4h, v1.4h
+4e79a820 fcvtns v0.8h, v1.8h
+7e79a820 fcvtnu h0, h1
+2e79a820 fcvtnu v0.4h, v1.4h
+6e79a820 fcvtnu v0.8h, v1.8h
+5ef9a820 fcvtps h0, h1
+0ef9a820 fcvtps v0.4h, v1.4h
+4ef9a820 fcvtps v0.8h, v1.8h
+7ef9a820 fcvtpu h0, h1
+2ef9a820 fcvtpu v0.4h, v1.4h
+6ef9a820 fcvtpu v0.8h, v1.8h
+5e79b820 fcvtms h0, h1
+0e79b820 fcvtms v0.4h, v1.4h
+4e79b820 fcvtms v0.8h, v1.8h
+7e79b820 fcvtmu h0, h1
+2e79b820 fcvtmu v0.4h, v1.4h
+6e79b820 fcvtmu v0.8h, v1.8h
+5ef9b820 fcvtzs h0, h1
+0ef9b820 fcvtzs v0.4h, v1.4h
+4ef9b820 fcvtzs v0.8h, v1.8h
+7ef9b820 fcvtzu h0, h1
+2ef9b820 fcvtzu v0.4h, v1.4h
+6ef9b820 fcvtzu v0.8h, v1.8h
+5e79c820 fcvtas h0, h1
+0e79c820 fcvtas v0.4h, v1.4h
+4e79c820 fcvtas v0.8h, v1.8h
+7e79c820 fcvtau h0, h1
+2e79c820 fcvtau v0.4h, v1.4h
+6e79c820 fcvtau v0.8h, v1.8h
+5e79d820 scvtf h0, h1
+0e79d820 scvtf v0.4h, v1.4h
+4e79d820 scvtf v0.8h, v1.8h
+7e79d820 ucvtf h0, h1
+2e79d820 ucvtf v0.4h, v1.4h
+6e79d820 ucvtf v0.8h, v1.8h
+0e798820 frintn v0.4h, v1.4h
+4e798820 frintn v0.8h, v1.8h
+0ef98820 frintp v0.4h, v1.4h
+4ef98820 frintp v0.8h, v1.8h
+0e799820 frintm v0.4h, v1.4h
+4e799820 frintm v0.8h, v1.8h
+0ef99820 frintz v0.4h, v1.4h
+4ef99820 frintz v0.8h, v1.8h
+2e798820 frinta v0.4h, v1.4h
+6e798820 frinta v0.8h, v1.8h
+2e799820 frintx v0.4h, v1.4h
+6e799820 frintx v0.8h, v1.8h
+2ef99820 frinti v0.4h, v1.4h
+6ef99820 frinti v0.8h, v1.8h
+0ef8f820 fabs v0.4h, v1.4h
+4ef8f820 fabs v0.8h, v1.8h
+2ef8f820 fneg v0.4h, v1.4h
+6ef8f820 fneg v0.8h, v1.8h
+2ef9f820 fsqrt v0.4h, v1.4h
+6ef9f820 fsqrt v0.8h, v1.8h
+5ef9d820 frecpe h0, h1
+0ef9d820 frecpe v0.4h, v1.4h
+4ef9d820 frecpe v0.8h, v1.8h
+7ef9d820 frsqrte h0, h1
+2ef9d820 frsqrte v0.4h, v1.4h
+6ef9d820 frsqrte v0.8h, v1.8h
+5ef9f820 frecpx h0, h1
+5e30d820 faddp h0, v1.2h
+5e30f820 fmaxp h0, v1.2h
+5e30c820 fmaxnmp h0, v1.2h
+5eb0f820 fminp h0, v1.2h
+5eb0c820 fminnmp h0, v1.2h
+0e30f820 fmaxv h0, v1.4h
+4e30f820 fmaxv h0, v1.8h
+0e30c820 fmaxnmv h0, v1.4h
+4e30c820 fmaxnmv h0, v1.8h
+0eb0f820 fminv h0, v1.4h
+4eb0f820 fminv h0, v1.8h
+0eb0c820 fminnmv h0, v1.4h
+4eb0c820 fminnmv h0, v1.8h
+5f329020 fmul h0, h1, v2.h[3]
+0f329820 fmul v0.4h, v1.4h, v2.h[7]
+4f029020 fmul v0.8h, v1.8h, v2.h[0]
+7f029820 fmulx h0, h1, v2.h[4]
+2f229820 fmulx v0.4h, v1.4h, v2.h[6]
+6f129020 fmulx v0.8h, v1.8h, v2.h[1]
+5f121820 fmla h0, h1, v2.h[5]
+0f121820 fmla v0.4h, v1.4h, v2.h[5]
+4f221020 fmla v0.8h, v1.8h, v2.h[2]
+5f225820 fmls h0, h1, v2.h[6]
+0f025820 fmls v0.4h, v1.4h, v2.h[4]
+4f325020 fmls v0.8h, v1.8h, v2.h[3]

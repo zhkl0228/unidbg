@@ -6,7 +6,7 @@ OpenFileTest
 
 # com.github.unidbg.arm
 CallingThreadTest CounterTest FailureTest GuestBreakTest IdRegisterTest MemoryHookPcTest MemoryHookTest MemoryMapTest
-OptionalInstructionsTest PatchedCodeTest SingleStepTest
+FloatingPointTest OptionalInstructionsTest PatchedCodeTest SingleStepTest
 
 # com.github.unidbg.arm.backend
 Stage1PageTablesTest

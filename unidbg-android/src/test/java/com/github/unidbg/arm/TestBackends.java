@@ -6,6 +6,9 @@ import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.arm.backend.KvmFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -30,5 +33,14 @@ public final class TestBackends {
             factories.add(new KvmFactory(false));
         }
         return factories;
+    }
+
+    /**
+     * @param feature as /proc/cpuinfo names it
+     * @return whether the CPU of the guest has it: with KVM that is the one of the host, and the others have those that are asked for
+     */
+    static boolean hasFeature(BackendFactory factory, String feature) throws IOException {
+        return !(factory instanceof KvmFactory) || Files.readAllLines(Paths.get("/proc/cpuinfo")).stream()
+                .anyMatch(line -> line.startsWith("Features") && Arrays.asList(line.split(" ")).contains(feature));
     }
 }

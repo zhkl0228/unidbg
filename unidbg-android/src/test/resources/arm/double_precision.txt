@@ -1,0 +1,156 @@
+1e620820 fmul d0, d1, d2
+1e621820 fdiv d0, d1, d2
+1e622820 fadd d0, d1, d2
+1e623820 fsub d0, d1, d2
+1e624820 fmax d0, d1, d2
+1e625820 fmin d0, d1, d2
+1e626820 fmaxnm d0, d1, d2
+1e627820 fminnm d0, d1, d2
+1e628820 fnmul d0, d1, d2
+1e60c020 fabs d0, d1
+1e614020 fneg d0, d1
+1e61c020 fsqrt d0, d1
+1e644020 frintn d0, d1
+1e64c020 frintp d0, d1
+1e654020 frintm d0, d1
+1e65c020 frintz d0, d1
+1e664020 frinta d0, d1
+1e674020 frintx d0, d1
+1e67c020 frinti d0, d1
+1f420c20 fmadd d0, d1, d2, d3
+1f428c20 fmsub d0, d1, d2, d3
+1f620c20 fnmadd d0, d1, d2, d3
+1f628c20 fnmsub d0, d1, d2, d3
+1e622020 fcmp d1, d2
+1e622030 fcmpe d1, d2
+1e602028 fcmp d1, #0.0
+1e602038 fcmpe d1, #0.0
+1e621425 fccmp d1, d2, #5, ne
+1e62043a fccmpe d1, d2, #10, eq
+1e62cc20 fcsel d0, d1, d2, gt
+1e62dc20 fcsel d0, d1, d2, le
+1e600023 fcvtns w3, d1
+9e600023 fcvtns x3, d1
+1e610023 fcvtnu w3, d1
+9e610023 fcvtnu x3, d1
+1e680023 fcvtps w3, d1
+9e680023 fcvtps x3, d1
+1e690023 fcvtpu w3, d1
+9e690023 fcvtpu x3, d1
+1e700023 fcvtms w3, d1
+9e700023 fcvtms x3, d1
+1e710023 fcvtmu w3, d1
+9e710023 fcvtmu x3, d1
+1e780023 fcvtzs w3, d1
+9e780023 fcvtzs x3, d1
+1e790023 fcvtzu w3, d1
+9e790023 fcvtzu x3, d1
+1e640023 fcvtas w3, d1
+9e640023 fcvtas x3, d1
+1e650023 fcvtau w3, d1
+9e650023 fcvtau x3, d1
+1e58ec23 fcvtzs w3, d1, #5
+9e586023 fcvtzs x3, d1, #40
+1e620060 scvtf d0, w3
+9e620060 scvtf d0, x3
+1e42e460 scvtf d0, w3, #7
+1e59ec23 fcvtzu w3, d1, #5
+9e596023 fcvtzu x3, d1, #40
+1e630060 ucvtf d0, w3
+9e630060 ucvtf d0, x3
+1e43e460 ucvtf d0, w3, #7
+4e62d420 fadd v0.2d, v1.2d, v2.2d
+4ee2d420 fsub v0.2d, v1.2d, v2.2d
+6e62dc20 fmul v0.2d, v1.2d, v2.2d
+6e62fc20 fdiv v0.2d, v1.2d, v2.2d
+4e62f420 fmax v0.2d, v1.2d, v2.2d
+4e62c420 fmaxnm v0.2d, v1.2d, v2.2d
+4ee2f420 fmin v0.2d, v1.2d, v2.2d
+4ee2c420 fminnm v0.2d, v1.2d, v2.2d
+4e62cc20 fmla v0.2d, v1.2d, v2.2d
+4ee2cc20 fmls v0.2d, v1.2d, v2.2d
+6e62d420 faddp v0.2d, v1.2d, v2.2d
+6e62f420 fmaxp v0.2d, v1.2d, v2.2d
+6e62c420 fmaxnmp v0.2d, v1.2d, v2.2d
+6ee2f420 fminp v0.2d, v1.2d, v2.2d
+6ee2c420 fminnmp v0.2d, v1.2d, v2.2d
+5e62dc20 fmulx d0, d1, d2
+4e62dc20 fmulx v0.2d, v1.2d, v2.2d
+5e62fc20 frecps d0, d1, d2
+4e62fc20 frecps v0.2d, v1.2d, v2.2d
+5ee2fc20 frsqrts d0, d1, d2
+4ee2fc20 frsqrts v0.2d, v1.2d, v2.2d
+5e62e420 fcmeq d0, d1, d2
+4e62e420 fcmeq v0.2d, v1.2d, v2.2d
+7e62e420 fcmge d0, d1, d2
+6e62e420 fcmge v0.2d, v1.2d, v2.2d
+7ee2e420 fcmgt d0, d1, d2
+6ee2e420 fcmgt v0.2d, v1.2d, v2.2d
+7e62ec20 facge d0, d1, d2
+6e62ec20 facge v0.2d, v1.2d, v2.2d
+7ee2ec20 facgt d0, d1, d2
+6ee2ec20 facgt v0.2d, v1.2d, v2.2d
+7ee2d420 fabd d0, d1, d2
+6ee2d420 fabd v0.2d, v1.2d, v2.2d
+5ee0d820 fcmeq d0, d1, #0.0
+4ee0d820 fcmeq v0.2d, v1.2d, #0.0
+7ee0c820 fcmge d0, d1, #0.0
+6ee0c820 fcmge v0.2d, v1.2d, #0.0
+5ee0c820 fcmgt d0, d1, #0.0
+4ee0c820 fcmgt v0.2d, v1.2d, #0.0
+7ee0d820 fcmle d0, d1, #0.0
+6ee0d820 fcmle v0.2d, v1.2d, #0.0
+5ee0e820 fcmlt d0, d1, #0.0
+4ee0e820 fcmlt v0.2d, v1.2d, #0.0
+5e61a820 fcvtns d0, d1
+4e61a820 fcvtns v0.2d, v1.2d
+7e61a820 fcvtnu d0, d1
+6e61a820 fcvtnu v0.2d, v1.2d
+5ee1a820 fcvtps d0, d1
+4ee1a820 fcvtps v0.2d, v1.2d
+7ee1a820 fcvtpu d0, d1
+6ee1a820 fcvtpu v0.2d, v1.2d
+5e61b820 fcvtms d0, d1
+4e61b820 fcvtms v0.2d, v1.2d
+7e61b820 fcvtmu d0, d1
+6e61b820 fcvtmu v0.2d, v1.2d
+5ee1b820 fcvtzs d0, d1
+4ee1b820 fcvtzs v0.2d, v1.2d
+7ee1b820 fcvtzu d0, d1
+6ee1b820 fcvtzu v0.2d, v1.2d
+5e61c820 fcvtas d0, d1
+4e61c820 fcvtas v0.2d, v1.2d
+7e61c820 fcvtau d0, d1
+6e61c820 fcvtau v0.2d, v1.2d
+5e61d820 scvtf d0, d1
+4e61d820 scvtf v0.2d, v1.2d
+7e61d820 ucvtf d0, d1
+6e61d820 ucvtf v0.2d, v1.2d
+4e618820 frintn v0.2d, v1.2d
+4ee18820 frintp v0.2d, v1.2d
+4e619820 frintm v0.2d, v1.2d
+4ee19820 frintz v0.2d, v1.2d
+6e618820 frinta v0.2d, v1.2d
+6e619820 frintx v0.2d, v1.2d
+6ee19820 frinti v0.2d, v1.2d
+4ee0f820 fabs v0.2d, v1.2d
+6ee0f820 fneg v0.2d, v1.2d
+6ee1f820 fsqrt v0.2d, v1.2d
+5ee1d820 frecpe d0, d1
+4ee1d820 frecpe v0.2d, v1.2d
+7ee1d820 frsqrte d0, d1
+6ee1d820 frsqrte v0.2d, v1.2d
+5ee1f820 frecpx d0, d1
+7e70d820 faddp d0, v1.2d
+7e70f820 fmaxp d0, v1.2d
+7e70c820 fmaxnmp d0, v1.2d
+7ef0f820 fminp d0, v1.2d
+7ef0c820 fminnmp d0, v1.2d
+5fc29820 fmul d0, d1, v2.d[1]
+4fc29020 fmul v0.2d, v1.2d, v2.d[0]
+7fc29020 fmulx d0, d1, v2.d[0]
+6fc29820 fmulx v0.2d, v1.2d, v2.d[1]
+5fc21820 fmla d0, d1, v2.d[1]
+4fc21020 fmla v0.2d, v1.2d, v2.d[0]
+5fc25020 fmls d0, d1, v2.d[0]
+4fc25820 fmls v0.2d, v1.2d, v2.d[1]

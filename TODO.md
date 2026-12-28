@@ -395,6 +395,12 @@ What speaks against newer systems:
 
 ### dynarmic
 
+- For arithmetic with half precision the bits FZ16 and AHP of FPCR have no effect on a host without these instructions, such
+  as an Intel one or a Cortex-A72.
+- On Intel hosts FPSR has the exceptions of the host: the flags for denormals are missing, for example.
+- What Apple's libraries only use when the CPU says that it has it is missing: `FMLAL` and `FMLSL` of half precision, `BFCVT`
+  and the like, `USDOT`, memory tags, `UMIN` and `UMAX` of general registers, SVE and SME. A conversion of a fixed-point number
+  of 64 bits to half precision is missing too.
 - An exclusive load or store that is not aligned raises no fault.
 - A `DC ZVA` with an address in the middle of a block that is not mapped faults at the start of the block, on unicorn2
   at the address given.

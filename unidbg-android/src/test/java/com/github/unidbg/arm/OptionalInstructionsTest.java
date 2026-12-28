@@ -4,7 +4,6 @@ import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -15,12 +14,10 @@ import unicorn.UnicornConst;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 
 import static org.junit.Assert.assertArrayEquals;
-import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
 /**
@@ -137,40 +134,6 @@ public class OptionalInstructionsTest {
                 assertArrayEquals(CRYPTO[i], Arrays.copyOfRange(expected[i], GENERAL64, GENERAL64 + SIZE32), outputs[i]);
             }
         }
-    }
-
-    /** frintn, frintp, frintm, frintz, frinta and frintx v0.8h, v1.8h: the CPU of unicorn2 has no arithmetic of half precision */
-    @Test
-    public void roundHalfPrecision() throws IOException {
-        int[] instructions = {0x4e798820, 0x4ef98820, 0x4e799820, 0x4ef99820, 0x6e798820, 0x6e799820};
-        String[] expected = {"2.0 2.0 -2.0 -2.0 0.0 -0.0 1.0 2.0", "2.0 3.0 -1.0 -2.0 1.0 -0.0 1.0 2.0", "1.0 2.0 -2.0 -3.0 0.0 -1.0 1.0 1.0",
-                "1.0 2.0 -1.0 -2.0 0.0 -0.0 1.0 1.0", "2.0 3.0 -2.0 -3.0 0.0 -0.0 1.0 2.0", "2.0 2.0 -2.0 -2.0 0.0 -0.0 1.0 2.0"};
-        byte[] input = random(SIZE64, 0);
-        int[] values = {0x3e00, 0x4100, 0xbe00, 0xc100, 0x3400, 0xb400, 0x3c00, 0x3f00}; // 1.5 2.5 -1.5 -2.5 0.25 -0.25 1.0 1.75
-        for (int i = 0; i < values.length; i++) {
-            input[GENERAL64 + 16 + i * 2] = (byte) values[i];
-            input[GENERAL64 + 16 + i * 2 + 1] = (byte) (values[i] >> 8);
-        }
-        List<BackendFactory> factories = new ArrayList<>(Collections.singletonList(new DynarmicFactory(false)));
-        TestBackends.of(true).stream().filter(factory -> factory instanceof HypervisorFactory).forEach(factories::add);
-        for (BackendFactory factory : factories) {
-            byte[][] outputs = run(factory, true, input, instructions);
-            for (int i = 0; i < instructions.length; i++) {
-                StringBuilder rounded = new StringBuilder();
-                for (int k = 0; k < 8; k++) {
-                    int offset = GENERAL64 + k * 2;
-                    rounded.append(k == 0 ? "" : " ").append(toFloat(outputs[i][offset] & 0xff | (outputs[i][offset + 1] & 0xff) << 8));
-                }
-                assertEquals(getName(factory, instructions[i]), expected[i], rounded.toString());
-                assertArrayEquals(getName(factory, instructions[i]), Arrays.copyOfRange(input, GENERAL64 + 16, SIZE64), Arrays.copyOfRange(outputs[i], GENERAL64 + 16, SIZE64));
-            }
-        }
-    }
-
-    /** Of a normal number or zero */
-    private static float toFloat(int half) {
-        int sign = (half & 0x8000) << 16;
-        return Float.intBitsToFloat((half & 0x7fff) == 0 ? sign : sign | ((half & 0x7fff) << 13) + ((127 - 15) << 23));
     }
 
 }
