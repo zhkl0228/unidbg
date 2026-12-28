@@ -120,6 +120,9 @@ enums:
     0x80000033: dyld_exports_trie
     0x80000034: dyld_chained_fixups
     0x80000035: dyld_fileset_entry
+    0x37      : function_variants
+    0x38      : function_variant_fixups
+    0x3a      : lazy_load_dylib_info
 types:
   macho_flags:
     params:
@@ -289,6 +292,7 @@ types:
             'load_command_type::segment_split_info'      : linkedit_data_command
             'load_command_type::dyld_exports_trie'       : linkedit_data_command
             'load_command_type::dyld_chained_fixups'     : linkedit_data_command
+            'load_command_type::lazy_load_dylib_info'    : linkedit_data_command
             'load_command_type::dyld_fileset_entry'      : linkedit_data_command
             'load_command_type::code_signature'          : code_signature_command
             'load_command_type::encryption_info_64'      : encryption_info_command

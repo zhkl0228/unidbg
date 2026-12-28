@@ -28,6 +28,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.text.ParseException;
 import java.util.*;
+import java.util.function.Predicate;
 
 /**
  * Has the libraries of the system from the dyld shared cache of a device, in place of those of iOS 7.1.
@@ -36,7 +37,7 @@ final class SharedCacheLoader extends MachOLoader {
 
     private static final Logger log = LoggerFactory.getLogger(SharedCacheLoader.class);
 
-    private final DyldSharedCache cache;
+    final DyldSharedCache cache;
     private final SystemVersion version;
 
     SharedCacheLoader(Emulator<DarwinFileIO> emulator, UnixSyscallHandler<DarwinFileIO> syscallHandler, String[] envs, File firmware) throws IOException {
@@ -53,16 +54,31 @@ final class SharedCacheLoader extends MachOLoader {
             mapFile(mapping.address, mapping.size, mapping.prot, mapping.file, mapping.offset);
         }
         cache.decodePointers(backend);
+        cache.setFunctionVariants(backend);
         syscallHandler.setEnableThreadDispatcher(true); // CoreFoundation waits for replies that another thread of the process sends
         ((DarwinSyscallHandler) syscallHandler).startServices(emulator);
     }
 
-    void protectConstantData(boolean writable) {
-        for (DyldSharedCache.Mapping mapping : cache.mappings) {
-            if (mapping.isConstantData()) {
-                mprotect(mapping.address, mapping.size, writable ? mapping.prot | UnicornConst.UC_PROT_WRITE : mapping.prot);
-            }
+    private boolean systemInitialized;
+
+    /**
+     * dyld 4 calls the initializer of libSystem before those of the libraries that it has below it, which use what it sets up.
+     */
+    @Override
+    void initialize(MachOModule module) {
+        if (version.major >= 15 && !systemInitialized) {
+            systemInitialized = true;
+            initializeAlone((MachOModule) findModule("libSystem.B.dylib"));
         }
+        super.initialize(module);
+    }
+
+    /**
+     * @param which DyldSharedCache.Mapping::isConstantData or ::isProtectedData
+     */
+    void setWritable(Predicate<DyldSharedCache.Mapping> which, boolean writable) {
+        cache.mappings.stream().filter(which).forEach(mapping ->
+                mprotect(mapping.address, mapping.size, writable ? mapping.prot | UnicornConst.UC_PROT_WRITE : mapping.prot));
     }
 
     Dyld createDyld(SvcMemory svcMemory) {
@@ -338,6 +354,41 @@ final class SharedCacheLoader extends MachOLoader {
         return machO.loadCommands().stream().filter(command -> command.type() == MachO.LoadCommandType.SEGMENT_64)
                 .map(command -> (MachO.SegmentCommand64) command.body()).filter(segment -> "__LINKEDIT".equals(segment.segname()))
                 .findFirst().orElseThrow(IllegalStateException::new).vmaddr();
+    }
+
+    private static final int LAZY_BOUND = 2;
+
+    /**
+     * Since iOS 27 an image can have libraries that are only loaded when it is about to use one of their symbols. The cache has the
+     * addresses of these already, except for a library that is not in it, an internal one of Apple: then they are to be null.
+     *
+     * @param loaded what the image knows by whether this has been done, and dyld for which library
+     * @return the path of the library
+     */
+    String bindLazyLibrary(MachOModule module, UnidbgPointer loaded) {
+        ByteBuffer file = cache.getBuffer(getLinkEditAddress(module.machO));
+        for (MachO.LoadCommand command : module.machO.loadCommands()) {
+            if (command.type() != MachO.LoadCommandType.LAZY_LOAD_DYLIB_INFO) {
+                continue;
+            }
+            int info = (int) ((MachO.LinkeditDataCommand) command.body()).dataOff();
+            if (module.machHeader + file.getInt(info + 4) != loaded.peer) {
+                continue;
+            }
+            String path = DyldSharedCache.readString(file, info + file.getInt(info));
+            if ((file.getShort(info + 8) & LAZY_BOUND) == 0) {
+                if (findSystemLibrary(path) != null) {
+                    throw new UnsupportedOperationException(module.name + " has to be bound to " + path);
+                }
+                Pointer pointer = UnidbgPointer.pointer(emulator, module.machHeader + file.getInt(info + 12));
+                for (int next; pointer != null; pointer = next == 0 ? null : pointer.share(next * 8L)) { // each has the distance to the next one
+                    next = (int) (pointer.getLong(0) >>> 51) & 0x7ff;
+                    pointer.setLong(0, 0);
+                }
+            }
+            return path;
+        }
+        throw new IllegalStateException(module.name + " has no library for " + loaded);
     }
 
     /**

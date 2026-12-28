@@ -329,11 +329,20 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Calls the +load methods and then the initializers of the module, after those of the libraries that it needs.
      */
-    private void initialize(MachOModule module) {
-        module.initialize(m -> {
-            notifyInitialized(m);
-            m.callInitFunctions(emulator);
-        });
+    void initialize(MachOModule module) {
+        module.initialize(this::callInitFunctions);
+    }
+
+    /**
+     * As {@link #initialize}, but not those of the libraries that the module needs.
+     */
+    final void initializeAlone(MachOModule module) {
+        module.initializeAlone(this::callInitFunctions);
+    }
+
+    private void callInitFunctions(MachOModule module) {
+        notifyInitialized(module);
+        module.callInitFunctions(emulator);
     }
 
     /**
@@ -934,6 +943,10 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 case ROUTINES_64:
                 case LOAD_WEAK_DYLIB:
                 case BUILD_VERSION:
+                // Implementations of a function for some processes or processors: the image is linked with the default one
+                case FUNCTION_VARIANTS:
+                case FUNCTION_VARIANT_FIXUPS:
+                case LAZY_LOAD_DYLIB_INFO: // for _dyld_lazy_load
                     break;
                 case SUB_CLIENT:
                     String name = ((MachO.SubCommand) command.body()).name().value();

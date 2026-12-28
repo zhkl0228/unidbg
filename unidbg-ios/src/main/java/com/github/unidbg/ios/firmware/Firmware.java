@@ -97,7 +97,19 @@ public enum Firmware {
      * The last one that the iPhone XR gets. Of its IPSW 2.4 GB are downloaded, and 6.2 GB are kept.
      */
     IOS_18_7_13("18.7.13", "22H401", "iPhone11,8",
-            "https://updates.cdn-apple.com/2026WinterFCS/51681690-e863-4114-baca-7e373222f6c2/iPhone11,8_18.7.13_22H401_Restore.ipsw");
+            "https://updates.cdn-apple.com/2026WinterFCS/51681690-e863-4114-baca-7e373222f6c2/iPhone11,8_18.7.13_22H401_Restore.ipsw"),
+
+    /**
+     * The last one of iOS 26, for the iPhone SE of the 2nd generation. Of its IPSW 2.8 GB are downloaded, and 7.3 GB are kept.
+     */
+    IOS_26_6_2("26.6.2", "23G90", "iPhone12,8",
+            "https://updates.cdn-apple.com/2026SummerFCS/bde08c8a-2ce6-444f-9d92-13962ab7eacc/iPhone12,8_26.6.2_23G90_Restore.ipsw"),
+
+    /**
+     * For the iPhone SE of the 2nd generation too. Of its IPSW 3.3 GB are downloaded, and 8.6 GB are kept.
+     */
+    IOS_27_3_1("27.3.1", "24C101", "iPhone12,8",
+            "https://updates.cdn-apple.com/2026FallFCS/9895b298-b076-4144-9ced-6f39ebc80cfe/iPhone12,8_27.3.1_24C101_Restore.ipsw");
 
     static final String SYSTEM_VERSION = "System/Library/CoreServices/SystemVersion.plist";
 

@@ -42,7 +42,9 @@ public final class DisplayService implements MachService {
                 return 6001009;
             case 17:
                 return 6001011;
-            default:
+            case 26:
+                return 6001012;
+            default: // iOS 18 and 27
                 return 6001013;
         }
     }

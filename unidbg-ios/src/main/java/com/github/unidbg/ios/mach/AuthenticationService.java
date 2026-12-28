@@ -33,10 +33,12 @@ public final class AuthenticationService extends NsXpcService {
     protected List<?> invoke(String selector, List<?> arguments) {
         switch (selector) {
             case "connectToContext:uiDelegate:callback:reply:": // up to iOS 9
+                return Arrays.asList(export(this::invokeContext), null, null); // the second would have an ACMContext for the keychain
             case "connectToExistingContext:callback:reply:":
                 return systemVersion < 13 ? Arrays.asList(export(this::invokeContext), null)
                         : Arrays.asList(export(this::invokeContext), createUUID(UUID.randomUUID()), null);
             case "connectToExistingContext:callback:clientId:reply:": // since iOS 16
+            case "connectToExistingContext:callback:clientId:flags:reply:": // since iOS 26
                 UUID uuid = UUID.randomUUID();
                 return Arrays.asList(export(this::invokeContext), createUUID(uuid), uuid.toString(), null); // the text is only for the description of the context
             default:

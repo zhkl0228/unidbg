@@ -139,9 +139,16 @@ public abstract class NsXpcService extends XpcService {
         log.debug("invoke number={}, invocation={}, types={}, reply={}", number, invocation, types, reply);
         if (reply == null) {
             log.warn("{} fails for an unknown method: {}, reply={}", getClass().getSimpleName(), invocation, types);
-            reply = types == null ? Collections.emptyList() : createFailure(withoutOffsets(types));
         }
-        return types == null ? null : invocation.createReply(withoutOffsets(types), reply);
+        if (types == null) {
+            return null;
+        }
+        String block = withoutOffsets(types);
+        List<?> failure = createFailure(block);
+        if (reply != null && reply.size() != failure.size()) { // Foundation gives up without a reason
+            throw new IllegalStateException(getClass().getSimpleName() + " gives " + reply.size() + " arguments for " + types + ": " + invocation + ", reply=" + reply);
+        }
+        return invocation.createReply(block, reply == null ? failure : reply);
     }
 
     /**

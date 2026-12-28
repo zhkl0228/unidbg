@@ -18,7 +18,7 @@ import java.util.Map;
 
 /**
  * The dyld shared cache of a device: the libraries of its system, each at its own address and bound to the others already. This
- * reads those of iOS 7 to 18 for arm64, and those of arm64e, which a device from the A12 on has for all programs. Up to iOS 14 it
+ * reads those of iOS 7 to 27 for arm64, and those of arm64e, which a device from the A12 on has for all programs. Up to iOS 14 it
  * is a single file. Then it has some more next to it, each with its own mappings, and the data of a library is in another one than
  * its code.
  */
@@ -80,6 +80,13 @@ final class DyldSharedCache {
             return (flags & (CONST_DATA | CONST_TPRO_DATA)) == CONST_DATA;
         }
 
+        /**
+         * @return whether a thread can only write there while it calls a function by _dyld_call_with_writable_tpro_memory
+         */
+        boolean isProtectedData() {
+            return (flags & CONST_TPRO_DATA) != 0;
+        }
+
         private ByteBuffer getBuffer(long address) {
             ByteBuffer buffer = content.duplicate().order(ByteOrder.LITTLE_ENDIAN);
             buffer.position((int) (offset + address - this.address));
@@ -136,6 +143,20 @@ final class DyldSharedCache {
      */
     long getObjcOptimizations() {
         return mappings.get(0).address + buffer.getLong(OBJC_OPTS_OFFSET);
+    }
+
+    private static final int SEND_LIBRARIES_OFFSET = 0x80;
+
+    /**
+     * Since iOS 27 the cache has a copy of objc_msgSend for each part of it.
+     *
+     * @return where the offsets of the libraries with them are, and how many
+     */
+    long[] getMessageSendLibraries() {
+        long base = mappings.get(0).address;
+        ByteBuffer list = getBuffer(base + getBuffer(getObjcOptimizations() + SEND_LIBRARIES_OFFSET).getLong());
+        long count = list.getLong();
+        return new long[]{base + list.getLong(), count};
     }
 
     private static ByteBuffer map(File file) throws IOException {
@@ -304,6 +325,50 @@ final class DyldSharedCache {
     }
 
     private static final int MAX_DECODED = 1 << 24; // at once
+
+    /**
+     * Since iOS 26 a function can have implementations for some processes only. The pointers to such a one are null in the file, and
+     * dyld sets them at the start of a process. Here they get the default one, which comes last: the others are for a process that is
+     * translated or not to read behind the end of what it copies, and for one with a feature that dyld does not name.
+     */
+    void setFunctionVariants(Backend backend) {
+        long address = getHeaderSize(buffer) > FUNCTION_VARIANTS_OFFSET ? buffer.getLong(FUNCTION_VARIANTS_OFFSET) : 0;
+        if (address == 0) {
+            return;
+        }
+        ByteBuffer info = getBuffer(address); // struct dyld_cache_function_variant_info
+        int version = info.getInt();
+        if (version != 1) {
+            throw new UnsupportedOperationException("function variants of version " + version);
+        }
+        int count = info.getInt();
+        for (int i = 0; i < count; i++) {
+            long pointer = info.getLong(), tables = info.getLong(), image = info.getLong();
+            int table = info.getInt() & 0xfff;
+            info.getInt(); // the number of the image and the size of its tables
+            ByteBuffer function = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+            function.putLong(0, image + getDefaultVariant(getBuffer(tables), table));
+            backend.mem_write(pointer, function.array());
+        }
+    }
+
+    private static final int FUNCTION_VARIANTS_OFFSET = 0x208;
+    private static final int VARIANTS_PER_PROCESS = 1;
+
+    /**
+     * @param tables of an image: their count, where each of them is, and then the tables with their kind, the count of the entries, and
+     *               the offset of an implementation in the image with four conditions for each
+     */
+    private static int getDefaultVariant(ByteBuffer tables, int index) {
+        ByteBuffer table = tables.slice().order(ByteOrder.LITTLE_ENDIAN);
+        table.position(table.getInt(4 + index * 4));
+        int kind = table.getInt(), count = table.getInt();
+        long last = table.getLong(table.position() + (count - 1) * 8);
+        if (kind != VARIANTS_PER_PROCESS || (int) last < 0 || last >>> 32 != 0) {
+            throw new UnsupportedOperationException("function variants of kind " + kind + ", the last of " + count + " is 0x" + Long.toHexString(last));
+        }
+        return (int) last;
+    }
 
     /**
      * @param address where the file has it

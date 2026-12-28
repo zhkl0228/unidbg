@@ -1,5 +1,6 @@
 # The names of version sets, as the dates of the SDKs that had them first, with the version of iOS in each: from the dyld of iOS 18.7.13.
-# That of iOS 15.8.8 has 07e60415 in place of 07e6040f.
+# That of iOS 15.8.8 has 07e60415 in place of 07e6040f. Those from 07e90000 on are of iOS 27.3.1, and 26.6.2 has them up to its own:
+# there 19.0 stands for 26.0.
 07dc0901 6.0
 07dd0901 7.0
 07de0901 8.0
@@ -54,3 +55,13 @@
 07e80400 18.4
 07e80500 18.5
 07e80600 18.7
+07e90000 19.0
+07e90100 26.1
+07e90200 26.2
+07e90300 26.3
+07e90400 26.4
+07e90500 26.5
+07e90600 26.6
+07ea0000 27.0
+07ea0200 27.2
+07ea0300 27.3

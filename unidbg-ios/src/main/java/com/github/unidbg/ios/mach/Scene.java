@@ -13,6 +13,7 @@ import java.util.Map;
  */
 final class Scene {
 
+    private static final String CODED_CLASS = "bsx_class";
     private static final int CLASS = 1; // the setting of any scene
     static final long PORTRAIT = 1;
     private static final long ACTIVATE = 1; // what the app does with its scene
@@ -31,19 +32,19 @@ final class Scene {
 
     Map<String, Object> createObject(String className) {
         Map<String, Object> object = new LinkedHashMap<>();
-        object.put(systemVersion < 13 ? "bs_encodedObjectClassName" : "bs_class", className);
+        object.put(systemVersion < 13 ? "bs_encodedObjectClassName" : systemVersion < 26 ? "bs_class" : CODED_CLASS, className);
         return object;
     }
 
     /**
-     * An object that is read with a coder since iOS 14, unlike the others.
+     * An object that is read with a coder since iOS 14, unlike the others until iOS 18.
      */
     Map<String, Object> createCodedObject(String className) {
         if (systemVersion < 14) {
             return createObject(className);
         }
         Map<String, Object> object = new LinkedHashMap<>();
-        object.put("bsx_class", className);
+        object.put(CODED_CLASS, className);
         return object;
     }
 
@@ -234,7 +235,9 @@ final class Scene {
         mode.put("preferredScale", unsigned(Screen.SCALE));
         mode.put("refreshRate", 60d);
         Map<String, Object> identity = createObject("FBSDisplayIdentity");
-        identity.put("type", 0L);
+        identity.put("type", 0L); // the main one
+        identity.put("connectionType", 0L); // it is built in: since iOS 16 a configuration is not valid without these two
+        identity.put("displayID", unsigned(1));
         Map<String, Object> configuration = createObject("FBSDisplayConfiguration");
         if (systemVersion < 12) {
             configuration.put("overscanCompensation", 1L);

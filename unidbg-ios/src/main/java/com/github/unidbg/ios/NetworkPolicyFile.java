@@ -80,6 +80,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     private static final int PARAMETER_LOCAL_ENDPOINT = 200; // these two are for agents, with the same as the addresses
     private static final int PARAMETER_REMOTE_ENDPOINT = 201;
     private static final int PARAMETER_BROWSE_CATEGORY = 202;
+    private static final int PARAMETER_DESCRIPTOR = 235; // since iOS 26, for the tools too: the descriptor for policies that the context of libnetwork shares
     private static final int PARAMETER_FLAGS = 250;
 
     private static final int PARAMETER_FLAG_LISTENER = 0x8;
@@ -330,6 +331,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
                 case PARAMETER_OF_LIBNETWORK_1:
                 case PARAMETER_OF_LIBNETWORK_2:
                 case PARAMETER_URL:
+                case PARAMETER_DESCRIPTOR:
                     break;
                 case PARAMETER_DOMAIN:
                     domain = toText(value);

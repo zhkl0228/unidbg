@@ -147,7 +147,10 @@ public class MachO extends KaitaiStruct {
         MAIN(0x80000028L),
         DYLD_EXPORTS_TRIE(0x80000033L),
         DYLD_CHAINED_FIXUPS(0x80000034L),
-        DYLD_FILESET_ENTRY(0x80000035L);
+        DYLD_FILESET_ENTRY(0x80000035L),
+        FUNCTION_VARIANTS(0x37L),
+        FUNCTION_VARIANT_FIXUPS(0x38L),
+        LAZY_LOAD_DYLIB_INFO(0x3aL);
 
         private final long id;
         LoadCommandType(long id) { this.id = id; }
@@ -4009,6 +4012,12 @@ public class MachO extends KaitaiStruct {
                         break;
                     }
                     case DYLD_FILESET_ENTRY: {
+                        this._raw_body = this._io.readBytes((size() - 8));
+                        KaitaiStream _io__raw_body = new ByteBufferKaitaiStream(_raw_body);
+                        this.body = new LinkeditDataCommand(_io__raw_body, this, _root);
+                        break;
+                    }
+                    case LAZY_LOAD_DYLIB_INFO: {
                         this._raw_body = this._io.readBytes((size() - 8));
                         KaitaiStream _io__raw_body = new ByteBufferKaitaiStream(_raw_body);
                         this.body = new LinkeditDataCommand(_io__raw_body, this, _root);

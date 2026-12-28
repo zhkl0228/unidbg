@@ -1,6 +1,6 @@
 # The virtual functions of the class dyld4::APIs in the order of its table, as dyld/DyldAPIs.h of dyld-955 has them. iOS 16 has five more, iOS 17 eight
-# more, and iOS 18 the last thirteen. Behind one that was taken out there is the last version that has it: the first slot
-# of iOS 18 is an empty one.
+# more, iOS 18 thirteen, iOS 26 four, and iOS 27 the last four. Behind one that was taken out there is the last version that has it: the
+# first slot of iOS 18 is an empty one.
 _finalizeListTLV 17
 _instantiateTLVs
 _libdyld_initialize
@@ -138,3 +138,11 @@ _dyld_for_each_prewarming_range
 _dyld_all_image_infos_TEMP
 _dyld_commpage
 _dyld_stack_range
+_dyld_call_with_writable_tpro_memory
+_dyld_shared_cache_file_path_containing_address
+_dyld_lazy_load
+_dyld_get_dyld_header
+_dyld_shared_cache_will_check_for_image_overrides
+_dyld_get_lib_msg_send_offsets
+_dyld_register_dlsym_notifier_with_handle
+_dyld_with_active_atlas_PRIV

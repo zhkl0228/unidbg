@@ -5,6 +5,7 @@ import com.dd.plist.PropertyListParser;
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
+import com.github.unidbg.Utils;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.Cpsr;
 import com.github.unidbg.arm.context.RegisterContext;
@@ -1766,7 +1767,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             case NetworkExtensionService.SERVICE_NAME:
                 return new MachPort(name, new NetworkExtensionService(parseEntitlements(emulator), MachOLoader.getSdkVersion(((MachOLoader) emulator.getMemory()).executableModule.machO)));
             case RenderServer.SERVICE_NAME:
-                return new MachPort(name, new RenderServer(systemVersion));
+                return new MachPort(name, new RenderServer(systemVersion, () -> Utils.toUUID(((MachOModule) emulator.getMemory().findModule("QuartzCore")).getUUID())));
             case DisplayService.SERVICE_NAME:
                 return new MachPort(name, new DisplayService(systemVersion));
             case TypeService.SERVICE_NAME:
@@ -1853,7 +1854,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         servicePorts.put(BOOTSTRAP_NAME, new MachPort(BOOTSTRAP_NAME, new Launchd(name -> lookUpService(emulator, name), name ->
                 getKernelVersion(emulator) < 8 && name.equals(identifierSupplier.get()) ? EventService.createPort() : null)));
         registrySupplier = () -> getRegistry(emulator);
-        typeServiceSupplier = () -> new TypeService(getApp(emulator), path -> readFile(emulator, path), path -> getMode(emulator, path));
+        typeServiceSupplier = () -> new TypeService(getApp(emulator), getKernelVersion(emulator), path -> readFile(emulator, path), path -> getMode(emulator, path));
         typeDatabaseSupplier = () -> getTypeDatabase(emulator);
         identifierSupplier = () -> getBundleIdentifier(emulator);
         servicePorts.put(IOKitServer.PORT_NAME, new MachPort(IOKitServer.PORT_NAME, new IOKitServer(registrySupplier)));

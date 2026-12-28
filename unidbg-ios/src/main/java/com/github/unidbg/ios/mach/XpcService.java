@@ -11,6 +11,7 @@ import java.util.Map;
 public abstract class XpcService implements MachService {
 
     private static final int CHECK_IN = 0x77303074; // w00t
+    private static final int CHECK_IN_WITH_INFO = 0x77494e74; // wINt, since iOS 27 of BoardServices, with a dictionary: a prefix for logs and more
     private static final int REQUEST = 0x10000000;
     private static final int REPLY = 0x20000000;
     private static final int NOTIFICATION = 0x30000000;
@@ -18,7 +19,7 @@ public abstract class XpcService implements MachService {
 
     @Override
     public MachMessage handle(MachMessage request) {
-        if (request.id != CHECK_IN) {
+        if (request.id != CHECK_IN && request.id != CHECK_IN_WITH_INFO) {
             throw new UnsupportedOperationException("Unknown first message of a connection: " + request);
         }
         request.getRight(0).port.setService(new Connection(request.getRight(1)));

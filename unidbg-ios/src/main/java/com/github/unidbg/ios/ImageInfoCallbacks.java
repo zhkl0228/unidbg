@@ -35,7 +35,7 @@ final class ImageInfoCallbacks extends ObjcCallbacks {
             public long handle(Emulator<?> emulator) { // dyld does not look for the one image either
                 if (!writable) {
                     writable = true;
-                    loader.protectConstantData(true);
+                    loader.setWritable(DyldSharedCache.Mapping::isConstantData, true);
                 }
                 return 0;
             }
@@ -45,7 +45,7 @@ final class ImageInfoCallbacks extends ObjcCallbacks {
             public long handle(Emulator<?> emulator) {
                 if (writable) {
                     writable = false;
-                    loader.protectConstantData(false);
+                    loader.setWritable(DyldSharedCache.Mapping::isConstantData, false);
                 }
                 return 0;
             }

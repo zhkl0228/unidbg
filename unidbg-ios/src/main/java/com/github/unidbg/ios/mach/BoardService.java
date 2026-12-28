@@ -61,6 +61,7 @@ public final class BoardService extends BoardServer {
             case HANDSHAKE:
                 return null;
             case "sceneID:didUpdateClientSettingsWithDiff:transitionContext:completion:": // since iOS 17 it is told of an error, there is none
+            case "nowObservingWithMask:completion:": // the same for the backlight, which stays on, since iOS 27
                 return Collections.emptyMap();
             default:
                 log.warn("SpringBoard has no answer to {}: {}", getService(request), request);
@@ -85,7 +86,7 @@ public final class BoardService extends BoardServer {
     }
 
     @Override
-    protected List<Map<String, Object>> createEvents(Map<String, Object> request) {
+    List<Map<String, Object>> createCalls(Map<String, Object> request) {
         boolean ready = systemVersion < 14 ? CONNECT.equals(request.get(MESSAGE)) : HANDSHAKE.equals(request.get(METHOD));
         if (!ready || !WORKSPACE.equals(getService(request))) {
             return Collections.emptyList();
@@ -112,11 +113,6 @@ public final class BoardService extends BoardServer {
             event.put(THIRD, scene.createTransitionContext());
         }
         return Collections.singletonList(event);
-    }
-
-    @Override
-    protected boolean isAnswered(Map<String, Object> event) {
-        return true;
     }
 
     @Override

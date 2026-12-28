@@ -20,6 +20,8 @@ public final class HidService extends BoardServer {
         switch (method) {
             case "submitRuleChanges:": // which events the process wants to have, or others to get
             case "setObservingUsableKeyboardConnections:": // of keyboards that are connected, and there are none
+            case "setObservesDeferringResolutions:": // since iOS 26, to hear which process gets the events
+            case "setObservesDeferringChanges:": // the same since iOS 27
                 return null;
             default:
                 log.warn("backboardd has no answer to {}: {}", getService(request), request);

@@ -559,7 +559,7 @@ public class Dyld64 extends Dyld {
         }
     }
 
-    private void dlopen(Emulator<?> emulator, String path, int mode) {
+    final void dlopen(Emulator<?> emulator, String path, int mode) {
         Memory memory = emulator.getMemory();
         Collection<Module> loaded = memory.getLoadedModules();
         boolean notLoaded = path != null && (mode & RTLD_NOLOAD) != 0 && loader.findLoaded(path) == null;

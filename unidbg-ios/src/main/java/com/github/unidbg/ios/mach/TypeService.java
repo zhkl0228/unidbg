@@ -23,6 +23,7 @@ public final class TypeService extends NsXpcService {
 
     private final FileTypes types;
     private final TypeRecords records;
+    private final int systemVersion;
     private final ToIntFunction<String> modes;
 
     /**
@@ -30,7 +31,8 @@ public final class TypeService extends NsXpcService {
      * @param files gives the content of a file of the guest
      * @param modes gives the st_mode of one, and of a symbolic link that of itself
      */
-    public TypeService(String app, Function<String, byte[]> files, ToIntFunction<String> modes) {
+    public TypeService(String app, int systemVersion, Function<String, byte[]> files, ToIntFunction<String> modes) {
+        this.systemVersion = systemVersion;
         types = new FileTypes(app == null ? Collections.singleton(SYSTEM_TYPES) : Arrays.asList(SYSTEM_TYPES, app), files);
         this.modes = modes;
         records = new TypeRecords(types);
@@ -58,8 +60,10 @@ public final class TypeService extends NsXpcService {
                 return Collections.singletonList(findRecords(arguments).get(0));
             case "getTypeRecordsWithTag:ofClass:conformingToIdentifier:completionHandler:":
                 return Collections.singletonList(createArray(findRecords(arguments).toArray()));
-            case "getRelatedTypesOfTypeWithIdentifier:maximumDegreeOfSeparation:completionHandler:":
-                return records.findRelated((String) arguments.get(0), (Long) arguments.get(1));
+            case "getRelatedTypesOfTypeWithIdentifier:maximumDegreeOfSeparation:completionHandler:": {
+                List<?> related = records.findRelated((String) arguments.get(0), (Long) arguments.get(1));
+                return systemVersion < 26 ? related : Arrays.asList(related.get(0), related.get(1), null); // and an error
+            }
             case "getWhetherTypeIdentifier:conformsToTypeIdentifier:completionHandler:":
                 return Collections.singletonList(types.conforms((String) arguments.get(0), (String) arguments.get(1)));
             default:

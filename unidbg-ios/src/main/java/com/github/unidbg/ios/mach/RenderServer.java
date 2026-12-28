@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * backboardd in its role for QuartzCore of a firmware. It knows the screen, but does not draw.
@@ -51,6 +52,8 @@ public final class RenderServer implements MachService {
             {40231, 40209, 40252, 40274},
             {40231, 40209, 40255, 40276},
             {40231, 40209, 40257, 40278},
+            {40231, 40209, 40257, 40276}, // of iOS 26, which came after iOS 18
+            {40232, 40209, 40258, 40277},
     };
 
     private static final int DISPLAY_OFFSET = 1; // from the request for the displays to the one for one display
@@ -64,15 +67,18 @@ public final class RenderServer implements MachService {
 
     private final int systemVersion;
     private final int getDisplays, createFencePort, getNeededAlignment, getMaxSurfaceSize;
+    private final Supplier<String> identifierSupplier;
     private int lastContext;
     private int lastFence;
 
     /**
      * @param systemVersion the major version of the libraries
+     * @param identifierSupplier that of the QuartzCore which the server runs with
      */
-    public RenderServer(int systemVersion) {
+    public RenderServer(int systemVersion, Supplier<String> identifierSupplier) {
         this.systemVersion = systemVersion;
-        int[] numbers = NUMBERS[systemVersion - FIRST_VERSION];
+        this.identifierSupplier = identifierSupplier;
+        int[] numbers = NUMBERS[systemVersion - (systemVersion < 26 ? FIRST_VERSION : FIRST_VERSION + 7)];
         getDisplays = numbers[0];
         createFencePort = numbers[1];
         getNeededAlignment = numbers[2];
@@ -88,7 +94,8 @@ public final class RenderServer implements MachService {
             return request.createReply(Mach.KERN_SUCCESS);
         }
         if (id == REGISTER_CLIENT || id == REGISTER_CLIENT_WITH_OPTIONS) {
-            return request.createReply(new MachPort("render context", new RenderContext(this, request)).makeSend(), ++lastContext, PID);
+            PortRight context = new MachPort("render context", new RenderContext(this, request)).makeSend();
+            return systemVersion < 26 ? request.createReply(context, ++lastContext, PID) : describeRegistration(request, context);
         }
         if (id == createFencePort) { // to have what several clients draw appear at once
             PortRight fence = new MachPort("render fence", null).makeSend();
@@ -123,6 +130,21 @@ public final class RenderServer implements MachService {
                 log.warn("{}", Inspector.inspectString(request.body, "The render server fails for an unknown request: " + request));
                 return request.createReply(Mach.MIG_BAD_ID);
         }
+    }
+
+    /**
+     * Since iOS 26 there is a second port, to show the context in another process.
+     */
+    private MachMessage describeRegistration(MachMessage request, PortRight context) {
+        byte[] identifier = identifierSupplier.get().getBytes(StandardCharsets.UTF_8);
+        int hostOffset = MachMessage.COUNT_SIZE + MessageDescriptor.Right.SIZE, offset = hostOffset + MessageDescriptor.Right.SIZE;
+        ByteBuffer body = MachMessage.allocate(offset + 68);
+        body.putInt(2).position(offset);
+        MachMessage.putNdr(body).putInt(++lastContext).putInt(PID);
+        body.putInt(0).putInt(identifier.length + 1).put(identifier); // which a client compares with its own one in an internal build
+        // what follows is 0: the end of the text, and whether it is not to be compared
+        return request.createReply(true, body.array(), Arrays.asList(new MessageDescriptor.Right(MachMessage.COUNT_SIZE, context),
+                new MessageDescriptor.Right(hostOffset, new MachPort("render context host", null).makeSend())));
     }
 
     private static NSDictionary describeDisplay() {
@@ -212,7 +234,11 @@ public final class RenderServer implements MachService {
         }
         int stateOffset = MachMessage.COUNT_SIZE + descriptors.size() * MessageDescriptor.Memory.SIZE, offset = stateOffset + MessageDescriptor.Right.SIZE;
         descriptors.add(new MessageDescriptor.Right(stateOffset, PortRight.createInvalid(Mach.MACH_MSG_TYPE_MOVE_SEND, Mach.MACH_PORT_NULL)));
-        ByteBuffer body = MachMessage.allocate(offset + (systemVersion < 18 ? 360 : 376));
+        if (systemVersion >= 27) {
+            descriptors.add(new MessageDescriptor.Memory(offset, new byte[0], Mach.MACH_MSG_VIRTUAL_COPY)); // a property list with the identifiers the system has for it
+            offset += MessageDescriptor.Memory.SIZE;
+        }
+        ByteBuffer body = MachMessage.allocate(offset + (systemVersion < 18 ? 360 : systemVersion < 26 ? 376 : systemVersion < 27 ? 384 : 412));
         body.putInt(descriptors.size()).position(offset);
         MachMessage.putNdr(body);
         body.putInt(1).putInt(0); // how often it has changed, and the connection
@@ -234,12 +260,18 @@ public final class RenderServer implements MachService {
         if (systemVersion >= 18) {
             body.putInt(0).putInt(0).putInt(0); // the size of what there is about each mode, for how many, and a number for all of them
         }
+        if (systemVersion >= 26) {
+            body.putInt(0); // another one
+        }
+        if (systemVersion >= 27) {
+            body.putLong(0).putInt(0).putLong(0).putInt(0); // and more of them
+        }
         for (int i = 0; i < 3; i++) {
             body.putDouble(Screen.FRAME_DURATION); // of a refresh, a heartbeat, and a refresh of the hardware
         }
         body.putInt(1).putInt(1); // of how many of them a frame takes at least, and the preferred number
         // what follows is 0: whether the rate varies, the native orientation and the current one, the memory with the state, the attributes of a
-        // display that one can connect, the preferences for HDR, and what the current preset is and allows
+        // display that one can connect, the preferences for HDR, what the current preset is and allows, and the size of the memory since iOS 27
         return request.createReply(true, body.array(), descriptors);
     }
 

@@ -361,8 +361,8 @@ loads as it is, so far of `CFNetwork`, `Security` and `SystemConfiguration`.
 
 `setFirmware` of `DarwinApp.Builder` and `DarwinEmulatorBuilder` runs a target on the dyld shared cache of iOS 7.1.2, 8.4.1,
 9.3.5, 10.3.3, 11.4.1 or 12.5.8 for the iPhone 5s, of 13.7, 14.8 or 15.8.8 for the iPhone SE, of 16.7.16 for the iPhone 8, of
-17.7 for the iPhone SE of the 2nd generation, or of 18.7.13 for the iPhone XR, in place of the libraries of iOS 7.1 and the
-stand-ins.
+18.7.13 for the iPhone XR, or of 17.7, 26.6.2 or 27.3.1 for the iPhone SE of the 2nd generation, in place of the libraries of
+iOS 7.1 and the stand-ins.
 `SharedCacheLoader` maps the cache at its own address and initializes the images that the target needs, and the daemons that its
 libraries ask are played in Java. Of the tests for the libraries of iOS 7.1 two thirds pass with it. The others are built for a
 newer system, or expect what iOS 7.1 has.
@@ -377,6 +377,10 @@ newer system, or expect what iOS 7.1 has.
   the pasteboard, `containermanagerd`, `profiled`, `mediaserverd`, `aggregated`, and of SpringBoard and `backboardd` the status
   bar, the keyboard of another process and the events of the hardware. The interfaces of those that are there throw or fail
   with a WARN for what no library has asked so far.
+- A program made with the SDK of iOS 27 can have a library that is loaded when it uses it first (`LC_LAZY_LOAD_DYLIB_INFO`). This
+  works for the libraries of the cache, which are bound already. In a program of its own `_dyld_lazy_load` throws.
+- `LC_FUNCTION_VARIANTS` lets a library have a function in several versions, for the processor or the kind of process, since
+  iOS 26. Always the default one is taken.
 - What the unpacked directory has besides the cache is chosen by what UIKit has asked for: `LinguisticData` has English and
   Chinese only, as all languages take 0.6 GB, and most private frameworks lack their resources.
 - The WiFi network, the right to use the location, which nobody was asked for yet, and the finger that is always the right one are

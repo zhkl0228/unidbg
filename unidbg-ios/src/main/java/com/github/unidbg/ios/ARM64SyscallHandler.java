@@ -514,6 +514,12 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 170: // csops_audittoken, which has the audit token too
                     returnResult(emulator, csops(emulator));
                     return;
+                case 186: // thread_selfcounts
+                    if (emulator.getContext().getIntArg(0) == THREAD_COUNTS_CPI) {
+                        returnResult(emulator, -DarwinSyscall.ENOTSUP); // the processor does not count instructions and cycles
+                        return;
+                    }
+                    break;
                 case 197:
                     returnAddress(emulator, mmap(emulator));
                     return;
@@ -3440,6 +3446,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
     }
 
+    private static final int THREAD_COUNTS_CPI = 1;
     private static final int WORK_INTERVAL_OPERATION_CREATE2 = 4;
 
     private int necp_open(Emulator<?> emulator) {

@@ -296,6 +296,14 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     }
 
     /**
+     * Initializes this module before the libraries that it needs.
+     */
+    final void initializeAlone(Consumer<MachOModule> initializer) {
+        initialized = true;
+        initializer.accept(this);
+    }
+
+    /**
      * Warns of functions that were not called because a symbol is missing. A device does not load such a library.
      */
     final void checkInitialized() {
@@ -737,6 +745,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     }
 
     private static final int CRASH_INFO_VERSION = 5;
+    private static final int CRASH_INFO_VERSION_26 = 7; // since iOS 26, with more behind the messages
 
     /**
      * What the library tells the report of a crash, before it calls abort or traps: a struct crashreporter_annotations_t, which
@@ -757,7 +766,8 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     }
 
     private void addCrashMessages(List<String> messages, UnidbgPointer info) {
-        if (info.getLong(0) != CRASH_INFO_VERSION) {
+        long version = info.getLong(0);
+        if (version != CRASH_INFO_VERSION && version != CRASH_INFO_VERSION_26) {
             log.warn("Unknown version of what {} tells about a crash: {}", name, Inspector.inspectString(info.getByteArray(0, 64), "__crash_info"));
             return;
         }

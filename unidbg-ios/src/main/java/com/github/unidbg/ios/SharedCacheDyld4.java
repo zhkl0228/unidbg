@@ -82,9 +82,31 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
             context.getPointerArg(1).setLong(0, 0);
             return 0;
         });
+        UnidbgPointer protect = svcMemory.registerSvc(new Arm64Svc("protect_tpro_memory") {
+            @Override
+            public long handle(Emulator<?> emulator) {
+                if (--protectedWriters == 0) {
+                    loader.setWritable(DyldSharedCache.Mapping::isProtectedData, false);
+                }
+                return 0;
+            }
+        });
+        addCalling("__dyld_call_with_writable_tpro_memory", (emulator, context) -> { // since iOS 26: void (void (*function)(void* context), void* context)
+            if (protectedWriters++ == 0) {
+                loader.setWritable(DyldSharedCache.Mapping::isProtectedData, true);
+            }
+            CallingSvc.pushCalls(emulator, Arrays.asList(new long[]{context.getLongArg(0), context.getLongArg(1)}, new long[]{protect.peer}), 0);
+        });
+        addCalling("__dyld_lazy_load", (emulator, context) -> { // since iOS 27: void (uint32_t* loaded, const mach_header* mh)
+            UnidbgPointer loaded = context.getPointerArg(0);
+            dlopen(emulator, loader.bindLazyLibrary(getModule(context, 1), loaded), RTLD_FIRST);
+            loaded.setInt(0, 1);
+        });
         addForObjc();
         addThreadLocals();
     }
+
+    private int protectedWriters; // calls of _dyld_call_with_writable_tpro_memory that have not returned
 
     private static final int DYLD_LAUNCH_MODE_OPTIMIZED_DYLD_CACHE = 0x40;
 
@@ -279,10 +301,14 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
     }
 
     /**
-     * @param context has the header of an image
+     * @param context has the header of an image as the first argument
      */
     private MachOModule getModule(RegisterContext context) {
-        return (MachOModule) loader.findModuleByAddress(context.getLongArg(0));
+        return getModule(context, 0);
+    }
+
+    private MachOModule getModule(RegisterContext context, int index) {
+        return (MachOModule) loader.findModuleByAddress(context.getLongArg(index));
     }
 
     private int getSdkVersion(MachOModule module) {
@@ -332,6 +358,11 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
             long[] section = getSections(context).getOrDefault(SECTIONS[context.getIntArg(2)], NO_SECTION);
             ((EditableArm64RegisterContext) context).setXLong(1, section[1]);
             return section[0];
+        });
+        add("__dyld_get_lib_msg_send_offsets", context -> { // struct {const uint64_t* offsets; size_t count;} (void)
+            long[] libraries = loader.cache.getMessageSendLibraries();
+            ((EditableArm64RegisterContext) context).setXLong(1, libraries[1]);
+            return libraries[0];
         });
         add("__dyld_objc_uses_large_shared_cache", context -> 1);
         add("__dyld_is_objc_constant", context -> 0);
