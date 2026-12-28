@@ -61,7 +61,7 @@ public class DarwinARM64Emulator extends AbstractARM64Emulator<DarwinFileIO> {
 
     @Override
     protected Dlfcn createDyld(SvcMemory svcMemory) {
-        return memory instanceof SharedCacheLoader ? new SharedCacheDyld((SharedCacheLoader) memory, svcMemory) : new Dyld64((MachOLoader) memory, svcMemory);
+        return memory instanceof SharedCacheLoader ? ((SharedCacheLoader) memory).createDyld(svcMemory) : new Dyld64((MachOLoader) memory, svcMemory);
     }
 
     @Override

@@ -1,6 +1,7 @@
 package com.github.unidbg.ios;
 
 import com.github.unidbg.arm.backend.Backend;
+import unicorn.UnicornConst;
 
 import java.io.File;
 import java.io.IOException;
@@ -15,8 +16,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The dyld shared cache of a device: the libraries of its system in one file, each at its own address and bound to the others
- * already. This reads those of iOS 7 to 14, a single file for arm64 whose pointers are described by slide info of version 1 or 2.
+ * The dyld shared cache of a device: the libraries of its system, each at its own address and bound to the others already. This
+ * reads those of iOS 7 to 15 for arm64, whose pointers are described by slide info of version 1 or 2. Up to iOS 14 it is a single
+ * file. Then it has some more next to it, each with its own mappings, and the data of a library is in another one than its code.
  */
 final class DyldSharedCache {
 
@@ -26,64 +28,96 @@ final class DyldSharedCache {
     static final class Mapping {
         final long address;
         final long size;
-        final int offset;
         final int prot;
+        private final int maxProt;
+        private final ByteBuffer file;
+        private final int offset;
         /** Null when it has no pointers, or such that are as they are used. */
         private final SlideInfo slideInfo;
 
         /**
-         * @param header   dyld_cache_mapping_info
-         * @param position in it
+         * @param position of its dyld_cache_mapping_info
          */
-        Mapping(ByteBuffer header, int position, SlideInfo slideInfo) {
-            this.address = header.getLong(position);
-            this.size = header.getLong(position + 8);
-            this.offset = Math.toIntExact(header.getLong(position + 16));
-            this.prot = header.getInt(position + 28);
+        private Mapping(ByteBuffer file, int position, SlideInfo slideInfo) {
+            this.file = file;
+            this.address = file.getLong(position);
+            this.size = file.getLong(position + 8);
+            this.offset = Math.toIntExact(file.getLong(position + 16));
+            this.maxProt = file.getInt(position + 24);
+            this.prot = file.getInt(position + 28);
             this.slideInfo = slideInfo;
         }
 
         boolean contains(long address) {
             return address >= this.address && address < this.address + size;
         }
+
+        private ByteBuffer getBuffer(long address) {
+            ByteBuffer buffer = file.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+            buffer.position((int) (offset + address - this.address));
+            return buffer;
+        }
     }
 
     private final File file;
     private final ByteBuffer buffer;
-    /** Of the code, the data and the symbols, in this order. */
-    final List<Mapping> mappings = new ArrayList<>(3);
+    /** In the order of their addresses, the first one with the header. */
+    final List<Mapping> mappings = new ArrayList<>();
     private final Map<String, SharedCacheImage> images = new LinkedHashMap<>();
 
     DyldSharedCache(File file) throws IOException {
         this.file = file;
-        buffer = map(0, Math.min(file.length(), Integer.MAX_VALUE)); // what is behind that are symbols
-        String magic = readString(0);
+        buffer = map(file);
+        String magic = readString(buffer, 0);
         if (!MAGIC.equals(magic)) {
             throw new UnsupportedOperationException("The dyld shared cache " + file + " is of another kind: " + magic);
         }
-        int mappingOffset = buffer.getInt(0x10), mappingCount = buffer.getInt(0x14);
-        for (int i = 0; i < mappingCount; i++) {
-            mappings.add(new Mapping(buffer, mappingOffset + i * 32, readSlideInfo(mappingOffset, i)));
+        addMappings(buffer);
+        boolean split = getHeaderSize(buffer) > IMAGES_OFFSET; // since iOS 15
+        if (split) {
+            int count = buffer.getInt(SUB_CACHE_ARRAY_COUNT);
+            for (int i = 1; i <= count; i++) {
+                addMappings(map(new File(file.getPath() + "." + i)));
+            }
         }
-        int imagesOffset = buffer.getInt(0x18), imagesCount = buffer.getInt(0x1c);
+        int offsets = split ? IMAGES_OFFSET : 0x18;
+        int imagesOffset = buffer.getInt(offsets), imagesCount = buffer.getInt(offsets + 4);
         for (int i = 0; i < imagesCount; i++) {
             int image = imagesOffset + i * 32;
             long address = buffer.getLong(image);
-            String path = readString(buffer.getInt(image + 24));
+            String path = readString(buffer, buffer.getInt(image + 24));
             images.put(path, new SharedCacheImage(this, path, address));
         }
     }
 
-    private ByteBuffer map(long offset, long size) throws IOException {
+    private static final int SUB_CACHE_ARRAY_COUNT = 0x18c;
+    private static final int IMAGES_OFFSET = 0x1c0;
+
+    private static ByteBuffer map(File file) throws IOException {
+        return map(file, 0, Math.min(file.length(), Integer.MAX_VALUE)); // what is behind that are symbols
+    }
+
+    private static ByteBuffer map(File file, long offset, long size) throws IOException {
         try (FileChannel channel = FileChannel.open(file.toPath())) {
             return channel.map(FileChannel.MapMode.READ_ONLY, offset, size).order(ByteOrder.LITTLE_ENDIAN);
         }
     }
 
     /**
-     * @param headerSize the mappings follow the header, which has got more with the time
+     * The mappings follow the header, which has got more with the time.
      */
-    private SlideInfo readSlideInfo(int headerSize, int mapping) {
+    private static int getHeaderSize(ByteBuffer buffer) {
+        return buffer.getInt(0x10);
+    }
+
+    private void addMappings(ByteBuffer buffer) {
+        int headerSize = getHeaderSize(buffer), count = buffer.getInt(0x14);
+        for (int i = 0; i < count; i++) {
+            mappings.add(new Mapping(buffer, headerSize + i * 32, readSlideInfo(buffer, headerSize, i)));
+        }
+    }
+
+    private static SlideInfo readSlideInfo(ByteBuffer buffer, int headerSize, int mapping) {
         long offset;
         if (headerSize > MAPPING_WITH_SLIDE_OFFSET) { // since iOS 14 every mapping can have one
             offset = buffer.getLong(buffer.getInt(MAPPING_WITH_SLIDE_OFFSET) + mapping * 56 + 24);
@@ -105,10 +139,6 @@ final class DyldSharedCache {
     }
 
     private static final int MAPPING_WITH_SLIDE_OFFSET = 0x138;
-
-    private String readString(int offset) {
-        return readString(buffer, offset);
-    }
 
     private static String readString(ByteBuffer buffer, int offset) {
         int end = offset;
@@ -138,14 +168,14 @@ final class DyldSharedCache {
     }
 
     /**
-     * The images have only the symbols that they export. The other ones are at the end of the file.
+     * The images have only the symbols that they export. The other ones are at the end of the file up to iOS 14.
      *
      * @return the addresses of the functions and the data that the image does not export
      */
     Map<String, Long> getLocalSymbols(SharedCacheImage image) throws IOException {
-        ByteBuffer info = map(buffer.getLong(0x48), buffer.getLong(0x50)); // dyld_cache_local_symbols_info
+        ByteBuffer info = map(file, buffer.getLong(0x48), buffer.getLong(0x50)); // dyld_cache_local_symbols_info
         int symbols = info.getInt(0), strings = info.getInt(8), entries = info.getInt(16);
-        int imageOffset = getOffset(image.address);
+        int imageOffset = getBuffer(image.address).position();
         for (int entry = entries; entry < entries + info.getInt(20) * 12; entry += 12) {
             if (info.getInt(entry) == imageOffset) {
                 Map<String, Long> addresses = new HashMap<>();
@@ -166,21 +196,35 @@ final class DyldSharedCache {
     }
 
     /**
-     * @return the file, from the address on: where a load command tells of an offset, it is one in this file
+     * @return whether nobody can write there
      */
-    ByteBuffer getBuffer(long address) {
-        ByteBuffer buffer = this.buffer.duplicate();
-        buffer.position(getOffset(address));
-        return buffer;
+    boolean isImmutable(long begin, long end) {
+        return mappings.stream().anyMatch(mapping -> (mapping.maxProt & UnicornConst.UC_PROT_WRITE) == 0 && mapping.contains(begin) && end <= mapping.address + mapping.size);
     }
 
-    int getOffset(long address) {
-        for (Mapping mapping : mappings) {
-            if (mapping.contains(address)) {
-                return (int) (mapping.offset + address - mapping.address);
-            }
-        }
-        throw new IllegalArgumentException("0x" + Long.toHexString(address) + " is not in the dyld shared cache");
+    /**
+     * @return the file with this address, from there on: where a load command tells of an offset, it is one in the file that has
+     * the segment
+     */
+    ByteBuffer getBuffer(long address) {
+        return findMapping(address).getBuffer(address);
+    }
+
+    String readString(long address) {
+        ByteBuffer buffer = getBuffer(address);
+        return readString(buffer, buffer.position());
+    }
+
+    /**
+     * @return the version of iOS that it is of, as Mach-O files have it
+     */
+    int getSystemVersion() {
+        return buffer.getInt(0x16c);
+    }
+
+    private Mapping findMapping(long address) {
+        return mappings.stream().filter(mapping -> mapping.contains(address)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("0x" + Long.toHexString(address) + " is not in the dyld shared cache"));
     }
 
     /**
@@ -193,9 +237,7 @@ final class DyldSharedCache {
                 if (mapping.size - offset < content.length) {
                     content = new byte[(int) (mapping.size - offset)];
                 }
-                ByteBuffer source = buffer.duplicate();
-                source.position((int) (mapping.offset + offset));
-                source.get(content);
+                mapping.getBuffer(mapping.address + offset).get(content);
                 if (mapping.slideInfo != null) {
                     mapping.slideInfo.decodePointers(ByteBuffer.wrap(content).order(ByteOrder.LITTLE_ENDIAN), offset);
                 }
@@ -209,7 +251,7 @@ final class DyldSharedCache {
      * @param raw     a pointer as the file has it
      */
     long decodePointer(long address, long raw) {
-        Mapping mapping = mappings.stream().filter(candidate -> candidate.contains(address)).findFirst().orElseThrow(IllegalArgumentException::new);
+        Mapping mapping = findMapping(address);
         return mapping.slideInfo == null ? raw : mapping.slideInfo.decodePointer(raw);
     }
 

@@ -18,7 +18,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayDeque;
+import java.util.Collection;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -39,6 +41,7 @@ final class Workqueue implements WorkqueueThread.WorkSource, StartFlags {
 
     private final Deque<Integer> requests = new ArrayDeque<>(); // what start_wqthread is told for each
     private final Deque<WorkqueueThread> idleThreads = new ArrayDeque<>();
+    private final Map<WorkqueueThread, Integer> cooperativeThreads = new HashMap<>(); // with their quality of service
     private WorkqueueEvents events; // null until the guest registers one
     private final Map<Long, Workloop> loops = new LinkedHashMap<>();
 
@@ -59,17 +62,18 @@ final class Workqueue implements WorkqueueThread.WorkSource, StartFlags {
     /**
      * Libdispatch has blocks to run on so many threads more.
      *
-     * @param priority pthread_priority_t, or on iOS 7 what start_wqthread is to be told
+     * @param priority    pthread_priority_t, or on iOS 7 what start_wqthread is to be told
+     * @param cooperative whether they are for the tasks of Swift
      * @return 0 or the negative errno
      */
-    int requestThreads(int count, int priority) {
+    int requestThreads(int count, int priority, boolean cooperative) {
         int flags = priority;
         if (later) {
             int qos = Priority.getRequestedQos(priority);
             if (qos == 0) {
                 return -UnixEmulator.EINVAL;
             }
-            flags = StartFlags.forQos(qos, Priority.isOvercommit(priority));
+            flags = StartFlags.forQos(qos, Priority.isOvercommit(priority)) | (cooperative ? WQ_FLAG_THREAD_COOPERATIVE : 0);
         }
         if (!syscallHandler.isThreadDispatcherEnabled()) {
             log.info("No thread runs the blocks of a global queue without the thread dispatcher: count={}, priority=0x{}, LR={}", count, Integer.toHexString(priority), emulator.getContext().getLRPointer());
@@ -83,10 +87,34 @@ final class Workqueue implements WorkqueueThread.WorkSource, StartFlags {
     }
 
     /**
-     * Makes the threads that are missing. One waits for the next event as soon as there may be any.
+     * @return the first one that a thread may run for now, null for none
+     */
+    private Integer findRequest() {
+        for (Integer request : requests) {
+            if ((request & WQ_FLAG_THREAD_COOPERATIVE) == 0 || mayCooperate(StartFlags.getQos(request))) {
+                return request;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * There are no more such threads than processors, as what runs on them does not wait for each other. Only one for something more
+     * urgent, or for a quality of service that has none, comes all the same.
+     */
+    private boolean mayCooperate(int qos) {
+        Collection<Integer> threads = cooperativeThreads.values();
+        return threads.stream().filter(other -> other >= qos).count() < syscallHandler.getHwNcpu() || !threads.contains(qos);
+    }
+
+    /**
+     * Makes the threads that are missing. One waits for the next event as soon as there may be any, or for its turn to cooperate.
      */
     private void addThreads() {
-        int count = requests.size() + (events == null && loops.isEmpty() ? 0 : 1);
+        int count = (int) requests.stream().filter(request -> (request & WQ_FLAG_THREAD_COOPERATIVE) == 0).count();
+        if (events != null || !loops.isEmpty() || count < requests.size()) {
+            count++;
+        }
         while (idleThreads.size() < count && syscallHandler.isThreadDispatcherEnabled()) {
             WorkqueueThread thread = syscallHandler.createWorkqueueThread(emulator, this, start);
             emulator.getThreadDispatcher().addThread(thread);
@@ -116,14 +144,18 @@ final class Workqueue implements WorkqueueThread.WorkSource, StartFlags {
 
     @Override
     public boolean hasWorkFor(WorkqueueThread thread) {
-        return thread == idleThreads.peek() && (!requests.isEmpty() || findEvents() != null);
+        return thread == idleThreads.peek() && (findRequest() != null || findEvents() != null);
     }
 
     @Override
     public void assignWork(WorkqueueThread thread) {
         idleThreads.remove(thread);
-        Integer request = requests.poll();
+        Integer request = findRequest();
         if (request != null) {
+            requests.remove(request);
+            if ((request & WQ_FLAG_THREAD_COOPERATIVE) != 0) {
+                cooperativeThreads.put(thread, StartFlags.getQos(request));
+            }
             thread.setWork(request, null);
         } else {
             ThreadEvents events = findEvents();
@@ -143,6 +175,7 @@ final class Workqueue implements WorkqueueThread.WorkSource, StartFlags {
         if (changelist != null && nchanges != 0 && thread.getEvents() == null) {
             return -UnixEmulator.EINVAL;
         }
+        cooperativeThreads.remove(thread);
         thread.setSigMaskSet(new UnixSigSet(Signals.WORKER_MASK));
         if (thread.getEvents() == null || !thread.continueWithEvents(emulator, changelist, nchanges)) {
             removeUnusedLoops();

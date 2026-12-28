@@ -41,6 +41,7 @@ final class Processes {
         calls.put("ptrace", this::trace);
         calls.put("abort_with_payload", (emulator, arguments) -> handler.abort(emulator, describeReason(arguments, 0)));
         calls.put("terminate_with_payload", this::terminate);
+        calls.put("memorystatus_control", this::controlMemory);
     }
 
     /**
@@ -107,6 +108,21 @@ final class Processes {
             default:
                 return pid <= DarwinSyscall.LAUNCHD_PID || ProcessIds.isSelf(emulator, pid) ? -UnixEmulator.EPERM : -UnixEmulator.ESRCH;
         }
+    }
+
+    private static final int MEMORYSTATUS_CMD_GET_PROCESS_IS_FROZEN = 24;
+
+    /**
+     * How the kernel saves memory with processes, which is for the system to say. UIKit only asks whether an app was frozen.
+     */
+    private int controlMemory(Emulator<?> emulator, Arguments arguments) {
+        int command = arguments.getInt(0);
+        if (command == MEMORYSTATUS_CMD_GET_PROCESS_IS_FROZEN) {
+            return 0;
+        }
+        log.warn("An unknown command of memorystatus_control fails: command={}, pid={}, flags=0x{}, buffer={}, size={}, LR={}", command, arguments.getInt(1),
+                Integer.toHexString(arguments.getInt(2)), arguments.getOptionalPointer(3), arguments.getLong(4), emulator.getContext().getLRPointer());
+        return -UnixEmulator.EINVAL;
     }
 
 }

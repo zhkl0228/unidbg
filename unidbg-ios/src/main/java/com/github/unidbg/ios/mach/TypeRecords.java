@@ -16,7 +16,7 @@ import java.util.Set;
  */
 final class TypeRecords {
 
-    private static final String DYNAMIC = "_UTDynamicTypeRecord", DECLARED = "_UTDeclaredTypeRecord", TEXT = "_LSLocalizedStringRecord";
+    private static final String DYNAMIC = "_UTDynamicTypeRecord", DECLARED = "_UTDeclaredTypeRecord", UNDECLARED = "_UTUndeclaredTypeRecord", TEXT = "_LSLocalizedStringRecord";
     private static final String DEFAULT_TEXT = "LSDefaultLocalizedValue";
 
     private final FileTypes types;
@@ -100,11 +100,19 @@ final class TypeRecords {
     }
 
     private Map<String, Object> createDynamic(String identifier) {
+        return createWithIdentifier(DYNAMIC, identifier);
+    }
+
+    Map<String, Object> createUndeclared(String identifier) {
+        return createWithIdentifier(UNDECLARED, identifier);
+    }
+
+    private Map<String, Object> createWithIdentifier(String className, String identifier) {
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("pedigree", createSet(types.getPedigree(identifier)));
         properties.put("iconDictionary", null);
         properties.put("iconResourceBundleURL", null);
-        Map<String, Object> record = createRecord(DYNAMIC, properties);
+        Map<String, Object> record = createRecord(className, properties);
         record.put("identifier", identifier);
         return record;
     }

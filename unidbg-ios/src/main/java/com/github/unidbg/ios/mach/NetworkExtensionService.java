@@ -25,17 +25,20 @@ public final class NetworkExtensionService extends XpcService {
     private static final String ENTITLEMENT = "com.apple.developer.networking.wifi-info";
     private static final String PRIVATE_ENTITLEMENT = "com.apple.captive.private"; // of the system itself
 
-    private static final long IOS_12 = 0xc0000, IOS_13 = 0xd0000;
+    private static final int IOS_12 = 0xc0000, IOS_13 = 0xd0000;
 
     private static final long EPERM = 1, ENOTSUP = 45;
 
     private final NSDictionary entitlements;
+    private final int sdkVersion;
 
     /**
      * @param entitlements of the process
+     * @param sdkVersion   that the process was built with, which up to iOS 14 the request has as well
      */
-    public NetworkExtensionService(NSDictionary entitlements) {
+    public NetworkExtensionService(NSDictionary entitlements, int sdkVersion) {
         this.entitlements = entitlements;
+        this.sdkVersion = sdkVersion;
     }
 
     private boolean isEntitled(String name) {
@@ -52,11 +55,10 @@ public final class NetworkExtensionService extends XpcService {
         if (!CaptiveService.INTERFACE.equals(request.get("interface-name"))) {
             return createReply(0); // it is in no network
         }
-        long version = (Long) request.get("sdk-version");
         if (isEntitled(PRIVATE_ENTITLEMENT)) {
             return describeNetwork(CaptiveService.NAME, CaptiveService.ADDRESS);
         }
-        if (version >= IOS_12 && !isEntitled(ENTITLEMENT) || version >= IOS_13) {
+        if (sdkVersion >= IOS_12 && !isEntitled(ENTITLEMENT) || sdkVersion >= IOS_13) {
             return createReply(EPERM);
         }
         return describeNetwork("Wi-Fi", "00:00:00:00:00:00"); // what older apps get in place of the network

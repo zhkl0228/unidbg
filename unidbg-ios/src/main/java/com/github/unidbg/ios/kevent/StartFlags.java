@@ -13,6 +13,14 @@ public interface StartFlags {
     int WQ_FLAG_THREAD_EVENT_MANAGER = 0x100000; /* event manager thread */
     int WQ_FLAG_THREAD_TSD_BASE_SET = 0x200000; /* TPIDRRO_EL0 has the data of the thread, which libsystem_pthread insists on since iOS 13 */
     int WQ_FLAG_THREAD_WORKLOOP = 0x400000; /* thread is for a workloop */
+    int WQ_FLAG_THREAD_COOPERATIVE = 0x1000000; /* thread is one of the few for the tasks of Swift, since iOS 15 */
+
+    /**
+     * @return the quality of service in flags that have {@link #WQ_FLAG_THREAD_PRIO_QOS}
+     */
+    static int getQos(int flags) {
+        return flags & 0xffff & ~WQ_FLAG_THREAD_PRIO_QOS;
+    }
 
     static int forQos(int qos, boolean overcommit) {
         return qos | WQ_FLAG_THREAD_PRIO_QOS | (overcommit ? WQ_FLAG_THREAD_OVERCOMMIT : 0);
@@ -31,7 +39,7 @@ public interface StartFlags {
             return flags;
         }
         int[] classes = {0x05, 0x09, 0x11, 0x15, 0x19, 0x21}; // from QOS_CLASS_MAINTENANCE to QOS_CLASS_USER_INTERACTIVE
-        return flags & 0xffff0000 | classes[(flags & ~WQ_FLAG_THREAD_PRIO_QOS & 0xffff) - 1];
+        return flags & 0xffff0000 | classes[getQos(flags) - 1];
     }
 
 }

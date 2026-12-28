@@ -14,7 +14,8 @@ import java.util.List;
  * <p>The library and the kernel knew where the data of a thread is up to iOS 9, and the version was 0.
  * <p>Since iOS 11 two offsets follow, and then something for the library: the default policy of a mutex, and before it since
  * iOS 12 a hint where to put stacks. It has set both to 0 already, which means its own default and no address. Since iOS 14
- * the library tells where a thread has the bit that somebody may join it, which nobody here asks for.
+ * the library tells where a thread has the bit that somebody may join it, which nobody here asks for, and since iOS 15 where it is
+ * to be told that its time is over, which threads take in turn here.
  */
 public class PthreadRegistrationData extends UnidbgStructure {
 
@@ -23,7 +24,8 @@ public class PthreadRegistrationData extends UnidbgStructure {
     private static final int SIZE_WITH_PORT = 40;
     private static final int SIZE_WITH_STACK_HINT = 48;
     private static final int SIZE_WITH_JOINABLE = 52;
-    private static final List<Integer> SIZES = Arrays.asList(SIZE_WITH_TSD, SIZE_WITH_PORT, SIZE_WITH_STACK_HINT, SIZE_WITH_JOINABLE);
+    private static final int SIZE_WITH_QUANTUM = 56;
+    private static final List<Integer> SIZES = Arrays.asList(SIZE_WITH_TSD, SIZE_WITH_PORT, SIZE_WITH_STACK_HINT, SIZE_WITH_JOINABLE, SIZE_WITH_QUANTUM);
 
     private static final int TSD_OFFSET = 24;
     private static final int MACH_THREAD_SELF_OFFSET = 32;

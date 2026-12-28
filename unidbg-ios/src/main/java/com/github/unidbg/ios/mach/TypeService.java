@@ -46,6 +46,10 @@ public final class TypeService extends NsXpcService {
                 return getValues(getElements(arguments.get(0)), (String) ((Map<?, ?>) arguments.get(1)).get("NS.relative"));
             case "getTypeRecordWithIdentifier:completionHandler:": // these since iOS 14
                 return Collections.singletonList(records.get((String) arguments.get(0)));
+            case "getTypeRecordWithIdentifier:allowUndeclared:completionHandler:": { // since iOS 15
+                Map<String, Object> record = records.get((String) arguments.get(0));
+                return Collections.singletonList(record == null && (Boolean) arguments.get(1) ? records.createUndeclared((String) arguments.get(0)) : record);
+            }
             case "getTypeRecordsWithIdentifiers:completionHandler:":
                 return Collections.singletonList(records.getAll(getElements(arguments.get(0))));
             case "getTypeRecordWithTag:ofClass:conformingToIdentifier:completionHandler:":

@@ -198,6 +198,17 @@ public class FirmwareTest extends AbstractNativeTest {
         }
     }
 
+    /**
+     * The compiler makes {@link SwiftFunctionsTest} for iOS 15 and newer.
+     */
+    @Test
+    public void swift() throws IOException {
+        assumeTrue(getMajorVersion() >= 15);
+        libraryName = "libswift_functions.dylib";
+        check("swift_strings", "swift_types", "swift_errors", "swift_objc", "swift_json", "swift_values", "swift_queues", "swift_queue_types");
+        check("swift_tasks", "swift_task_groups", "swift_task_sleep", "swift_continuations", "swift_main_actor");
+    }
+
     @Test
     public void registry() throws IOException {
         libraryName = "libiokit.dylib";

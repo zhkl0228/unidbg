@@ -19,28 +19,30 @@ import java.util.function.ToLongFunction;
  * What libdyld of a dyld shared cache asks dyld for: more than that of iOS 7.1, and everything with _dyld_func_lookup, as the
  * cache is bound to the functions of libdyld already.
  */
-final class SharedCacheDyld extends Dyld64 {
+class SharedCacheDyld extends Dyld64 {
 
+    final SvcMemory svcMemory;
     private final Map<String, Pointer> functions = new HashMap<>();
 
     SharedCacheDyld(SharedCacheLoader loader, SvcMemory svcMemory) {
         super(loader, svcMemory);
+        this.svcMemory = svcMemory;
 
-        add(svcMemory, "__dyld_get_shared_cache_range", context -> { // const void* (size_t* length)
+        add("__dyld_get_shared_cache_range", context -> { // const void* (size_t* length)
             context.getPointerArg(0).setLong(0, loader.getCacheSize());
             return loader.getCacheAddress();
         });
-        add(svcMemory, "__dyld_get_shared_cache_uuid", context -> { // bool (uuid_t)
+        add("__dyld_get_shared_cache_uuid", context -> { // bool (uuid_t)
             context.getPointerArg(0).write(0, loader.getCacheUUID(), 0, 16);
             return 1;
         });
         Pointer path = svcMemory.writeStackString(DyldSharedCache.PATH);
-        add(svcMemory, "__dyld_shared_cache_file_path", context -> UnidbgPointer.nativeValue(path));
-        add(svcMemory, "__dyld_images_for_addresses", context -> findImages(loader, context));
-        add(svcMemory, "__dyld_get_all_image_infos", context -> loader.updateAllImageInfos().peer);
-        add(svcMemory, "__dyld_process_is_restricted", context -> 0);
-        add(svcMemory, "__dyld_has_inserted_or_interposing_libraries", context -> 0);
-        add(svcMemory, "__dyld_is_memory_immutable", context -> { // bool (const void* addr, size_t length)
+        add("__dyld_shared_cache_file_path", context -> UnidbgPointer.nativeValue(path));
+        add("__dyld_images_for_addresses", context -> findImages(loader, context));
+        add("__dyld_get_all_image_infos", context -> loader.updateAllImageInfos().peer);
+        add("__dyld_process_is_restricted", context -> 0);
+        add("__dyld_has_inserted_or_interposing_libraries", context -> 0);
+        add("__dyld_is_memory_immutable", context -> { // bool (const void* addr, size_t length)
             long address = context.getLongArg(0);
             return isImmutable(loader, address, address + context.getLongArg(1)) ? 1 : 0;
         });
@@ -77,10 +79,10 @@ final class SharedCacheDyld extends Dyld64 {
     }
 
     /**
-     * Whether it is in the code of the cache, or in a part of a loaded image that nobody writes to.
+     * Whether it is in a part of the cache or of a loaded image that nobody writes to.
      */
     private static boolean isImmutable(SharedCacheLoader loader, long begin, long end) {
-        if (loader.isCode(begin, end)) {
+        if (loader.isImmutable(begin, end)) {
             return true;
         }
         Module module = loader.findModuleByAddress(begin);
@@ -88,8 +90,12 @@ final class SharedCacheDyld extends Dyld64 {
                 region.begin <= begin && end <= region.end && (region.perms & UnicornConst.UC_PROT_WRITE) == 0);
     }
 
-    private void add(SvcMemory svcMemory, String name, ToLongFunction<RegisterContext> function) {
-        functions.put(name, svcMemory.registerSvc(new Arm64Svc(name) {
+    final void add(String name, Pointer function) {
+        functions.put(name, function);
+    }
+
+    final void add(String name, ToLongFunction<RegisterContext> function) {
+        add(name, svcMemory.registerSvc(new Arm64Svc(name) {
             @Override
             public long handle(Emulator<?> emulator) {
                 return function.applyAsLong(emulator.getContext());
@@ -127,22 +133,22 @@ final class SharedCacheDyld extends Dyld64 {
 
     private static final long IMAGE_OFFSET_SIZE = 32;
 
-    /** Those that libdyld calls with who has called it as another argument, by the names that they had before. */
+    /** Those that have got another name, some with who has called libdyld as another argument, by the names that they had before. */
     private static final Map<String, String> RENAMED = new HashMap<>();
     static {
         RENAMED.put("__dyld_dlopen_internal", "__dyld_dlopen");
         RENAMED.put("__dyld_dlopen_preflight_internal", "__dyld_dlopen_preflight");
         RENAMED.put("__dyld_dlsym_internal", "__dyld_dlsym");
+        RENAMED.put("__dyld_dlopen_from", "__dyld_dlopen");
+        RENAMED.put("__dyld_dlopen_audited", "__dyld_dlopen");
+        RENAMED.put("__dyld_image_header_containing_address", "__dyld_get_image_header_containing_address");
     }
 
     @Override
-    int _dyld_func_lookup(Emulator<?> emulator, String name, Pointer address) {
-        Pointer function = functions.get(name);
-        if (function == null) {
-            return super._dyld_func_lookup(emulator, RENAMED.getOrDefault(name, name), address);
-        }
-        address.setPointer(0, function);
-        return 1;
+    Pointer findFunction(String name) {
+        String renamed = RENAMED.getOrDefault(name, name);
+        Pointer function = functions.get(renamed);
+        return function == null ? super.findFunction(renamed) : function;
     }
 
 }

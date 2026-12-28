@@ -293,10 +293,10 @@ public class Dyld64 extends Dyld {
             }
         });
 
-        callNextInitializer = svcMemory.registerSvc(new Arm64Svc("dyld_call_next_initializer") {
+        callNext = svcMemory.registerSvc(new Arm64Svc("dyld_call_next") {
             @Override
             public long handle(Emulator<?> emulator) {
-                callNextInitializer(emulator);
+                callNext(emulator);
                 return 0;
             }
         });
@@ -498,78 +498,67 @@ public class Dyld64 extends Dyld {
     }
 
     @Override
-    int _dyld_func_lookup(Emulator<?> emulator, String name, Pointer address) {
+    final int _dyld_func_lookup(Emulator<?> emulator, String name, Pointer address) {
         log.debug("_dyld_func_lookup name={}", name);
+        Pointer function = findFunction(name);
+        if (function == null) {
+            log.info("_dyld_func_lookup name={}, address={}", name, address);
+        }
+        address.setPointer(0, function);
+        return function == null ? 0 : 1;
+    }
+
+    /**
+     * @param name with __dyld_ in front
+     * @return null when this has none with the name
+     */
+    Pointer findFunction(String name) {
         switch (name) {
             case "__dyld_fast_stub_entry": // fastBindLazySymbol
-                address.setPointer(0, __dyld_fast_stub_entry);
-                return 1;
+                return __dyld_fast_stub_entry;
             case "__dyld__NSGetExecutablePath":
-                address.setPointer(0, __dyld__NSGetExecutablePath);
-                return 1;
+                return __dyld__NSGetExecutablePath;
             case "__dyld_get_image_name":
-                address.setPointer(0, __dyld_get_image_name);
-                return 1;
+                return __dyld_get_image_name;
             case "__dyld_get_image_header":
-                address.setPointer(0, __dyld_get_image_header);
-                return 1;
+                return __dyld_get_image_header;
             case "__dyld_get_image_slide":
-                address.setPointer(0, __dyld_get_image_slide);
-                return 1;
+                return __dyld_get_image_slide;
             case "__dyld_get_image_vmaddr_slide":
-                address.setPointer(0, __dyld_get_image_vmaddr_slide);
-                return 1;
+                return __dyld_get_image_vmaddr_slide;
             case "__dyld_image_count":
-                address.setPointer(0, __dyld_image_count);
-                return 1;
+                return __dyld_image_count;
             case "__dyld_dlopen_preflight":
-                address.setPointer(0, __dyld_dlopen_preflight);
-                return 1;
+                return __dyld_dlopen_preflight;
             case "__dyld_dlopen":
-                address.setPointer(0, __dyld_dlopen);
-                return 1;
+                return __dyld_dlopen;
             case "__dyld_dladdr":
-                address.setPointer(0, __dyld_dladdr);
-                return 1;
+                return __dyld_dladdr;
             case "__dyld_dlclose":
-                address.setPointer(0, __dyld_dlclose);
-                return 1;
+                return __dyld_dlclose;
             case "__dyld_dlerror":
-                address.setPointer(0, __dyld_dlerror);
-                return 1;
+                return __dyld_dlerror;
             case "__dyld_dlsym":
-                address.setPointer(0, __dyld_dlsym);
-                return 1;
+                return __dyld_dlsym;
             case "__dyld_register_thread_helpers":
-                address.setPointer(0, __dyld_register_thread_helpers);
-                return 1;
+                return __dyld_register_thread_helpers;
             case "__dyld_image_path_containing_address":
-                address.setPointer(0, __dyld_image_path_containing_address);
-                return 1;
+                return __dyld_image_path_containing_address;
             case "__dyld_register_func_for_remove_image":
-                address.setPointer(0, __dyld_register_func_for_remove_image);
-                return 1;
+                return __dyld_register_func_for_remove_image;
             case "__dyld_find_unwind_sections":
-                address.setPointer(0, __dyld_find_unwind_sections);
-                return 1;
+                return __dyld_find_unwind_sections;
             case "__dyld_register_func_for_add_image":
-                address.setPointer(0, __dyld_register_func_for_add_image);
-                return 1;
+                return __dyld_register_func_for_add_image;
             case "__dyld_dyld_register_image_state_change_handler":
-                address.setPointer(0, __dyld_dyld_register_image_state_change_handler);
-                return 1;
+                return __dyld_dyld_register_image_state_change_handler;
             case "__dyld_fork_child":
-                address.setPointer(0, __dyld_fork_child);
-                return 1;
+                return __dyld_fork_child;
             case "__dyld_shared_cache_some_image_overridden":
-                address.setPointer(0, __dyld_shared_cache_some_image_overridden);
-                return 1;
+                return __dyld_shared_cache_some_image_overridden;
             default:
-                log.info("_dyld_func_lookup name={}, address={}", name, address);
-                break;
+                return null;
         }
-        address.setPointer(0, null);
-        return 0;
     }
 
     private void dlopen(Emulator<?> emulator, String path, int mode) {
@@ -650,6 +639,13 @@ public class Dyld64 extends Dyld {
             }
             context.setStackPointer(pointer);
         }
+
+        /**
+         * @return a word that is 0 at first and is there for the calls of pushCalls: what lies on the stack for the return has room
+         */
+        static UnidbgPointer getFreeWord(Emulator<?> emulator) {
+            return emulator.getContext().getStackPointer().share(-0x20, 8);
+        }
     }
 
     private void dlopenFailed(Emulator<?> emulator, String path) {
@@ -704,27 +700,27 @@ public class Dyld64 extends Dyld {
         return calls;
     }
 
-    private final Map<Integer, Supplier<long[]>> initCalls = new HashMap<>();
-    private int lastInitCalls;
-    private final UnidbgPointer callNextInitializer;
+    private final Map<Integer, Supplier<long[]>> nextCalls = new HashMap<>();
+    private int lastNextCalls;
+    private final UnidbgPointer callNext;
 
     /**
-     * @param initializers gives the initializers of a module one after the other
+     * @param calls gives one after the other, when the one before has returned, and null after the last one
      * @return the call of a function that has the next one of them called right after it, and then this again
      */
-    private long[] createNextCall(Supplier<long[]> initializers) {
-        initCalls.put(++lastInitCalls, initializers);
-        return new long[]{callNextInitializer.peer, lastInitCalls};
+    final long[] createNextCall(Supplier<long[]> calls) {
+        nextCalls.put(++lastNextCalls, calls);
+        return new long[]{callNext.peer, lastNextCalls};
     }
 
-    private void callNextInitializer(Emulator<?> emulator) {
+    private void callNext(Emulator<?> emulator) {
         EditableArm64RegisterContext context = emulator.getContext();
         int id = context.getIntArg(0);
-        long[] call = initCalls.get(id).get();
+        long[] call = nextCalls.get(id).get();
         if (call == null) {
-            initCalls.remove(id);
+            nextCalls.remove(id);
         } else {
-            Pointer pointer = pushCall(context.getStackPointer(), callNextInitializer.peer, id);
+            Pointer pointer = pushCall(context.getStackPointer(), callNext.peer, id);
             context.setStackPointer(pushCall(pointer, call));
         }
     }

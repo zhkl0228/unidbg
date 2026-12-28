@@ -739,7 +739,8 @@ public final class PortSpace implements Mach {
         return KERN_SUCCESS;
     }
 
-    private static final int MPO_KNOWN = MPO_CONTEXT_AS_GUARD | MPO_QLIMIT | MPO_TEMPOWNER | MPO_IMPORTANCE_RECEIVER | MPO_INSERT_SEND_RIGHT | MPO_STRICT;
+    /** Of which a connection port only differs in who may send to it. */
+    private static final int MPO_KNOWN = MPO_CONTEXT_AS_GUARD | MPO_QLIMIT | MPO_TEMPOWNER | MPO_IMPORTANCE_RECEIVER | MPO_INSERT_SEND_RIGHT | MPO_STRICT | MPO_CONNECTION_PORT;
 
     /**
      * mach_port_construct

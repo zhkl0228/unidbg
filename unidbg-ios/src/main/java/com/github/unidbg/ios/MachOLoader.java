@@ -731,7 +731,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * @return the version of the SDK that the image was built with, as a load command has it, or 0 when it does not tell
      */
-    private static int getSdkVersion(MachO machO) {
+    static int getSdkVersion(MachO machO) {
         return getVersion(machO, MachO.VersionMinCommand::sdk, MachO.BuildVersionCommand::sdk);
     }
 
@@ -1932,6 +1932,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                                     dd.setPointer(0, dyldLazyBinder);
                                     dd.setPointer(emulator.getPointerSize(), dyldFuncLookup);
                                 }
+                            } else if ("__dyld4".equals(section.sectName())) { // of the shared cache since iOS 15
+                                ((SharedCacheDyld4) emulator.getDlfcn()).connect(UnidbgPointer.pointer(emulator, module.base + section.addr()));
                             }
                         }
                     }
@@ -2213,7 +2215,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * What dyld makes the thunk of the thread local variables: it gives their address in the current thread.
      */
-    private UnidbgPointer getTlvBootstrap() {
+    final UnidbgPointer getTlvBootstrap() {
         if (tlvBootstrap == null) {
             tlvBootstrap = emulator.getSvcMemory().registerSvc(new Arm64Svc("tlv_bootstrap") {
                 @Override

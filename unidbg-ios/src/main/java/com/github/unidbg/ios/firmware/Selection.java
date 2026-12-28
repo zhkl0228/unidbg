@@ -12,8 +12,11 @@ import java.util.Map;
  */
 final class Selection {
 
+    static final String CACHE_DIRECTORY = "System/Library/Caches/com.apple.dyld";
+    private static final String CACHE = "dyld_shared_cache_arm64";
+
     private static final String[] PATHS = {
-            "System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64",
+            CACHE_DIRECTORY + "/" + CACHE,
             Firmware.SYSTEM_VERSION,
             "System/Library/ColorSync",
             "System/Library/CoreServices/CoreGlyphs.bundle", // the symbols of UIImage since iOS 13
@@ -68,6 +71,20 @@ final class Selection {
      */
     void add(String source, String target) {
         sources.put(target, source);
+    }
+
+    /**
+     * Since iOS 15 the cache has more files. That with the names of what the libraries do not export is left out.
+     *
+     * @param names of the files in its directory
+     */
+    void addCacheFiles(List<String> names) {
+        for (String name : names) {
+            if (name.startsWith(CACHE + ".") && !name.endsWith(".symbols")) {
+                String path = CACHE_DIRECTORY + "/" + name;
+                add(path, path);
+            }
+        }
     }
 
     /**

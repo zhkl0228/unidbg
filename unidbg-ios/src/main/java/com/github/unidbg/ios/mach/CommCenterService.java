@@ -31,7 +31,8 @@ public final class CommCenterService extends NsXpcService {
     private static final List<String> TECHNOLOGIES = Arrays.asList("CTRadioAccessTechnologyGPRS", "CTRadioAccessTechnologyEdge",
             "CTRadioAccessTechnologyWCDMA", "CTRadioAccessTechnologyHSDPA", "CTRadioAccessTechnologyHSUPA", null, null, null, null,
             "CTRadioAccessTechnologyCDMA1x", "CTRadioAccessTechnologyCDMAEVDORev0", "CTRadioAccessTechnologyCDMAEVDORevA",
-            "CTRadioAccessTechnologyeHRPD", "CTRadioAccessTechnologyLTE", "CTRadioAccessTechnologyCDMAEVDORevB");
+            "CTRadioAccessTechnologyeHRPD", "CTRadioAccessTechnologyLTE", "CTRadioAccessTechnologyCDMAEVDORevB",
+            "CTRadioAccessTechnologyNRNSA", "CTRadioAccessTechnologyNR");
 
     private static final int SIGNAL_BARS = 4; // of 4
 
@@ -70,10 +71,10 @@ public final class CommCenterService extends NsXpcService {
                 return withoutError(telephony.getIsoCountryCode());
             case "copyMobileSubscriberNetworkCode:completion:":
                 return withoutError(telephony.getMobileNetworkCode());
-            case "getDataMode:completion:": {
-                String technology = telephony.getRadioAccessTechnology();
-                return withoutError(technology == null ? null : TECHNOLOGIES.indexOf(technology) + 1);
-            }
+            case "getDataMode:completion:":
+                return withoutError(telephony.getRadioAccessTechnology() == null ? null : getDataMode());
+            case "getDataStatus:completion:": // since iOS 15
+                return withoutError(createDataStatus());
             case "getCurrentRat:completion:": // since iOS 14
                 return withoutError(telephony.getRadioAccessTechnology());
             case "getPublicSignalStrength:completion:":
@@ -91,6 +92,24 @@ public final class CommCenterService extends NsXpcService {
 
     private static List<?> withoutError(Object value) {
         return Arrays.asList(value, null);
+    }
+
+    /**
+     * @return 0 without a connection
+     */
+    private int getDataMode() {
+        String technology = telephony.getRadioAccessTechnology();
+        return technology == null ? 0 : TECHNOLOGIES.indexOf(technology) + 1;
+    }
+
+    private static final int ATTACHED = 1, IN_HOME_COUNTRY = 1 << 2, CELLULAR_DATA_POSSIBLE = 1 << 4, DATA_SIM = 1 << 6;
+
+    private Map<String, Object> createDataStatus() {
+        int mode = getDataMode();
+        Map<String, Object> status = createObject("CTDataStatus");
+        status.put("DataStatusFlags", mode == 0 ? DATA_SIM : ATTACHED | IN_HOME_COUNTRY | CELLULAR_DATA_POSSIBLE | DATA_SIM);
+        status.put("dataMode", mode);
+        return status;
     }
 
     private static Map<String, Object> createDescriptors() {

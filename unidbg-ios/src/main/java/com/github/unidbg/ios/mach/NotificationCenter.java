@@ -42,6 +42,7 @@ public final class NotificationCenter implements MachService {
     private static final int LATER_FIRST_ID = 78945000; // of iOS 12
     private static final int LATER_ID_OFFSET = 683; // from there to the same one of iOS 11
     private static final int LATER_ID = FIRST_ID + 23; // the first of them in iOS 11
+    private static final int LATER_FIRST_ID_15 = 1000; // of iOS 15
 
     private static final int LATER_CHECK = LATER_FIRST_ID + 2;
     private static final int LATER_SUSPEND = LATER_FIRST_ID + 4;
@@ -147,7 +148,8 @@ public final class NotificationCenter implements MachService {
 
     @Override
     public MachMessage handle(MachMessage request) {
-        switch (request.id) { // those without arguments
+        int id = getId(request);
+        switch (id) { // those without arguments
             case LATER_CHECK_IN:
                 return request.createReply(Mach.KERN_SUCCESS, IPC_VERSION, PID, NOTIFY_STATUS_OK);
             case LATER_GENERATE_COMMON_PORT:
@@ -155,10 +157,17 @@ public final class NotificationCenter implements MachService {
                 commonPort.makeSend(); // which stays here
                 return request.createReply(new PortRight(commonPort, Mach.MACH_MSG_TYPE_MOVE_RECEIVE), NOTIFY_STATUS_OK);
         }
-        if (request.id >= FIRST_ID && request.id < LATER_ID) {
-            return handleFirst(request);
+        return id < FIRST_ID ? handleLater(request, id, request.getArguments()) : handleFirst(request);
+    }
+
+    /**
+     * @return the one that it has in iOS 12, if it is of the later ones
+     */
+    private static int getId(MachMessage request) {
+        if (request.id < LATER_FIRST_ID) {
+            return request.id - LATER_FIRST_ID_15 + LATER_FIRST_ID;
         }
-        return handleLater(request, request.id < FIRST_ID ? request.id : request.id - LATER_ID_OFFSET, request.getArguments());
+        return request.id < LATER_ID ? request.id : request.id - LATER_ID_OFFSET;
     }
 
     private static String readName(MachMessage request, ByteBuffer arguments) {

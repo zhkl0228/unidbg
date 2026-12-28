@@ -1,5 +1,6 @@
 package com.github.unidbg.ios;
 
+import com.dd.plist.NSDictionary;
 import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.LongJumpException;
@@ -960,6 +961,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int CS_OPS_CDHASH = 5; /* get code directory hash */
     private static final int CS_OPS_ENTITLEMENTS_BLOB = 7; /* get entitlements blob */
     private static final int CS_OPS_IDENTITY = 11; /* get codesign identity */
+    private static final int CS_OPS_DER_ENTITLEMENTS_BLOB = 16; /* get der entitlements blob */
 
     private int csops(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
@@ -983,6 +985,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         } else if (op == CS_OPS_ENTITLEMENTS_BLOB) {
             byte[] entitlements = getEntitlements(emulator);
             return entitlements == null ? copyBlob(0, new byte[0], addr, length) : copyBlob(CS_MAGIC_EMBEDDED_ENTITLEMENTS, entitlements, addr, length);
+        } else if (op == CS_OPS_DER_ENTITLEMENTS_BLOB) {
+            NSDictionary entitlements = parseEntitlements(emulator);
+            return entitlements.isEmpty() ? copyBlob(0, new byte[0], addr, length) : copyBlob(CS_MAGIC_EMBEDDED_DER_ENTITLEMENTS, DerEntitlements.encode(entitlements), addr, length);
         } else if (op == CS_OPS_IDENTITY) {
             String identifier = getSigningIdentifier(emulator);
             return identifier == null ? -UnixEmulator.ENOENT : copyBlob(0, (identifier + '\0').getBytes(StandardCharsets.UTF_8), addr, length);
@@ -997,6 +1002,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     }
 
     private static final int CS_MAGIC_EMBEDDED_ENTITLEMENTS = 0xfade7171;
+    private static final int CS_MAGIC_EMBEDDED_DER_ENTITLEMENTS = 0xfade7172;
     private static final int BLOB_HEADER_SIZE = 8; // magic and length, both big endian
 
     /**
@@ -1829,6 +1835,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int PTHREAD_FEATURE_KEVENT_9 = 0x20; /* that of iOS 9 */
     private static final int PTHREAD_FEATURE_KEVENT = 0x40; /* supports direct kevent delivery */
     private static final int PTHREAD_FEATURE_WORKLOOP = 0x80; /* supports workloops */
+    private static final int PTHREAD_FEATURE_COOPERATIVE_WORKQ = 0x100; /* supports a cooperative workqueue pool */
     private static final int PTHREAD_FEATURE_QOS_DEFAULT = 0x40000000; /* the kernel supports QOS_CLASS_DEFAULT */
     private static final int PTHREAD_FEATURES = PTHREAD_FEATURE_DISPATCHFUNC | PTHREAD_FEATURE_FINEPRIO | PTHREAD_FEATURE_BSDTHREADCTL | PTHREAD_FEATURE_SETSELF |
             PTHREAD_FEATURE_QOS_MAINTENANCE | PTHREAD_FEATURE_QOS_DEFAULT;
@@ -1844,8 +1851,13 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 return PTHREAD_FEATURES | PTHREAD_FEATURE_KEVENT_9;
             case 10:
                 return PTHREAD_FEATURES | PTHREAD_FEATURE_KEVENT;
-            default:
+            case 11:
+            case 12:
+            case 13:
+            case 14:
                 return PTHREAD_FEATURES | PTHREAD_FEATURE_KEVENT | PTHREAD_FEATURE_WORKLOOP;
+            default:
+                return PTHREAD_FEATURES | PTHREAD_FEATURE_KEVENT | PTHREAD_FEATURE_WORKLOOP | PTHREAD_FEATURE_COOPERATIVE_WORKQ;
         }
     }
 
@@ -2249,6 +2261,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int WQOPS_THREAD_RETURN = 4; /* parks the thread back into the kernel */
     private static final int WQOPS_QUEUE_NEWSPISUPP = 0x10; /* this is to check for newer SPI support */
     private static final int WQOPS_QUEUE_REQTHREADS = 0x20; /* request number of threads of a prio */
+    private static final int WQOPS_QUEUE_REQTHREADS2 = 0x30; /* the same for the cooperative pool, since iOS 15 */
     private static final int WQOPS_THREAD_KEVENT_RETURN = 0x40; /* parks the thread after delivering the passed kevent array */
     private static final int WQOPS_SET_EVENT_MANAGER_PRIORITY = 0x80; /* max() in the provided priority in the the priority of the event manager */
     private static final int WQOPS_THREAD_WORKLOOP_RETURN = 0x100; /* parks the thread after delivering the passed kevent array */
@@ -2278,7 +2291,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             case WQOPS_SHOULD_NARROW: // no: a thread is made for every request
                 return 0;
             case WQOPS_QUEUE_REQTHREADS:
-                return workqueue.requestThreads(arg2, arg3);
+            case WQOPS_QUEUE_REQTHREADS2:
+                return workqueue.requestThreads(arg2, arg3, options == WQOPS_QUEUE_REQTHREADS2);
             case WQOPS_THREAD_RETURN:
             case WQOPS_THREAD_KEVENT_RETURN:
             case WQOPS_THREAD_WORKLOOP_RETURN:

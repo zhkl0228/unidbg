@@ -68,33 +68,40 @@ public final class FileImage {
         }
     }
 
-    private int getOffset(long address) {
-        return cache == null ? module.virtualMemoryAddressToFileOffset(address) : cache.getOffset(address);
+    /**
+     * @return the file with this address, from there on
+     */
+    private ByteBuffer getBuffer(long address) {
+        return cache == null ? getBuffer(module.virtualMemoryAddressToFileOffset(address)) : cache.getBuffer(address);
+    }
+
+    private ByteBuffer getBuffer(int offset) {
+        ByteBuffer buffer = this.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        buffer.position(offset);
+        return buffer;
     }
 
     public int readInt(long address) {
-        return buffer.getInt(getOffset(address));
+        return getBuffer(address).getInt();
     }
 
     public String readCString(long address) {
-        return readCStringAt(getOffset(address));
+        return readCString(getBuffer(address));
     }
 
-    private String readCStringAt(int offset) {
-        int end = offset;
+    private static String readCString(ByteBuffer buffer) {
+        int begin = buffer.position(), end = begin;
         while (buffer.get(end) != 0) {
             end++;
         }
-        byte[] data = new byte[end - offset];
-        ByteBuffer string = buffer.duplicate();
-        string.position(offset);
-        string.get(data);
+        byte[] data = new byte[end - begin];
+        buffer.get(data);
         return new String(data, StandardCharsets.UTF_8);
     }
 
     /** The target of the rebase at the address. */
     public long readRebase(long address) {
-        long raw = buffer.getLong(getOffset(address));
+        long raw = getBuffer(address).getLong();
         if (cache != null) {
             return cache.decodePointer(address, raw);
         }
@@ -125,7 +132,7 @@ public final class FileImage {
         if (pointerFormat == 0) {
             return module.findSymbolNameByAddress(module.base + address);
         }
-        long raw = buffer.getLong(getOffset(address));
+        long raw = getBuffer(address).getLong();
         if (!isBind(raw)) {
             return null;
         }
@@ -134,7 +141,7 @@ public final class FileImage {
         boolean ordinal24 = isPtr64Format() || pointerFormat == FixupChains.DYLD_CHAINED_PTR_ARM64E_USERLAND24;
         int ordinal = (int) (raw & (ordinal24 ? 0xffffff : 0xffff));
         int nameOffset = buffer.getInt(importsOffset + 4 * ordinal) >>> 9; // dyld_chained_import: lib_ordinal 8, weak_import 1, name_offset 23
-        return readCStringAt(symbolsOffset + nameOffset);
+        return readCString(getBuffer(symbolsOffset + nameOffset));
     }
 
     private boolean isPtr64Format() {

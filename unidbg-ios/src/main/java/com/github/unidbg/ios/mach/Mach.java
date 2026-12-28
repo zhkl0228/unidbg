@@ -64,6 +64,7 @@ public interface Mach {
     int MPO_IMPORTANCE_RECEIVER = 0x08; /* Mark the port as importance receiver */
     int MPO_INSERT_SEND_RIGHT = 0x10; /* Insert a send right for the port */
     int MPO_STRICT = 0x20; /* Apply strict guarding for port */
+    int MPO_CONNECTION_PORT = 0x800; /* Derive new peer connection port from a given service port */
 
     int MACH_MSG_TYPE_MOVE_RECEIVE = 16; /* Must hold receive rights */
     int MACH_MSG_TYPE_MOVE_SEND = 17; /* Must hold send rights */

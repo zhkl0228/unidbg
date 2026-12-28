@@ -27,10 +27,28 @@ public final class RenderServer implements MachService {
     private static final int DELETE_CLIENT = 40204;
     private static final int SET_FENCE = 40207; // up to iOS 9, by a number instead of a port
     private static final int SET_FENCE_AND_WAIT = 40211; // since iOS 12, and since iOS 14 the one that takes a context from its fences
-    private static final int APPLY_FENCES = 40210, GET_MAX_SURFACE_SIZE = 40263; // since iOS 14
+    private static final int APPLY_FENCES = 40210; // since iOS 14
+
+    private static final int FIRST_VERSION = 7;
+    private static final int NONE = 0; // for what no client of the version asks for
+    /**
+     * The numbers of those requests that have another one in nearly every version: for the displays, to create the port of a fence,
+     * for the alignment that is needed, and for the largest surface. Up to iOS 13 the message that sets such a fence is the one after
+     * that which creates it.
+     */
+    private static final int[][] NUMBERS = {
+            {40218, 40208, NONE, NONE},
+            {40223, 40208, NONE, NONE},
+            {40226, 40208, 40233, NONE},
+            {40225, 40207, 40232, NONE},
+            {40225, 40208, 40234, NONE},
+            {40231, 40209, 40241, NONE},
+            {40232, 40209, 40245, NONE},
+            {40231, 40209, 40244, 40263},
+            {40231, 40209, 40249, 40269},
+    };
 
     private static final int DISPLAY_OFFSET = 1; // from the request for the displays to the one for one display
-    private static final int NO_ALIGNMENT = 0; // which up to iOS 8 no client asks for
     private static final int NEEDED_ALIGNMENT = 4;
 
     private static final int DISPLAY_ID = 1;
@@ -39,6 +57,7 @@ public final class RenderServer implements MachService {
     private static final int PANEL_MODE_9 = 1; // up to iOS 9, where a mode is a number
 
     private final int systemVersion;
+    private final int getDisplays, createFencePort, getNeededAlignment, getMaxSurfaceSize;
     private int lastContext;
     private int lastFence;
 
@@ -47,51 +66,11 @@ public final class RenderServer implements MachService {
      */
     public RenderServer(int systemVersion) {
         this.systemVersion = systemVersion;
-    }
-
-    private int getDisplaysId() {
-        switch (systemVersion) {
-            case 7:
-                return 40218;
-            case 8:
-                return 40223;
-            case 9:
-                return 40226;
-            case 10:
-            case 11:
-                return 40225;
-            case 13:
-                return 40232;
-            default:
-                return 40231;
-        }
-    }
-
-    /**
-     * Up to iOS 13 the next one is the message that sets such a fence.
-     */
-    private int getCreateFencePortId() {
-        return systemVersion == 10 ? 40207 : systemVersion < 12 ? 40208 : 40209;
-    }
-
-    private int getNeededAlignmentId() {
-        switch (systemVersion) {
-            case 7:
-            case 8:
-                return NO_ALIGNMENT;
-            case 9:
-                return 40233;
-            case 10:
-                return 40232;
-            case 11:
-                return 40234;
-            case 12:
-                return 40241;
-            case 13:
-                return 40245;
-            default:
-                return 40244;
-        }
+        int[] numbers = NUMBERS[systemVersion - FIRST_VERSION];
+        getDisplays = numbers[0];
+        createFencePort = numbers[1];
+        getNeededAlignment = numbers[2];
+        getMaxSurfaceSize = numbers[3];
     }
 
     @Override
@@ -103,25 +82,25 @@ public final class RenderServer implements MachService {
         if (request.id == REGISTER_CLIENT || request.id == REGISTER_CLIENT_WITH_OPTIONS) {
             return request.createReply(new MachPort("render context", new RenderContext(this, request)).makeSend(), ++lastContext, PID);
         }
-        if (request.id == getCreateFencePortId()) { // to have what several clients draw appear at once
+        if (request.id == createFencePort) { // to have what several clients draw appear at once
             PortRight fence = new MachPort("render fence", null).makeSend();
             return systemVersion < 14 ? request.createReply(fence) : request.createReply(fence, ++lastFence, 0); // a number of 64 bits
         }
-        if (request.id == DELETE_CLIENT || systemVersion < 14 && request.id == getCreateFencePortId() + 1 || systemVersion < 10 && request.id == SET_FENCE) {
+        if (request.id == DELETE_CLIENT || systemVersion < 14 && request.id == createFencePort + 1 || systemVersion < 10 && request.id == SET_FENCE) {
             request.releaseDescriptors();
             return null; // which nobody waits for: nothing is drawn, with a fence or without
         }
-        if (request.id == getNeededAlignmentId()) {
+        if (request.id == getNeededAlignment) {
             return request.createReply(Mach.KERN_SUCCESS, NEEDED_ALIGNMENT);
         }
         if (systemVersion >= 14 && request.id == APPLY_FENCES) {
             request.releaseDescriptors();
             return request.createReply(new byte[2][0], 0, 0); // none of the fences was there before, with the contexts that have it
         }
-        if (systemVersion >= 14 && request.id == GET_MAX_SURFACE_SIZE) {
+        if (request.id == getMaxSurfaceSize) {
             return request.createReply(Mach.KERN_FAILURE); // the app asks IOSurface itself then
         }
-        switch (request.id - getDisplaysId()) {
+        switch (request.id - getDisplays) {
             case 0: {
                 byte[] displays = new NSArray(describeDisplay()).toXMLPropertyList().getBytes(StandardCharsets.UTF_8);
                 return request.createReply(new byte[][]{displays}, displays.length);
@@ -152,8 +131,10 @@ public final class RenderServer implements MachService {
                 return 196;
             case 13:
                 return 208;
-            default:
+            case 14:
                 return 232;
+            default:
+                return 248;
         }
     }
 
@@ -186,7 +167,12 @@ public final class RenderServer implements MachService {
         body.putInt(0); // external, overscanned, can be cloned, is cloned, has extended colors
         body.putInt(0).putInt(0); // a tag and the process it is for
         body.putFloat(1).putFloat(1).putInt(1); // how much of it is seen, without an adjustment
-        body.putDouble(Screen.FRAME_DURATION).putDouble(Screen.FRAME_DURATION).putInt(1); // which no frame is shorter than
+        for (int i = 0; i < (systemVersion < 15 ? 2 : 3); i++) {
+            body.putDouble(Screen.FRAME_DURATION); // of a refresh, a heartbeat, and a refresh of the hardware
+        }
+        for (int i = 0; i < (systemVersion < 15 ? 1 : 2); i++) {
+            body.putInt(1); // of how many of them a frame takes at least, and the preferred number
+        }
         if (systemVersion >= 11) {
             body.putInt(0); // the native orientation
         }

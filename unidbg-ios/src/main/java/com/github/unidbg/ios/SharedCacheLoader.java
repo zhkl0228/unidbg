@@ -6,6 +6,7 @@ import com.github.unidbg.arm.ARM;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.struct.sysctl.DyldAllImageInfos64;
 import com.github.unidbg.memory.MemRegion;
+import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.LibraryFile;
 import com.github.unidbg.unix.UnixSyscallHandler;
@@ -55,6 +56,10 @@ final class SharedCacheLoader extends MachOLoader {
         cache.write(backend);
         syscallHandler.setEnableThreadDispatcher(true); // CoreFoundation waits for replies that another thread of the process sends
         ((DarwinSyscallHandler) syscallHandler).startServices(emulator);
+    }
+
+    Dyld createDyld(SvcMemory svcMemory) {
+        return version.major < 15 ? new SharedCacheDyld(this, svcMemory) : new SharedCacheDyld4(this, svcMemory);
     }
 
     @Override
@@ -111,6 +116,21 @@ final class SharedCacheLoader extends MachOLoader {
         }
     }
 
+    /**
+     * @return what the cache has prepared for the libobjc in it
+     */
+    ObjcOptimizations createObjcOptimizations() {
+        MachOModule module = (MachOModule) findModule("libobjc.A.dylib");
+        return new ObjcOptimizations(emulator, cache, module.objcSections.get("__objc_opt_ro").addr());
+    }
+
+    /**
+     * @return the version of iOS that its images are of, as Mach-O files have it
+     */
+    int getCacheVersion() {
+        return cache.getSystemVersion();
+    }
+
     long getCacheAddress() {
         return cache.mappings.get(0).address;
     }
@@ -127,9 +147,8 @@ final class SharedCacheLoader extends MachOLoader {
         infos.sharedCacheBaseAddress = getCacheAddress();
     }
 
-    boolean isCode(long begin, long end) {
-        DyldSharedCache.Mapping code = cache.mappings.get(0);
-        return begin >= code.address && end <= code.address + code.size;
+    boolean isImmutable(long begin, long end) {
+        return cache.isImmutable(begin, end);
     }
 
     long getCacheSize() {
@@ -239,10 +258,9 @@ final class SharedCacheLoader extends MachOLoader {
      * Makes a module of an image that is mapped and bound already.
      */
     private MachOModule loadImage(SharedCacheImage libraryFile, boolean loadNeeded) throws IOException {
-        ByteBuffer buffer = libraryFile.mapBuffer();
-        MachO machO = new MachO(new ByteBufferKaitaiStream(buffer));
+        MachO machO = new MachO(new ByteBufferKaitaiStream(libraryFile.mapBuffer()));
         ImageLayout layout = scanLoadCommands(libraryFile, machO);
-        MappedImage image = new MappedImage(libraryFile, buffer, 0, layout.dyId);
+        MappedImage image = new MappedImage(libraryFile, cache.getBuffer(getLinkEditAddress(machO)), 0, layout.dyId);
         mapImage(image, machO);
 
         Map<String, Module> exportModules = loadExportModules(log, libraryFile, layout.dyId, image.exportDylibs, Collections.emptySet());
@@ -250,10 +268,40 @@ final class SharedCacheLoader extends MachOLoader {
         List<NeedLibrary> lazyLoadNeededList = loadNeeded ? loadNeededLibraries(log, libraryFile, layout.dyId, image.neededList, Collections.emptySet(), neededLibraries) : image.neededList;
         MachOModule module = createModule(machO, layout, image, layout.size, false, neededLibraries, lazyLoadNeededList, new LinkedHashMap<>(), exportModules);
         module.indirectSymbolBound = true;
+        if (version.major >= 15) {
+            setThreadLocalThunks(machO);
+        }
         addModule(module, layout.dylibPath, false, layout.subModule);
         onSystemModuleLoaded(module);
         notifyModuleLoaded(module);
         return module;
+    }
+
+    /**
+     * dyld does so itself since iOS 15, and libdyld before.
+     */
+    private void setThreadLocalThunks(MachO machO) {
+        for (MachO.LoadCommand command : machO.loadCommands()) {
+            if (command.type() == MachO.LoadCommandType.SEGMENT_64) {
+                for (MachO.SegmentCommand64.Section64 section : ((MachO.SegmentCommand64) command.body()).sections()) {
+                    if ("__thread_vars".equals(section.sectName())) {
+                        UnidbgPointer variables = Objects.requireNonNull(UnidbgPointer.pointer(emulator, section.addr()));
+                        for (long offset = 0; offset < section.size(); offset += 24) { // the thunk, a key and the offset of the variable
+                            variables.setPointer(offset, getTlvBootstrap());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * @return of the symbols, which are in another file than the load commands since iOS 15
+     */
+    private static long getLinkEditAddress(MachO machO) {
+        return machO.loadCommands().stream().filter(command -> command.type() == MachO.LoadCommandType.SEGMENT_64)
+                .map(command -> (MachO.SegmentCommand64) command.body()).filter(segment -> "__LINKEDIT".equals(segment.segname()))
+                .findFirst().orElseThrow(IllegalStateException::new).vmaddr();
     }
 
     /**

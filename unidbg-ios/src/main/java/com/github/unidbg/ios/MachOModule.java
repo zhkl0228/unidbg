@@ -266,7 +266,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
             strings.position((int) symtabCommand.strOff());
             ByteBuffer strBuffer = strings.slice();
             try (ByteBufferKaitaiStream io = new ByteBufferKaitaiStream(strBuffer)) {
-                for (MachO.SymtabCommand.Nlist nlist : symtabCommand.symbols()) {
+                for (MachO.SymtabCommand.Nlist nlist : readSymbols()) {
                     int type = nlist.type() & N_TYPE;
                     if (nlist.un() == 0) {
                         continue;
@@ -693,6 +693,13 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         return emulateFunction(emulator, base + offset, args);
     }
 
+    /**
+     * The symbols of a library in the dyld shared cache can be in another file than the load command that tells of them.
+     */
+    private List<MachO.SymtabCommand.Nlist> readSymbols() {
+        return symtabCommand.symbols(new ByteBufferKaitaiStream(buffer.duplicate()));
+    }
+
     MachOSymbol getSymbolByIndex(int index) {
         ByteBuffer strings = buffer.duplicate();
         strings.limit((int) (symtabCommand.strOff() + symtabCommand.strSize()));
@@ -700,7 +707,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         ByteBuffer strBuffer = strings.slice();
 
         try (ByteBufferKaitaiStream io = new ByteBufferKaitaiStream(strBuffer)) {
-            MachO.SymtabCommand.Nlist nlist = symtabCommand.symbols().get(index);
+            MachO.SymtabCommand.Nlist nlist = readSymbols().get(index);
             strBuffer.position((int) nlist.un());
             String symbolName = new String(io.readBytesTerm(0, false, true, true), StandardCharsets.US_ASCII);
             return new MachOSymbol(this, nlist, symbolName);
@@ -808,7 +815,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
             return null;
         }
 
-        List<MachO.SymtabCommand.Nlist> symbols = symtabCommand.symbols();
+        List<MachO.SymtabCommand.Nlist> symbols = readSymbols();
         MachO.SymtabCommand.Nlist bestSymbol = null;
 
         // first walk all global symbols

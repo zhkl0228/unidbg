@@ -341,6 +341,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         syscalls.put("flock", (e, arguments) -> locks.flock(fdMap.get(arguments.getInt(0)), arguments.getInt(1)));
         guards = new DescriptorGuards(this, emulator, fdMap);
         guards.addTo(syscalls);
+        syscalls.put("objc_bp_assist_cfg_np", (e, arguments) -> 0); // libobjc tells the processor how to predict the branch of objc_msgSend
     }
 
     /**
@@ -1759,7 +1760,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             case CaptiveService.SERVICE_NAME:
                 return new MachPort(name, new CaptiveService());
             case NetworkExtensionService.SERVICE_NAME:
-                return new MachPort(name, new NetworkExtensionService(parseEntitlements(emulator)));
+                return new MachPort(name, new NetworkExtensionService(parseEntitlements(emulator), MachOLoader.getSdkVersion(((MachOLoader) emulator.getMemory()).executableModule.machO)));
             case RenderServer.SERVICE_NAME:
                 return new MachPort(name, new RenderServer(systemVersion));
             case DisplayService.SERVICE_NAME:
@@ -1816,7 +1817,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
     }
 
-    private NSDictionary parseEntitlements(Emulator<?> emulator) {
+    final NSDictionary parseEntitlements(Emulator<?> emulator) {
         byte[] entitlements = getEntitlements(emulator);
         if (entitlements == null) {
             return new NSDictionary();

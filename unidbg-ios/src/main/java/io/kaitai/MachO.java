@@ -4202,10 +4202,9 @@ public class MachO extends KaitaiStruct {
             public MachO.SymtabCommand _parent() { return _parent; }
         }
         private ArrayList<Nlist> symbols;
-        public ArrayList<Nlist> symbols() {
+        public ArrayList<Nlist> symbols(KaitaiStream io) {
             if (this.symbols != null)
                 return this.symbols;
-            KaitaiStream io = _root._io();
             long _pos = io.pos();
             io.seek(symOff());
             this.symbols = new ArrayList<Nlist>();

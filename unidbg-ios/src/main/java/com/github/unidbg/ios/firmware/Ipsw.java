@@ -123,7 +123,9 @@ final class Ipsw implements SystemPackage {
 
     private static void copy(ApfsVolume volume, Path directory, String action) throws IOException {
         List<FileCopy> files = new ArrayList<>();
-        for (Map.Entry<String, String> source : new Selection().getSources().entrySet()) {
+        Selection selection = new Selection();
+        selection.addCacheFiles(volume.list(volume.find(Selection.CACHE_DIRECTORY)));
+        for (Map.Entry<String, String> source : selection.getSources().entrySet()) {
             addFiles(volume, source.getValue(), directory.resolve(source.getKey()), files);
         }
         files.sort(Comparator.comparingLong(file -> file.position));

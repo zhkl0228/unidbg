@@ -16,6 +16,7 @@ final class Scene {
     private static final int CLASS = 1; // the setting of any scene
     private static final long PORTRAIT = 1;
     private static final long ACTIVATE = 1; // what the app does with its scene
+    private static final long ENCODED = 2, PLAIN = 3, ARCHIVED = 4; // how a setting is written, which it tells since iOS 15
 
     private final int systemVersion;
 
@@ -85,9 +86,10 @@ final class Scene {
         List<Object> settings = new ArrayList<>();
         int number = 2;
         if (systemVersion >= 11) {
-            settings.add(Arrays.asList(unsigned(number++), createDisplaySetting()));
+            settings.add(createDisplaySetting(number++));
         }
-        settings.add(Arrays.asList(unsigned(number++), KeyedArchive.ofRect(Screen.WIDTH / Screen.SCALE, Screen.HEIGHT / Screen.SCALE), false));
+        byte[] frame = KeyedArchive.ofRect(Screen.WIDTH / Screen.SCALE, Screen.HEIGHT / Screen.SCALE);
+        settings.add(Arrays.asList(unsigned(number++), frame, systemVersion < 15 ? (Object) false : ARCHIVED));
         settings.add(createSetting(number++, 1d)); // the level
         settings.add(createSetting(number, PORTRAIT));
         Map<String, Object> other = createObject("BSMutableSettings");
@@ -107,8 +109,8 @@ final class Scene {
         return Arrays.asList(unsigned(number), true);
     }
 
-    private static List<Object> createSetting(int number, Object value) {
-        return Arrays.asList(unsigned(number), value, true);
+    private List<Object> createSetting(int number, Object value) {
+        return Arrays.asList(unsigned(number), value, systemVersion < 15 ? (Object) true : PLAIN);
     }
 
     private Map<String, Object> createDisplay() {
@@ -129,15 +131,18 @@ final class Scene {
         return display;
     }
 
-    private Map<String, Object> createDisplaySetting() {
+    private List<Object> createDisplaySetting(int number) {
         Map<String, Object> configuration = createDisplayConfiguration();
         if (systemVersion < 13) {
-            return configuration;
+            return Arrays.asList(unsigned(number), configuration);
+        }
+        if (systemVersion >= 15) {
+            return Arrays.asList(unsigned(number), configuration, ENCODED);
         }
         Map<String, Object> setting = new LinkedHashMap<>();
         setting.put("__xpcObjectIdentifier", unsigned(1)); // an object with a class
         setting.put("__xpcObjectValue", configuration);
-        return setting;
+        return Arrays.asList(unsigned(number), setting);
     }
 
     Map<String, Object> createDisplayConfiguration() {
