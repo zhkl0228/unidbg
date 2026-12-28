@@ -7,6 +7,7 @@ import com.sun.jna.Pointer;
 
 public abstract class Dyld extends Dlfcn {
 
+    static final int RTLD_NOLOAD = 0x10; /* Do not load what is not loaded yet. */
     static final int RTLD_FIRST = 0x100; /* Mac OS X 10.5 and later */
     static final int RTLD_NEXT = (-1); /* Search subsequent objects. */
     static final int RTLD_DEFAULT = (-2); /* Use default search algorithm. */

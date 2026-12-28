@@ -5,7 +5,8 @@
 #include <pthread.h>
 
 // A library that the program loads itself, for DlopenTest. build_dlopen.sh makes three of this: libdlopen_inner.dylib (INNER),
-// libdlopen_outer.dylib (OUTER), which needs the inner one, and libdlopen.dylib with the tests, that load the outer one.
+// libdlopen_outer.dylib (OUTER), which needs the inner one, and libdlopen.dylib with the tests, that load the outer one. Two more
+// need each other: libdlopen_ring1.dylib and libdlopen_ring2.dylib (RING).
 // A function returns 0, or the line of what was wrong.
 
 @interface Inner : NSObject
@@ -51,6 +52,22 @@ __attribute__((constructor)) static void first(void) {
 
 __attribute__((constructor)) static void second(void) {
   note("inner second");
+}
+
+#elif defined(RING)
+
+#define NAME(prefix, number) prefix##number
+#define COUNT(number) NAME(count, number)
+
+int COUNT(1)(int n);
+int COUNT(2)(int n);
+
+int COUNT(RING)(int n) {
+  return n ? (RING == 1 ? COUNT(2) : COUNT(1))(n - 1) + 1 : 0;
+}
+
+__attribute__((constructor)) static void first(void) {
+  note(RING == 1 ? "ring 1" : "ring 2");
 }
 
 #elif defined(OUTER)
@@ -142,6 +159,34 @@ API int dlopen_errors(void) {
 
 static void *load(void *path) {
   return dlopen(path, RTLD_NOW);
+}
+
+// Only asks for a library, without loading it
+API int dlopen_noload(void) {
+  CHECK(!dlopen("libdlopen_inner.dylib", RTLD_LAZY | RTLD_NOLOAD));
+  const char *error = dlerror();
+  CHECK(error && strstr(error, "libdlopen_inner.dylib"));
+  CHECK(!events[0] && !objc_getClass("Inner"));
+  void *inner = dlopen("libdlopen_inner.dylib", RTLD_LAZY);
+  CHECK(inner && dlopen("libdlopen_inner.dylib", RTLD_LAZY | RTLD_NOLOAD) == inner);
+  NSBundle *bundle = [NSBundle bundleWithPath:@"/System/Library/Frameworks/LocalAuthentication.framework"];
+  CHECK(bundle);
+  CHECK(!objc_getClass("LAContext"));
+  CHECK(!bundle.loaded);
+  CHECK([bundle load]);
+  CHECK(bundle.loaded);
+  CHECK(objc_getClass("LAContext"));
+  return 0;
+}
+
+// Two libraries that need each other
+API int dlopen_ring(void) {
+  void *ring = dlopen("libdlopen_ring1.dylib", RTLD_NOW);
+  CHECK(ring);
+  int (*count)(int) = dlsym(ring, "count1");
+  CHECK(count && count(5) == 5);
+  CHECK(!strcmp(events, "ring 2, ring 1, "));
+  return 0;
 }
 
 // The same on another thread; then the classes are there for everyone

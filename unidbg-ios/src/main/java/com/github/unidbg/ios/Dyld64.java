@@ -562,7 +562,8 @@ public class Dyld64 extends Dyld {
     private void dlopen(Emulator<?> emulator, String path, int mode) {
         Memory memory = emulator.getMemory();
         Collection<Module> loaded = memory.getLoadedModules();
-        Module module = path == null ? null : memory.dlopen(path, false);
+        boolean notLoaded = path != null && (mode & RTLD_NOLOAD) != 0 && loader.findLoaded(path) == null;
+        Module module = path == null || notLoaded ? null : memory.dlopen(path, false);
         List<long[]> calls;
         long ret;
         if (module != null) {
@@ -582,6 +583,9 @@ public class Dyld64 extends Dyld {
             calls = Collections.emptyList();
             if (path == null) {
                 ret = (mode & RTLD_FIRST) != 0 ? RTLD_MAIN_ONLY : RTLD_DEFAULT;
+            } else if (notLoaded) {
+                ret = 0;
+                setError("Library " + path + " is not loaded");
             } else {
                 ret = 0;
                 dlopenFailed(emulator, path);

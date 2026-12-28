@@ -1,5 +1,7 @@
 #include <asl.h>
+#include <crt_externs.h>
 #include <errno.h>
+#include <mach-o/loader.h>
 #include <mach/mach.h>
 #include <notify.h>
 #include <stdarg.h>
@@ -8,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
+#include <uuid/uuid.h>
 
 // What the newer runtimes of Objective-C and Swift ask the system for, and others that are close to it
 
@@ -42,6 +45,22 @@ bool _dyld_is_memory_immutable(const void *address, size_t size) {
   return false;
 }
 
+const struct mach_header *_dyld_get_prog_image_header(void) {
+  return (const struct mach_header *) _NSGetMachExecuteHeader();
+}
+
+bool _dyld_get_image_uuid(const struct mach_header *header, uuid_t uuid) {
+  const struct load_command *command = (const struct load_command *) ((const struct mach_header_64 *) header + 1);
+  for (uint32_t i = 0; i < header->ncmds; i++) {
+    if (command->cmd == LC_UUID) {
+      memcpy(uuid, ((const struct uuid_command *) command)->uuid, sizeof(uuid_t));
+      return true;
+    }
+    command = (const struct load_command *) ((const char *) command + command->cmdsize);
+  }
+  return false;
+}
+
 // There is no cache of all the libraries
 
 const void *_dyld_get_shared_cache_range(size_t *size) {
@@ -50,6 +69,10 @@ const void *_dyld_get_shared_cache_range(size_t *size) {
 
 const char *_dyld_get_objc_selector(const char *name) {
   return NULL;
+}
+
+int _dyld_objc_class_count(void) {
+  return 0;
 }
 
 void _dyld_for_each_objc_class(const char *name, void *block) {

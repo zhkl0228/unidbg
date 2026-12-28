@@ -1178,12 +1178,17 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return exportModules;
     }
 
+    /** The images whose needed libraries are being loaded, and which are no modules yet. */
+    private final Set<String> waitingForLibraries = new HashSet<>();
+
     /**
-     * Loads the libraries the image needs into neededLibraries, and gives the upward ones, which load lazily.
+     * Loads the libraries the image needs into neededLibraries, and gives the upward ones, which load lazily. One that needs the
+     * image itself is upward too, however it is linked.
      */
     List<NeedLibrary> loadNeededLibraries(Logger log, LibraryFile libraryFile, String dyId, List<NeedLibrary> neededList,
                                                   Set<RunPath> runPaths, Map<String, Module> neededLibraries) throws IOException {
         List<NeedLibrary> lazyLoadNeededList = new ArrayList<>();
+        waitingForLibraries.add(dyId);
         for (NeedLibrary library : neededList) {
             String neededLibrary = library.path;
             if (log.isDebugEnabled()) {
@@ -1196,8 +1201,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 neededLibraries.put(FilenameUtils.getBaseName(loaded.name), loaded);
                 continue;
             }
-            if (library.upward) {
-                lazyLoadNeededList.add(library);
+            if (library.upward || waitingForLibraries.contains(FilenameUtils.getName(neededLibrary))) {
+                lazyLoadNeededList.add(new NeedLibrary(neededLibrary, true, library.weak));
                 continue;
             }
             LibraryFile neededLibraryFile = resolveLibrary(libraryFile, neededLibrary, runPaths);
@@ -1212,6 +1217,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 log.info("Module \"{}\" load dependency \"{}\" failed: rpath={}", dyId, neededLibrary, runPaths);
             }
         }
+        waitingForLibraries.remove(dyId);
         return lazyLoadNeededList;
     }
 
@@ -2439,27 +2445,37 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return libraryFile != null;
     }
 
+    private static String followLink(String path) {
+        return "/usr/lib/libSystem.dylib".equals(path) ? LIB_SYSTEM : path;
+    }
+
+    /**
+     * @return null when the library is not loaded
+     */
+    final Module findLoaded(String path) {
+        MachOModule loadedModule = modules.get(FilenameUtils.getName(followLink(path)));
+        if (loadedModule != null) {
+            return loadedModule;
+        }
+        for (Module module : getLoadedModules()) {
+            for (MemRegion memRegion : module.getRegions()) {
+                if (path.equals(memRegion.getName())) {
+                    return module;
+                }
+            }
+        }
+        return null;
+    }
+
     @Override
     public Module dlopen(String path, boolean callInit) {
-        if ("/usr/lib/libSystem.dylib".equals(path)) {
-            path = LIB_SYSTEM;
-        }
-        MachOModule loadedModule = modules.get(FilenameUtils.getName(path));
+        Module loadedModule = findLoaded(path);
         if (loadedModule != null) {
             loadedModule.addReferenceCount();
             return loadedModule;
         }
 
-        for (Module module : getLoadedModules()) {
-            for (MemRegion memRegion : module.getRegions()) {
-                if (path.equals(memRegion.getName())) {
-                    module.addReferenceCount();
-                    return module;
-                }
-            }
-        }
-
-        LibraryFile libraryFile = findSystemLibrary(path);
+        LibraryFile libraryFile = findSystemLibrary(followLink(path));
         if (libraryFile == null) {
             return null;
         }
