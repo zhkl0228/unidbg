@@ -67,6 +67,7 @@ typedef struct kvm {
   int gRunSize;
   int gMaxSlots;
   bool gHasPmuV3;
+  bool gHasPointerAuthentication;
   int hasMultiAddressSpace;
 } *t_kvm;
 
@@ -298,6 +299,10 @@ static t_kvm_cpu create_kvm_cpu(t_kvm kvm) {
   if(kvm->gHasPmuV3) {
     vcpu_init.features[0] |= 1UL << KVM_ARM_VCPU_PMU_V3;
   }
+  // Without them PACGA is an undefined instruction. KVM takes both or none. The keys for addresses stay turned off in SCTLR_EL1
+  if(kvm->gHasPointerAuthentication) {
+    vcpu_init.features[0] |= 1UL << KVM_ARM_VCPU_PTRAUTH_ADDRESS | 1UL << KVM_ARM_VCPU_PTRAUTH_GENERIC;
+  }
   if (ioctl(fd, KVM_ARM_VCPU_INIT, &vcpu_init) == -1) {
     fprintf(stderr, "KVM_ARM_VCPU_INIT failed.\n");
     abort();
@@ -345,6 +350,9 @@ static t_kvm_cpu create_kvm_cpu(t_kvm kvm) {
   // every host but a Cortex-A72 one, and nothing the guest runs reads it
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SP_EL1, CONTROL_ADDRESS));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_MDSCR_EL1, 0));
+  // KVM starts them with a pattern, and the other backends with 0. The libdispatch of iOS 18 takes the first as the number of the CPU
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_TPIDR_EL0, 0));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_TPIDRRO_EL0, 0));
   //HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ID_AA64MMFR0_EL1, 0x5));
   //HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ID_AA64MMFR2_EL1, 0x10000));
 
@@ -410,6 +418,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_nativeInitial
   }
 
   kvm->gHasPmuV3 = ioctl(kvm_open, KVM_CHECK_EXTENSION, KVM_CAP_ARM_PMU_V3) > 0;
+  kvm->gHasPointerAuthentication = ioctl(kvm_open, KVM_CHECK_EXTENSION, KVM_CAP_ARM_PTRAUTH_ADDRESS) > 0 && ioctl(kvm_open, KVM_CHECK_EXTENSION, KVM_CAP_ARM_PTRAUTH_GENERIC) > 0;
   kvm->gRunSize = ioctl(kvm_open, KVM_GET_VCPU_MMAP_SIZE, NULL);
   kvm->gMaxSlots = ioctl(kvm_open, KVM_CHECK_EXTENSION, KVM_CAP_NR_MEMSLOTS);
   kvm->hasMultiAddressSpace = ioctl(kvm_open, KVM_CHECK_EXTENSION, KVM_CAP_MULTI_ADDRESS_SPACE);

@@ -6,6 +6,15 @@ Thumb EL0.
 
 `MemoryHookTest` compares what the read and write hooks see.
 
+## Instructions that the host does not have
+
+- The guest runs on the processor of the host, so code that takes an instruction for granted that this one lacks ends with
+  `Undefined instruction`. The Cortex-A72 of the Raspberry Pi 4 has no crypto extension (AES, SHA), no LSE atomics and no
+  `LDAPR`: Android libraries are made for that, but the libraries of iOS are not. `CommonCrypto` of iOS 7.1 fails there, and
+  most of what a firmware from iOS 13 on does. The libraries for arm64e, those of iOS 17 and later, also take pointer
+  authentication and half precision. unicorn2 and dynarmic run them on the same board.
+- The vectors get these instructions as an exception, so the backend could do what they do, one exception each.
+
 ## Nested runs
 
 - Java that native code called cannot call native code again, as it can on unicorn2, dynarmic and hypervisor: a JNI patch,

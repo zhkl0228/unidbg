@@ -170,13 +170,22 @@ int denied() {
   return result;
 }
 
+#ifdef __aarch64__
+// A CPU of ARMv8.0, like a Cortex-A72, has none.
+static int has_swap(uintptr_t address) {
+  handle(SIGILL, info_handler, 0);
+  fault_swap(address);
+  return count == 0;
+}
+#endif
+
 // Exclusive accesses of the bytes at both sides of a 16-byte boundary, which each CPU wants to be aligned.
 int unaligned() {
   char *page = map(PROT_READ | PROT_WRITE);
   uintptr_t address = (uintptr_t) page + 14;
   int result = access_faults(SIGBUS, fault_load, address, BUS_ADRALN, 0);
 #ifdef __aarch64__
-  result = result * 10 + (access_faults(SIGBUS, fault_swap, address, BUS_ADRALN, 0));
+  result = result * 10 + (!has_swap((uintptr_t) page) || access_faults(SIGBUS, fault_swap, address, BUS_ADRALN, 0));
 #else
   handle(SIGBUS, info_handler, 0);
   result = result * 10 + (thumb_load(address - 8) == 77 && last_address == address);

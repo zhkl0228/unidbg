@@ -35,6 +35,8 @@ Tested on:
 - Raspberry Pi 4B with [CentOS-7-aarch64](https://mirrors.bfsu.edu.cn/centos-altarch/7.9.2009/isos/aarch64/images/CentOS-Userland-7-aarch64-RaspberryPI-Minimal-4-2009-sda.raw.xz) and the kernel it comes with (5.4.72, which has KVM built in), 64-bit and 32-bit code.
 - Ubuntu 26.10, kernel 7.3, in a [Lima](https://lima-vm.io/) VM with nested virtualization on Apple M5, 64-bit code.
 
+The guest has the CPU of the host, and so its instructions. Those of the Raspberry Pi are enough for Android. The libraries of iOS also take the crypto extension, LSE atomics and `LDAPR`, and those of iOS 17 and later pointer authentication and half precision, as the CPU of a phone has them.
+
 For the Raspberry Pi 4B:
 
 1. Download [CentOS-7](https://mirrors.bfsu.edu.cn/centos-altarch/7.9.2009/isos/aarch64/images/CentOS-Userland-7-aarch64-RaspberryPI-Minimal-4-2009-sda.raw.xz) and flash to TF card.

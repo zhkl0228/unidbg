@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Random;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 
 /**
@@ -117,6 +119,59 @@ public class OptionalInstructionsTest {
                 for (int i = 0; outputs != null && i < instructions.length; i++) {
                     assertArrayEquals(getName(factory, instructions[i]), expected[i], outputs[i]);
                 }
+            }
+        }
+    }
+
+    /**
+     * The libraries for arm64e sign their pointers and check them. For a program that is made for arm64 the keys are turned off, and
+     * the pointers stay as they are. PACGA has no such switch, and makes a signature that depends on the CPU.
+     */
+    @Test
+    public void pointerAuthentication() throws IOException {
+        int[] function = {
+                0xd503237f, // pacibsp
+                0xa9bf7bfd, // stp x29, x30, [sp, #-16]!
+                0xa9400c02, // ldp x2, x3, [x0]
+                0xaa0203e4, // mov x4, x2
+                0xdac10064, // pacia x4, x3
+                0xf9000804, // str x4, [x0, #16]
+                0xdac11064, // autia x4, x3
+                0xdac10c64, // pacdb x4, x3
+                0xdac11c64, // autdb x4, x3
+                0xdac143e4, // xpaci x4
+                0xf9000c04, // str x4, [x0, #24]
+                0xf8200404, // ldraa x4, [x0]
+                0xf9001004, // str x4, [x0, #32]
+                0x9ac33045, // pacga x5, x2, x3
+                0xf9001405, // str x5, [x0, #40]
+                0x100000a8, // adr x8, #20
+                0xd73f0903, // blraa x8, x3
+                0xf9001805, // str x5, [x0, #48]
+                0xa8c17bfd, // ldp x29, x30, [sp], #16
+                0xd65f0fff, // retab
+                0xd503233f, // paciasp
+                0x9ac33045, // pacga x5, x2, x3
+                0xd65f0bff, // retaa
+        };
+        for (BackendFactory factory : TestBackends.of(true)) {
+            if (!TestBackends.hasFeature(factory, "pacg")) {
+                continue;
+            }
+            try (AndroidEmulator emulator = AndroidEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
+                UnidbgPointer code = emulator.getMemory().mmap(emulator.getPageSize(), UnicornConst.UC_PROT_ALL);
+                UnidbgPointer data = emulator.getMemory().mmap(emulator.getPageSize(), UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
+                code.write(0, function, 0, function.length);
+                data.setLong(0, data.peer);
+                data.setLong(8, 0x123456789abcdefL);
+                Module.emulateFunction(emulator, code.peer, data);
+                String name = factory.getClass().getSimpleName();
+                assertNull(name, emulator.getFailure());
+                assertArrayEquals(name, new long[]{data.peer, data.peer, data.peer}, data.getLongArray(16, 3));
+                long signature = data.getLong(40);
+                assertNotEquals(name, 0, signature);
+                assertEquals(name, 0, (int) signature);
+                assertEquals(name, signature, data.getLong(48));
             }
         }
     }
