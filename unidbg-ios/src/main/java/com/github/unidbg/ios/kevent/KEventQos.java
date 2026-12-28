@@ -39,6 +39,11 @@ public class KEventQos extends KEvent {
     }
 
     @Override
+    void setAuxiliarySize(int size) {
+        ext[3] = size;
+    }
+
+    @Override
     protected List<String> getFieldOrder() {
         return Arrays.asList("ident", "filter", "flags", "qos", "udata", "fflags", "xflags", "data", "ext");
     }

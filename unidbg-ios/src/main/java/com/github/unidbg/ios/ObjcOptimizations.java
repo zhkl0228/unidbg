@@ -13,54 +13,73 @@ import java.util.Objects;
 /**
  * What the dyld shared cache has prepared for the Objective-C runtime, which asks dyld for it since iOS 15: tables of the selectors,
  * the classes and the protocols of all its libraries. The names are found with perfect hashes, as common/OptimizerObjC.h of dyld-955
- * tells.
+ * tells. Only the place of the tables is another one since iOS 16.
  */
 final class ObjcOptimizations {
 
-    private static final int CLASSES = 32, PROTOCOLS = 36; // of the offsets in objc_opt_t
-
     private final Emulator<?> emulator;
     private final DyldSharedCache cache;
-    /** Of objc_opt_t in libobjc, from which on its offsets count. */
-    private final long address;
+    /** The addresses of the tables. That of the images is objc_headeropt_rw_t. */
+    private final long selectors, classes, protocols, images;
+    /** What the names in the lists of methods are offsets from. */
+    final long selectorBase;
 
-    ObjcOptimizations(Emulator<?> emulator, DyldSharedCache cache, long address) {
+    private ObjcOptimizations(Emulator<?> emulator, DyldSharedCache cache, long selectors, long classes, long protocols, long images, long selectorBase) {
         this.emulator = emulator;
         this.cache = cache;
-        this.address = address;
+        this.selectors = selectors;
+        this.classes = classes;
+        this.protocols = protocols;
+        this.images = images;
+        this.selectorBase = selectorBase;
     }
 
-    private long getTable(int offset) {
+    /**
+     * @param address of objc_opt_t, from which on its offsets count
+     */
+    static ObjcOptimizations ofLibrary(Emulator<?> emulator, DyldSharedCache cache, long address) {
+        return new ObjcOptimizations(emulator, cache, readTable(cache, address, 8), readTable(cache, address, 32), readTable(cache, address, 36), readTable(cache, address, 24),
+                address + cache.getBuffer(address + 40).getLong());
+    }
+
+    private static long readTable(DyldSharedCache cache, long address, int offset) {
         return address + cache.getBuffer(address + offset).getInt();
+    }
+
+    static ObjcOptimizations ofCache(Emulator<?> emulator, DyldSharedCache cache) {
+        ByteBuffer header = cache.getBuffer(cache.getObjcOptimizations());
+        header.position(header.position() + 16);
+        long base = cache.mappings.get(0).address, images = base + header.getLong(), selectors = base + header.getLong();
+        return new ObjcOptimizations(emulator, cache, selectors, base + header.getLong(), base + header.getLong(), images, base + header.getLong());
     }
 
     /**
      * @return the selector that the libraries of the cache use, or 0 when they have none with the name
      */
     long findSelector(String name) {
-        Table table = new Table(getTable(8));
+        Table table = new Table(selectors);
         int index = table.find(name);
         return index == -1 ? 0 : table.getName(index);
     }
 
     List<Long> findClasses(String name) {
-        return findObjects(CLASSES, name);
+        return findObjects(classes, name);
     }
 
     List<Long> findProtocols(String name) {
-        return findObjects(PROTOCOLS, name);
+        return findObjects(protocols, name);
     }
 
     int getClassCount() {
-        Table table = new Table(getTable(CLASSES));
+        Table table = new Table(classes);
         return table.occupied + table.getInt(table.objects + table.capacity * 8);
     }
 
     /**
      * @return those with the name in the libraries that are loaded
      */
-    private List<Long> findObjects(int offset, String name) {
-        Table table = new Table(getTable(offset));
+    private List<Long> findObjects(long address, String name) {
+        Table table = new Table(address);
         int index = table.find(name);
         if (index == -1) {
             return Collections.emptyList();
@@ -85,7 +104,7 @@ final class ObjcOptimizations {
      * @param library its index in objc_headeropt_rw_t, where the runtime marks what is loaded
      */
     private boolean isLoaded(int library) {
-        UnidbgPointer headers = Objects.requireNonNull(UnidbgPointer.pointer(emulator, getTable(24)));
+        UnidbgPointer headers = Objects.requireNonNull(UnidbgPointer.pointer(emulator, images));
         return (headers.getLong(8 + (long) library * headers.getInt(4)) & 1) != 0;
     }
 

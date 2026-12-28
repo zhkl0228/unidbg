@@ -24,6 +24,7 @@ final class ApfsVolume {
     private static final int VOLUME_SIGNATURE = 0x42535041; // APSB
 
     private static final long INCOMPAT_NORMALIZATION_INSENSITIVE = 8;
+    private static final long INCOMPAT_SEALED_VOLUME = 0x20;
 
     private static final int TYPE_INODE = 3;
     private static final int TYPE_XATTR = 4;
@@ -87,11 +88,14 @@ final class ApfsVolume {
 
     private final DiskImage image;
     private final int blockSize;
-    private final long objectMap; // the root of its tree
+    private final Node objectMap;
     private final Node root;
+    private final Node extents; // of all files when the volume is sealed, else null
+    private final long firstNode; // what the ids of nodes are relative to
     private final boolean hashedNames; // as macOS has them, but not the system of an iPhone
 
     private final Map<Long, Node> nodes = new HashMap<>(); // by the block
+    private final Map<Long, Node> mappedNodes = new HashMap<>(); // by the id
     private final Map<Long, List<Record>> directories = new HashMap<>();
 
     ApfsVolume(DiskImage image) throws IOException {
@@ -104,15 +108,18 @@ final class ApfsVolume {
         if (container.getLong(192) != 0) {
             throw new IOException("The container has more than one volume");
         }
-        ByteBuffer volume = readObject(findObject(readObject(container.getLong(160)).getLong(48), volumeId));
+        ByteBuffer volume = readObject(getNode(readObject(container.getLong(160)).getLong(48)), volumeId);
         checkSignature(volume, VOLUME_SIGNATURE);
         long features = volume.getLong(56);
-        if (features != 0 && features != INCOMPAT_NORMALIZATION_INSENSITIVE) {
+        if ((features & ~(INCOMPAT_NORMALIZATION_INSENSITIVE | INCOMPAT_SEALED_VOLUME)) != 0) {
             throw new IOException("The volume has the features 0x" + Long.toHexString(features));
         }
-        this.hashedNames = features != 0;
-        this.objectMap = readObject(volume.getLong(128)).getLong(48);
-        this.root = getNode(findObject(objectMap, volume.getLong(136)));
+        this.hashedNames = (features & INCOMPAT_NORMALIZATION_INSENSITIVE) != 0;
+        this.objectMap = getNode(readObject(volume.getLong(128)).getLong(48));
+        this.root = getMappedNode(volume.getLong(136));
+        boolean sealed = (features & INCOMPAT_SEALED_VOLUME) != 0;
+        this.extents = sealed ? getNode(volume.getLong(1032)) : null;
+        this.firstNode = sealed ? volume.getLong(136) : 0;
     }
 
     private static void checkSignature(ByteBuffer block, int signature) throws IOException {
@@ -173,6 +180,15 @@ final class ApfsVolume {
         return node;
     }
 
+    private Node getMappedNode(long id) throws IOException {
+        Node node = mappedNodes.get(id);
+        if (node == null) {
+            node = new Node(readObject(objectMap, id));
+            mappedNodes.put(id, node);
+        }
+        return node;
+    }
+
     /**
      * Of a B-tree.
      */
@@ -224,12 +240,13 @@ final class ApfsVolume {
         }
     }
 
+    private static final int MAPPED_WITHOUT_HEADER = 8; // in a sealed volume, where another object has the hash of it
+
     /**
-     * @param tree the root of the tree of an object map
-     * @return the block of an object
+     * @param map the root of the tree of an object map
      */
-    private long findObject(long tree, long id) throws IOException {
-        Node node = getNode(tree);
+    private ByteBuffer readObject(Node map, long id) throws IOException {
+        Node node = map;
         while (true) {
             int index = -1;
             while (index + 1 < node.count && Long.compareUnsigned(node.getKey(index + 1).getLong(0), id) <= 0) {
@@ -237,10 +254,11 @@ final class ApfsVolume {
             }
             ByteBuffer value = index < 0 ? null : node.getValue(index);
             if (value == null || node.isLeaf() && node.getKey(index).getLong(0) != id) {
-                throw new IOException("No object 0x" + Long.toHexString(id) + " in the map at the block " + tree);
+                throw new IOException("The object 0x" + Long.toHexString(id) + " is not in the map");
             }
             if (node.isLeaf()) {
-                return value.getLong(8);
+                long block = value.getLong(8);
+                return (value.getInt(0) & MAPPED_WITHOUT_HEADER) != 0 ? readBlock(block) : readObject(block);
             }
             node = getNode(value.getLong(0));
         }
@@ -264,6 +282,15 @@ final class ApfsVolume {
         return records;
     }
 
+    private List<Record> findExtents(long id) throws IOException {
+        if (extents == null) {
+            return findRecords(id, TYPE_FILE_EXTENT);
+        }
+        List<Record> records = new ArrayList<>();
+        addRecords(extents, id, 0, records); // they have no type there
+        return records;
+    }
+
     private static int compare(ByteBuffer key, long id, int type) {
         long value = key.getLong(0);
         int result = Long.compare(value & 0xfffffffffffffffL, id);
@@ -282,7 +309,8 @@ final class ApfsVolume {
                     records.add(new Record(key, node.getValue(i)));
                 }
             } else if (i + 1 == node.count || compare(node.getKey(i + 1), id, type) >= 0) {
-                addRecords(getNode(findObject(objectMap, node.getValue(i).getLong(0))), id, type, records);
+                long child = node.getValue(i).getLong(0);
+                addRecords(type == 0 ? getNode(child) : getMappedNode(firstNode + child), id, type, records);
             }
         }
     }
@@ -462,7 +490,7 @@ final class ApfsVolume {
         private Stream(long id, long size) throws IOException {
             this.id = id;
             this.size = size;
-            this.extents = findRecords(id, TYPE_FILE_EXTENT);
+            this.extents = findExtents(id);
         }
 
         private long getPosition() {

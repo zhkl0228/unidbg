@@ -2,6 +2,7 @@ package com.github.unidbg.ios.firmware;
 
 import com.sun.net.httpserver.HttpServer;
 import org.apache.commons.io.FileUtils;
+import org.apache.commons.io.IOUtils;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -14,6 +15,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URL;
@@ -33,6 +36,7 @@ import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
+import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
 import java.util.zip.ZipOutputStream;
@@ -50,7 +54,7 @@ import static org.junit.Assert.fail;
  */
 public class FirmwareImageTest {
 
-    private static final int NOISE_SIZE = 96000;
+    private static final int BLOCK_SIZE = 0x10000; // of a file that the file system has packed
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
@@ -63,22 +67,41 @@ public class FirmwareImageTest {
     }
 
     private void createIpsw(int method, String imageName) throws IOException {
-        ipsw = new File(folder.getRoot(), "test.ipsw");
-        byte[] image = Files.readAllBytes(new File("src/test/resources/example_binaries", imageName).toPath());
-        CRC32 crc = new CRC32();
-        crc.update(image);
-        ZipEntry entry = new ZipEntry("system.dmg");
-        entry.setMethod(method);
-        entry.setSize(image.length);
-        entry.setCrc(crc.getValue());
-        try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(ipsw.toPath()))) {
-            out.putNextEntry(new ZipEntry("BuildManifest.plist"));
-            out.write(("<plist version=\"1.0\"><dict><key>ProductVersion</key><string>1.2.3</string><key>ProductBuildVersion</key><string>4A5</string>"
-                    + "<key>BuildIdentities</key><array><dict><key>Manifest</key><dict><key>OS</key><dict><key>Info</key><dict><key>Path</key><string>system.dmg</string>"
-                    + "</dict></dict></dict></dict></array></dict></plist>").getBytes(StandardCharsets.UTF_8));
-            out.putNextEntry(entry);
-            out.write(image);
+        byte[] image = Files.readAllBytes(getBinary(imageName).toPath());
+        try (ZipOutputStream out = createIpsw(describeImage("OS", "system.dmg"))) {
+            write(out, "system.dmg", image, method);
         }
+    }
+
+    private static String describeImage(String name, String path) {
+        return "<key>" + name + "</key><dict><key>Info</key><dict><key>Path</key><string>" + path + "</string></dict></dict>";
+    }
+
+    /**
+     * @param images as the manifest has them
+     */
+    private ZipOutputStream createIpsw(String images) throws IOException {
+        ipsw = new File(folder.getRoot(), "test.ipsw");
+        ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(ipsw.toPath()));
+        out.putNextEntry(new ZipEntry("BuildManifest.plist"));
+        out.write(("<plist version=\"1.0\"><dict><key>ProductVersion</key><string>1.2.3</string><key>ProductBuildVersion</key><string>4A5</string>"
+                + "<key>BuildIdentities</key><array><dict><key>Manifest</key><dict>" + images + "</dict></dict></array></dict></plist>").getBytes(StandardCharsets.UTF_8));
+        return out;
+    }
+
+    private static void write(ZipOutputStream out, String name, byte[] content, int method) throws IOException {
+        CRC32 crc = new CRC32();
+        crc.update(content);
+        ZipEntry entry = new ZipEntry(name);
+        entry.setMethod(method);
+        entry.setSize(content.length);
+        entry.setCrc(crc.getValue());
+        out.putNextEntry(entry);
+        out.write(content);
+    }
+
+    private static File getBinary(String name) {
+        return new File("src/test/resources/example_binaries", name);
     }
 
     @Test
@@ -158,7 +181,7 @@ public class FirmwareImageTest {
             Files.delete(getImage().toPath());
             Files.write(packed.toPath(), new byte[1000]); // so it does not fit
             try (Storage storage = open()) {
-                assertThrows(ZipException.class, () -> openIpsw(storage).openSystem(getImage()));
+                assertThrows(ZipException.class, () -> openIpsw(storage).openImage(Ipsw.SYSTEM, getImage()));
                 assertFalse(packed.exists() || getImage().exists());
                 checkFiles(storage);
             }
@@ -211,13 +234,52 @@ public class FirmwareImageTest {
         Ipsw ipsw = openIpsw(storage);
         assertEquals("1.2.3", ipsw.getVersion());
         assertEquals("4A5", ipsw.getBuild());
-        try (Storage system = ipsw.openSystem(getImage())) {
-            checkFiles(new ApfsVolume(new DiskImage(system)));
+        try (Storage system = ipsw.openImage(Ipsw.SYSTEM, getImage())) {
+            ApfsVolume volume = new ApfsVolume(new DiskImage(system));
+            checkFiles(volume);
+            assertArrayEquals(repeat("packed into the attribute\n", 40), read(volume, "small.txt"));
+            assertArrayEquals("not packed\n".getBytes(StandardCharsets.UTF_8), read(volume, "raw.txt"));
+        }
+    }
+
+    /**
+     * As since iOS 16: the libraries are in an image of their own, which is no more than a container of APFS, whose volume is sealed.
+     */
+    @Test
+    public void cryptex() throws Exception {
+        try (InputStream in = new GZIPInputStream(Files.newInputStream(getBinary("cryptex.dmg.gz").toPath()));
+             ZipOutputStream out = createIpsw(describeImage("OS", "system.dmg") + describeImage("Cryptex1,SystemOS", "cryptex.dmg"))) {
+            write(out, "system.dmg", Files.readAllBytes(getBinary("system.dmg").toPath()), ZipEntry.STORED);
+            write(out, "cryptex.dmg", IOUtils.toByteArray(in), ZipEntry.DEFLATED);
+        }
+        Path directory = folder.newFolder().toPath();
+        try (Storage storage = new FileStorage(ipsw)) {
+            openIpsw(storage).copy(directory, getImage(), "Unpacking");
+        }
+        Map<String, String> expected = new TreeMap<>();
+        expected.put("System/Library/CoreServices/SystemVersion.plist", "system");
+        expected.put("System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64", "cache");
+        expected.put("System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64.01", "cache.01");
+        expected.put("usr/lib/system.dylib", "system");
+        expected.put("usr/lib/cryptex.dylib", "cryptex");
+        Map<String, String> actual = new TreeMap<>();
+        for (Path file : listFiles(directory)) {
+            actual.put(directory.relativize(file).toString().replace(File.separatorChar, '/'), new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+        }
+        assertEquals(expected, actual);
+        try (Storage storage = new FileStorage(getImage())) {
+            checkFiles(new ApfsVolume(new DiskImage(storage)));
+        }
+    }
+
+    private static List<Path> listFiles(Path directory) throws IOException {
+        try (Stream<Path> stream = Files.walk(directory)) {
+            return stream.filter(Files::isRegularFile).collect(Collectors.toList());
         }
     }
 
     private static void checkFiles(ApfsVolume volume) throws Exception {
-        assertTrue(volume.list(volume.find("")).containsAll(Arrays.asList("broken", "folder", "large.txt", "link", "raw.txt", "small.txt")));
+        assertTrue(volume.list(volume.find("")).containsAll(Arrays.asList("bitmap.txt", "broken", "folder", "large.txt", "link")));
         assertEquals(new HashSet<>(Arrays.asList("absolute", "empty.txt", "inner", "plain.txt")), new HashSet<>(volume.list(volume.find("folder"))));
 
         assertArrayEquals("plain\n".getBytes(StandardCharsets.UTF_8), read(volume, "folder/plain.txt"));
@@ -233,19 +295,30 @@ public class FirmwareImageTest {
         assertNull(volume.find("broken"));
         assertNull(volume.find("folder/nothing"));
 
-        assertArrayEquals(repeat("packed into the attribute\n", 40), read(volume, "small.txt"));
-        assertArrayEquals("not packed\n".getBytes(StandardCharsets.UTF_8), read(volume, "raw.txt"));
         ByteArrayOutputStream large = new ByteArrayOutputStream();
         large.write(repeat("packed into the resource fork\n", 5000));
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        for (int i = 0; i < NOISE_SIZE / digest.getDigestLength(); i++) {
-            large.write(digest.digest(String.valueOf(i).getBytes(StandardCharsets.UTF_8)));
-        }
+        writeNoise(96000, large);
         large.write(repeat("the last block\n", 1000));
         assertTrue(volume.plan(volume.find("large.txt"), 0) > 0);
         assertTrue(volume.getPlannedSize() >= 0);
         assertArrayEquals(large.toByteArray(), read(volume, "large.txt"));
         assertEquals(0, volume.getPlannedSize());
+
+        ByteArrayOutputStream bitmap = new ByteArrayOutputStream();
+        for (long i = 0; bitmap.size() < BLOCK_SIZE; i++) {
+            byte[] line = ("line " + i * i + "\n").getBytes(StandardCharsets.UTF_8);
+            bitmap.write(line, 0, Math.min(line.length, BLOCK_SIZE - bitmap.size()));
+        }
+        writeNoise(BLOCK_SIZE, bitmap);
+        bitmap.write(repeat("the last block\n", 1000));
+        assertArrayEquals(bitmap.toByteArray(), read(volume, "bitmap.txt"));
+    }
+
+    private static void writeNoise(int size, OutputStream out) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        for (int i = 0; i < size / digest.getDigestLength(); i++) {
+            out.write(digest.digest(String.valueOf(i).getBytes(StandardCharsets.UTF_8)));
+        }
     }
 
     private static byte[] repeat(String text, int count) {
@@ -297,16 +370,7 @@ public class FirmwareImageTest {
             out.write(("<plist version=\"1.0\"><dict><key>MobileAssetProperties</key><dict><key>OSVersion</key><string>1.2.3</string><key>Build</key><string>4A5</string>"
                     + "</dict></dict></plist>").getBytes(StandardCharsets.UTF_8));
             for (Map.Entry<String, byte[]> each : entries.entrySet()) {
-                ZipEntry entry = new ZipEntry(each.getKey());
-                if (each.getKey().endsWith("/payload")) {
-                    CRC32 crc = new CRC32();
-                    crc.update(each.getValue());
-                    entry.setMethod(ZipEntry.STORED);
-                    entry.setSize(each.getValue().length);
-                    entry.setCrc(crc.getValue());
-                }
-                out.putNextEntry(entry);
-                out.write(each.getValue());
+                write(out, each.getKey(), each.getValue(), each.getKey().endsWith("/payload") ? ZipEntry.STORED : ZipEntry.DEFLATED);
             }
         }
     }
@@ -316,12 +380,8 @@ public class FirmwareImageTest {
         assertEquals("1.2.3", update.getVersion());
         assertEquals("4A5", update.getBuild());
         update.copy(directory, getImage(), "Unpacking");
-        List<Path> paths;
-        try (Stream<Path> stream = Files.walk(directory)) {
-            paths = stream.filter(Files::isRegularFile).collect(Collectors.toList());
-        }
         Map<String, byte[]> expected = getUnpackedFiles();
-        for (Path path : paths) {
+        for (Path path : listFiles(directory)) {
             String name = directory.relativize(path).toString().replace(File.separatorChar, '/');
             assertArrayEquals(name, expected.remove(name), Files.readAllBytes(path));
         }

@@ -76,7 +76,14 @@ public enum Firmware {
      * The last one that the iPhone SE gets. Of its IPSW 1.8 GB are downloaded, and 3.7 GB are kept.
      */
     IOS_15_8_8("15.8.8", "19H422", "iPhone8,4",
-            "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77321/C113B49D-5014-4DEA-9C43-9AA3D772355B/iPhone_4.0_64bit_15.8.8_19H422_Restore.ipsw");
+            "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77321/C113B49D-5014-4DEA-9C43-9AA3D772355B/iPhone_4.0_64bit_15.8.8_19H422_Restore.ipsw"),
+
+    /**
+     * The last one that the iPhone 8 gets. Of its IPSW 2.1 GB are downloaded. The libraries are in an image of their own, which is
+     * compressed: it takes 3.7 GB on the disk until it is unpacked, and 4.2 GB are kept.
+     */
+    IOS_16_7_16("16.7.16", "20H392", "iPhone10,1",
+            "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77002/0281BFC6-38ED-485A-A8BE-8871861174B1/iPhone_4.7_P3_16.7.16_20H392_Restore.ipsw");
 
     static final String SYSTEM_VERSION = "System/Library/CoreServices/SystemVersion.plist";
 

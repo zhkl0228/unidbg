@@ -70,6 +70,7 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
         add("__dyld_need_closure", context -> 0);
         add("__dyld_has_fix_for_radar", context -> 0);
         add("__dyld_swift_optimizations_version", context -> 0); // Swift looks at the libraries itself then
+        add("__dyld_has_preoptimized_swift_protocol_conformances", context -> 0);
         for (String name : new String[]{"atfork_prepare", "atfork_parent", "before_fork_dlopen", "after_fork_dlopen_parent", "after_fork_dlopen_child"}) {
             add("__dyld_" + name, context -> 0);
         }
@@ -157,13 +158,12 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
     }
 
     /**
-     * Goes on with the function that the image wants to call. The image has pushed an address of its own and where the function is
-     * in the information for binding.
+     * Goes on with the function in x16.
      */
-    private static final class StubBinder extends Arm64Svc {
+    private abstract static class JumpingSvc extends Arm64Svc {
 
-        StubBinder() {
-            super("dyld_stub_binder");
+        JumpingSvc(String name) {
+            super(name);
         }
 
         @Override
@@ -174,6 +174,17 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
                 pointer.write(code);
                 return pointer;
             }
+        }
+    }
+
+    /**
+     * Goes on with the function that the image wants to call. The image has pushed an address of its own and where the function is
+     * in the information for binding.
+     */
+    private static final class StubBinder extends JumpingSvc {
+
+        StubBinder() {
+            super("dyld_stub_binder");
         }
 
         @Override
@@ -285,25 +296,44 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
 
     // --- for the Objective-C runtime
 
-    private ObjcOptimizations optimizations;
-
-    private ObjcOptimizations getOptimizations() {
-        if (optimizations == null) {
-            optimizations = loader.createObjcOptimizations();
-        }
-        return optimizations;
-    }
-
     private void addForObjc() {
+        add("__dyld_objc_register_callbacks", svcMemory.registerSvc(new CallbacksOfObjc(findFunction("__dyld_objc_notify_register"))));
         add("__dyld_objc_uses_large_shared_cache", context -> 1);
         add("__dyld_is_objc_constant", context -> 0);
-        add("__dyld_objc_class_count", context -> getOptimizations().getClassCount());
-        add("__dyld_get_objc_selector", context -> getOptimizations().findSelector(context.getPointerArg(0).getString(0)));
+        add("__dyld_objc_class_count", context -> loader.getObjcOptimizations().getClassCount());
+        add("__dyld_get_objc_selector", context -> loader.getObjcOptimizations().findSelector(context.getPointerArg(0).getString(0)));
         // void (const char* name, void (^callback)(void* object, bool isLoaded, bool* stop))
         addCalling("__dyld_for_each_objc_class", (emulator, context) ->
-                visit(emulator, getOptimizations().findClasses(context.getPointerArg(0).getString(0)), context.getPointerArg(1)));
+                visit(emulator, loader.getObjcOptimizations().findClasses(context.getPointerArg(0).getString(0)), context.getPointerArg(1)));
         addCalling("__dyld_for_each_objc_protocol", (emulator, context) ->
-                visit(emulator, getOptimizations().findProtocols(context.getPointerArg(0).getString(0)), context.getPointerArg(1)));
+                visit(emulator, loader.getObjcOptimizations().findProtocols(context.getPointerArg(0).getString(0)), context.getPointerArg(1)));
+    }
+
+    /**
+     * void _dyld_objc_register_callbacks(const struct _dyld_objc_callbacks* callbacks), which has taken the place of
+     * _dyld_objc_notify_register: the functions are in a struct, with one more, for a class that takes the place of one of the cache.
+     */
+    private static final class CallbacksOfObjc extends JumpingSvc {
+        private final Pointer register;
+
+        CallbacksOfObjc(Pointer register) {
+            super("dyld_objc_register_callbacks");
+            this.register = register;
+        }
+
+        @Override
+        public long handle(Emulator<?> emulator) {
+            EditableArm64RegisterContext context = emulator.getContext();
+            UnidbgPointer callbacks = context.getPointerArg(0);
+            long version = callbacks.getLong(0);
+            if (version != 1) {
+                throw new UnsupportedOperationException("The callbacks of libobjc are of version " + version);
+            }
+            context.setXLong(1, callbacks.getLong(16));
+            context.setXLong(2, callbacks.getLong(24));
+            context.setXLong(16, UnidbgPointer.nativeValue(register));
+            return callbacks.getLong(8);
+        }
     }
 
     private void visit(Emulator<?> emulator, List<Long> objects, UnidbgPointer block) {

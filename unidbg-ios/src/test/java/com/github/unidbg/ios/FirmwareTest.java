@@ -122,7 +122,7 @@ public class FirmwareTest extends AbstractNativeTest {
             try (DarwinApp app = DarwinApp.builder(new File("src/test/resources/example_binaries/libfirmware.dylib")).setFirmware(new File(FIRMWARE)).addBackendFactory(factory).open()) {
                 app.load();
                 IllegalStateException failure = assertThrows(IllegalStateException.class, () -> app.call("uncaught_exception"));
-                assertTrue(failure.getMessage(), failure.getMessage().contains("libc++abi.dylib: terminating with uncaught exception of type NSException"));
+                assertTrue(failure.getMessage(), failure.getMessage().contains("uncaught exception of type NSException"));
                 if (getMajorVersion() >= 10) {
                     DarwinSyscallHandler handler = (DarwinSyscallHandler) app.getEmulator().getSyscallHandler();
                     handler.setBreaker(new FailingBreaker(app.getEmulator()));

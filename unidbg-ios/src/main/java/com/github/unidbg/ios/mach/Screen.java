@@ -13,4 +13,8 @@ final class Screen {
     private Screen() {
     }
 
+    static float toMillimeters(int pixels) {
+        return pixels * 25.4f / DOTS_PER_INCH;
+    }
+
 }

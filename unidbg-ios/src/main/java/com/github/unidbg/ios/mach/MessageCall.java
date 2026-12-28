@@ -16,6 +16,7 @@ public final class MessageCall implements Mach {
     private final int receiveName;
     private final int timeout; // in milliseconds, for the send and for the receive
     private final Pointer receiveBuffer;
+    private final Pointer auxiliaryBuffer; // for what goes beside the message that is received
 
     private MachMessage message; // until it is sent
     private MessageSource source; // then what a message is received from
@@ -24,7 +25,7 @@ public final class MessageCall implements Mach {
     private boolean done;
     private int result;
 
-    MessageCall(MachMessenger messenger, Pointer buffer, int option, int receiveSize, int receiveName, int timeout, Pointer receiveBuffer) {
+    MessageCall(MachMessenger messenger, Pointer buffer, int option, int receiveSize, int receiveName, int timeout, Pointer receiveBuffer, Pointer auxiliaryBuffer) {
         this.messenger = messenger;
         this.buffer = buffer;
         this.option = option;
@@ -32,6 +33,7 @@ public final class MessageCall implements Mach {
         this.receiveName = receiveName;
         this.timeout = timeout;
         this.receiveBuffer = receiveBuffer;
+        this.auxiliaryBuffer = auxiliaryBuffer;
     }
 
     void setMessage(MachMessage message) {
@@ -117,7 +119,7 @@ public final class MessageCall implements Mach {
         if (isChanged()) {
             return MACH_RCV_PORT_CHANGED;
         }
-        return source.hasMessage() ? messenger.receive(source.select(), receiveBuffer, option, receiveSize) : MACH_RCV_TIMED_OUT;
+        return source.hasMessage() ? messenger.receive(source.select(), receiveBuffer, option, receiveSize, auxiliaryBuffer) : MACH_RCV_TIMED_OUT;
     }
 
     /**

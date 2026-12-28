@@ -36,6 +36,9 @@ public final class AuthenticationService extends NsXpcService {
             case "connectToExistingContext:callback:reply:":
                 return systemVersion < 13 ? Arrays.asList(export(this::invokeContext), null)
                         : Arrays.asList(export(this::invokeContext), createUUID(UUID.randomUUID()), null);
+            case "connectToExistingContext:callback:clientId:reply:": // since iOS 16
+                UUID uuid = UUID.randomUUID();
+                return Arrays.asList(export(this::invokeContext), createUUID(uuid), uuid.toString(), null); // the text is only for the description of the context
             default:
                 return null;
         }

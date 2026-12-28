@@ -53,17 +53,34 @@ final class Selection {
             "usr/share",
     };
 
+    private static final String[] CRYPTEX_PATHS = {
+            CACHE_DIRECTORY + "/" + CACHE,
+            "System/Library/Frameworks", // those of Safari
+            "usr/lib",
+    };
+
     private static final String TIME_ZONES = "usr/share/zoneinfo.default";
 
     private final Map<String, String> sources = new LinkedHashMap<>(); // of the targets
 
-    Selection() {
-        for (String path : PATHS) {
+    private Selection(String[] paths) {
+        for (String path : paths) {
             add(path, path);
         }
+    }
+
+    Selection() {
+        this(PATHS);
         add("private/etc", "etc");
         add(TIME_ZONES, "usr/share/zoneinfo"); // where a device looks for them: an update of them would be there
         add(TIME_ZONES, "var/db/timezone/zoneinfo");
+    }
+
+    /**
+     * What is in the image of the libraries, not in that of the system. Such a cryptex also says which version it is.
+     */
+    static Selection ofCryptex() {
+        return new Selection(CRYPTEX_PATHS);
     }
 
     /**

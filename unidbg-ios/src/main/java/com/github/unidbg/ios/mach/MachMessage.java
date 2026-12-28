@@ -33,6 +33,7 @@ public final class MachMessage implements Mach {
     final byte[] body; // behind the header
     final List<MessageDescriptor> descriptors;
     final int[] sender; // security_token_t and audit_token_t
+    byte[] auxiliary = {}; // what goes beside it: mach_msg_aux_header_t and the activity of the sender
 
     MachMessage(int id, int reserved, boolean complex, PortRight destination, PortRight reply, PortRight voucher, byte[] body, List<MessageDescriptor> descriptors, int[] sender) {
         this.id = id;

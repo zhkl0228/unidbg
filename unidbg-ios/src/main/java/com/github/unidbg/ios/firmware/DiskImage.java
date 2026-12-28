@@ -15,13 +15,16 @@ import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * The APFS partition of a disk image (UDIF), whose chunks are packed one by one.
+ * The APFS partition of a disk image (UDIF), whose chunks are packed one by one, or of one that has nothing else.
  */
 final class DiskImage {
 
     private static final int TRAILER_SIZE = 512;
     private static final int TRAILER_SIGNATURE = 0x6b6f6c79; // koly
     private static final int PARTITION_SIGNATURE = 0x6d697368; // mish
+
+    private static final int CONTAINER_SIGNATURE = 0x4e585342; // NXSB, which APFS begins with
+    private static final int CONTAINER_SIGNATURE_OFFSET = 32;
 
     private static final int SECTOR_SIZE = 512;
 
@@ -31,7 +34,8 @@ final class DiskImage {
     private static final int CHUNK_LZFSE = 0x80000007;
     private static final int CHUNK_END = 0xffffffff;
 
-    private static final int CACHED_CHUNKS = 32; // of a megabyte
+    private static final int CHUNK_SIZE = 1 << 20;
+    private static final int CACHED_CHUNKS = 32;
 
     private static final class Chunk {
         private final int type;
@@ -60,6 +64,13 @@ final class DiskImage {
 
     DiskImage(Storage storage) throws IOException {
         this.storage = storage;
+        if (storage.read(CONTAINER_SIGNATURE_OFFSET, 4).getInt() == CONTAINER_SIGNATURE) {
+            for (long position = 0; position < storage.getLength(); position += CHUNK_SIZE) {
+                int size = (int) Math.min(CHUNK_SIZE, storage.getLength() - position);
+                chunks.put(position, new Chunk(CHUNK_RAW, size, position, size));
+            }
+            return;
+        }
         ByteBuffer trailer = storage.read(storage.getLength() - TRAILER_SIZE, TRAILER_SIZE);
         if (trailer.getInt(0) != TRAILER_SIGNATURE) {
             throw new IOException("No disk image, or one that is encrypted, as in an IPSW before iOS 10: 0x" + Integer.toHexString(trailer.getInt(0)) + " at its end");

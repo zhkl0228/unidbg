@@ -65,6 +65,8 @@ public interface Mach {
     int MPO_INSERT_SEND_RIGHT = 0x10; /* Insert a send right for the port */
     int MPO_STRICT = 0x20; /* Apply strict guarding for port */
     int MPO_CONNECTION_PORT = 0x800; /* Derive new peer connection port from a given service port */
+    int MPO_REPLY_PORT = 0x1000; /* Designate port as a reply port. */
+    int MPO_ENFORCE_REPLY_PORT_SEMANTICS = 0x2000; /* When talking to this port, local port of mach msg needs to follow reply port semantics.*/
 
     int MACH_MSG_TYPE_MOVE_RECEIVE = 16; /* Must hold receive rights */
     int MACH_MSG_TYPE_MOVE_SEND = 17; /* Must hold send rights */
@@ -90,6 +92,7 @@ public interface Mach {
     int MACH_SEND_NOTIFY = 0x00000080; /* arm send-possible notify */
     int MACH_RCV_TIMEOUT = 0x00000100; /* timeout value applies to receive */
     int MACH_RCV_VOUCHER = 0x00000800; /* willing to receive voucher port */
+    long MACH64_MSG_VECTOR = 0x0000000100000000L; /* send and receive message as vectors */
 
     int MACH_MSG_SUCCESS = 0;
     int MACH_SEND_INVALID_DEST = 0x10000003; /* Bogus destination port. */

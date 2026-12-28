@@ -23,20 +23,26 @@ import java.util.zip.ZipException;
 
 /**
  * The firmware of a device as Apple offers it for a restore, which has an image of the system: since iOS 10 one that is not
- * encrypted. Since iOS 11.3 it is not compressed, so its parts can be read without the rest, from a server too.
+ * encrypted. Since iOS 11.3 it is not compressed, so its parts can be read without the rest, from a server too. Since iOS 16 the
+ * libraries have an image of their own, a cryptex, which can be updated without the rest. That one is compressed.
  */
 final class Ipsw implements SystemPackage {
 
     static final String MANIFEST = "BuildManifest.plist";
 
+    static final String SYSTEM = "OS";
+    static final String CRYPTEX = "Cryptex1,SystemOS";
+
     private static final int BLOCK_SIZE = 1 << 20;
 
     private final ZipArchive archive;
     private final NSDictionary manifest;
+    private final NSDictionary images;
 
     Ipsw(ZipArchive archive) throws IOException {
         this.archive = archive;
         this.manifest = PropertyList.parse(archive.read(MANIFEST));
+        this.images = (NSDictionary) ((NSDictionary) ((NSArray) manifest.get("BuildIdentities")).objectAtIndex(0)).get("Manifest"); // the same for all devices
     }
 
     @Override
@@ -50,13 +56,11 @@ final class Ipsw implements SystemPackage {
     }
 
     /**
-     * The disk image of the system, which is the same for all devices of an IPSW.
-     *
+     * @param name {@link #SYSTEM} or {@link #CRYPTEX}
      * @param file where one that is compressed is unpacked to
      */
-    Storage openSystem(File file) throws IOException {
-        NSDictionary identity = (NSDictionary) ((NSArray) manifest.get("BuildIdentities")).objectAtIndex(0);
-        String path = ((NSDictionary) ((NSDictionary) ((NSDictionary) identity.get("Manifest")).get("OS")).get("Info")).get("Path").toString();
+    Storage openImage(String name, File file) throws IOException {
+        String path = ((NSDictionary) ((NSDictionary) images.get(name)).get("Info")).get("Path").toString();
         ZipArchive.Entry entry = archive.find(path);
         if (!entry.isDeflated()) {
             return archive.open(entry);
@@ -96,13 +100,20 @@ final class Ipsw implements SystemPackage {
         }
         entry.check(checksum.getValue());
         Files.move(part, file.toPath());
-        progress.finish("The image of the system with " + Progress.toMegabytes(entry.size) + " is decompressed");
+        progress.finish("The image with " + Progress.toMegabytes(entry.size) + " is decompressed");
     }
 
     @Override
     public void copy(Path directory, File image, String action) throws IOException {
-        try (Storage system = openSystem(image)) {
-            copy(new ApfsVolume(new DiskImage(system)), directory, image.exists() ? "Unpacking" : action);
+        copy(SYSTEM, new Selection(), directory, image, action);
+        if (images.containsKey(CRYPTEX)) {
+            copy(CRYPTEX, Selection.ofCryptex(), directory, image, action);
+        }
+    }
+
+    private void copy(String name, Selection selection, Path directory, File image, String action) throws IOException {
+        try (Storage storage = openImage(name, image)) {
+            copy(new ApfsVolume(new DiskImage(storage)), selection, directory, image.exists() ? "Unpacking" : action);
         }
     }
 
@@ -121,10 +132,12 @@ final class Ipsw implements SystemPackage {
         }
     }
 
-    private static void copy(ApfsVolume volume, Path directory, String action) throws IOException {
+    private static void copy(ApfsVolume volume, Selection selection, Path directory, String action) throws IOException {
         List<FileCopy> files = new ArrayList<>();
-        Selection selection = new Selection();
-        selection.addCacheFiles(volume.list(volume.find(Selection.CACHE_DIRECTORY)));
+        ApfsVolume.Inode caches = volume.find(Selection.CACHE_DIRECTORY);
+        if (caches != null) { // else it is in the cryptex
+            selection.addCacheFiles(volume.list(caches));
+        }
         for (Map.Entry<String, String> source : selection.getSources().entrySet()) {
             addFiles(volume, source.getValue(), directory.resolve(source.getKey()), files);
         }
@@ -145,7 +158,7 @@ final class Ipsw implements SystemPackage {
     private static void addFiles(ApfsVolume volume, String path, Path target, List<FileCopy> files) throws IOException {
         ApfsVolume.Inode file = volume.find(path);
         if (file == null) {
-            return; // a link to a library, which is in the cache
+            return; // a link to a library, which is in the cache, or something that this system does not have
         }
         if (!file.isDirectory()) {
             if (!Files.exists(target) || Files.size(target) != volume.getSize(file)) {

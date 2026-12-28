@@ -17,7 +17,7 @@ import java.util.Map;
 
 /**
  * The dyld shared cache of a device: the libraries of its system, each at its own address and bound to the others already. This
- * reads those of iOS 7 to 15 for arm64, whose pointers are described by slide info of version 1 or 2. Up to iOS 14 it is a single
+ * reads those of iOS 7 to 16 for arm64, whose pointers are described by slide info of version 1 or 2. Up to iOS 14 it is a single
  * file. Then it has some more next to it, each with its own mappings, and the data of a library is in another one than its code.
  */
 final class DyldSharedCache {
@@ -75,9 +75,10 @@ final class DyldSharedCache {
         addMappings(buffer);
         boolean split = getHeaderSize(buffer) > IMAGES_OFFSET; // since iOS 15
         if (split) {
-            int count = buffer.getInt(SUB_CACHE_ARRAY_COUNT);
-            for (int i = 1; i <= count; i++) {
-                addMappings(map(new File(file.getPath() + "." + i)));
+            int others = buffer.getInt(SUB_CACHE_ARRAY_OFFSET), count = buffer.getInt(SUB_CACHE_ARRAY_OFFSET + 4);
+            boolean named = hasObjcOptimizations(); // since iOS 16 such an entry also has how the name goes on
+            for (int i = 0; i < count; i++) {
+                addMappings(map(new File(file.getPath() + (named ? readString(buffer, others + i * 56 + 24) : "." + (i + 1)))));
             }
         }
         int offsets = split ? IMAGES_OFFSET : 0x18;
@@ -90,8 +91,23 @@ final class DyldSharedCache {
         }
     }
 
-    private static final int SUB_CACHE_ARRAY_COUNT = 0x18c;
+    private static final int SUB_CACHE_ARRAY_OFFSET = 0x188;
     private static final int IMAGES_OFFSET = 0x1c0;
+    private static final int OBJC_OPTS_OFFSET = 0x1d0;
+
+    /**
+     * @return whether it has them itself, as since iOS 16. Before they are in libobjc
+     */
+    boolean hasObjcOptimizations() {
+        return getHeaderSize(buffer) > OBJC_OPTS_OFFSET;
+    }
+
+    /**
+     * @return the address of ObjCOptimizationHeader
+     */
+    long getObjcOptimizations() {
+        return mappings.get(0).address + buffer.getLong(OBJC_OPTS_OFFSET);
+    }
 
     private static ByteBuffer map(File file) throws IOException {
         return map(file, 0, Math.min(file.length(), Integer.MAX_VALUE)); // what is behind that are symbols

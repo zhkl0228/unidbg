@@ -8,8 +8,10 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 /**
  * backboardd in its role for QuartzCore of a firmware. It knows the screen, but does not draw.
@@ -46,6 +48,7 @@ public final class RenderServer implements MachService {
             {40232, 40209, 40245, NONE},
             {40231, 40209, 40244, 40263},
             {40231, 40209, 40249, 40269},
+            {40231, 40209, 40252, 40274},
     };
 
     private static final int DISPLAY_OFFSET = 1; // from the request for the displays to the one for one display
@@ -149,6 +152,9 @@ public final class RenderServer implements MachService {
             return describeInMessage(request);
         }
         byte[] modes = MachMessage.allocate(8).putLong(PANEL_MODE).array();
+        if (systemVersion >= 16) {
+            return describeSince16(request, modes);
+        }
         int modesOffset = MachMessage.COUNT_SIZE, stateOffset = modesOffset + MessageDescriptor.Memory.SIZE, offset = stateOffset + MessageDescriptor.Right.SIZE;
         ByteBuffer body = MachMessage.allocate(offset + getDescriptionSize(systemVersion));
         body.putInt(2).position(offset);
@@ -185,6 +191,46 @@ public final class RenderServer implements MachService {
                 new MessageDescriptor.Memory(modesOffset, modes, Mach.MACH_MSG_VIRTUAL_COPY),
                 new MessageDescriptor.Right(stateOffset, PortRight.createInvalid(Mach.MACH_MSG_TYPE_MOVE_SEND, Mach.MACH_PORT_NULL))));
     }
+
+    /**
+     * What CADisplay of QuartzCore has as properties, in the order of its server, which is in QuartzCore too.
+     */
+    private MachMessage describeSince16(MachMessage request, byte[] modes) {
+        List<MessageDescriptor> descriptors = new ArrayList<>();
+        for (byte[] content : new byte[][]{modes, new byte[0], new byte[0]}) { // besides the modes those for HDR, which are supported and which are preferred
+            descriptors.add(new MessageDescriptor.Memory(MachMessage.COUNT_SIZE + descriptors.size() * MessageDescriptor.Memory.SIZE, content, Mach.MACH_MSG_VIRTUAL_COPY));
+        }
+        int stateOffset = MachMessage.COUNT_SIZE + descriptors.size() * MessageDescriptor.Memory.SIZE, offset = stateOffset + MessageDescriptor.Right.SIZE;
+        descriptors.add(new MessageDescriptor.Right(stateOffset, PortRight.createInvalid(Mach.MACH_MSG_TYPE_MOVE_SEND, Mach.MACH_PORT_NULL)));
+        ByteBuffer body = MachMessage.allocate(offset + 360);
+        body.putInt(descriptors.size()).position(offset);
+        MachMessage.putNdr(body);
+        body.putInt(1).putInt(0); // how often it has changed, and the connection
+        for (int i = 0; i < 3; i++) {
+            body.putInt(0).putInt(1).putInt(0); // an empty text: the identifier, the container and the product of a display that one can connect
+        }
+        body.putInt(modes.length).putInt(0).putInt(0).putInt(1).putInt(0); // the sizes of the memory, then the number of modes
+        body.putLong(PANEL_MODE).putLong(PANEL_MODE); // the current mode and the preferred one
+        body.putInt(TRANSPORT_MIPI).putDouble(0); // how it is connected, and the latency
+        for (int i = 0; i < 2; i++) {
+            body.putInt(0).putInt(0).putInt(Screen.WIDTH).putInt(Screen.HEIGHT); // the bounds and the frame
+        }
+        body.putInt(0); // external, overscanned, can be cloned, is cloned, has extended colors
+        body.putInt(0).putInt(0); // a tag and the process it is for
+        body.putFloat(1).putFloat(1).putInt(1); // how much of it is seen, without an adjustment
+        body.putFloat(1).putFloat(1).putFloat(1).putFloat(1); // the logical scale, and the least one
+        body.putInt(Screen.SCALE);
+        body.putFloat(Screen.toMillimeters(Screen.WIDTH)).putFloat(Screen.toMillimeters(Screen.HEIGHT)).putInt(Screen.WIDTH).putInt(Screen.HEIGHT);
+        for (int i = 0; i < 3; i++) {
+            body.putDouble(Screen.FRAME_DURATION); // of a refresh, a heartbeat, and a refresh of the hardware
+        }
+        body.putInt(1).putInt(1); // of how many of them a frame takes at least, and the preferred number
+        // what follows is 0: whether the rate varies, the native orientation and the current one, the memory with the state, the attributes of a
+        // display that one can connect, the preferences for HDR, and what the current preset is and allows
+        return request.createReply(true, body.array(), descriptors);
+    }
+
+    private static final int TRANSPORT_MIPI = 4;
 
     /**
      * Up to iOS 9 it takes no memory besides the message.

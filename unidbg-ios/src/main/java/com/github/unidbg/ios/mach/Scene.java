@@ -14,7 +14,7 @@ import java.util.Map;
 final class Scene {
 
     private static final int CLASS = 1; // the setting of any scene
-    private static final long PORTRAIT = 1;
+    static final long PORTRAIT = 1;
     private static final long ACTIVATE = 1; // what the app does with its scene
     private static final long ENCODED = 2, PLAIN = 3, ARCHIVED = 4; // how a setting is written, which it tells since iOS 15
 
@@ -69,6 +69,16 @@ final class Scene {
         parameters.put("settings", createSettings());
         parameters.put("clientSettings", createClientSettings());
         return parameters;
+    }
+
+    /**
+     * How the scene is named since iOS 16: with the workspace of FrontBoard that all scenes of apps are in.
+     */
+    Map<String, Object> createIdentity(String sceneId) {
+        Map<String, Object> identity = createCodedObject("FBSSceneIdentity");
+        identity.put("i", sceneId);
+        identity.put("iw", "FBSceneManager");
+        return identity;
     }
 
     Map<String, Object> createTransitionContext() {

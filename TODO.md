@@ -360,8 +360,8 @@ loads as it is, so far of `CFNetwork`, `Security` and `SystemConfiguration`.
 ### The libraries of a firmware
 
 `setFirmware` of `DarwinApp.Builder` and `DarwinEmulatorBuilder` runs a target on the dyld shared cache of iOS 7.1.2, 8.4.1,
-9.3.5, 10.3.3, 11.4.1 or 12.5.8 for the iPhone 5s, or of 13.7, 14.8 or 15.8.8 for the iPhone SE, in place of the libraries of iOS 7.1
-and the stand-ins. `SharedCacheLoader` maps the cache at its own address and initializes the images that the target needs, and the
+9.3.5, 10.3.3, 11.4.1 or 12.5.8 for the iPhone 5s, of 13.7, 14.8 or 15.8.8 for the iPhone SE, or of 16.7.16 for the iPhone 8, in
+place of the libraries of iOS 7.1 and the stand-ins. `SharedCacheLoader` maps the cache at its own address and initializes the images that the target needs, and the
 daemons that its libraries ask are played in Java. Of the tests for the libraries of iOS 7.1 two thirds pass with it. The others
 are built for a newer system, or expect what iOS 7.1 has.
 
@@ -382,18 +382,17 @@ are built for a newer system, or expect what iOS 7.1 has.
 - `os_log` only writes to the standard error with `OS_ACTIVITY_DT_MODE` in the environment, and `NSLog` always.
 - The volumes are still those of iOS 7.1.2, HFS with its name.
 - `TCP_INFO` tells of no round trip times and counts a packet for each call.
-- Every emulator has a copy of the cache, 309 MB for iOS 7.1.2, 1023 MB for 12.5.8 and 2.2 GB for 15.8.8, as a `Backend` cannot
-  map a file. A new method of it could map one privately: `uc_mem_map_ptr` of unicorn2, a memory slot of KVM, `hv_vm_map` of the
-  hypervisor, which needs offsets of 16 KB, and the page table of dynarmic, with a copy as the fallback. Only the data mapping
-  has pointers to decode since iOS 10, 152 MB of the 1023. It is worth it for many emulators in one process: a single one, the usual case, saves
-  at most a part of the 1.3 seconds of its start.
+- Every emulator has a copy of the cache, 309 MB for iOS 7.1.2, 1023 MB for 12.5.8, 2.2 GB for 15.8.8 and 2 GB for 16.7.16, as
+  a `Backend` cannot map a file. A new method of it could map one privately: `uc_mem_map_ptr` of unicorn2, a memory slot of
+  KVM, `hv_vm_map` of the hypervisor, which needs offsets of 16 KB, and the page table of dynarmic, with a copy as the
+  fallback. Only the data mapping has pointers to decode since iOS 10, 152 MB of the 1023. It is worth it for many emulators
+  in one process: a single one, the usual case, saves at most a part of the 1.3 seconds of its start.
 - Inside of the cache the images are bound to each other already, so a `HookListener` sees only the symbols of the target. An
   inline hook reaches the others.
 
 What speaks against newer systems:
 
-- From iOS 16 on the cache is not in the system volume of the IPSW but in a second image, the cryptex of the system, and that
-  of iOS 18 is encrypted with a key that only a server of Apple gives.
+- The images of iOS 18 are encrypted with a key that only a server of Apple gives.
 - From the A12 on the cache is arm64e, with slide info version 5 for new systems (seen in macOS 27.2, 7.3 GB of addresses).
   Its pointers have to be signed, or the checks left out.
 

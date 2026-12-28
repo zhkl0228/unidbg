@@ -34,8 +34,12 @@ public final class DisplayService implements MachService {
             case 11:
             case 12:
                 return 6001004;
-            default:
+            case 13:
+            case 14:
+            case 15:
                 return 6001007;
+            default:
+                return 6001009;
         }
     }
 

@@ -96,7 +96,46 @@ public final class MachMessenger implements Mach {
      * @param receiveBuffer where the message that is received goes
      */
     public MessageCall start(Pointer buffer, int option, int sendSize, int receiveSize, int receiveName, int timeout, Pointer receiveBuffer) {
-        MessageCall call = new MessageCall(this, buffer, option, receiveSize, receiveName, timeout, receiveBuffer);
+        MessageCall call = new MessageCall(this, buffer, option, receiveSize, receiveName, timeout, receiveBuffer, null);
+        return start(call, buffer, option, sendSize, null, new byte[0]);
+    }
+
+    /**
+     * mach_msg2: the header of a message to send comes in the arguments, and with vectors something can go beside the message.
+     *
+     * @param bitsAndSize     the bits of the header, and the size of the message or how many vectors there are to send
+     * @param ports           the remote and the local port of the header
+     * @param voucherAndId    the rest of the header
+     * @param receiveSize     the size of the buffer, or how many vectors there are to receive
+     */
+    public MessageCall start(Pointer data, long options, long bitsAndSize, long ports, long voucherAndId, int receiveSize, int receiveName, int timeout) {
+        int option = (int) options;
+        int sendSize = (int) (bitsAndSize >> 32);
+        byte[] header = MachMessage.allocate(MachMessage.HEADER_SIZE).putInt((int) bitsAndSize).putInt(sendSize).putLong(ports).putLong(voucherAndId).array();
+        if ((options & MACH64_MSG_VECTOR) == 0) {
+            MessageCall call = new MessageCall(this, data, option, receiveSize, receiveName, timeout, data, null);
+            return start(call, data, option, sendSize, header, new byte[0]);
+        }
+        if ((option & MACH_SEND_MSG) != 0 && sendSize != VECTORS || (option & MACH_RCV_MSG) != 0 && receiveSize != VECTORS) {
+            throw new UnsupportedOperationException("mach_msg2 options=0x" + Long.toHexString(options) + ", vectors to send=" + sendSize + ", vectors to receive=" + receiveSize);
+        }
+        Pointer buffer = data.getPointer(0);
+        Pointer auxiliary = data.getPointer(VECTOR_SIZE);
+        Pointer receiveBuffer = data.getPointer(8);
+        Pointer auxiliaryBuffer = data.getPointer(VECTOR_SIZE + 8);
+        MessageCall call = new MessageCall(this, buffer, option, data.getInt(20), receiveName, timeout,
+                receiveBuffer == null ? buffer : receiveBuffer, auxiliaryBuffer == null ? auxiliary : auxiliaryBuffer);
+        int auxiliarySize = data.getInt(VECTOR_SIZE + 16);
+        return start(call, buffer, option, data.getInt(16), header, auxiliarySize == 0 ? new byte[0] : auxiliary.getByteArray(0, auxiliarySize));
+    }
+
+    private static final int VECTORS = 2; // the message, and what goes beside it
+    private static final int VECTOR_SIZE = 24; // mach_msg_vector_t: the address to send from, the one to receive to, both sizes
+
+    /**
+     * @param header what is taken in place of that in the buffer, null without one
+     */
+    private MessageCall start(MessageCall call, Pointer buffer, int option, int sendSize, byte[] header, byte[] auxiliary) {
         if ((option & MACH_SEND_MSG) == 0) {
             call.startReceive();
             return call;
@@ -104,7 +143,12 @@ public final class MachMessenger implements Mach {
         List<Runnable> deallocations = new ArrayList<>();
         try {
             byte[] data = getData(buffer, sendSize);
+            if (header != null) {
+                System.arraycopy(header, 0, data, 0, header.length);
+                ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN).putInt(SIZE_OFFSET, sendSize);
+            }
             MachMessage message = copyIn(data, option, deallocations);
+            message.auxiliary = auxiliary;
             log.debug("send message={}", message);
             if (log.isTraceEnabled()) {
                 log.trace("send body={}", Inspector.inspectString(message.body, message.toString()));
@@ -369,14 +413,28 @@ public final class MachMessenger implements Mach {
         return message.getSize() + createTrailer(message, port, option).length;
     }
 
+    /**
+     * @return how much goes beside the first message of a port that has one
+     */
+    public int getAuxiliarySize(MachPort port) {
+        return port.peek().auxiliary.length;
+    }
+
+    /**
+     * Receives the first message of a port that has one for an event. What goes beside it follows it in the buffer.
+     */
     public int receive(MachPort port, long address, int option, int size) {
-        return receive(port, emulator.getMemory().pointer(address), option, size);
+        int auxiliarySize = getAuxiliarySize(port);
+        Pointer auxiliaryBuffer = auxiliarySize == 0 ? null : emulator.getMemory().pointer(address + getReceiveSize(port, option));
+        return receive(port, emulator.getMemory().pointer(address), option, size - auxiliarySize, auxiliaryBuffer);
     }
 
     /**
      * Receives the first message of a port that has one.
+     *
+     * @param auxiliaryBuffer gets what goes beside the message, null when the process does not want it
      */
-    int receive(MachPort port, Pointer buffer, int option, int size) {
+    int receive(MachPort port, Pointer buffer, int option, int size, Pointer auxiliaryBuffer) {
         MachMessage message = port.peek();
         byte[] trailer = createTrailer(message, port, option);
         boolean tooLarge = Integer.compareUnsigned(message.getSize() + trailer.length, size) > 0;
@@ -402,8 +460,14 @@ public final class MachMessenger implements Mach {
         }
         write(message, buffer, bits, ports.copyOut(message.reply), port.getName(), (option & MACH_RCV_VOUCHER) != 0);
         buffer.write(message.getSize(), trailer, 0, trailer.length);
+        if (auxiliaryBuffer != null) {
+            byte[] auxiliary = message.auxiliary.length == 0 ? new byte[AUXILIARY_HEADER_SIZE] : message.auxiliary;
+            auxiliaryBuffer.write(0, auxiliary, 0, auxiliary.length);
+        }
         return MACH_MSG_SUCCESS;
     }
+
+    private static final int AUXILIARY_HEADER_SIZE = 8; // mach_msg_aux_header_t, of which the size is 0 when there is nothing
 
     private static final int[] TRAILER_SIZES = {
             8, // MACH_RCV_TRAILER_NULL

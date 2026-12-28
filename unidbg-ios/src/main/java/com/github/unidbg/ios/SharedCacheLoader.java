@@ -91,10 +91,17 @@ final class SharedCacheLoader extends MachOLoader {
         page.putLong(0x38, MEMORY_SIZE);
         page.putInt(0x80, CPU_FAMILY);
         backend.mem_write(address, page.array());
+        if (version.major >= 16) {
+            mapMemory(COMM_PAGE_CONSTANT, emulator.getPageSize(), UnicornConst.UC_PROT_READ);
+            ByteBuffer constants = ByteBuffer.allocate(0x88); // the last one is 0, as nobody debugs the kernel
+            constants.put(0x24, pageShift).put(0x25, pageShift).put(0x37, pageShift);
+            backend.mem_write(COMM_PAGE_CONSTANT, constants.array());
+        }
     }
 
     private static final long COMM_PAGE_10 = 0xfffffff0001fc000L; // among the addresses of the kernel as well
     private static final long COMM_PAGE_11 = 0xfffffc000L; // since iOS 11
+    private static final long COMM_PAGE_CONSTANT = 0xfffff4000L; // since iOS 16 for what the kernel does not write to again
     /** Those of an A7: kHasARMv8Crypto, one CPU, kUP, kHasFMA, kHasEvent, kHasVfp, kHasNeonHPFP, kHasNeon, kFastThreadLocalStorage, kCache64. */
     private static final int CPU_CAPABILITIES = 0x1000000 | 1 << 16 | 0x8000 | 0x2000 | 0x1000 | 0x400 | 0x200 | 0x100 | 0x80 | 0x20;
     private static final int CPU_FAMILY = 0x37a09642;
@@ -116,12 +123,24 @@ final class SharedCacheLoader extends MachOLoader {
         }
     }
 
+    private ObjcOptimizations objcOptimizations;
+
     /**
-     * @return what the cache has prepared for the libobjc in it
+     * @return what it has prepared for the libobjc in it
      */
-    ObjcOptimizations createObjcOptimizations() {
+    ObjcOptimizations getObjcOptimizations() {
+        if (objcOptimizations == null) {
+            objcOptimizations = createObjcOptimizations();
+        }
+        return objcOptimizations;
+    }
+
+    private ObjcOptimizations createObjcOptimizations() {
+        if (cache.hasObjcOptimizations()) {
+            return ObjcOptimizations.ofCache(emulator, cache);
+        }
         MachOModule module = (MachOModule) findModule("libobjc.A.dylib");
-        return new ObjcOptimizations(emulator, cache, module.objcSections.get("__objc_opt_ro").addr());
+        return ObjcOptimizations.ofLibrary(emulator, cache, module.objcSections.get("__objc_opt_ro").addr());
     }
 
     /**

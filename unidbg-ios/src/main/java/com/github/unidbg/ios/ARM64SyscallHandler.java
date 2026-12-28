@@ -285,7 +285,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _kernelrpc_mach_port_unguard_trap(emulator));
                     return;
                 case -47:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, kern_invalid());
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, mach_msg2_trap(emulator));
                     return;
                 case -59: // swtch_pri
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, swtch_pri(emulator));
@@ -892,10 +892,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             emulator.getContext().getPointerArg(3).setLong(0, 0); // fsacl_size
         }
         return ret;
-    }
-
-    private long kern_invalid() {
-        return Mach.KERN_INVALID_ARGUMENT;
     }
 
     private static final int RUSAGE_SELF = 0;
@@ -1783,6 +1779,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int SANDBOX_CONTAINER_PATH = 4;
     private static final int SANDBOX_ISSUE_EXTENSION = 5;
     private static final int SANDBOX_FILTER_PATH = 1;
+    private static final int AMFI_CHECK_DYLD_POLICY = 90; // amfi_check_dyld_policy_self
 
     private void sandbox_ms(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
@@ -1809,6 +1806,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 break;
             case SANDBOX_ISSUE_EXTENSION: // its class, the type, a path, flags, the buffer for the token
                 args.getPointer(0x20).setString(0, "invalid"); // what libsandbox makes itself for one that gives nothing: nobody here could use it
+                break;
+            case AMFI_CHECK_DYLD_POLICY: // what dyld knows of the program, the buffer for what is allowed
+                args.getPointer(8).setLong(0, 0); // none of what is for development, such as the environment variables of the log
                 break;
             default:
                 log.warn("sandbox_ms policyName={}, call={} is unknown: args={}, LR={}", policyName, call, Hex.encodeHexString(args.getByteArray(0, 0x40)), context.getLRPointer());
@@ -2499,7 +2499,27 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("mach_msg msg={}, option=0x{}, send_size={}, rcv_size={}, rcv_name=0x{}, timeout={}, rcv_msg={}, LR={}", msg, Integer.toHexString(option), send_size, rcv_size, Integer.toHexString(rcv_name), timeout, rcv_msg, context.getLRPointer());
         }
-        MessageCall call = getMessenger(emulator).start(msg, option, send_size, rcv_size, rcv_name, timeout, rcv_msg);
+        return finish(emulator, getMessenger(emulator).start(msg, option, send_size, rcv_size, rcv_name, timeout, rcv_msg));
+    }
+
+    private int mach_msg2_trap(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        Pointer data = context.getPointerArg(0);
+        long options = context.getLongArg(1);
+        long bitsAndSize = context.getLongArg(2);
+        long ports = context.getLongArg(3);
+        long voucherAndId = context.getLongArg(4);
+        int receiveName = (int) (context.getLongArg(5) >> 32); // behind the number of descriptors
+        int receiveSize = context.getIntArg(6); // before the priority
+        int timeout = context.getIntArg(7);
+        if (log.isDebugEnabled()) {
+            log.debug("mach_msg2 data={}, options=0x{}, bitsAndSize=0x{}, ports=0x{}, voucherAndId=0x{}, receiveName=0x{}, receiveSize={}, timeout={}, LR={}", data, Long.toHexString(options),
+                    Long.toHexString(bitsAndSize), Long.toHexString(ports), Long.toHexString(voucherAndId), Integer.toHexString(receiveName), receiveSize, timeout, context.getLRPointer());
+        }
+        return finish(emulator, getMessenger(emulator).start(data, options, bitsAndSize, ports, voucherAndId, receiveSize, receiveName, timeout));
+    }
+
+    private int finish(Emulator<?> emulator, MessageCall call) {
         if (call.isReady()) {
             int result = call.finish();
             if (result == Mach.MACH_SEND_TIMED_OUT || result == Mach.MACH_RCV_TIMED_OUT) {

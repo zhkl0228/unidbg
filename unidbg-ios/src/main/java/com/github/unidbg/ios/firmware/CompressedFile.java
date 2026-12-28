@@ -19,9 +19,10 @@ final class CompressedFile {
     private static final int ZLIB_ATTRIBUTE = 3;
     private static final int ZLIB_RESOURCE_FORK = 4;
     private static final int RAW_ATTRIBUTE = 9; // since iOS 14, for what zlib does not make smaller too
+    private static final int LZBITMAP_RESOURCE_FORK = 14; // since iOS 16
 
     private static final int BLOCK_SIZE = 0x10000;
-    private static final byte NOT_PACKED = (byte) 0xff; // before a block that zlib would not make smaller
+    private static final byte NOT_PACKED = (byte) 0xff; // before a block that would not get smaller
     private static final byte RAW = (byte) 0xcc; // before the content of a RAW_ATTRIBUTE
 
     private final byte[] packed; // of the attribute
@@ -56,6 +57,9 @@ final class CompressedFile {
             case ZLIB_RESOURCE_FORK:
                 writeBlocks(resourceFork, out);
                 break;
+            case LZBITMAP_RESOURCE_FORK:
+                writeLzbitmapBlocks(resourceFork, out);
+                break;
             case RAW_ATTRIBUTE:
                 if (packed[0] != RAW || packed.length != size + 1) {
                     throw new IOException("Raw file of " + size + " bytes with " + packed.length + " that begin with 0x" + Integer.toHexString(packed[0] & 0xff));
@@ -67,25 +71,48 @@ final class CompressedFile {
         }
     }
 
+    private int getBlockCount() {
+        return (int) ((size + BLOCK_SIZE - 1) / BLOCK_SIZE);
+    }
+
+    /**
+     * There is no resource in this fork: it begins with where each block is, and where the last one ends.
+     */
+    private void writeLzbitmapBlocks(byte[] resourceFork, OutputStream out) throws IOException {
+        ByteBuffer fork = ByteBuffer.wrap(resourceFork).order(ByteOrder.LITTLE_ENDIAN);
+        int count = getBlockCount();
+        if (fork.getInt(0) != (count + 1) * 4 || fork.getInt(count * 4) != resourceFork.length) {
+            throw new IOException("Compressed file of " + size + " bytes has blocks from " + fork.getInt(0) + " to " + fork.getInt(count * 4) + " of " + resourceFork.length);
+        }
+        for (int i = 0; i < count; i++) {
+            int offset = fork.getInt(i * 4);
+            writeBlock(resourceFork, offset, fork.getInt(i * 4 + 4) - offset, getBlockSize(i), out);
+        }
+    }
+
+    private int getBlockSize(int index) {
+        return (int) Math.min(BLOCK_SIZE, size - (long) index * BLOCK_SIZE);
+    }
+
     private void writeBlocks(byte[] resourceFork, OutputStream out) throws IOException {
         ByteBuffer fork = ByteBuffer.wrap(resourceFork);
         int start = fork.getInt(0) + 4; // of the resource, after its size
         fork.order(ByteOrder.LITTLE_ENDIAN);
         int count = fork.getInt(start);
-        if (count != (size + BLOCK_SIZE - 1) / BLOCK_SIZE) {
+        if (count != getBlockCount()) {
             throw new IOException("Compressed file of " + size + " bytes has " + count + " blocks");
         }
         for (int i = 0; i < count; i++) {
             int entry = start + 4 + i * 8;
-            writeBlock(resourceFork, start + fork.getInt(entry), fork.getInt(entry + 4), (int) Math.min(BLOCK_SIZE, size - (long) i * BLOCK_SIZE), out);
+            writeBlock(resourceFork, start + fork.getInt(entry), fork.getInt(entry + 4), getBlockSize(i), out);
         }
     }
 
-    private static void writeBlock(byte[] data, int offset, int length, int size, OutputStream out) throws IOException {
+    private void writeBlock(byte[] data, int offset, int length, int size, OutputStream out) throws IOException {
         if (data[offset] == NOT_PACKED && length == size + 1) {
             out.write(data, offset + 1, size);
         } else {
-            out.write(Packed.inflate(data, offset, length, size, false));
+            out.write(type == LZBITMAP_RESOURCE_FORK ? Lzbitmap.decode(data, offset, length, size) : Packed.inflate(data, offset, length, size, false));
         }
     }
 

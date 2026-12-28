@@ -61,12 +61,14 @@ class MachPortKnote extends Knote {
             return;
         }
         ext = ext.clone();
+        int auxiliarySize = messenger.getAuxiliarySize(port);
         if (area == null) {
             receive(kev, port);
         } else {
-            receive(kev, port, area);
+            receive(kev, port, area, auxiliarySize);
         }
         kev.setExtensions(ext);
+        kev.setAuxiliarySize(auxiliarySize);
     }
 
     private void receive(KEvent kev, MachPort port) {
@@ -83,13 +85,13 @@ class MachPortKnote extends Knote {
     /**
      * Without a buffer the message goes into the area. One that is too large for that stays where it is.
      */
-    private void receive(KEvent kev, MachPort port, MessageArea area) {
+    private void receive(KEvent kev, MachPort port, MessageArea area, int auxiliarySize) {
         int size = messenger.getReceiveSize(port, options);
         if (ext[1] != 0) {
             receive(kev, port);
-        } else if (area.hasRoom(size)) {
-            ext[0] = area.take(size);
-            kev.fflags = messenger.receive(port, ext[0], options, size);
+        } else if (area.hasRoom(size + auxiliarySize)) {
+            ext[0] = area.take(size + auxiliarySize);
+            kev.fflags = messenger.receive(port, ext[0], options, size + auxiliarySize);
         } else {
             kev.fflags = Mach.MACH_RCV_TOO_LARGE;
             kev.data = port.getName();

@@ -33,6 +33,12 @@ public class KEvent extends UnidbgStructure {
     }
 
     /**
+     * @param size how much follows a message that came with the event, which this one cannot tell
+     */
+    void setAuxiliarySize(int size) {
+    }
+
+    /**
      * @return the priority of the thread that is to get the event, 0 for this one that has none
      */
     int getQos() {

@@ -29,6 +29,13 @@ public final class BoardService extends XpcService {
 
     private static final String HANDSHAKE = "handshakeWithRemnants:"; // tells the scenes that the app still has
 
+    /** A service for messages with a number instead of a method, each channel of which is for one facility. */
+    private static final String FACILITY = "fbs_facilityID", FACILITY_MESSAGE = "message", FACILITY_VALUES = "fbs_message", ACCEPTED = "fbs_accept";
+    private static final long FACILITY_CONNECT = 0x636f6e6e656374L; // "connect"
+
+    private static final String ORIENTATION_OBSERVER = "com.apple.frontboardservices.orientation-observer";
+    private static final long GET_ORIENTATION = 1;
+
     private static final long LIGHT = 1;
 
     private final String app;
@@ -61,6 +68,9 @@ public final class BoardService extends XpcService {
             channels.remove(request.get(CHANNEL));
             return null;
         }
+        if (request.containsKey(FACILITY_MESSAGE)) {
+            return answerFacility(request);
+        }
         String method = (String) request.get(METHOD);
         switch (method) {
             case "initializeClientWithCompletion:": // up to iOS 13
@@ -75,9 +85,29 @@ public final class BoardService extends XpcService {
         }
     }
 
+    private Map<String, Object> answerFacility(Map<String, Object> request) {
+        String facility = channels.get(request.get(CHANNEL));
+        long message = (Long) request.get(FACILITY_MESSAGE);
+        boolean known = ORIENTATION_OBSERVER.equals(facility);
+        if (known && message == GET_ORIENTATION) {
+            Map<String, Object> orientation = new LinkedHashMap<>();
+            orientation.put("uiorientation", Scene.PORTRAIT);
+            orientation.put("sequence-number", new XpcDictionary.Unsigned(1)); // it never changes
+            return Collections.singletonMap(FACILITY_VALUES, orientation);
+        }
+        if (!known || message != FACILITY_CONNECT) {
+            log.warn("SpringBoard has no answer to the facility {}: {}", facility, request);
+        }
+        return message == FACILITY_CONNECT ? Collections.singletonMap(ACCEPTED, known) : null;
+    }
+
+    /**
+     * @return the facility for a channel to one
+     */
     private static String getService(Map<String, Object> connect) {
-        Map<?, ?> context = (Map<?, ?>) connect.get(CONTEXT);
-        return (String) ((Map<?, ?>) context.get("message")).get("s");
+        Map<?, ?> message = (Map<?, ?>) ((Map<?, ?>) connect.get(CONTEXT)).get("message");
+        Object facility = ((Map<?, ?>) message.get("clientContext")).get(FACILITY);
+        return (String) (facility == null ? message.get("s") : facility);
     }
 
     @Override
@@ -89,16 +119,23 @@ public final class BoardService extends XpcService {
         Map<String, Object> event = new LinkedHashMap<>();
         event.put(CHANNEL, new XpcDictionary.Unsigned((Long) request.get(CHANNEL)));
         event.put(OPENED_BY_RECEIVER, true);
-        event.put(FIRST, "sceneID:" + app + "-default");
+        String sceneId = "sceneID:" + app + "-default";
         if (systemVersion < 14) {
             event.put(METHOD, "sceneID:createWithParameters:transitionContext:completion:");
+            event.put(FIRST, sceneId);
             event.put(SECOND, scene.createParameters());
             event.put(THIRD, scene.createTransitionContext());
-        } else {
+        } else if (systemVersion < 16) {
             event.put(METHOD, "createWithSceneID:groupID:parameters:transitionContext:completion:");
+            event.put(FIRST, sceneId);
             event.put(SECOND, app);
             event.put(THIRD, scene.createParameters());
             event.put(FOURTH, scene.createTransitionContext());
+        } else {
+            event.put(METHOD, "createSceneWithIdentity:parameters:transitionContext:completion:");
+            event.put(FIRST, scene.createIdentity(sceneId));
+            event.put(SECOND, scene.createParameters());
+            event.put(THIRD, scene.createTransitionContext());
         }
         return Collections.singletonList(event);
     }
@@ -126,7 +163,7 @@ public final class BoardService extends XpcService {
         values.put("UISDeviceContextDeviceCornerRadiusKey", 0d);
         device.put("DeviceContextInfo", systemVersion < 14 ? KeyedArchive.ofDictionary(values) : values);
         Map<String, Object> context = scene.createCodedObject("UISApplicationInitializationContext");
-        context.put("_UISDisplayContextKey", display);
+        context.put(systemVersion < 16 ? "_UISDisplayContextKey" : "_UISMainDisplayContextKey", display);
         context.put("_UISDeviceContextKey", device);
         return context;
     }

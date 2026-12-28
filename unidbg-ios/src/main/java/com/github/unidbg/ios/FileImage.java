@@ -99,6 +99,15 @@ public final class FileImage {
         return new String(data, StandardCharsets.UTF_8);
     }
 
+    /**
+     * @param method in a list that the builder of a dyld shared cache has made, whose first member leads to its name
+     */
+    public String readMethodName(long method) {
+        SharedCacheLoader loader = (SharedCacheLoader) module.loader;
+        long base = loader.getLibraryVersion() < 15 ? method : loader.getObjcOptimizations().selectorBase;
+        return readCString(base + readInt(method));
+    }
+
     /** The target of the rebase at the address. */
     public long readRebase(long address) {
         long raw = getBuffer(address).getLong();

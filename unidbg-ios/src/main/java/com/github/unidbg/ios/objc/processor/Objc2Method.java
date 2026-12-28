@@ -31,6 +31,12 @@ final class Objc2Method {
                     methods.add(new Objc2Method(image.readCString(image.readRebase(selectorReference)), method + 8 + image.readInt(method + 8)));
                 }
                 break;
+            case 0xc000000f: // relativeMethodSelectorsAreDirectFlag: the same in a dyld shared cache, unique and sorted, with the selector itself
+                for (int i = 0; i < count; i++) {
+                    long method = list + 8 + 12L * i;
+                    methods.add(new Objc2Method(image.readMethodName(method), method + 8 + image.readInt(method + 8)));
+                }
+                break;
             default:
                 throw new IllegalStateException("Unknown method list entsizeAndFlags=0x" + Integer.toHexString(entsizeAndFlags) + " at 0x" + Long.toHexString(list));
         }
