@@ -24,7 +24,8 @@ import java.util.zip.ZipException;
 /**
  * The firmware of a device as Apple offers it for a restore, which has an image of the system: since iOS 10 one that is not
  * encrypted. Since iOS 11.3 it is not compressed, so its parts can be read without the rest, from a server too. Since iOS 16 the
- * libraries have an image of their own, a cryptex, which can be updated without the rest. That one is compressed.
+ * libraries have an image of their own, a cryptex, which can be updated without the rest. That one is compressed. Since iOS 18 both
+ * are encrypted, but with a key that Apple gives everybody.
  */
 final class Ipsw implements SystemPackage {
 
@@ -63,7 +64,8 @@ final class Ipsw implements SystemPackage {
         String path = ((NSDictionary) ((NSDictionary) images.get(name)).get("Info")).get("Path").toString();
         ZipArchive.Entry entry = archive.find(path);
         if (!entry.isDeflated()) {
-            return archive.open(entry);
+            Storage image = archive.open(entry);
+            return image.read(0, 4).getInt() == EncryptedImage.SIGNATURE ? new EncryptedImage(image) : image;
         }
         if (!file.exists()) {
             unpack(entry, file);

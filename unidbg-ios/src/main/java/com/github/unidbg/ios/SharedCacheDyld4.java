@@ -32,9 +32,9 @@ import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 
 /**
- * What libdyld asks dyld for since iOS 15, which is nearly everything: both meet in the section __dyld4 of libdyld, where dyld leaves an
- * object of its class dyld4::APIs, and libdyld calls the virtual functions of that. Many of them are those that _dyld_func_lookup had
- * before, others were in libdyld itself.
+ * What libdyld asks dyld for since iOS 15, which is nearly everything: both meet in the section __dyld4 of libdyld, since iOS 18 in
+ * __dyld_apis, where dyld leaves an object of its class dyld4::APIs, and libdyld calls the virtual functions of that. Many of them
+ * are those that _dyld_func_lookup had before, others were in libdyld itself.
  */
 final class SharedCacheDyld4 extends SharedCacheDyld {
 
@@ -73,6 +73,15 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
         for (String name : new String[]{"atfork_prepare", "atfork_parent", "before_fork_dlopen", "after_fork_dlopen_parent", "after_fork_dlopen_child"}) {
             add("__dyld_" + name, context -> 0);
         }
+        // these since iOS 18
+        add("__dyld_all_image_infos_TEMP", context -> loader.updateAllImageInfos().peer);
+        add("__dyld_get_swift_prespecialized_data", context -> 0); // as for a version of the cache's optimizations that Swift does not know
+        add("__dyld_dlsym_blocked", context -> 0);
+        add("__dyld_stack_range", context -> { // void (const void** bottom, const void** top)
+            context.getPointerArg(0).setLong(0, 0); // dyld has a stack of its own only on arm64e
+            context.getPointerArg(1).setLong(0, 0);
+            return 0;
+        });
         addForObjc();
         addThreadLocals();
     }
@@ -96,17 +105,29 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
     }
 
     /**
-     * @param section struct LibdyldDyld4Section, whose first members are for dyld to set
+     * @param section struct LibdyldDyld4Section, whose first members are for dyld to set, and since iOS 18 only the first
      */
     void connect(UnidbgPointer section) {
-        List<String> names = readLines("/ios/dyld_functions.txt");
+        section.setPointer(0, createFunctions());
+        if (loader.getLibraryVersion() < 18) {
+            section.setPointer(8, loader.updateAllImageInfos());
+        }
+    }
+
+    private UnidbgPointer createFunctions() {
+        List<String> names = new ArrayList<>();
+        for (String line : readLines("/ios/dyld_functions.txt")) {
+            String[] fields = line.split(" "); // the second one is the last version with the function
+            if (fields.length == 1 || loader.getLibraryVersion() <= Integer.parseInt(fields[1])) {
+                names.add(fields[0]);
+            }
+        }
         UnidbgPointer object = svcMemory.allocate((names.size() + 1) * 8, "dyld4::APIs");
         object.setPointer(0, object.share(8));
         for (int i = 0; i < names.size(); i++) {
             object.setPointer((i + 1) * 8L, createMethod(names.get(i)));
         }
-        section.setPointer(0, object);
-        section.setPointer(8, loader.updateAllImageInfos());
+        return object;
     }
 
     /**
@@ -220,10 +241,21 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
         add("__dyld_minos_at_least", context -> isAtLeast(getMinimumVersion(getModule(context)), context.getLongArg(1)));
         add("__dyld_program_sdk_at_least", context -> isAtLeast(getSdkVersion(getProgram()), context.getLongArg(0)));
         add("__dyld_program_minos_at_least", context -> isAtLeast(getMinimumVersion(getProgram()), context.getLongArg(0)));
+        add("__dyld_get_program_sdk_version_token", context -> createBuildVersion(getSdkVersion(getProgram())));
+        add("__dyld_get_program_minos_version_token", context -> createBuildVersion(getMinimumVersion(getProgram())));
+        add("__dyld_version_token_get_platform", context -> context.getIntArg(0));
+        add("__dyld_version_token_at_least", context -> isAtLeast((int) (context.getLongArg(0) >>> 32), context.getLongArg(1)));
         addCalling("__dyld_get_image_versions", (emulator, context) -> { // void (const mach_header* mh, void (^)(dyld_platform_t, uint32_t sdk, uint32_t minimum))
             MachOModule module = getModule(context);
             CallingSvc.pushCalls(emulator, Collections.singletonList(createBlockCall(context.getPointerArg(1), PLATFORM_IOS, getSdkVersion(module), getMinimumVersion(module))), 0);
         });
+    }
+
+    /**
+     * @return dyld_build_version_t: a platform and a version
+     */
+    private static long createBuildVersion(int version) {
+        return (long) version << 32 | PLATFORM_IOS;
     }
 
     private void addCalling(String name, BiConsumer<Emulator<?>, RegisterContext> function) {
@@ -272,7 +304,7 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
     }
 
     /**
-     * @param least dyld_build_version_t: a platform and a version
+     * @param least dyld_build_version_t
      */
     private static long isAtLeast(int version, long least) {
         int platform = (int) least, leastVersion = (int) (least >>> 32);
@@ -321,8 +353,8 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
         if (version == 1) {
             return new ObjcCallbacks(mapped, init);
         }
-        if (version == 3) { // since iOS 17
-            return new ImageInfoCallbacks(mapped, init, svcMemory);
+        if (version == 3 || version == 4) { // since iOS 17, and since iOS 18 with signatures for arm64e
+            return new ImageInfoCallbacks(mapped, init, svcMemory, loader);
         }
         throw new UnsupportedOperationException("The callbacks of libobjc are of version " + version);
     }
@@ -392,6 +424,10 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
     }
 
     private void addThreadLocals() {
+        if (loader.getLibraryVersion() >= 18) {
+            add("__dyld__libdyld_initialize", context -> 0); // libdyld has them itself
+            return;
+        }
         addCalling("__dyld__libdyld_initialize", (emulator, context) -> { // void (const LibSystemHelpers* helpers)
             helpers = context.getPointerArg(0);
             key = loader.malloc(8, true).getPointer();

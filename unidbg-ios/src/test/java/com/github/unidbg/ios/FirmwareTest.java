@@ -101,7 +101,7 @@ public class FirmwareTest extends AbstractNativeTest {
 
     @Test
     public void rights() throws IOException {
-        check("location", "touch");
+        check("location", "touch", "kernel_calls");
     }
 
     @Test

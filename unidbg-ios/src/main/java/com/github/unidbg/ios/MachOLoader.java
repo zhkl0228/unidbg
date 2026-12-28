@@ -368,7 +368,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     }
 
     /**
-     * @return the call that tells the Objective-C runtime of those of the modules that it was not told of yet
+     * @return the calls that tell the Objective-C runtime of those of the modules that it was not told of yet
      */
     final List<long[]> getMappedCalls(Collection<MachOModule> modules) {
         if (objcCallbacks == null) {
@@ -380,7 +380,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
         added.forEach(module -> module.objcNotifyMapped = true);
         Collections.reverse(added); // it begins with the last one, which is to be a library that the others need
-        return Collections.singletonList(objcCallbacks.createMappedCall(emulator.getSvcMemory(), added));
+        return objcCallbacks.createMappedCalls(emulator.getSvcMemory(), added);
     }
 
     /**
@@ -1038,6 +1038,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
         void addNeeded(MachO.DylibCommand dylibCommand, boolean upward, boolean weak) {
             ordinalList.add(dylibCommand.name());
+            if (libraryFile instanceof SharedCacheImage && dylibCommand.isInitializedLater()) {
+                return; // the cache is bound already, and what needs the library loads it
+            }
             neededList.add(new NeedLibrary(dylibCommand.name(), upward, weak));
         }
     }
@@ -1931,7 +1934,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                     break;
                 case SEGMENT_64:
                     MachO.SegmentCommand64 segmentCommand64 = (MachO.SegmentCommand64) command.body();
-                    if (segmentCommand64.segname().startsWith("__DATA")) { // iOS 12 has it in __DATA_DIRTY
+                    if (segmentCommand64.segname().startsWith("__DATA") || "__TPRO_CONST".equals(segmentCommand64.segname())) { // iOS 12 has it in __DATA_DIRTY
                         for (MachO.SegmentCommand64.Section64 section : segmentCommand64.sections()) {
                             if ("__dyld".equals(section.sectName())) {
                                 Pointer dd = UnidbgPointer.pointer(emulator, module.base + section.addr());
@@ -1957,7 +1960,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                                     dd.setPointer(0, dyldLazyBinder);
                                     dd.setPointer(emulator.getPointerSize(), dyldFuncLookup);
                                 }
-                            } else if ("__dyld4".equals(section.sectName())) { // of the shared cache since iOS 15
+                            } else if ("__dyld4".equals(section.sectName()) || "__dyld_apis".equals(section.sectName())) { // of the shared cache since iOS 15 and iOS 18
                                 ((SharedCacheDyld4) emulator.getDlfcn()).connect(UnidbgPointer.pointer(emulator, module.base + section.addr()));
                             }
                         }

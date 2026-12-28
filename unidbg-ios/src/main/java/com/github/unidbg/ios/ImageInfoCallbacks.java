@@ -6,6 +6,7 @@ import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,18 +21,35 @@ final class ImageInfoCallbacks extends ObjcCallbacks {
     private static final int BLOCK_IS_GLOBAL = 1 << 28;
 
     private final UnidbgPointer makeImageMutable;
+    private final UnidbgPointer protectConstants;
     private final Map<MachOModule, Long> infos = new HashMap<>(); // of the images that it was told of
 
-    ImageInfoCallbacks(long mapped, long init, SvcMemory svcMemory) {
+    private boolean writable; // the constant data of the cache
+
+    ImageInfoCallbacks(long mapped, long init, SvcMemory svcMemory, SharedCacheLoader loader) {
         super(mapped, init);
         this.makeImageMutable = svcMemory.allocate(32, "make image mutable"); // struct Block_layout, which nobody copies
         makeImageMutable.setInt(8, BLOCK_IS_GLOBAL);
         makeImageMutable.setPointer(16, svcMemory.registerSvc(new Arm64Svc("make_image_mutable") {
             @Override
-            public long handle(Emulator<?> emulator) {
-                return 0; // the data of the cache can be written to at any time
+            public long handle(Emulator<?> emulator) { // dyld does not look for the one image either
+                if (!writable) {
+                    writable = true;
+                    loader.protectConstantData(true);
+                }
+                return 0;
             }
         }));
+        this.protectConstants = svcMemory.registerSvc(new Arm64Svc("protect_constant_data") {
+            @Override
+            public long handle(Emulator<?> emulator) {
+                if (writable) {
+                    writable = false;
+                    loader.protectConstantData(false);
+                }
+                return 0;
+            }
+        });
     }
 
     private long createInfos(SvcMemory svcMemory, List<MachOModule> modules) {
@@ -49,11 +67,12 @@ final class ImageInfoCallbacks extends ObjcCallbacks {
     }
 
     /**
-     * @return void (*mapped)(unsigned count, const struct _dyld_objc_notify_mapped_info infos[], void (^makeImageMutable)(uint32_t index)) and what it gets
+     * @return void (*mapped)(unsigned count, const struct _dyld_objc_notify_mapped_info infos[], void (^makeImageMutable)(uint32_t index)) and what it gets,
+     * then what dyld does when it returns
      */
     @Override
-    long[] createMappedCall(SvcMemory svcMemory, List<MachOModule> modules) {
-        return new long[]{mapped, modules.size(), createInfos(svcMemory, modules), makeImageMutable.peer};
+    List<long[]> createMappedCalls(SvcMemory svcMemory, List<MachOModule> modules) {
+        return Arrays.asList(new long[]{mapped, modules.size(), createInfos(svcMemory, modules), makeImageMutable.peer}, new long[]{protectConstants.peer});
     }
 
     /**

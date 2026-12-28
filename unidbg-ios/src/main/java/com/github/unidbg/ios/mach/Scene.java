@@ -17,6 +17,8 @@ final class Scene {
     static final long PORTRAIT = 1;
     private static final long ACTIVATE = 1; // what the app does with its scene
     private static final long ENCODED = 2, PLAIN = 3, ARCHIVED = 4; // how a setting is written, which it tells since iOS 15
+    private static final long WITH_CLASS = 1, PROPERTY_LIST = 2; // the only two since iOS 18
+    private static final String SECURE_CLASS = "__BSXPCSecureClass", SECURE_VALUE = "__BSXPCSecureValue";
 
     /** The settings of any scene that this one has, which are known by their names since iOS 17. */
     private static final String DISPLAY = "displayConfiguration", FRAME = "frame", LEVEL = "level", ORIENTATION = "interfaceOrientation", FOREGROUND = "foreground";
@@ -104,8 +106,7 @@ final class Scene {
         if (systemVersion >= 11) {
             settings.add(createDisplaySetting(getNumber(DISPLAY, number++)));
         }
-        byte[] frame = KeyedArchive.ofRect(Screen.WIDTH / Screen.SCALE, Screen.HEIGHT / Screen.SCALE);
-        settings.add(Arrays.asList(unsigned(getNumber(FRAME, number++)), frame, systemVersion < 15 ? (Object) false : ARCHIVED));
+        settings.add(createFrameSetting(getNumber(FRAME, number++)));
         settings.add(createSetting(getNumber(LEVEL, number++), 1d));
         settings.add(createSetting(getNumber(ORIENTATION, number), PORTRAIT));
         Map<String, Object> other = createObject("BSMutableSettings");
@@ -166,7 +167,29 @@ final class Scene {
     }
 
     private List<Object> createSetting(long number, Object value) {
-        return Arrays.asList(unsigned(number), value, systemVersion < 15 ? (Object) true : PLAIN);
+        if (systemVersion < 18) {
+            return Arrays.asList(unsigned(number), value, systemVersion < 15 ? (Object) true : PLAIN);
+        }
+        byte[] list = BinaryPlist16.write(BinaryPlist16.Format.BPLIST_17, Collections.singletonMap(SECURE_VALUE, value));
+        return Arrays.asList(unsigned(number), Collections.singletonMap("root", list), PROPERTY_LIST);
+    }
+
+    private static List<Object> createSettingWithClass(long number, String className, Map<String, Object> value) {
+        Map<String, Object> setting = new LinkedHashMap<>();
+        setting.put(SECURE_CLASS, className);
+        setting.put(SECURE_VALUE, value);
+        return Arrays.asList(unsigned(number), setting, WITH_CLASS);
+    }
+
+    private List<Object> createFrameSetting(long number) {
+        int width = Screen.WIDTH / Screen.SCALE, height = Screen.HEIGHT / Screen.SCALE;
+        if (systemVersion < 18) {
+            return Arrays.asList(unsigned(number), KeyedArchive.ofRect(width, height), systemVersion < 15 ? (Object) false : ARCHIVED);
+        }
+        Map<String, Object> value = createCodedObject("NSValue");
+        value.put("type", "{CGRect={CGPoint=dd}{CGSize=dd}}");
+        value.put("data", MachMessage.allocate(32).putDouble(0).putDouble(0).putDouble(width).putDouble(height).array());
+        return createSettingWithClass(number, "NSValue", value);
     }
 
     private Map<String, Object> createDisplay() {
@@ -191,6 +214,9 @@ final class Scene {
         Map<String, Object> configuration = createDisplayConfiguration();
         if (systemVersion < 13) {
             return Arrays.asList(unsigned(number), configuration);
+        }
+        if (systemVersion >= 18) {
+            return createSettingWithClass(number, "FBSDisplayConfiguration", configuration);
         }
         if (systemVersion >= 15) {
             return Arrays.asList(unsigned(number), configuration, ENCODED);

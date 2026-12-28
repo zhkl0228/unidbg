@@ -3,7 +3,7 @@
 # have 10.0. The other two are what requests of apps say in their User-Agent: the tables of ua-parser/uap-core and
 # matomo-org/device-detector tell the version of iOS for a kernel, and the samples that are found most often in public code the
 # CFNetwork for it. Where one kernel had several, they are in the order of their numbers.
-# No iPhone got 17.7.12: the values are those in its firmware for an iPad.
+# No iPhone got 17.7.12: the values are those in its firmware for an iPad, as is the CFNetwork of 18.7.13.
 6.0 10A405 13.0.0 609
 6.0.1 10A525 13.0.0 609
 6.0.2 10A551 13.0.0 609
@@ -248,7 +248,7 @@
 18.7.10 22H374 24.6.0 3826.600.41
 18.7.11 22H384 24.6.0 3826.600.41
 18.7.12 22H390 24.6.0 3826.600.41
-18.7.13 22H401 24.6.0 3826.600.41
+18.7.13 22H401 24.6.0 3826.600.41.2.1
 26.0 23A341 25.0.0 3860.100.1
 26.0.1 23A355 25.0.0 3860.100.1
 26.1 23B85 25.1.0 3860.200.71

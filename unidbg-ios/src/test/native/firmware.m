@@ -11,6 +11,8 @@
 #include "io_test.h"
 #include <arpa/inet.h>
 #include <dlfcn.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <net/if.h>
 #include <sys/socket.h>
 
@@ -209,6 +211,30 @@ API int name_servers(int version) {
     CHECK(SCNetworkReachabilityGetFlags(name, &flags)); // since iOS 8 it is direct as well, and that of iOS 9 marks only addresses as local
     CHECK((flags & ~kSCNetworkReachabilityFlagsIsDirect) == (kSCNetworkReachabilityFlagsReachable | (version == 9 ? 0 : kSCNetworkReachabilityFlagsIsLocalAddress)));
     CFRelease(name);
+  }
+  return 0;
+}
+
+// Calls that came later than iOS 7, each when the system has it. The rights go with the process
+API int kernel_calls() {
+  kern_return_t (*create_token)(task_t, mach_port_t *) = dlsym(RTLD_DEFAULT, "task_create_identity_token");
+  if (create_token) {
+    mach_port_t token = MACH_PORT_NULL, other = MACH_PORT_NULL;
+    mach_port_type_t type = 0;
+    CHECK(create_token(mach_task_self(), &token) == KERN_SUCCESS && create_token(mach_task_self(), &other) == KERN_SUCCESS);
+    CHECK(token != other && mach_port_type(mach_task_self(), token, &type) == KERN_SUCCESS && type == MACH_PORT_TYPE_SEND);
+  }
+  kern_return_t (*arm)(mach_port_t, uint64_t flags, uint64_t time, uint64_t leeway) = dlsym(RTLD_DEFAULT, "mk_timer_arm_leeway");
+  if (arm) {
+    extern mach_port_t mk_timer_create(void);
+    mach_port_t timer = mk_timer_create();
+    struct {
+      mach_msg_header_t header;
+      char rest[256];
+    } message;
+    CHECK(arm(timer, 0, mach_absolute_time() + 1000, 1000) == KERN_SUCCESS);
+    CHECK(mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message), timer, 5000, MACH_PORT_NULL) == KERN_SUCCESS);
+    CHECK(arm(mach_task_self(), 0, 0, 0) != KERN_SUCCESS);
   }
   return 0;
 }

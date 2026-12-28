@@ -83,11 +83,36 @@ public final class CommCenterService extends NsXpcService {
                 return withoutError(null);
             case "getSIMTrayStatus:":
                 return withoutError("kCTSIMSupportSIMTrayInsertedWithSIM");
+            case "sendRequest:completionHandler:": // since iOS 18 in the place of some of the methods
+                return answerRequest((Map<?, ?>) arguments.get(0));
             case "copyMobileEquipmentInfo:":
                 return withoutError(createEquipmentInfo());
             default:
                 return null;
         }
+    }
+
+    private List<?> answerRequest(Map<?, ?> request) {
+        switch ((String) request.get(BinaryPlist16.CLASS)) {
+            case "CTXPCMobileSubscriberCountryCodeRequest":
+                return withoutError(createSimResponse(telephony.getMobileCountryCode()));
+            case "CTXPCMobileSubscriberNetworkCodeRequest":
+                return withoutError(createSimResponse(telephony.getMobileNetworkCode()));
+            case "CTXPCConvertCountryCodeToISORequest":
+                List<?> codes = (List<?>) ((Map<?, ?>) request.get("namedArguments")).get("NS.objects");
+                return codes.equals(Collections.singletonList(telephony.getMobileCountryCode())) ? withoutError(createSimResponse(telephony.getIsoCountryCode())) : null;
+            default:
+                return null;
+        }
+    }
+
+    private static Map<String, Object> createSimResponse(String result) {
+        if (result == null) {
+            return null;
+        }
+        Map<String, Object> response = createObject("CTXPCSimCommonResultResponse");
+        response.put("namedArguments", createDictionary(Collections.singletonMap("result", result)));
+        return response;
     }
 
     private static List<?> withoutError(Object value) {

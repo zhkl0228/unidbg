@@ -64,6 +64,7 @@ public interface Mach {
     int MPO_IMPORTANCE_RECEIVER = 0x08; /* Mark the port as importance receiver */
     int MPO_INSERT_SEND_RIGHT = 0x10; /* Insert a send right for the port */
     int MPO_STRICT = 0x20; /* Apply strict guarding for port */
+    int MPO_IMMOVABLE_RECEIVE = 0x80; /* Mark the port as immovable; protected by the guard context */
     int MPO_CONNECTION_PORT = 0x800; /* Derive new peer connection port from a given service port */
     int MPO_REPLY_PORT = 0x1000; /* Designate port as a reply port. */
     int MPO_ENFORCE_REPLY_PORT_SEMANTICS = 0x2000; /* When talking to this port, local port of mach msg needs to follow reply port semantics.*/

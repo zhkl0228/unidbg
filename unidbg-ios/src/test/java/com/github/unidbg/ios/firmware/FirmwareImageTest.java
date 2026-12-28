@@ -272,6 +272,39 @@ public class FirmwareImageTest {
         }
     }
 
+    /**
+     * As since iOS 18: such a container in an archive that is packed and encrypted block by block, with the key for it at an address.
+     */
+    @Test
+    public void encrypted() throws Exception {
+        createIpsw(ZipEntry.STORED, "encrypted.dmg.aea");
+        try (Storage storage = new FileStorage(ipsw)) {
+            checkEncrypted(storage);
+        }
+        assertFalse(getImage().exists());
+        download(content -> {
+            try (Storage storage = open()) {
+                checkEncrypted(storage);
+            }
+        });
+
+        byte[] content = Files.readAllBytes(ipsw.toPath());
+        content[indexOf(content, "encrypted_image.pem") + 1000]++; // among the sizes of the blocks
+        Files.write(ipsw.toPath(), content);
+        try (Storage storage = new FileStorage(ipsw)) {
+            assertThrows(IOException.class, () -> openIpsw(storage).openImage(Ipsw.SYSTEM, getImage()));
+        }
+    }
+
+    private void checkEncrypted(Storage storage) throws Exception {
+        try (Storage image = openIpsw(storage).openImage(Ipsw.SYSTEM, getImage())) {
+            assertEquals(3 << 20, image.getLength());
+            long stored = image.getStoredSize(0, 3 << 20);
+            assertTrue(stored > 0 && stored < getBinary("encrypted.dmg.aea").length());
+            checkFiles(new ApfsVolume(new DiskImage(image)));
+        }
+    }
+
     private static List<Path> listFiles(Path directory) throws IOException {
         try (Stream<Path> stream = Files.walk(directory)) {
             return stream.filter(Files::isRegularFile).collect(Collectors.toList());

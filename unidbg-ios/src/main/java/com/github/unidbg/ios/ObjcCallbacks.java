@@ -3,6 +3,7 @@ package com.github.unidbg.ios;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -21,9 +22,9 @@ class ObjcCallbacks {
     /**
      * @return void (*mapped)(unsigned count, const char* const paths[], const struct mach_header* const mh[]) and what it gets
      */
-    long[] createMappedCall(SvcMemory svcMemory, List<MachOModule> modules) {
+    List<long[]> createMappedCalls(SvcMemory svcMemory, List<MachOModule> modules) {
         ImageArrays images = new ImageArrays(svcMemory, modules);
-        return new long[]{mapped, images.count, images.paths.peer, images.headers.peer};
+        return Collections.singletonList(new long[]{mapped, images.count, images.paths.peer, images.headers.peer});
     }
 
     /**

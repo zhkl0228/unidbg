@@ -741,7 +741,7 @@ public final class PortSpace implements Mach {
 
     /** Those of the last line only make the kernel refuse more: of who sends, of what is done with the right, or of the port for the reply. */
     private static final int MPO_KNOWN = MPO_CONTEXT_AS_GUARD | MPO_QLIMIT | MPO_TEMPOWNER | MPO_IMPORTANCE_RECEIVER | MPO_INSERT_SEND_RIGHT | MPO_STRICT
-            | MPO_CONNECTION_PORT | MPO_REPLY_PORT | MPO_ENFORCE_REPLY_PORT_SEMANTICS;
+            | MPO_IMMOVABLE_RECEIVE | MPO_CONNECTION_PORT | MPO_REPLY_PORT | MPO_ENFORCE_REPLY_PORT_SEMANTICS;
 
     /**
      * mach_port_construct

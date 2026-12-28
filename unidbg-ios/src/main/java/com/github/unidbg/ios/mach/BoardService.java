@@ -4,33 +4,25 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * SpringBoard as an app sees it since iOS 13. BoardServices has one connection to it, on which the client opens a channel
- * for each of its services. A message names the method to call, and has the arguments under their number.
+ * SpringBoard as an app sees it since iOS 13.
  */
-public final class BoardService extends XpcService {
+public final class BoardService extends BoardServer {
 
     private static final Logger log = LoggerFactory.getLogger(BoardService.class);
 
     public static final String SERVICE_NAME = "com.apple.frontboard.systemappservices";
 
-    private static final String MESSAGE = "bsxpc", CONNECT = "connect", INVALIDATE = "invalidate";
-    private static final String CONTEXT = "bsxpc_context";
-    private static final String CHANNEL = "bsxpc_CID", OPENED_BY_RECEIVER = "bsxpc_CIDr";
-    private static final String METHOD = "bsxpc_SEL";
-    private static final String FIRST = "1", SECOND = "2", THIRD = "3", FOURTH = "4";
-
+    private static final String OPENED_BY_RECEIVER = "bsxpc_CIDr";
     private static final String WORKSPACE = "com.apple.frontboard.workspace-service";
 
     private static final String HANDSHAKE = "handshakeWithRemnants:"; // tells the scenes that the app still has
 
-    /** A service for messages with a number instead of a method, each channel of which is for one facility. */
-    private static final String FACILITY = "fbs_facilityID", FACILITY_MESSAGE = "message", FACILITY_VALUES = "fbs_message", ACCEPTED = "fbs_accept";
+    private static final String FACILITY_MESSAGE = "message", FACILITY_VALUES = "fbs_message", ACCEPTED = "fbs_accept";
     private static final long FACILITY_CONNECT = 0x636f6e6e656374L; // "connect"
 
     private static final String ORIENTATION_OBSERVER = "com.apple.frontboardservices.orientation-observer";
@@ -42,7 +34,6 @@ public final class BoardService extends XpcService {
     private final int systemVersion;
     private final Scene scene;
     private final Runnable launched;
-    private final Map<Object, String> channels = new HashMap<>();
 
     /**
      * @param app      the identifier of its bundle
@@ -56,18 +47,8 @@ public final class BoardService extends XpcService {
     }
 
     @Override
-    protected Map<String, Object> answer(Map<String, Object> request) {
+    Map<String, Object> call(Map<String, Object> request) {
         log.debug("request={}", request);
-        if (CONNECT.equals(request.get(MESSAGE))) {
-            if (request.containsKey(CHANNEL)) {
-                channels.put(request.get(CHANNEL), getService(request));
-            }
-            return Collections.emptyMap();
-        }
-        if (INVALIDATE.equals(request.get(MESSAGE))) {
-            channels.remove(request.get(CHANNEL));
-            return null;
-        }
         if (request.containsKey(FACILITY_MESSAGE)) {
             return answerFacility(request);
         }
@@ -82,13 +63,13 @@ public final class BoardService extends XpcService {
             case "sceneID:didUpdateClientSettingsWithDiff:transitionContext:completion:": // since iOS 17 it is told of an error, there is none
                 return Collections.emptyMap();
             default:
-                log.warn("SpringBoard has no answer to {}: {}", channels.get(request.get(CHANNEL)), request);
+                log.warn("SpringBoard has no answer to {}: {}", getService(request), request);
                 return null;
         }
     }
 
     private Map<String, Object> answerFacility(Map<String, Object> request) {
-        String facility = channels.get(request.get(CHANNEL));
+        String facility = getService(request);
         long message = (Long) request.get(FACILITY_MESSAGE);
         boolean known = ORIENTATION_OBSERVER.equals(facility);
         if (known && message == GET_ORIENTATION) {
@@ -103,19 +84,10 @@ public final class BoardService extends XpcService {
         return message == FACILITY_CONNECT ? Collections.singletonMap(ACCEPTED, known) : null;
     }
 
-    /**
-     * @return the facility for a channel to one
-     */
-    private static String getService(Map<String, Object> connect) {
-        Map<?, ?> message = (Map<?, ?>) ((Map<?, ?>) connect.get(CONTEXT)).get("message");
-        Object facility = ((Map<?, ?>) message.get("clientContext")).get(FACILITY);
-        return (String) (facility == null ? message.get("s") : facility);
-    }
-
     @Override
     protected List<Map<String, Object>> createEvents(Map<String, Object> request) {
         boolean ready = systemVersion < 14 ? CONNECT.equals(request.get(MESSAGE)) : HANDSHAKE.equals(request.get(METHOD));
-        if (!ready || !WORKSPACE.equals(channels.get(request.get(CHANNEL)))) {
+        if (!ready || !WORKSPACE.equals(getService(request))) {
             return Collections.emptyList();
         }
         Map<String, Object> event = new LinkedHashMap<>();

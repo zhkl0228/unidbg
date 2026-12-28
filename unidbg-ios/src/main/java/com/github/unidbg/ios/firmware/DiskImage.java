@@ -67,7 +67,7 @@ final class DiskImage {
         if (storage.read(CONTAINER_SIGNATURE_OFFSET, 4).getInt() == CONTAINER_SIGNATURE) {
             for (long position = 0; position < storage.getLength(); position += CHUNK_SIZE) {
                 int size = (int) Math.min(CHUNK_SIZE, storage.getLength() - position);
-                chunks.put(position, new Chunk(CHUNK_RAW, size, position, size));
+                chunks.put(position, new Chunk(CHUNK_RAW, size, position, (int) storage.getStoredSize(position, size)));
             }
             return;
         }

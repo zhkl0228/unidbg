@@ -3566,11 +3566,23 @@ public class MachO extends KaitaiStruct {
             this.timestamp = this._io.readU4le();
             this.currentVersion = this._io.readU4le();
             this.compatibilityVersion = this._io.readU4le();
-            long off = this.nameOffset - 24;
-            assert off >= 0;
-            this._io.readBytes(off);
+            if (this.nameOffset == 28 && this.timestamp == USE_COMMAND) {
+                this.flags = this._io.readU4le();
+            } else {
+                long off = this.nameOffset - 24;
+                assert off >= 0;
+                this._io.readBytes(off);
+            }
             this.name = new String(this._io.readBytesTerm((byte) 0, false, true, true), StandardCharsets.UTF_8);
         }
+        /** In the place of the timestamp of a dylib_use_command, which has flags in addition. */
+        private static final long USE_COMMAND = 0x1a741800;
+        private static final int DYLIB_USE_DELAYED_INIT = 8;
+        private long flags;
+        /**
+         * @return whether this use of the library does not initialize it yet: who needs it calls dlopen before
+         */
+        public boolean isInitializedLater() { return (flags & DYLIB_USE_DELAYED_INIT) != 0; }
         private long nameOffset;
         private long timestamp;
         private long currentVersion;

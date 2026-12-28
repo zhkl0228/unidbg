@@ -17,7 +17,7 @@ import java.util.Map;
 
 /**
  * The dyld shared cache of a device: the libraries of its system, each at its own address and bound to the others already. This
- * reads those of iOS 7 to 17 for arm64, whose pointers are described by slide info of version 1 or 2. Up to iOS 14 it is a single
+ * reads those of iOS 7 to 18 for arm64, whose pointers are described by slide info of version 1 or 2. Up to iOS 14 it is a single
  * file. Then it has some more next to it, each with its own mappings, and the data of a library is in another one than its code.
  */
 final class DyldSharedCache {
@@ -30,6 +30,7 @@ final class DyldSharedCache {
         final long size;
         final int prot;
         private final int maxProt;
+        private final int flags;
         private final ByteBuffer file;
         private final int offset;
         /** Null when it has no pointers, or such that are as they are used. */
@@ -37,19 +38,28 @@ final class DyldSharedCache {
 
         /**
          * @param position of its dyld_cache_mapping_info
+         * @param flags    DYLD_CACHE_MAPPING_*
          */
-        private Mapping(ByteBuffer file, int position, SlideInfo slideInfo) {
+        private Mapping(ByteBuffer file, int position, int flags, SlideInfo slideInfo) {
             this.file = file;
             this.address = file.getLong(position);
             this.size = file.getLong(position + 8);
             this.offset = Math.toIntExact(file.getLong(position + 16));
             this.maxProt = file.getInt(position + 24);
             this.prot = file.getInt(position + 28);
+            this.flags = flags;
             this.slideInfo = slideInfo;
         }
 
         boolean contains(long address) {
             return address >= this.address && address < this.address + size;
+        }
+
+        /**
+         * @return whether dyld lets nobody write there, but for the time that it needs to itself
+         */
+        boolean isConstantData() {
+            return (flags & (CONST_DATA | CONST_TPRO_DATA)) == CONST_DATA;
         }
 
         private ByteBuffer getBuffer(long address) {
@@ -130,9 +140,13 @@ final class DyldSharedCache {
     private void addMappings(ByteBuffer buffer) {
         int headerSize = getHeaderSize(buffer), count = buffer.getInt(0x14);
         for (int i = 0; i < count; i++) {
-            mappings.add(new Mapping(buffer, headerSize + i * 32, readSlideInfo(buffer, headerSize, i)));
+            int flags = headerSize > MAPPING_WITH_SLIDE_OFFSET ? (int) buffer.getLong(buffer.getInt(MAPPING_WITH_SLIDE_OFFSET) + i * 56 + 40) : 0;
+            mappings.add(new Mapping(buffer, headerSize + i * 32, flags, readSlideInfo(buffer, headerSize, i)));
         }
     }
+
+    private static final int CONST_DATA = 1 << 2; // DYLD_CACHE_MAPPING_*
+    private static final int CONST_TPRO_DATA = 1 << 6;
 
     private static SlideInfo readSlideInfo(ByteBuffer buffer, int headerSize, int mapping) {
         long offset;
@@ -237,6 +251,14 @@ final class DyldSharedCache {
      */
     int getSystemVersion() {
         return buffer.getInt(0x16c);
+    }
+
+    /**
+     * @return whether a thread-local variable has numbers of 32 bits behind its thunk, as since iOS 18: a key, its offset, and where
+     * the content is that they all begin with
+     */
+    boolean hasShortThreadLocals() {
+        return (buffer.getInt(0xdc) & 1 << 12) != 0;
     }
 
     private Mapping findMapping(long address) {

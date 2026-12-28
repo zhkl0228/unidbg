@@ -58,6 +58,14 @@ final class SharedCacheLoader extends MachOLoader {
         ((DarwinSyscallHandler) syscallHandler).startServices(emulator);
     }
 
+    void protectConstantData(boolean writable) {
+        for (DyldSharedCache.Mapping mapping : cache.mappings) {
+            if (mapping.isConstantData()) {
+                mprotect(mapping.address, mapping.size, writable ? mapping.prot | UnicornConst.UC_PROT_WRITE : mapping.prot);
+            }
+        }
+    }
+
     Dyld createDyld(SvcMemory svcMemory) {
         return version.major < 15 ? new SharedCacheDyld(this, svcMemory) : new SharedCacheDyld4(this, svcMemory);
     }
@@ -310,6 +318,9 @@ final class SharedCacheLoader extends MachOLoader {
                         UnidbgPointer variables = Objects.requireNonNull(UnidbgPointer.pointer(emulator, section.addr()));
                         for (long offset = 0; offset < section.size(); offset += 24) { // the thunk, a key and the offset of the variable
                             variables.setPointer(offset, getTlvBootstrap());
+                            if (cache.hasShortThreadLocals()) {
+                                variables.setLong(offset + 16, variables.getInt(offset + 12));
+                            }
                         }
                     }
                 }

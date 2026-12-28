@@ -16,6 +16,13 @@ interface Storage extends Closeable {
      */
     ByteBuffer read(long position, int length) throws IOException;
 
+    /**
+     * @return how many bytes have to be read for this part, which are less than it has when it is packed
+     */
+    default long getStoredSize(long position, int length) {
+        return length;
+    }
+
     @Override
     void close() throws IOException;
 

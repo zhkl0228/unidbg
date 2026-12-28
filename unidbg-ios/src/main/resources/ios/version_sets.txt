@@ -1,4 +1,5 @@
-# The names of version sets, as the dates of the SDKs that had them first, with the version of iOS in each: from the dyld of iOS 15.8.8.
+# The names of version sets, as the dates of the SDKs that had them first, with the version of iOS in each: from the dyld of iOS 18.7.13.
+# That of iOS 15.8.8 has 07e60415 in place of 07e6040f.
 07dc0901 6.0
 07dd0901 7.0
 07de0901 8.0
@@ -6,6 +7,7 @@
 07e00901 10.0
 07e10901 11.0
 07e11201 11.2
+07e20301 11.3
 07e20901 12.0
 07e21015 12.1
 07e30301 12.2
@@ -28,5 +30,27 @@
 07e51201 15.2
 07e51215 15.3
 07e60301 15.4
+07e6040f 15.5
 07e60415 15.5
 07e60601 15.6
+07e60901 16.0
+07e61015 16.1
+07e62100 16.2
+07e62200 16.3
+07e62300 16.4
+07e62400 16.5
+07e62500 16.7
+07e70901 17.0
+07e70c01 17.1
+07e70d01 17.2
+07e70e01 17.3
+07e70f01 17.4
+07e71001 17.5
+07e71101 17.7
+07e80000 18.0
+07e80100 18.1
+07e80200 18.2
+07e80300 18.3
+07e80400 18.4
+07e80500 18.5
+07e80600 18.7

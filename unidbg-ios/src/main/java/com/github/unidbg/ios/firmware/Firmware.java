@@ -90,7 +90,14 @@ public enum Firmware {
      * its IPSW 2.4 GB are downloaded. The image of the libraries takes 4.4 GB on the disk until it is unpacked, and 4.8 GB are kept.
      */
     IOS_17_7_12("17.7.12", "21H472", "iPad7,5",
-            "https://updates.cdn-apple.com/2025SpringFCS/fullrestores/142-81490/56AE3A7E-FF33-449E-A895-28A179483909/iPad_64bit_TouchID_ASTC_17.7.12_21H472_Restore.ipsw");
+            "https://updates.cdn-apple.com/2025SpringFCS/fullrestores/142-81490/56AE3A7E-FF33-449E-A895-28A179483909/iPad_64bit_TouchID_ASTC_17.7.12_21H472_Restore.ipsw"),
+
+    /**
+     * The last one that the iPad of the 7th generation gets. Of its IPSW 2.4 GB are downloaded, and 5.8 GB
+     * are kept.
+     */
+    IOS_18_7_13("18.7.13", "22H401", "iPad7,11",
+            "https://updates.cdn-apple.com/2026WinterFCS/34ac9be4-8e8a-450f-800f-2a4d51a2deb4/iPad_10.2_18.7.13_22H401_Restore.ipsw");
 
     static final String SYSTEM_VERSION = "System/Library/CoreServices/SystemVersion.plist";
 

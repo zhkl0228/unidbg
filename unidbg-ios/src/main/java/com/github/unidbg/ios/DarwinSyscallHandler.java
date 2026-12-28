@@ -43,6 +43,7 @@ import com.github.unidbg.ios.mach.Mach;
 import com.github.unidbg.ios.iokit.Battery;
 import com.github.unidbg.ios.iokit.Registry;
 import com.github.unidbg.ios.mach.IOKitServer;
+import com.github.unidbg.ios.mach.HidService;
 import com.github.unidbg.ios.mach.IdentifierService;
 import com.github.unidbg.ios.mach.Launchd;
 import com.github.unidbg.ios.mach.LocationService;
@@ -1782,6 +1783,8 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
                 return new MachPort(name, new ProfileService());
             case GestaltService.SERVICE_NAME:
                 return new MachPort(name, new GestaltService(parseEntitlements(emulator), registrySupplier, telephony));
+            case HidService.SERVICE_NAME:
+                return new MachPort(name, new HidService());
             case "com.apple.assertiond.processinfoservice":
             case "com.apple.backboard.hid.focus":
                 return new MachPort(name, new SilentService(name));

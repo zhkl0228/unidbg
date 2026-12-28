@@ -302,9 +302,16 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case -92: // mk_timer_destroy
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _mk_timer_destroy(emulator));
                     return;
-                case -93: // mk_timer_arm
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _mk_timer_arm(emulator));
+                case -93: { // mk_timer_arm
+                    RegisterContext context = emulator.getContext();
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _mk_timer_arm(context.getIntArg(0), context.getLongArg(1)));
                     return;
+                }
+                case -95: { // mk_timer_arm_leeway, which may be late, but is not here, whatever its flags say
+                    RegisterContext context = emulator.getContext();
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _mk_timer_arm(context.getIntArg(0), context.getLongArg(2)));
+                    return;
+                }
                 case -94: // mk_timer_cancel
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _mk_timer_cancel(emulator));
                     return;
@@ -1139,10 +1146,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return result == Mach.KERN_SUCCESS ? ports.destroy(name) : result;
     }
 
-    private int _mk_timer_arm(Emulator<?> emulator) {
-        RegisterContext context = emulator.getContext();
-        int name = context.getIntArg(0);
-        long time = context.getLongArg(1);
+    private int _mk_timer_arm(int name, long time) {
         int result = checkTimer(name);
         log.debug("_mk_timer_arm name=0x{}, time={}, result={}", Integer.toHexString(name), time, result);
         if (result == Mach.KERN_SUCCESS) {

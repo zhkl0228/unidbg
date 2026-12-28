@@ -88,6 +88,7 @@ public final class TaskRequests implements Mach {
     private static final int TASK_THREADS = 3402;
     private static final int TASK_INFO = 3405;
     private static final int TASK_SET_INFO = 3406;
+    private static final int TASK_CREATE_IDENTITY_TOKEN = 3457;
     private static final int THREAD_GET_STATE = 3603;
     private static final int THREAD_SUSPEND = 3605;
     private static final int THREAD_RESUME = 3606;
@@ -127,6 +128,8 @@ public final class TaskRequests implements Mach {
                 return reply(request, KERN_INVALID_ARGUMENT, getTaskInfo(request.getArgument(0), request.getArgument(1)));
             case TASK_SET_INFO:
                 return request.createReply(setTaskInfo(request, request.getArgument(0)));
+            case TASK_CREATE_IDENTITY_TOKEN: // each is another one, and stands for the task without a right to it
+                return request.createReply(new MachPort("identity of the task").makeSend());
             case THREAD_GET_STATE:
                 return reply(request, KERN_INVALID_ARGUMENT, getThreadState(request, request.getArgument(0), request.getArgument(1)));
             case THREAD_SUSPEND:

@@ -1,5 +1,7 @@
-# The virtual functions of the class dyld4::APIs in the order of its table, as dyld/DyldAPIs.h of dyld-955 has them. iOS 16 has five more, and iOS 17 the last eight.
-_finalizeListTLV
+# The virtual functions of the class dyld4::APIs in the order of its table, as dyld/DyldAPIs.h of dyld-955 has them. iOS 16 has five more, iOS 17 eight
+# more, and iOS 18 the last thirteen. Behind one that was taken out there is the last version that has it: the first slot
+# of iOS 18 is an empty one.
+_finalizeListTLV 17
 _instantiateTLVs
 _libdyld_initialize
 _dyld_image_count
@@ -53,9 +55,9 @@ dyld_get_program_sdk_version
 dyld_get_program_min_os_version
 dyld_process_is_restricted
 dyld_shared_cache_some_image_overridden
-_tlv_atexit
-_tlv_bootstrap
-_tlv_exit
+_tlv_atexit 17
+_tlv_bootstrap 17
+_tlv_exit 17
 dyld_shared_cache_iterate_text
 dyld_image_header_containing_address
 dyld_shared_cache_file_path
@@ -87,7 +89,7 @@ _dyld_shared_cache_optimized
 _dyld_shared_cache_is_locally_built
 _dyld_register_for_bulk_image_loads
 _dyld_register_driverkit_main
-_dyld_missing_symbol_abort
+_dyld_missing_symbol_abort 17
 _dyld_get_objc_selector
 _dyld_for_each_objc_class
 _dyld_for_each_objc_protocol
@@ -123,3 +125,16 @@ _dyld_pseudodylib_deregister
 _dyld_is_preoptimized_objc_image_loaded
 _dyld_for_objc_header_opt_rw
 _dyld_for_objc_header_opt_ro
+_dyld_dlsym_blocked
+_dyld_register_dlsym_notifier
+_dyld_get_swift_prespecialized_data
+_dyld_find_pointer_hash_table_entry
+dyld_get_program_sdk_version_token
+dyld_get_program_minos_version_token
+dyld_version_token_get_platform
+dyld_version_token_at_least
+_dyld_is_pseudodylib
+_dyld_for_each_prewarming_range
+_dyld_all_image_infos_TEMP
+_dyld_commpage
+_dyld_stack_range

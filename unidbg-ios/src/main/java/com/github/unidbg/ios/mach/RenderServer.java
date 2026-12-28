@@ -50,9 +50,11 @@ public final class RenderServer implements MachService {
             {40231, 40209, 40249, 40269},
             {40231, 40209, 40252, 40274},
             {40231, 40209, 40255, 40276},
+            {40231, 40209, 40257, 40278},
     };
 
     private static final int DISPLAY_OFFSET = 1; // from the request for the displays to the one for one display
+    private static final int EDR_STATE_OFFSET = 2; // since iOS 18, to the one for how much brighter than white it can be
     private static final int NEEDED_ALIGNMENT = 4;
 
     private static final int DISPLAY_ID = 1;
@@ -113,6 +115,10 @@ public final class RenderServer implements MachService {
             }
             case DISPLAY_OFFSET:
                 return describe(request);
+            case EDR_STATE_OFFSET:
+                if (systemVersion >= 18) {
+                    return request.createReply(PortRight.createInvalid(Mach.MACH_MSG_TYPE_MOVE_SEND, Mach.MACH_PORT_NULL), 0, 0); // no memory with a state, so it is not
+                }
             default:
                 log.warn("{}", Inspector.inspectString(request.body, "The render server fails for an unknown request: " + request));
                 return request.createReply(Mach.MIG_BAD_ID);
@@ -200,12 +206,13 @@ public final class RenderServer implements MachService {
      */
     private MachMessage describeSince16(MachMessage request, byte[] modes) {
         List<MessageDescriptor> descriptors = new ArrayList<>();
-        for (byte[] content : new byte[][]{modes, new byte[0], new byte[0]}) { // besides the modes those for HDR, which are supported and which are preferred
-            descriptors.add(new MessageDescriptor.Memory(MachMessage.COUNT_SIZE + descriptors.size() * MessageDescriptor.Memory.SIZE, content, Mach.MACH_MSG_VIRTUAL_COPY));
+        int memories = systemVersion < 18 ? 3 : 4; // besides the modes those for HDR, which are supported and which are preferred, and more about each mode
+        for (int i = 0; i < memories; i++) {
+            descriptors.add(new MessageDescriptor.Memory(MachMessage.COUNT_SIZE + i * MessageDescriptor.Memory.SIZE, i == 0 ? modes : new byte[0], Mach.MACH_MSG_VIRTUAL_COPY));
         }
         int stateOffset = MachMessage.COUNT_SIZE + descriptors.size() * MessageDescriptor.Memory.SIZE, offset = stateOffset + MessageDescriptor.Right.SIZE;
         descriptors.add(new MessageDescriptor.Right(stateOffset, PortRight.createInvalid(Mach.MACH_MSG_TYPE_MOVE_SEND, Mach.MACH_PORT_NULL)));
-        ByteBuffer body = MachMessage.allocate(offset + 360);
+        ByteBuffer body = MachMessage.allocate(offset + (systemVersion < 18 ? 360 : 376));
         body.putInt(descriptors.size()).position(offset);
         MachMessage.putNdr(body);
         body.putInt(1).putInt(0); // how often it has changed, and the connection
@@ -224,6 +231,9 @@ public final class RenderServer implements MachService {
         body.putFloat(1).putFloat(1).putFloat(1).putFloat(1); // the logical scale, and the least one
         body.putInt(Screen.SCALE);
         body.putFloat(Screen.toMillimeters(Screen.WIDTH)).putFloat(Screen.toMillimeters(Screen.HEIGHT)).putInt(Screen.WIDTH).putInt(Screen.HEIGHT);
+        if (systemVersion >= 18) {
+            body.putInt(0).putInt(0).putInt(0); // the size of what there is about each mode, for how many, and a number for all of them
+        }
         for (int i = 0; i < 3; i++) {
             body.putDouble(Screen.FRAME_DURATION); // of a refresh, a heartbeat, and a refresh of the hardware
         }
