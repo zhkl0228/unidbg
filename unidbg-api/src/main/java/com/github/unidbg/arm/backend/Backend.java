@@ -3,6 +3,7 @@ package com.github.unidbg.arm.backend;
 import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.BreakPointCallback;
 
+import java.io.File;
 import java.util.Map;
 
 public interface Backend {
@@ -133,6 +134,21 @@ public interface Backend {
      * @throws BackendException if alignment is invalid or mapping fails
      */
     void mem_map(long address, long size, int perms) throws BackendException;
+
+    /**
+     * Like {@link #mem_map(long, long, int)}, with the content of a file: it takes memory only for the pages that are used, and shares
+     * those that nobody writes to with whoever has the file open. What is written there does not go to the file, which has to stay as
+     * it is until the backend is destroyed.
+     *
+     * @param address page-aligned starting guest virtual address
+     * @param size    page-aligned size in bytes, which the file has from the offset on
+     * @param perms   permissions bitmask (combination of UC_PROT_READ, UC_PROT_WRITE, UC_PROT_EXEC)
+     * @param offset  where the content begins in the file. A backend that gives the CPU of the host the memory, as those for KVM and
+     *                Hypervisor.framework do, needs the address, the size and the offset to be multiples of the pages of the host, and
+     *                copies the content if they are not
+     * @throws BackendException if alignment is invalid or mapping fails
+     */
+    void mem_map_file(long address, long size, int perms, File file, long offset) throws BackendException;
 
     /**
      * Changes the access permissions of an existing memory mapping.
@@ -393,7 +409,8 @@ public interface Backend {
     Map<String, Integer> getCpuFeatures();
 
     /**
-     * Returns the total virtual memory size allocated via {@link #mem_map(long, long, int)}.
+     * Returns the total virtual memory size allocated via {@link #mem_map(long, long, int)} and
+     * {@link #mem_map_file(long, long, int, File, long)}.
      * <p>
      * This is the sum of all mapped pages tracked by the backend's native memory hash table.
      * For unicorn2, this is computed from {@code uc_mem_regions()}.
@@ -407,7 +424,8 @@ public interface Backend {
      * <p>
      * On macOS/Linux, this uses {@code mincore()} to check which pages are actually
      * backed by physical memory, since {@code mmap(MAP_ANONYMOUS)} allocates lazily.
-     * Only pages that have been read from or written to will be counted.
+     * Only pages that have been read from or written to will be counted, and those of a mapped file that the
+     * system has in memory, whoever read them.
      * <p>
      * On Windows (dynarmic) and unicorn2 (QEMU-based), host memory pointers are not
      * accessible, so this returns the same value as {@link #getMemAllocatedSize()}.

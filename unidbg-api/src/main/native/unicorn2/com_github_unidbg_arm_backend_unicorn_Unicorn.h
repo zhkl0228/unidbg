@@ -121,6 +121,14 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_mem_1m
 
 /*
  * Class:     com_github_unidbg_arm_backend_unicorn_Unicorn
+ * Method:    mem_map_ptr
+ * Signature: (JJJIJ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_mem_1map_1ptr
+  (JNIEnv *, jclass, jlong, jlong, jlong, jint, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_unicorn_Unicorn
  * Method:    mem_protect
  * Signature: (JJJI)V
  */

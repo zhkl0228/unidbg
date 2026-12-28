@@ -36,8 +36,8 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
         // From the first mem_map on, which comes before onInitialize
         this.tables = new Stage1PageTables(new Stage1PageTables.HostMemory() {
             @Override
-            public void map(long address, long size) {
-                hypervisor.mem_map(address, size);
+            public void map(long address, long size, long hostAddress) {
+                hypervisor.mem_map(address, size, hostAddress);
             }
             @Override
             public void unmap(long address, long size) {
@@ -58,7 +58,7 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
      * Memory only EL1 reaches, by whole pages of the host.
      */
     protected final void mapEl1(long address, long size, boolean code) {
-        hypervisor.mem_map(address, size);
+        hypervisor.mem_map(address, size, 0);
         tables.mapEl1(address, size, code);
     }
 
@@ -186,6 +186,20 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
         }
         try {
             tables.map(address, size, perms);
+            hypervisor.set_page_perms(address, size, perms);
+        } catch (HypervisorException e) {
+            throw new BackendException(e);
+        }
+    }
+
+    @Override
+    protected void mapHostMemory(long address, long size, int perms, long hostAddress) {
+        if (!tables.canMap(address, size, hostAddress)) {
+            copyHostMemory(address, size, perms, hostAddress);
+            return;
+        }
+        try {
+            tables.map(address, size, perms, hostAddress);
             hypervisor.set_page_perms(address, size, perms);
         } catch (HypervisorException e) {
             throw new BackendException(e);
@@ -333,6 +347,7 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
     @Override
     public void destroy() throws BackendException {
         IOUtils.close(hypervisor);
+        super.destroy();
     }
 
     @Override

@@ -896,12 +896,13 @@ public:
 
 /*
  * The host memory of the pages of one mem_map, a single mapping: one for each page takes two system calls a page, and a
- * whole page of a host whose pages are of 16K. It is freed with the last of its pages that is mapped.
+ * whole page of a host whose pages are of 16K. It is freed with the last of its pages that is mapped, unless Java keeps it.
  */
 struct host_region {
   u64 first; // the number of its first page
   u64 count;
   u64 mapped;
+  bool borrowed;
 };
 typedef std::map<char *, host_region> host_region_map;
 
@@ -1841,7 +1842,7 @@ static bool pages_mapped(t_dynarmic dynarmic, u64 first, u64 count, bool mapped)
 }
 
 static void free_region(char *memory, const host_region &region) {
-  if(munmap(memory, region.count * DYN_PAGE_SIZE) != 0) {
+  if(!region.borrowed && munmap(memory, region.count * DYN_PAGE_SIZE) != 0) {
     fprintf(stderr, "munmap failed[%s->%s:%d]: memory=%p, errno=%d\n", __FILE__, __func__, __LINE__, memory, errno);
   }
 }
@@ -1885,7 +1886,7 @@ static void unmap_pages(t_dynarmic dynarmic, u64 first, u64 count) {
     if(region->second.mapped == 0) {
       free_region(region->first, region->second);
       dynarmic->regions->erase(region);
-    } else {
+    } else if(!region->second.borrowed) {
       discard_memory(memory, run * DYN_PAGE_SIZE);
     }
     idx += run;
@@ -2100,10 +2101,12 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
 /*
  * Class:     com_github_unidbg_arm_backend_dynarmic_Dynarmic
  * Method:    mem_map
- * Signature: (JJJI)I
+ * Signature: (JJJIJ)I
+ *
+ * host_address is where Java has the memory, or 0 for new memory.
  */
 JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_1map
-  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jlong size, jint perms) {
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jlong size, jint perms, jlong host_address) {
   if(address & DYN_PAGE_MASK) {
     return 1;
   }
@@ -2117,12 +2120,15 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
     fprintf(stderr, "mem_map failed[%s->%s:%d]: address=%p, size=0x%llx, a page is mapped\n", __FILE__, __func__, __LINE__, (void*)address, (unsigned long long) size);
     return 3;
   }
-  char *memory = (char *) mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if(memory == MAP_FAILED) {
-    fprintf(stderr, "mmap failed[%s->%s:%d]: size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, (unsigned long long) size, errno);
-    return 4;
+  char *memory = (char *) host_address;
+  if(memory == NULL) {
+    memory = (char *) mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if(memory == MAP_FAILED) {
+      fprintf(stderr, "mmap failed[%s->%s:%d]: size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, (unsigned long long) size, errno);
+      return 4;
+    }
   }
-  (*dynarmic->regions)[memory] = {first, count, count};
+  (*dynarmic->regions)[memory] = {first, count, count, host_address != 0};
   for(u64 i = 0; i < count; i++) {
     set_page(dynarmic, first + i, page_entry(memory + i * DYN_PAGE_SIZE, perms));
   }

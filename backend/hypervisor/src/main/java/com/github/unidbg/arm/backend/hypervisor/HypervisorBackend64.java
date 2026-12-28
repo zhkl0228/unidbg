@@ -35,6 +35,12 @@ public class HypervisorBackend64 extends HypervisorBackend {
     }
 
     @Override
+    protected void mapHostMemory(long address, long size, int perms, long hostAddress) {
+        super.mapHostMemory(address, size, perms, hostAddress);
+        onMemoryChanged(address, size);
+    }
+
+    @Override
     public void mem_protect(long address, long size, int perms) throws BackendException {
         super.mem_protect(address, size, perms);
         onMemoryChanged(address, size);

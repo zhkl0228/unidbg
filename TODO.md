@@ -383,11 +383,6 @@ newer system, or expect what iOS 7.1 has.
 - `os_log` only writes to the standard error with `OS_ACTIVITY_DT_MODE` in the environment, and `NSLog` always.
 - The volumes are still those of iOS 7.1.2, HFS with its name.
 - `TCP_INFO` tells of no round trip times and counts a packet for each call.
-- Every emulator has a copy of the cache, 309 MB for iOS 7.1.2, 1023 MB for 12.5.8, 2.2 GB for 15.8.8 and 4.0 GB for 18.7.13, as
-  a `Backend` cannot map a file. A new method of it could map one privately: `uc_mem_map_ptr` of unicorn2, a memory slot of
-  KVM, `hv_vm_map` of the hypervisor, which needs offsets of 16 KB, and the page table of dynarmic, with a copy as the
-  fallback. Only the data mapping has pointers to decode since iOS 10, 152 MB of the 1023. It is worth it for many emulators
-  in one process: a single one, the usual case, saves at most a part of the 1.3 seconds of its start.
 - Inside of the cache the images are bound to each other already, so a `HookListener` sees only the symbols of the target. An
   inline hook reaches the others.
 

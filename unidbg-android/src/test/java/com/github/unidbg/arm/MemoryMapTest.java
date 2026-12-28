@@ -15,16 +15,21 @@ import unicorn.Arm64Const;
 import unicorn.ArmConst;
 import unicorn.UnicornConst;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.util.Arrays;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
- * Pages of one mapping that go alone, and others that take their place: what the pages around them hold stays.
+ * Pages of one mapping that go alone, and others that take their place: what the pages around them hold stays. Pages with the content
+ * of a file do the same, and leave the file as it is.
  */
 public class MemoryMapTest {
 
@@ -33,14 +38,45 @@ public class MemoryMapTest {
     private static final int PAGES = 64;
 
     private interface Check {
-        void run(Backend backend, Guest guest);
+        void run(Backend backend, Guest guest) throws IOException;
     }
 
-    /**
-     * Code that adds up the first word of each page.
-     */
-    private interface Guest {
-        long sum(int first, int count);
+    private static final class Guest {
+        private final AndroidEmulator emulator;
+        private final UnidbgPointer code;
+        Guest(AndroidEmulator emulator) {
+            this.emulator = emulator;
+            this.code = emulator.getMemory().mmap(emulator.getPageSize(), UnicornConst.UC_PROT_ALL);
+            boolean is64Bit = emulator.is64Bit();
+            try (Keystone keystone = new Keystone(is64Bit ? KeystoneArchitecture.Arm64 : KeystoneArchitecture.Arm, is64Bit ? KeystoneMode.LittleEndian : KeystoneMode.Arm)) {
+                code.write(keystone.assemble(is64Bit ?
+                        "mov w0, #0; loop: ldr w3, [x1]; cbz w4, read; add w3, w3, w4; str w3, [x1]; read: add w0, w0, w3; add x1, x1, #0x1000; subs w2, w2, #1; b.ne loop; ret" :
+                        "mov r0, #0; loop: ldr r3, [r1]; cmp r4, #0; addne r3, r3, r4; strne r3, [r1]; add r0, r0, r3; add r1, r1, #0x1000; subs r2, r2, #1; bne loop; bx lr").getMachineCode());
+            }
+        }
+        /**
+         * Adds up the first word of each page, after it has made it larger by addend.
+         */
+        int add(int first, int count, int addend) {
+            Backend backend = emulator.getBackend();
+            backend.reg_write(emulator.is64Bit() ? Arm64Const.UC_ARM64_REG_X1 : ArmConst.UC_ARM_REG_R1, ADDRESS + (long) first * PAGE);
+            backend.reg_write(emulator.is64Bit() ? Arm64Const.UC_ARM64_REG_X2 : ArmConst.UC_ARM_REG_R2, count);
+            backend.reg_write(emulator.is64Bit() ? Arm64Const.UC_ARM64_REG_X4 : ArmConst.UC_ARM_REG_R4, addend);
+            return call(code.peer);
+        }
+        int sum(int first, int count) {
+            return add(first, count, 0);
+        }
+        int call(long address) {
+            return Module.emulateFunction(emulator, address).intValue();
+        }
+        /**
+         * A function that returns the number, up to 255.
+         */
+        byte[] returnNumber(int number) {
+            ByteBuffer code = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+            return emulator.is64Bit() ? code.putInt(0x52800000 | number << 5).putInt(0xd65f03c0).array() : code.putInt(0xe3a00000 | number).putInt(0xe12fff1e).array();
+        }
     }
 
     private static void check(Check check) throws IOException {
@@ -48,18 +84,7 @@ public class MemoryMapTest {
             for (BackendFactory factory : TestBackends.of(is64Bit)) {
                 AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
                 try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
-                    Backend backend = emulator.getBackend();
-                    UnidbgPointer code = emulator.getMemory().mmap(emulator.getPageSize(), UnicornConst.UC_PROT_ALL);
-                    try (Keystone keystone = new Keystone(is64Bit ? KeystoneArchitecture.Arm64 : KeystoneArchitecture.Arm, is64Bit ? KeystoneMode.LittleEndian : KeystoneMode.Arm)) {
-                        code.write(keystone.assemble(is64Bit ?
-                                "mov w0, #0; loop: ldr w3, [x1]; add w0, w0, w3; add x1, x1, #0x1000; subs w2, w2, #1; b.ne loop; ret" :
-                                "mov r0, #0; loop: ldr r3, [r1]; add r0, r0, r3; add r1, r1, #0x1000; subs r2, r2, #1; bne loop; bx lr").getMachineCode());
-                    }
-                    check.run(backend, (first, count) -> {
-                        backend.reg_write(is64Bit ? Arm64Const.UC_ARM64_REG_X1 : ArmConst.UC_ARM_REG_R1, ADDRESS + (long) first * PAGE);
-                        backend.reg_write(is64Bit ? Arm64Const.UC_ARM64_REG_X2 : ArmConst.UC_ARM_REG_R2, count);
-                        return Module.emulateFunction(emulator, code.peer).intValue();
-                    });
+                    check.run(emulator.getBackend(), new Guest(emulator));
                 } catch (AssertionError | RuntimeException e) {
                     throw new AssertionError(factory.getClass().getSimpleName() + (is64Bit ? ", 64-bit" : ", 32-bit"), e);
                 }
@@ -111,6 +136,97 @@ public class MemoryMapTest {
             return;
         }
         fail("page " + page + " is mapped");
+    }
+
+    /**
+     * @param offset where the pages begin in the file, whose first words count up from base
+     */
+    private static File createFile(int offset, int base) throws IOException {
+        ByteBuffer content = ByteBuffer.allocate(offset + PAGES * PAGE).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < PAGES; i++) {
+            content.putInt(offset + i * PAGE, base + i);
+        }
+        File file = File.createTempFile("pages", null);
+        Files.write(file.toPath(), content.array());
+        return file;
+    }
+
+    private static final int READ_WRITE = UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE;
+
+    /**
+     * The offsets are one that all hosts can map, one that needs a copy for the hypervisor of a Mac, and one that needs a copy for KVM.
+     */
+    @Test
+    public void file() throws IOException {
+        for (int offset : new int[]{0x10000, 0x1000, 0x10800}) {
+            File file = createFile(offset, 100);
+            byte[] content = Files.readAllBytes(file.toPath());
+            check((backend, guest) -> {
+                backend.mem_map_file(ADDRESS, PAGES * PAGE, READ_WRITE, file, offset);
+                assertPages(backend, guest, 0, PAGES, 100);
+                fill(backend, 8, 8, 1000);
+                assertPages(backend, guest, 8, 8, 1000);
+                guest.add(8, 16, 1);
+                assertPages(backend, guest, 0, 8, 100);
+                assertPages(backend, guest, 8, 8, 1001);
+                assertPages(backend, guest, 16, 8, 101);
+                assertPages(backend, guest, 24, PAGES - 24, 100);
+            });
+            assertArrayEquals(content, Files.readAllBytes(file.toPath()));
+            Files.delete(file.toPath()); // Windows refuses that while it is mapped
+        }
+    }
+
+    /**
+     * Two parts of a file, with pages of new memory between them that others of the file had before.
+     */
+    @Test
+    public void partsOfFile() throws IOException {
+        File file = createFile(0, 100);
+        check((backend, guest) -> {
+            long allocated = backend.getMemAllocatedSize();
+            backend.mem_map_file(ADDRESS, 32 * PAGE, READ_WRITE, file, 0);
+            backend.mem_map_file(ADDRESS + 32 * PAGE, 32 * PAGE, READ_WRITE, file, 16 * PAGE);
+            assertPages(backend, guest, 0, 32, 100);
+            assertPages(backend, guest, 32, 32, 84);
+            fill(backend, 40, 1, 1000);
+            assertPages(backend, guest, 24, 8, 100);
+
+            unmap(backend, 16, 32);
+            assertUnmapped(backend, 16);
+            assertUnmapped(backend, 47);
+            map(backend, 16, 32);
+            assertZero(backend, guest, 16, 32);
+            backend.mem_protect(ADDRESS + 4 * PAGE, 4 * PAGE, UnicornConst.UC_PROT_READ);
+            backend.mem_protect(ADDRESS + 4 * PAGE, 4 * PAGE, READ_WRITE);
+            assertPages(backend, guest, 0, 16, 100);
+            assertPages(backend, guest, 48, 16, 84);
+
+            unmap(backend, 0, PAGES);
+            backend.mem_map_file(ADDRESS, PAGES * PAGE, READ_WRITE, file, 0);
+            assertPages(backend, guest, 0, PAGES, 100);
+            unmap(backend, 0, PAGES);
+            assertTrue(backend.getMemAllocatedSize() - allocated < PAGES * PAGE);
+        });
+        Files.delete(file.toPath());
+    }
+
+    /**
+     * Code of a file, some of which is written over after it has run.
+     */
+    @Test
+    public void codeOfFile() throws IOException {
+        check((backend, guest) -> {
+            File file = File.createTempFile("code", null);
+            file.deleteOnExit();
+            Files.write(file.toPath(), Arrays.copyOf(guest.returnNumber(42), 0x10000));
+            backend.mem_map_file(ADDRESS, 0x10000, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_EXEC, file, 0);
+            assertEquals(42, guest.call(ADDRESS));
+            backend.mem_write(ADDRESS, guest.returnNumber(43));
+            assertEquals(43, guest.call(ADDRESS));
+            backend.mem_write(ADDRESS + 0x8000, guest.returnNumber(44));
+            assertEquals(44, guest.call(ADDRESS + 0x8000));
+        });
     }
 
     @Test

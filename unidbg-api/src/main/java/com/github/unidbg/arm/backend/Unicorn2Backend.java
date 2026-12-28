@@ -246,6 +246,18 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
     }
 
     @Override
+    protected void mapHostMemory(long address, long size, int perms, long hostAddress) {
+        try {
+            unicorn.mem_map_ptr(address, size, perms, hostAddress);
+        } catch (UnicornException e) {
+            throw new BackendException("mem_map_ptr address=0x" + Long.toHexString(address) + ", size=" + size + ", perms=0x" + Integer.toHexString(perms), e);
+        }
+        if ((perms & UnicornConst.UC_PROT_EXEC) != 0) {
+            markExecutable(address, address + size);
+        }
+    }
+
+    @Override
     public void mem_protect(long address, long size, int perms) throws BackendException {
         try {
             unicorn.mem_protect(address, size, perms);
@@ -528,6 +540,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
         } catch (UnicornException e) {
             throw new BackendException(e);
         }
+        super.destroy();
     }
 
     @Override

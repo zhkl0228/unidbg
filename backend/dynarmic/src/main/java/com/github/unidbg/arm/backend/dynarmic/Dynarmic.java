@@ -49,7 +49,7 @@ public class Dynarmic implements Closeable {
     private static native void nativeDestroy(long handle);
 
     private static native int mem_unmap(long handle, long address, long size);
-    private static native int mem_map(long handle, long address, long size, int perms);
+    private static native int mem_map(long handle, long address, long size, int perms, long hostAddress);
     private static native int mem_protect(long handle, long address, long size, int perms);
 
     private static native int mem_write(long handle, long address, byte[] bytes);
@@ -196,9 +196,12 @@ public class Dynarmic implements Closeable {
         }
     }
 
-    public void mem_map(long address, long size, int perms) {
+    /**
+     * @param hostAddress where the host has the memory, which has to be there until this is closed, or 0 for new memory
+     */
+    public void mem_map(long address, long size, int perms, long hostAddress) {
         long start = log.isDebugEnabled() ? System.currentTimeMillis() : 0;
-        int ret = mem_map(nativeHandle, address, size, perms);
+        int ret = mem_map(nativeHandle, address, size, perms, hostAddress);
         if (log.isDebugEnabled()) {
             log.debug("mem_map address=0x{}, size=0x{}, perms=0b{}, offset={}ms", Long.toHexString(address), Long.toHexString(size), Integer.toBinaryString(perms), System.currentTimeMillis() - start);
         }

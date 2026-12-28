@@ -101,8 +101,8 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         // from the first mem_map on, which comes before onInitialize
         this.tables = new Stage1PageTables(new Stage1PageTables.HostMemory() {
             @Override
-            public void map(long address, long size) {
-                mapRegion(address, size);
+            public void map(long address, long size, long hostAddress) {
+                addRegion(address, size, hostAddress);
             }
             @Override
             public void unmap(long address, long size) {
@@ -274,6 +274,15 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         tables.map(address, size, perms);
     }
 
+    @Override
+    protected void mapHostMemory(long address, long size, int perms, long hostAddress) {
+        if (tables.canMap(address, size, hostAddress)) {
+            tables.map(address, size, perms, hostAddress);
+        } else {
+            copyHostMemory(address, size, perms, hostAddress);
+        }
+    }
+
     /**
      * The memory region alone, of pages of the host, which stage 1 does not map.
      */
@@ -282,7 +291,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     }
 
     /**
-     * @param hostAddress of memory that a region had before, or 0 for new memory
+     * @param hostAddress of memory that a region had before or that the host has, or 0 for new memory
      */
     private void addRegion(long address, long size, long hostAddress) {
         int slot = allocateSlot();
@@ -500,6 +509,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     @Override
     public void destroy() throws BackendException {
         IOUtils.close(kvm);
+        super.destroy();
     }
 
     private EventMemHook eventMemHook;

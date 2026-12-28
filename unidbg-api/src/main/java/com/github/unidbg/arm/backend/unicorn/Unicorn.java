@@ -343,6 +343,18 @@ public class Unicorn {
     private static native void mem_map(long handle, long address, long size, int perms) throws UnicornException;
 
     /**
+     * Map memory that the host has, which has to be there until this is closed.
+     *
+     * @param hostAddress Where the host has it
+     * @see #mem_map(long, long, int)
+     */
+    public void mem_map_ptr(long address, long size, int perms, long hostAddress) throws UnicornException {
+        mem_map_ptr(nativeHandle, address, size, perms, hostAddress);
+    }
+
+    private static native void mem_map_ptr(long handle, long address, long size, int perms, long hostAddress) throws UnicornException;
+
+    /**
      * Change permissions on a range of memory.
      *
      * @param address Base address of the memory range

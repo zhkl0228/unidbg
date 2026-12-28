@@ -2,7 +2,6 @@ package com.github.unidbg.ios;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
-import com.github.unidbg.arm.ARM;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.struct.sysctl.DyldAllImageInfos64;
 import com.github.unidbg.memory.MemRegion;
@@ -51,9 +50,9 @@ final class SharedCacheLoader extends MachOLoader {
         setSystemVersion(systemVersion);
 
         for (DyldSharedCache.Mapping mapping : cache.mappings) {
-            mapMemory(mapping.address, ARM.alignSize(mapping.size, emulator.getPageSize()), mapping.prot);
+            mapFile(mapping.address, mapping.size, mapping.prot, mapping.file, mapping.offset);
         }
-        cache.write(backend);
+        cache.decodePointers(backend);
         syscallHandler.setEnableThreadDispatcher(true); // CoreFoundation waits for replies that another thread of the process sends
         ((DarwinSyscallHandler) syscallHandler).startServices(emulator);
     }

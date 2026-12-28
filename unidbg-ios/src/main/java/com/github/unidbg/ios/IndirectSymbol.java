@@ -24,7 +24,7 @@ class IndirectSymbol extends Symbol {
 
         actualSymbol = module.findSymbolByName(symbol, false);
         if (actualSymbol == null) {
-            MachOSymbol ms = module.otherSymbols.get(symbol);
+            MachOSymbol ms = module.getSymbols().getOther(symbol);
             if (ms != null) {
                 if (!ms.isExternalSymbol()) {
                     throw new UnsupportedOperationException(symbol);

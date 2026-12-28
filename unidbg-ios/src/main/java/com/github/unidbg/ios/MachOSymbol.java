@@ -2,26 +2,30 @@ package com.github.unidbg.ios;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Symbol;
-import io.kaitai.MachO;
 
-public class MachOSymbol extends Symbol implements com.github.unidbg.ios.MachO {
+public class MachOSymbol extends Symbol implements MachO {
 
     private final MachOModule module;
-    final MachO.SymtabCommand.Nlist nlist;
     private final int type;
+    private final int description;
+    private final long value;
 
-    MachOSymbol(MachOModule module, MachO.SymtabCommand.Nlist nlist, String name) {
+    MachOSymbol(MachOModule module, SymbolTable table, int index, String name) {
         super(name);
 
         this.module = module;
-        this.nlist = nlist;
+        this.type = table.getType(index);
+        this.description = table.getDescription(index);
+        this.value = table.getValue(index);
+    }
 
-        this.type = nlist.type() & N_TYPE;
+    private boolean isAbsolute() {
+        return (type & N_TYPE) == N_ABS;
     }
 
     @Override
     public Number call(Emulator<?> emulator, Object... args) {
-        if (type == N_ABS) {
+        if (isAbsolute()) {
             throw new UnsupportedOperationException();
         }
         return module.callFunction(emulator, getValue(), args);
@@ -29,7 +33,7 @@ public class MachOSymbol extends Symbol implements com.github.unidbg.ios.MachO {
 
     @Override
     public long getAddress() {
-        if (type == N_ABS) {
+        if (isAbsolute()) {
             return getValue();
         }
         return module.base + getValue();
@@ -37,21 +41,25 @@ public class MachOSymbol extends Symbol implements com.github.unidbg.ios.MachO {
 
     @Override
     public long getValue() {
-        boolean isThumb = (nlist.desc() & N_ARM_THUMB_DEF) != 0;
-        return nlist.value() + (isThumb ? 1 : 0);
+        boolean isThumb = (description & N_ARM_THUMB_DEF) != 0;
+        return value + (isThumb ? 1 : 0);
     }
 
     public int getLibraryOrdinal() {
-        return (nlist.desc() >> 8) & 0xff;
+        return description >> 8;
     }
 
     @Override
     public boolean isUndef() {
-        return type == N_UNDF;
+        return (type & N_TYPE) == N_UNDF;
     }
 
     public boolean isExternalSymbol() {
-        return (nlist.type() & N_EXT) != 0;
+        return (type & N_EXT) != 0;
+    }
+
+    boolean isWeakReference() {
+        return (description & N_WEAK_REF) != 0;
     }
 
     @Override

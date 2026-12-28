@@ -137,6 +137,20 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_mem_1m
 
 /*
  * Class:     com_github_unidbg_arm_backend_unicorn_Unicorn
+ * Method:    mem_map_ptr
+ * Signature: (JJJIJ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_mem_1map_1ptr
+  (JNIEnv *env, jclass cls, jlong handle, jlong address, jlong size, jint perms, jlong hostAddress) {
+  t_unicorn unicorn = (t_unicorn) handle;
+  uc_err err = uc_mem_map_ptr(unicorn->uc, (uint64_t)address, (uint64_t)size, (uint32_t)perms, (void *)hostAddress);
+  if (err != UC_ERR_OK) {
+    throwException(env, err);
+  }
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_unicorn_Unicorn
  * Method:    reg_read
  * Signature: (JI)J
  */

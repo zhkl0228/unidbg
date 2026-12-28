@@ -31,8 +31,9 @@ final class DyldSharedCache {
         final int prot;
         private final int maxProt;
         private final int flags;
-        private final ByteBuffer file;
-        private final int offset;
+        final File file;
+        private final ByteBuffer content; // of the file
+        final int offset;
         /** Null when it has no pointers, or such that are as they are used. */
         private final SlideInfo slideInfo;
 
@@ -40,13 +41,14 @@ final class DyldSharedCache {
          * @param position of its dyld_cache_mapping_info
          * @param flags    DYLD_CACHE_MAPPING_*
          */
-        private Mapping(ByteBuffer file, int position, int flags, SlideInfo slideInfo) {
+        private Mapping(File file, ByteBuffer content, int position, int flags, SlideInfo slideInfo) {
             this.file = file;
-            this.address = file.getLong(position);
-            this.size = file.getLong(position + 8);
-            this.offset = Math.toIntExact(file.getLong(position + 16));
-            this.maxProt = file.getInt(position + 24);
-            this.prot = file.getInt(position + 28);
+            this.content = content;
+            this.address = content.getLong(position);
+            this.size = content.getLong(position + 8);
+            this.offset = Math.toIntExact(content.getLong(position + 16));
+            this.maxProt = content.getInt(position + 24);
+            this.prot = content.getInt(position + 28);
             this.flags = flags;
             this.slideInfo = slideInfo;
         }
@@ -63,7 +65,7 @@ final class DyldSharedCache {
         }
 
         private ByteBuffer getBuffer(long address) {
-            ByteBuffer buffer = file.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+            ByteBuffer buffer = content.duplicate().order(ByteOrder.LITTLE_ENDIAN);
             buffer.position((int) (offset + address - this.address));
             return buffer;
         }
@@ -82,13 +84,14 @@ final class DyldSharedCache {
         if (!MAGIC.equals(magic)) {
             throw new UnsupportedOperationException("The dyld shared cache " + file + " is of another kind: " + magic);
         }
-        addMappings(buffer);
+        addMappings(file, buffer);
         boolean split = getHeaderSize(buffer) > IMAGES_OFFSET; // since iOS 15
         if (split) {
             int others = buffer.getInt(SUB_CACHE_ARRAY_OFFSET), count = buffer.getInt(SUB_CACHE_ARRAY_OFFSET + 4);
             boolean named = hasObjcOptimizations(); // since iOS 16 such an entry also has how the name goes on
             for (int i = 0; i < count; i++) {
-                addMappings(map(new File(file.getPath() + (named ? readString(buffer, others + i * 56 + 24) : "." + (i + 1)))));
+                File other = new File(file.getPath() + (named ? readString(buffer, others + i * 56 + 24) : "." + (i + 1)));
+                addMappings(other, map(other));
             }
         }
         int offsets = split ? IMAGES_OFFSET : 0x18;
@@ -137,11 +140,11 @@ final class DyldSharedCache {
         return buffer.getInt(0x10);
     }
 
-    private void addMappings(ByteBuffer buffer) {
+    private void addMappings(File file, ByteBuffer buffer) {
         int headerSize = getHeaderSize(buffer), count = buffer.getInt(0x14);
         for (int i = 0; i < count; i++) {
             int flags = headerSize > MAPPING_WITH_SLIDE_OFFSET ? (int) buffer.getLong(buffer.getInt(MAPPING_WITH_SLIDE_OFFSET) + i * 56 + 40) : 0;
-            mappings.add(new Mapping(buffer, headerSize + i * 32, flags, readSlideInfo(buffer, headerSize, i)));
+            mappings.add(new Mapping(file, buffer, headerSize + i * 32, flags, readSlideInfo(buffer, headerSize, i)));
         }
     }
 
@@ -171,7 +174,7 @@ final class DyldSharedCache {
 
     private static final int MAPPING_WITH_SLIDE_OFFSET = 0x138;
 
-    private static String readString(ByteBuffer buffer, int offset) {
+    static String readString(ByteBuffer buffer, int offset) {
         int end = offset;
         while (buffer.get(end) != 0) {
             end++;
@@ -267,23 +270,33 @@ final class DyldSharedCache {
     }
 
     /**
-     * Writes the content of the mappings, which have to be mapped already.
+     * Has the pointers of the mappings, which have to be mapped to their files already, as they are used. The pages that have some no
+     * longer are those of the file then, and take memory.
      */
-    void write(Backend backend) {
+    void decodePointers(Backend backend) {
         for (Mapping mapping : mappings) {
-            byte[] content = new byte[1 << 24];
-            for (long offset = 0; offset < mapping.size; offset += content.length) {
-                if (mapping.size - offset < content.length) {
-                    content = new byte[(int) (mapping.size - offset)];
+            if (mapping.slideInfo == null) {
+                continue;
+            }
+            int pageSize = mapping.slideInfo.getPageSize();
+            long end;
+            for (long offset = 0; offset < mapping.size; offset = end) {
+                end = offset + pageSize;
+                if (!mapping.slideInfo.hasPointers(offset)) {
+                    continue;
                 }
+                while (end < mapping.size && end - offset < MAX_DECODED && mapping.slideInfo.hasPointers(end)) {
+                    end += pageSize;
+                }
+                byte[] content = new byte[(int) (end - offset)];
                 mapping.getBuffer(mapping.address + offset).get(content);
-                if (mapping.slideInfo != null) {
-                    mapping.slideInfo.decodePointers(ByteBuffer.wrap(content).order(ByteOrder.LITTLE_ENDIAN), offset);
-                }
+                mapping.slideInfo.decodePointers(ByteBuffer.wrap(content).order(ByteOrder.LITTLE_ENDIAN), offset);
                 backend.mem_write(mapping.address + offset, content);
             }
         }
     }
+
+    private static final int MAX_DECODED = 1 << 24; // at once
 
     /**
      * @param address where the file has it
@@ -314,26 +327,39 @@ final class DyldSharedCache {
             this.valueAdd = buffer.getLong(offset + 32);
         }
 
+        int getPageSize() {
+            return buffer.getInt(offset + 4);
+        }
+
+        /**
+         * @return where the first pointer of the page is
+         */
+        private int getPageStart(long offset) {
+            return buffer.getShort(this.offset + buffer.getInt(this.offset + 8) + (int) (offset / getPageSize()) * 2) & 0xffff;
+        }
+
+        /**
+         * @param offset of the page in the mapping
+         */
+        boolean hasPointers(long offset) {
+            return getPageStart(offset) != DYLD_CACHE_SLIDE_PAGE_ATTR_NO_REBASE;
+        }
+
         /**
          * The pointers of a page are a chain: some bits of each have the distance to the next one, in words of four bytes.
          *
-         * @param data   whole pages
+         * @param data   whole pages that have pointers
          * @param offset of them in the mapping
          */
         void decodePointers(ByteBuffer data, long offset) {
-            int pageSize = buffer.getInt(this.offset + 4);
-            int pageStarts = this.offset + buffer.getInt(this.offset + 8);
+            int pageSize = getPageSize();
             int deltaShift = Long.numberOfTrailingZeros(deltaMask) - 2;
-            int firstPage = (int) (offset / pageSize);
-            for (int page = 0; page < data.capacity() / pageSize; page++) {
-                int start = buffer.getShort(pageStarts + (firstPage + page) * 2) & 0xffff;
-                if (start == DYLD_CACHE_SLIDE_PAGE_ATTR_NO_REBASE) {
-                    continue;
-                }
+            for (int page = 0; page < data.capacity(); page += pageSize) {
+                int start = getPageStart(offset + page);
                 if ((start & DYLD_CACHE_SLIDE_PAGE_ATTR_EXTRA) != 0) {
-                    throw new UnsupportedOperationException("page " + (firstPage + page) + " has more than one chain: 0x" + Integer.toHexString(start));
+                    throw new UnsupportedOperationException("the page at offset 0x" + Long.toHexString(offset + page) + " has more than one chain: 0x" + Integer.toHexString(start));
                 }
-                int position = page * pageSize + start * 4;
+                int position = page + start * 4;
                 long delta;
                 do {
                     long raw = data.getLong(position);

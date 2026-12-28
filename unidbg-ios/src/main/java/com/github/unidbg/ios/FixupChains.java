@@ -189,7 +189,7 @@ final class FixupChains {
                             MachOSymbol other = null;
                             MachOModule otherModule = null;
                             for (MachOModule module : loader.modules.values().toArray(new MachOModule[0])) {
-                                MachOSymbol s = module.otherSymbols.get(symbolName);
+                                MachOSymbol s = module.getSymbols().getOther(symbolName);
                                 if (s != null) {
                                     otherModule = module;
                                     other = s;
@@ -202,7 +202,7 @@ final class FixupChains {
                             }
                             Symbol export = null;
                             for (MachOModule module : loader.modules.values().toArray(new MachOModule[0])) {
-                                Symbol s = module.exportSymbols.get(symbolName);
+                                Symbol s = module.getSymbols().getExport(symbolName);
                                 if (export == null && s != null) {
                                     export = s;
                                 }

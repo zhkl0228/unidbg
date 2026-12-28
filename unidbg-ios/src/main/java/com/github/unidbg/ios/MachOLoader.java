@@ -1835,7 +1835,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 throw new IllegalStateException();
             }
 
-            boolean isWeakRef = (symbol.nlist.desc() & N_WEAK_REF) != 0;
+            boolean isWeakRef = symbol.isWeakReference();
             long address = resolveSymbol(module, symbol);
 
             if (address == 0L) {
@@ -2065,13 +2065,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             }
 
             MachOSymbol symbol = module.getSymbolByIndex((int) symbolIndex);
-            if (symbol == null) {
-                log.warn("bindIndirectSymbolPointers symbol is null");
-                allSymbolBound = false;
-                continue;
-            }
-
-            boolean isWeakRef = (symbol.nlist.desc() & N_WEAK_REF) != 0;
+            boolean isWeakRef = symbol.isWeakReference();
             long address = resolveSymbol(module, symbol);
 
             UnidbgPointer pointer = UnidbgPointer.pointer(emulator, ptrToBind + module.base);
@@ -2622,6 +2616,14 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     final void mapMemory(long address, long size, int prot) {
         backend.mem_map(address, size, prot);
+        addMapping(new MemoryMap(address, size, prot));
+    }
+
+    /**
+     * Maps memory with the content of a file, that never gets what is written there.
+     */
+    final void mapFile(long address, long size, int prot, File file, long offset) {
+        backend.mem_map_file(address, size, prot, file, offset);
         addMapping(new MemoryMap(address, size, prot));
     }
 

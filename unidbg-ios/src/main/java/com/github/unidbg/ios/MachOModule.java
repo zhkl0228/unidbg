@@ -1,6 +1,5 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Alignment;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.InitCalls;
@@ -25,25 +24,19 @@ import com.github.unidbg.spi.LibraryFile;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.utils.Inspector;
 import com.github.unidbg.virtualmodule.VirtualSymbol;
-import com.github.zhkl0228.demumble.DemanglerFactory;
-import com.github.zhkl0228.demumble.GccDemangler;
 import com.sun.jna.Pointer;
 import io.kaitai.MachO;
-import io.kaitai.struct.ByteBufferKaitaiStream;
 import io.kaitai.struct.KaitaiStruct;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -58,7 +51,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
 
     final Emulator<?> emulator;
     final MachO machO;
-    final MachO.SymtabCommand symtabCommand;
+    private final SymbolTable symbolTable;
     final MachO.DysymtabCommand dysymtabCommand;
     final ByteBuffer buffer;
     final List<NeedLibrary> lazyLoadNeededList;
@@ -78,9 +71,6 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     boolean indirectSymbolBound;
     boolean lazyPointerProcessed;
 
-    private final Map<String, Symbol> symbolMap = new HashMap<>();
-    final Map<String, MachOSymbol> otherSymbols = new HashMap<>();
-
     private final Logger log;
 
     final boolean executable;
@@ -92,7 +82,18 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     private final Section fUnwindInfoSection;
     public final Map<String, MachO.SegmentCommand64.Section64> objcSections;
 
-    final Map<String, ExportSymbol> exportSymbols;
+    private final Supplier<ModuleSymbols> symbolReader;
+    private ModuleSymbols symbols;
+
+    /**
+     * Read when a symbol of the library is asked for by name, which happens to few libraries of a system.
+     */
+    final ModuleSymbols getSymbols() {
+        if (symbols == null) {
+            symbols = symbolReader.get();
+        }
+        return symbols;
+    }
 
     final Segment[] segments;
 
@@ -209,7 +210,7 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         super(name, base, size, neededLibraries, regions, libraryFile);
         this.emulator = emulator;
         this.machO = machO;
-        this.symtabCommand = symtabCommand;
+        this.symbolTable = symtabCommand == null ? null : new SymbolTable(symtabCommand, buffer, emulator.is64Bit());
         this.dysymtabCommand = dysymtabCommand;
         this.buffer = buffer;
         this.lazyLoadNeededList = lazyLoadNeededList;
@@ -245,98 +246,21 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
             log.debug("allInitFunctionList={}", allInitFunctionList);
         }
 
-        if (machO == null) {
-            exportSymbols = Collections.emptyMap();
-            return;
-        }
-
+        ByteBuffer exportNodes = ByteBuffer.allocate(0);
         if (exportsTrie != null) {
-            exportSymbols = processExportNode(log, exportsTrie.dataOff(), exportsTrie.dataSize(), buffer);
+            exportNodes = slice(buffer, exportsTrie.dataOff(), exportsTrie.dataSize());
         } else if (dyldInfoCommand != null) {
-            exportSymbols = processExportNode(log, dyldInfoCommand.exportOff(), dyldInfoCommand.exportSize(), buffer);
-        } else {
-            exportSymbols = Collections.emptyMap();
+            exportNodes = slice(buffer, dyldInfoCommand.exportOff(), dyldInfoCommand.exportSize());
         }
-
-        if (symtabCommand != null) {
-            ByteBuffer strings = buffer.duplicate();
-            strings.limit((int) (symtabCommand.strOff() + symtabCommand.strSize()));
-            strings.position((int) symtabCommand.strOff());
-            ByteBuffer strBuffer = strings.slice();
-            try (ByteBufferKaitaiStream io = new ByteBufferKaitaiStream(strBuffer)) {
-                for (MachO.SymtabCommand.Nlist nlist : readSymbols()) {
-                    int type = nlist.type() & N_TYPE;
-                    if (nlist.un() == 0) {
-                        continue;
-                    }
-
-                    boolean isWeakDef = (nlist.desc() & N_WEAK_DEF) != 0;
-                    boolean isThumb = (nlist.desc() & N_ARM_THUMB_DEF) != 0;
-                    strBuffer.position((int) nlist.un());
-                    String symbolName = new String(io.readBytesTerm(0, false, true, true), StandardCharsets.US_ASCII);
-                    MachOSymbol symbol = new MachOSymbol(this, nlist, symbolName);
-                    if ((type == N_SECT || type == N_ABS) && (nlist.type() & N_STAB) == 0) {
-                        // Only an external symbol is an export: a static function may have the same name. With an exports
-                        // trie the symbols that are not exported can be found by name too. The local ones come first in
-                        // the symbol table, so an export of the same name replaces them
-                        boolean findable = exportsTrie != null || exportSymbols.isEmpty() || isDispatchClass(symbolName);
-                        ExportSymbol exportSymbol = (nlist.type() & N_EXT) == 0 ? null : exportSymbols.remove(symbolName);
-                        if (findable || exportSymbol != null) {
-                            if (log.isDebugEnabled()) {
-                                log.debug("nlist un=0x{}, symbolName={}, type=0x{}, isWeakDef={}, isThumb={}, value=0x{}", Long.toHexString(nlist.un()), symbolName, Long.toHexString(nlist.type()), isWeakDef, isThumb, Long.toHexString(nlist.value()));
-                            }
-
-                            if (exportSymbol != null && symbol.getAddress() == exportSymbol.getOtherWithBase()) {
-                                if (log.isDebugEnabled()) {
-                                    log.debug("nlist un=0x{}, symbolName={}, value=0x{}, address=0x{}, other=0x{}", Long.toHexString(nlist.un()), symbolName, Long.toHexString(nlist.value()), Long.toHexString(exportSymbol.getValue()), Long.toHexString(exportSymbol.getOtherWithBase()));
-                                }
-                                if (symbolMap.put(symbolName, exportSymbol) != null) {
-                                    log.warn("Replace exist symbol: {}, exportSymbol={}", symbolName, exportSymbol);
-                                }
-                            } else {
-                                Symbol old = symbolMap.put(symbolName, symbol);
-                                if (old != null && !old.equals(symbol)) {
-                                    GccDemangler demangler = DemanglerFactory.createDemangler();
-                                    Logger log = LoggerFactory.getLogger(AbstractEmulator.class);
-                                    if (log.isDebugEnabled()) {
-                                        this.log.warn("Replace exist symbol: {}, demangledSymbol={}, old=0x{}, symbol=0x{}, path={}", symbolName, demangler.demangle(symbolName), Long.toHexString(old.getAddress()), Long.toHexString(symbol.getAddress()), path);
-                                    } else {
-                                        this.log.debug("Replace exist symbol: {}, demangledSymbol={}, old=0x{}, symbol=0x{}, path={}", symbolName, demangler.demangle(symbolName), Long.toHexString(old.getAddress()), Long.toHexString(symbol.getAddress()), path);
-                                    }
-                                }
-                            }
-                        } else {
-                            if (log.isDebugEnabled()) {
-                                log.debug("nlist FILTER un=0x{}, symbolName={}, type=0x{}, isWeakDef={}, isThumb={}, value=0x{}", Long.toHexString(nlist.un()), symbolName, Long.toHexString(nlist.type()), isWeakDef, isThumb, Long.toHexString(nlist.value()));
-                            }
-                        }
-                    } else if (type == N_INDR) {
-                        strBuffer.position(nlist.value().intValue());
-                        String indirectSymbol = new String(io.readBytesTerm(0, false, true, true), StandardCharsets.US_ASCII);
-                        if (!symbolName.equals(indirectSymbol)) {
-                            log.debug("nlist same indirect symbolName={}, indirectSymbol={}", symbolName, indirectSymbol);
-                            if (symbolMap.put(symbolName, new IndirectSymbol(symbolName, this, indirectSymbol)) != null) {
-                                log.warn("Replace exist symbol: {}, indirectSymbol={}", symbolName, indirectSymbol);
-                            }
-                        } else {
-                            log.debug("nlist indirect symbolName={}, indirectSymbol={}", symbolName, indirectSymbol);
-                        }
-                    } else {
-                        log.debug("nlist isWeakDef={}, isThumb={}, type={}, symbolName={}", isWeakDef, isThumb, type, symbolName);
-                        otherSymbols.put(symbolName, symbol);
-                    }
-                }
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
-        }
+        ByteBuffer exports = exportNodes;
+        this.symbolReader = () -> new ModuleSymbols(this, log, exports, symbolTable, exportsTrie != null);
     }
 
-    /**
-     * Whether it is one of the classes that libdispatch exports since iOS 10, as the overlay of Swift needs them.
-     */
-    private boolean isDispatchClass(String symbolName) {
-        return "libdispatch.dylib".equals(name) && symbolName.startsWith("_OBJC_CLASS_$_OS_dispatch_");
+    private static ByteBuffer slice(ByteBuffer buffer, long offset, long size) {
+        ByteBuffer part = buffer.duplicate();
+        part.limit((int) (offset + size));
+        part.position((int) offset);
+        return part.slice();
     }
 
     public boolean hasWeakDefines() {
@@ -408,75 +332,6 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
             long address = calls.next();
             return address == 0 ? null : new long[]{address, program.argc, program.argv.peer, program.envp.peer, program.apple.peer, vars.peer};
         };
-    }
-
-    private void processExportNode(Logger log, ByteBuffer buffer, byte[] cummulativeString, int curStrOffset, Map<String, ExportSymbol> map) {
-        final int terminalSize = Utils.readULEB128(buffer).intValue();
-
-        if (terminalSize != 0) {
-            buffer.mark();
-            int flags = Utils.readULEB128(buffer).intValue();
-            long address;
-            long other;
-            String importName;
-            if ((flags & EXPORT_SYMBOL_FLAGS_REEXPORT) != 0) {
-                address = 0;
-                other = Utils.readULEB128(buffer).longValue();
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                byte b;
-                while ((b = buffer.get()) != 0) {
-                    baos.write(b);
-                }
-                importName = baos.toString();
-            } else {
-                address = Utils.readULEB128(buffer).longValue();
-                if((flags & EXPORT_SYMBOL_FLAGS_STUB_AND_RESOLVER) != 0) {
-                    other = Utils.readULEB128(buffer).longValue();
-                } else {
-                    other = 0;
-                }
-                importName = null;
-            }
-            String symbolName = new String(cummulativeString, 0, curStrOffset);
-            map.put(symbolName, new ExportSymbol(symbolName, address, this, other, flags, importName));
-            if (log.isDebugEnabled()) {
-                log.debug("exportNode symbolName={}, address=0x{}, other=0x{}, importName={}, flags=0x{}", symbolName, Long.toHexString(address), Long.toHexString(other), importName, Integer.toHexString(flags));
-            }
-            buffer.reset();
-            buffer.position(buffer.position() + terminalSize);
-        }
-
-        int childrenCount = buffer.get() & 0xff;
-        for (int i = 0; i < childrenCount; i++) {
-            int edgeStrLen = 0;
-            byte b;
-            while ((b = buffer.get()) != 0) {
-                int index = curStrOffset + edgeStrLen;
-                if (index >= cummulativeString.length) {
-                    throw new IllegalStateException("index=" + index + ", length=" + cummulativeString.length + ", module=" + path);
-                }
-                cummulativeString[index] = b;
-                ++edgeStrLen;
-            }
-            cummulativeString[curStrOffset+edgeStrLen] = 0;
-
-            int childNodeOffset = Utils.readULEB128(buffer).intValue();
-
-            ByteBuffer duplicate = buffer.duplicate();
-            duplicate.position(childNodeOffset);
-            processExportNode(log, duplicate, cummulativeString, curStrOffset+edgeStrLen, map);
-        }
-    }
-
-    private Map<String, ExportSymbol> processExportNode(Logger log, long offset, long size, ByteBuffer buffer) {
-        Map<String, ExportSymbol> map = new HashMap<>();
-        if (size > 0) {
-            buffer = buffer.duplicate();
-            buffer.limit((int) (offset + size));
-            buffer.position((int) offset);
-            processExportNode(log, buffer.slice(), new byte[0x4000], 0, map);
-        }
-        return map;
     }
 
     public final String findSymbolNameByAddress(long address) {
@@ -691,27 +546,8 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         return emulateFunction(emulator, base + offset, args);
     }
 
-    /**
-     * The symbols of a library in the dyld shared cache can be in another file than the load command that tells of them.
-     */
-    private List<MachO.SymtabCommand.Nlist> readSymbols() {
-        return symtabCommand.symbols(new ByteBufferKaitaiStream(buffer.duplicate()));
-    }
-
     MachOSymbol getSymbolByIndex(int index) {
-        ByteBuffer strings = buffer.duplicate();
-        strings.limit((int) (symtabCommand.strOff() + symtabCommand.strSize()));
-        strings.position((int) symtabCommand.strOff());
-        ByteBuffer strBuffer = strings.slice();
-
-        try (ByteBufferKaitaiStream io = new ByteBufferKaitaiStream(strBuffer)) {
-            MachO.SymtabCommand.Nlist nlist = readSymbols().get(index);
-            strBuffer.position((int) nlist.un());
-            String symbolName = new String(io.readBytesTerm(0, false, true, true), StandardCharsets.US_ASCII);
-            return new MachOSymbol(this, nlist, symbolName);
-        } catch (IOException e) {
-            throw new RuntimeException(e);
-        }
+        return new MachOSymbol(this, symbolTable, index, symbolTable.getName(index));
     }
 
     @Override
@@ -732,9 +568,9 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
     }
 
     private Symbol findSymbolByNameInternal(String name, boolean withDependencies) {
-        Symbol symbol = symbolMap.get(name);
+        Symbol symbol = getSymbols().get(name);
         if (symbol == null) {
-            ExportSymbol es = exportSymbols.get(name);
+            ExportSymbol es = getSymbols().getExport(name);
             if (es != null) {
                 if (es.isReExport()) {
                     int ordinal = (int) es.getOther();
@@ -813,58 +649,21 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
             return null;
         }
 
-        List<MachO.SymtabCommand.Nlist> symbols = readSymbols();
-        MachO.SymtabCommand.Nlist bestSymbol = null;
-
-        // first walk all global symbols
-        for (long i = dysymtabCommand.iExtDefSym(); i < dysymtabCommand.iExtDefSym() + dysymtabCommand.nExtDefSym(); i++) {
-            MachO.SymtabCommand.Nlist nlist = symbols.get((int) i);
-            if ((nlist.type() & N_TYPE) == N_SECT) {
-                if ( bestSymbol == null ) {
-                    if ( nlist.value() <= targetAddress ) {
-                        bestSymbol = nlist;
-                    }
-                } else if ( (nlist.value() <= targetAddress) && (bestSymbol.value() < nlist.value()) ) {
-                    bestSymbol = nlist;
-                }
-            }
-        }
-
-        // next walk all local symbols
-        for (long i = dysymtabCommand.iLocalSym(); i < dysymtabCommand.iLocalSym() + dysymtabCommand.nLocalSym(); i++) {
-            MachO.SymtabCommand.Nlist nlist = symbols.get((int) i);
-            if ((nlist.type() & N_TYPE) == N_SECT && ((nlist.type() & N_STAB) == 0)) {
-                if ( bestSymbol == null ) {
-                    if ( nlist.value() <= targetAddress ) {
-                        bestSymbol = nlist;
-                    }
-                } else if ( (nlist.value() <= targetAddress) && (bestSymbol.value() < nlist.value()) ) {
-                    bestSymbol = nlist;
-                }
-            }
-        }
+        long firstExternal = dysymtabCommand.iExtDefSym(), firstLocal = dysymtabCommand.iLocalSym();
+        int best = findClosestSymbol(firstExternal, firstExternal + dysymtabCommand.nExtDefSym(), targetAddress, -1);
+        best = findClosestSymbol(firstLocal, firstLocal + dysymtabCommand.nLocalSym(), targetAddress, best);
 
         Symbol symbol = null;
-        if (bestSymbol != null) {
-            ByteBuffer strBuffer = buffer.duplicate();
-            strBuffer.limit((int) (symtabCommand.strOff() + symtabCommand.strSize()));
-            strBuffer.position((int) symtabCommand.strOff());
-            strBuffer = strBuffer.slice();
-            strBuffer.position((int) bestSymbol.un());
-
-            try (ByteBufferKaitaiStream io = new ByteBufferKaitaiStream(strBuffer)) {
-                String symbolName = new String(io.readBytesTerm(0, false, true, true), StandardCharsets.US_ASCII);
-                // strip off leading underscore
-                if (symbolName.startsWith("_")) {
-                    symbolName = symbolName.substring(1);
-                }
-                MachOSymbol machOSymbol = new MachOSymbol(this, bestSymbol, symbolName);
-                // The symbol of the mach header, which is all a stripped executable keeps, names no code
-                if ((machOSymbol.getAddress() & ~1) != machHeader) {
-                    symbol = machOSymbol;
-                }
-            } catch (IOException e) {
-                throw new RuntimeException(e);
+        if (best != -1) {
+            String symbolName = symbolTable.getName(best);
+            // strip off leading underscore
+            if (symbolName.startsWith("_")) {
+                symbolName = symbolName.substring(1);
+            }
+            MachOSymbol machOSymbol = new MachOSymbol(this, symbolTable, best, symbolName);
+            // The symbol of the mach header, which is all a stripped executable keeps, names no code
+            if ((machOSymbol.getAddress() & ~1) != machHeader) {
+                symbol = machOSymbol;
             }
         }
 
@@ -890,15 +689,21 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         return symbol;
     }
 
-    @Override
-    public java.util.Collection<com.github.unidbg.Symbol> getExportedSymbols() {
-        java.util.List<com.github.unidbg.Symbol> result = new java.util.ArrayList<>(symbolMap.values());
-        for (java.util.Map.Entry<String, ExportSymbol> entry : exportSymbols.entrySet()) {
-            if (!symbolMap.containsKey(entry.getKey())) {
-                result.add(entry.getValue());
+    /**
+     * @return the index of the last symbol at or before an address, that of the best one so far when none of these is closer
+     */
+    private int findClosestSymbol(long first, long end, long address, int best) {
+        for (int i = (int) first; i < end; i++) {
+            if (symbolTable.isInSection(i) && symbolTable.getValue(i) <= address && (best == -1 || symbolTable.getValue(best) < symbolTable.getValue(i))) {
+                best = i;
             }
         }
-        return result;
+        return best;
+    }
+
+    @Override
+    public Collection<Symbol> getExportedSymbols() {
+        return getSymbols().getAll();
     }
 
     @Override

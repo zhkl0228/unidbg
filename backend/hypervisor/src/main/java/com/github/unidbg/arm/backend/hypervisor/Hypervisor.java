@@ -36,7 +36,7 @@ public class Hypervisor implements Closeable {
     private static native void nativeDestroy(long handle);
 
     private static native int mem_unmap(long handle, long address, long size);
-    private static native int mem_map(long handle, long address, long size);
+    private static native int mem_map(long handle, long address, long size, long hostAddress);
     private static native void set_page_perms(long handle, long address, long size, int perms);
     private static native void host_write(long handle, long address, byte[] bytes);
     private static native void invalidate_tlb(long handle);
@@ -205,10 +205,12 @@ public class Hypervisor implements Closeable {
 
     /**
      * Gives the guest memory by whole pages of the host, for its stage 1 tables to map: see {@link Stage1PageTables}.
+     *
+     * @param hostAddress where the host has the memory, which has to be there until this is closed, or 0 for new memory
      */
-    public void mem_map(long address, long size) {
+    public void mem_map(long address, long size, long hostAddress) {
         long start = log.isTraceEnabled() ? System.currentTimeMillis() : 0;
-        int ret = mem_map(nativeHandle, address, size);
+        int ret = mem_map(nativeHandle, address, size, hostAddress);
         if (log.isTraceEnabled()) {
             log.trace("mem_map address=0x{}, size=0x{}, offset={}ms", Long.toHexString(address), Long.toHexString(size), System.currentTimeMillis() - start);
         }
@@ -231,7 +233,7 @@ public class Hypervisor implements Closeable {
     }
 
     /**
-     * Writes to memory of {@link #mem_map(long, long)}, in one page of the host, whatever the pages of the guest.
+     * Writes to memory of {@link #mem_map(long, long, long)}, in one page of the host, whatever the pages of the guest.
      */
     public void host_write(long address, byte[] bytes) {
         host_write(nativeHandle, address, bytes);

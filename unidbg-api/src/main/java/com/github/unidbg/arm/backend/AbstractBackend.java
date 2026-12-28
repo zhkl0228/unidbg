@@ -6,10 +6,14 @@ import com.github.unidbg.arm.Cpsr;
 import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.BreakPointCallback;
 import com.github.unidbg.pointer.UnidbgPointer;
+import com.sun.jna.Pointer;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
+import java.io.File;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 public abstract class AbstractBackend implements Backend {
@@ -38,6 +42,42 @@ public abstract class AbstractBackend implements Backend {
         public boolean isThumb() {
             return thumb;
         }
+    }
+
+    private final List<MappedFile> files = new ArrayList<>();
+
+    @Override
+    public final void mem_map_file(long address, long size, int perms, File file, long offset) throws BackendException {
+        MappedFile mapped = new MappedFile(file, offset, size);
+        files.add(mapped);
+        mapHostMemory(address, size, perms, mapped.address);
+    }
+
+    /**
+     * Gives the guest memory that the host has already, and keeps until the backend is destroyed.
+     */
+    protected abstract void mapHostMemory(long address, long size, int perms, long hostAddress);
+
+    /**
+     * For a backend that cannot give the guest this memory.
+     */
+    protected final void copyHostMemory(long address, long size, int perms, long hostAddress) {
+        mem_map(address, size, perms);
+        Pointer memory = new Pointer(hostAddress);
+        for (long offset = 0; offset < size; offset += COPY_SIZE) {
+            mem_write(address + offset, memory.getByteArray(offset, (int) Math.min(COPY_SIZE, size - offset)));
+        }
+    }
+
+    private static final int COPY_SIZE = 1 << 24;
+
+    /**
+     * For the end, when nothing of the guest is left to use the files.
+     */
+    @Override
+    public void destroy() throws BackendException {
+        files.forEach(MappedFile::close);
+        files.clear();
     }
 
     protected void switchUserMode(boolean is64Bit) {

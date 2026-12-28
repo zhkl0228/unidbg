@@ -17,6 +17,11 @@
 
 #define NO_VCPU UINT64_MAX
 
+typedef struct host_range {
+  char *begin;
+  char *end;
+} *t_host_range;
+
 typedef struct hypervisor {
   bool is64Bit = false;
   // By the number of a page of the host: its memory, null when the guest has none there
@@ -25,6 +30,9 @@ typedef struct hypervisor {
   // Which parts of page_table have had an entry, see next_page
   bool table_used[1ULL << (PAGE_TABLE_ADDRESS_SPACE_BITS - PAGE_BITS - TABLE_PART_BITS)] = {};
   uint64_t mapped_pages = 0;
+  // The memory in page_table that Java keeps, see end_of_owner
+  t_host_range borrowed = nullptr;
+  size_t num_borrowed = 0;
   // By the number of a page of the guest: PAGE_MAPPED and the permissions its stage 1 tables give EL0, 0 when it is not
   // mapped
   uint8_t *page_perms = nullptr;
@@ -191,19 +199,40 @@ static uint64_t next_page(t_hypervisor hypervisor, uint64_t idx) {
 }
 
 /*
- * Frees the host memory of mapped pages [first, first + count) and takes them out of the page table: a munmap for
- * each run of pages whose host memory is contiguous.
+ * Up to where the host memory from start on belongs to the same one: Java, if borrowed is set, or else this library.
+ */
+static char *end_of_owner(t_hypervisor hypervisor, char *start, bool *borrowed) {
+  char *end = (char *) UINTPTR_MAX;
+  *borrowed = false;
+  for(size_t i = 0; i < hypervisor->num_borrowed; i++) {
+    t_host_range memory = &hypervisor->borrowed[i];
+    if(start >= memory->begin && start < memory->end) {
+      *borrowed = true;
+      return memory->end;
+    }
+    if(memory->begin > start && memory->begin < end) {
+      end = memory->begin;
+    }
+  }
+  return end;
+}
+
+/*
+ * Frees the host memory of mapped pages [first, first + count), but for that which Java keeps, and takes them out of the
+ * page table: a munmap for each run of pages whose host memory is contiguous.
  */
 static void unmap_host_pages(t_hypervisor hypervisor, uint64_t first, uint64_t count) {
   void **table = hypervisor->page_table;
   uint64_t end = first + count;
   for(uint64_t idx = first; idx < end;) {
     char *start = (char *) table[idx];
+    bool borrowed;
+    char *owner_end = end_of_owner(hypervisor, start, &borrowed);
     uint64_t run = idx + 1;
-    while(run < end && table[run] == start + ((run - idx) << PAGE_BITS)) {
+    while(run < end && table[run] == start + ((run - idx) << PAGE_BITS) && table[run] < owner_end) {
       run++;
     }
-    if(munmap(start, (run - idx) << PAGE_BITS) != 0) {
+    if(!borrowed && munmap(start, (run - idx) << PAGE_BITS) != 0) {
       fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, start, (run - idx) << PAGE_BITS, errno);
     }
     memset(&table[idx], 0, (run - idx) * sizeof(void *));
@@ -1677,6 +1706,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     destroy_hypervisor_cpu(cpu);
   }
   pthread_key_delete(hypervisor->cpu_key);
+  free(hypervisor->borrowed);
   free(hypervisor);
 }
 
@@ -1708,13 +1738,14 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
 /*
  * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
  * Method:    mem_map
- * Signature: (JJJ)I
+ * Signature: (JJJJ)I
  *
- * EL0 has the permissions the stage 1 tables give it, and EL1 runs the vectors: stage 2 allows everything.
+ * host_address is where Java has the memory, or 0 for new memory. EL0 has the permissions the stage 1 tables give it, and
+ * EL1 runs the vectors: stage 2 allows everything.
  */
 JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1map
-  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jlong size) {
-  if(address & HVF_PAGE_MASK) {
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jlong size, jlong host_address) {
+  if((address | host_address) & HVF_PAGE_MASK) {
     return 1;
   }
   if(size == 0 || (size & HVF_PAGE_MASK)) {
@@ -1728,15 +1759,24 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     return 3;
   }
 
-  char *start_addr = (char *) mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if(start_addr == MAP_FAILED) {
-    fprintf(stderr, "mmap failed[%s->%s:%d]: size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, (unsigned long long) size, errno);
-    return 4;
+  char *start_addr = (char *) host_address;
+  if(start_addr == nullptr) {
+    start_addr = (char *) mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if(start_addr == MAP_FAILED) {
+      fprintf(stderr, "mmap failed[%s->%s:%d]: size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, (unsigned long long) size, errno);
+      return 4;
+    }
   }
   if(hv_vm_map(start_addr, address, size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC) != HV_SUCCESS) {
     fprintf(stderr, "hv_vm_map failed[%s->%s:%d]: start_addr=%p, ipa=0x%lx, size=0x%lx\n", __FILE__, __func__, __LINE__, start_addr, address, size);
-    munmap(start_addr, size);
+    if(host_address == 0) {
+      munmap(start_addr, size);
+    }
     return 6;
+  }
+  if(host_address != 0) {
+    hypervisor->borrowed = (t_host_range) realloc(hypervisor->borrowed, (hypervisor->num_borrowed + 1) * sizeof(struct host_range));
+    hypervisor->borrowed[hypervisor->num_borrowed++] = {start_addr, start_addr + size};
   }
   for(uint64_t i = 0; i < count; i++) {
     hypervisor->page_table[first + i] = &start_addr[i << PAGE_BITS];

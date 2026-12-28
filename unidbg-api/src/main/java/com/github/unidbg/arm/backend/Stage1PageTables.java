@@ -36,12 +36,14 @@ public class Stage1PageTables {
      */
     public interface HostMemory {
         /**
-         * Gives the guest size bytes at address, all zero.
+         * Gives the guest size bytes at address.
+         *
+         * @param hostAddress where the host has them already, or 0 for new memory, all zero
          */
-        void map(long address, long size);
+        void map(long address, long size, long hostAddress);
         void unmap(long address, long size);
         /**
-         * Writes to memory that {@link #map(long, long)} gave, in one page of the host, whether a page of mem_map is
+         * Writes to memory that {@link #map(long, long, long)} gave, in one page of the host, whether a page of mem_map is
          * there or not.
          */
         void write(long address, byte[] bytes);
@@ -105,7 +107,7 @@ public class Stage1PageTables {
 
     private Table allocate() {
         if (next == end) {
-            memory.map(end, CHUNK);
+            memory.map(end, CHUNK, 0);
             end += CHUNK;
         }
         Table table = new Table(next);
@@ -166,8 +168,24 @@ public class Stage1PageTables {
         checkNotMapped(address, size);
         long[] hostPages = freeHostPages(address, size);
         if (hostPages[0] < hostPages[1]) {
-            memory.map(hostPages[0], hostPages[1] - hostPages[0]);
+            memory.map(hostPages[0], hostPages[1] - hostPages[0], 0);
         }
+        mapPages(address, size, page -> closed(page, el0Page(page, perms)));
+    }
+
+    /**
+     * Whether the host can give the guest memory that it has at hostAddress, which takes whole pages of the host.
+     */
+    public boolean canMap(long address, long size, long hostAddress) {
+        return ((address | size | hostAddress) & (hostPageSize - 1)) == 0;
+    }
+
+    /**
+     * Maps pages of mem_map to memory that the host has, see {@link #canMap(long, long, long)}.
+     */
+    public void map(long address, long size, int perms, long hostAddress) {
+        checkNotMapped(address, size);
+        memory.map(address, size, hostAddress);
         mapPages(address, size, page -> closed(page, el0Page(page, perms)));
     }
 

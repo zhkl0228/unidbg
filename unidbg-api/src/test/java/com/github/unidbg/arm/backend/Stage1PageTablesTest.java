@@ -44,8 +44,9 @@ public class Stage1PageTablesTest {
             assertEquals(0, size % pageSize);
         }
         @Override
-        public void map(long address, long size) {
+        public void map(long address, long size, long hostAddress) {
             checkRange(address, size);
+            assertEquals(0, hostAddress);
             for (long page = address; page < address + size; page += pageSize) {
                 assertNull("mapped twice: 0x" + Long.toHexString(page), pages.put(page, new byte[pageSize]));
             }
@@ -221,7 +222,7 @@ public class Stage1PageTablesTest {
     public void pagesOfEl1() {
         Host host = new Host(0x4000);
         Stage1PageTables tables = new Stage1PageTables(host, host.pageSize, TABLES);
-        host.map(0xf0000000L, 0x4000);
+        host.map(0xf0000000L, 0x4000, 0);
         tables.mapEl1(0xf0000000L, 0x4000, true);
         assertEquals(0, host.access(0xf0000000L) & UnicornConst.UC_PROT_EXEC);
         assertFalse(tables.isMapped(0xf0000000L));
