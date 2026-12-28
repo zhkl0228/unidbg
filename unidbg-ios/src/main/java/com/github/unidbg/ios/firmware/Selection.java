@@ -93,13 +93,14 @@ final class Selection {
     }
 
     /**
-     * Since iOS 15 the cache has more files. That with the names of what the libraries do not export is left out.
+     * Since iOS 15 the cache has more files, and that of a device from the A12 on is for arm64e. The file with the names of what the
+     * libraries do not export is left out.
      *
      * @param names of the files in its directory
      */
     void addCacheFiles(List<String> names) {
         for (String name : names) {
-            if (name.startsWith(CACHE + ".") && !name.endsWith(".symbols")) {
+            if (name.startsWith(CACHE) && !name.endsWith(".symbols")) {
                 String path = CACHE_DIRECTORY + "/" + name;
                 add(path, path);
             }

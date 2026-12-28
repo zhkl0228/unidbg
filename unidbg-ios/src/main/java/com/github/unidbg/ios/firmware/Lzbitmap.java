@@ -31,8 +31,8 @@ final class Lzbitmap {
     /**
      * @param size of the content
      */
-    static byte[] decode(byte[] data, int offset, int length, int size) throws IOException {
-        Lzbitmap decoder = new Lzbitmap(ByteBuffer.wrap(data, offset, length).slice().order(ByteOrder.LITTLE_ENDIAN), size);
+    static byte[] decode(byte[] data, int size) throws IOException {
+        Lzbitmap decoder = new Lzbitmap(ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN), size);
         decoder.decode();
         return decoder.out;
     }

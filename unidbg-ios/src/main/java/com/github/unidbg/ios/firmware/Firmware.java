@@ -86,18 +86,18 @@ public enum Firmware {
             "https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77002/0281BFC6-38ED-485A-A8BE-8871861174B1/iPhone_4.7_P3_16.7.16_20H392_Restore.ipsw"),
 
     /**
-     * The last one that the iPad of the 6th generation gets: every iPhone with iOS 17 has a processor with the instructions of arm64e. Of
-     * its IPSW 2.4 GB are downloaded. The image of the libraries takes 4.4 GB on the disk until it is unpacked, and 4.8 GB are kept.
+     * The last one of iOS 17 that there is an IPSW of for an iPhone, here for the iPhone SE of the 2nd generation, whose screen is that of the
+     * iPhone 8. The libraries are for arm64e, as with every iPhone since. Of its IPSW 2.4 GB are downloaded.
+     * The image of the libraries takes 3.4 GB on the disk until it is unpacked, and 5.3 GB are kept.
      */
-    IOS_17_7_12("17.7.12", "21H472", "iPad7,5",
-            "https://updates.cdn-apple.com/2025SpringFCS/fullrestores/142-81490/56AE3A7E-FF33-449E-A895-28A179483909/iPad_64bit_TouchID_ASTC_17.7.12_21H472_Restore.ipsw"),
+    IOS_17_7("17.7", "21H16", "iPhone12,8",
+            "https://updates.cdn-apple.com/2024FallFCS/fullrestores/062-78884/388F9385-8AF0-43A5-9E5E-D5DB4D171296/iPhone12,8_17.7_21H16_Restore.ipsw"),
 
     /**
-     * The last one that the iPad of the 7th generation gets. Of its IPSW 2.4 GB are downloaded, and 5.8 GB
-     * are kept.
+     * The last one that the iPhone XR gets. Of its IPSW 2.4 GB are downloaded, and 6.2 GB are kept.
      */
-    IOS_18_7_13("18.7.13", "22H401", "iPad7,11",
-            "https://updates.cdn-apple.com/2026WinterFCS/34ac9be4-8e8a-450f-800f-2a4d51a2deb4/iPad_10.2_18.7.13_22H401_Restore.ipsw");
+    IOS_18_7_13("18.7.13", "22H401", "iPhone11,8",
+            "https://updates.cdn-apple.com/2026WinterFCS/51681690-e863-4114-baca-7e373222f6c2/iPhone11,8_18.7.13_22H401_Restore.ipsw");
 
     static final String SYSTEM_VERSION = "System/Library/CoreServices/SystemVersion.plist";
 

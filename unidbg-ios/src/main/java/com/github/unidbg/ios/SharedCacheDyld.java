@@ -36,7 +36,7 @@ class SharedCacheDyld extends Dyld64 {
             context.getPointerArg(0).write(0, loader.getCacheUUID(), 0, 16);
             return 1;
         });
-        Pointer path = svcMemory.writeStackString(DyldSharedCache.PATH);
+        Pointer path = svcMemory.writeStackString(loader.getCachePath());
         add("__dyld_shared_cache_file_path", context -> UnidbgPointer.nativeValue(path));
         add("__dyld_images_for_addresses", context -> findImages(loader, context));
         add("__dyld_get_all_image_infos", context -> loader.updateAllImageInfos().peer);

@@ -1,19 +1,11 @@
 package com.github.unidbg.ios.firmware;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.Deque;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 /**
  * Reads the only volume of an APFS container, as the Apple File System Reference describes it.
@@ -404,7 +396,7 @@ final class ApfsVolume {
 
     private String readLink(Inode link) throws IOException {
         ByteBuffer value = findAttribute(link, "com.apple.fs.symlink");
-        return readString(value, 4, value.getShort(2) & 0xffff);
+        return readString(Objects.requireNonNull(value), 4, value.getShort(2) & 0xffff);
     }
 
     /**
@@ -430,6 +422,7 @@ final class ApfsVolume {
      * @param from see {@link #write}
      * @return where its content is in the volume, as files should be read in that order
      */
+    @SuppressWarnings("resource")
     long plan(Inode file, long from) throws IOException {
         Stream stream = file.isCompressed() ? openResourceFork(file) : openStream(file);
         if (stream == null) {
@@ -447,24 +440,20 @@ final class ApfsVolume {
     }
 
     long getSize(Inode file) throws IOException {
-        return file.isCompressed() ? new CompressedFile(findAttribute(file, CompressedFile.ATTRIBUTE)).getSize() : file.streamSize;
+        return file.isCompressed() ? new CompressedFile(Objects.requireNonNull(findAttribute(file, CompressedFile.ATTRIBUTE))).getSize() : file.streamSize;
     }
 
     /**
      * @param from   where to start in it, which is 0 for a compressed file
      * @param onRead is called now and then meanwhile
      */
+    @SuppressWarnings("resource")
     void write(Inode file, long from, OutputStream out, Runnable onRead) throws IOException {
         if (!file.isCompressed()) {
             openStream(file).write(from, out, onRead);
-            return;
+        } else {
+            new CompressedFile(Objects.requireNonNull(findAttribute(file, CompressedFile.ATTRIBUTE))).write(openResourceFork(file), out, onRead);
         }
-        ByteArrayOutputStream fork = new ByteArrayOutputStream();
-        Stream stream = openResourceFork(file);
-        if (stream != null) {
-            stream.write(0, fork, onRead);
-        }
-        new CompressedFile(findAttribute(file, CompressedFile.ATTRIBUTE)).write(fork.toByteArray(), out);
     }
 
     private Stream openStream(Inode file) throws IOException {
@@ -482,51 +471,80 @@ final class ApfsVolume {
     /**
      * The content of a file or of a large attribute.
      */
-    private final class Stream {
-        private final long id;
+    private final class Stream implements Storage {
+
+        private static final int PART_SIZE = 1 << 20;
+
         private final long size;
-        private final List<Record> extents;
+        /** By the offset that each one is for. */
+        private final TreeMap<Long, Extent> extents = new TreeMap<>();
 
         private Stream(long id, long size) throws IOException {
-            this.id = id;
             this.size = size;
-            this.extents = findExtents(id);
+            long end = 0;
+            for (Record extent : findExtents(id)) {
+                long block = extent.value.getLong(8);
+                if (extent.key.getLong(8) != end || block == 0) {
+                    throw new IOException("An extent of the stream 0x" + Long.toHexString(id) + " is for " + extent.key.getLong(8) + " at the block " + block + ", not for " + end);
+                }
+                long length = Math.min(size - end, extent.value.getLong(0) & 0xffffffffffffffL);
+                extents.put(end, new Extent(block * blockSize, length));
+                end += length;
+            }
+            if (end != size) {
+                throw new IOException("The stream 0x" + Long.toHexString(id) + " has " + end + " of " + size + " bytes");
+            }
         }
 
         private long getPosition() {
-            return extents.isEmpty() ? 0 : extents.get(0).value.getLong(8) * blockSize;
+            return extents.isEmpty() ? 0 : extents.firstEntry().getValue().position;
         }
 
         private void plan(long from) {
-            for (Record extent : extents) {
-                long skipped = Math.max(0, from - extent.key.getLong(8));
-                long length = extent.value.getLong(0) & 0xffffffffffffffL;
-                if (skipped < length) {
-                    image.plan(extent.value.getLong(8) * blockSize + skipped, length - skipped);
+            extents.forEach((start, extent) -> {
+                long skipped = Math.max(0, from - start);
+                if (skipped < extent.length) {
+                    image.plan(extent.position + skipped, extent.length - skipped);
                 }
+            });
+        }
+
+        @Override
+        public long getLength() {
+            return size;
+        }
+
+        @Override
+        public ByteBuffer read(long position, int length) throws IOException {
+            ByteBuffer buffer = ByteBuffer.allocate(length);
+            while (buffer.hasRemaining()) {
+                long next = position + buffer.position();
+                Map.Entry<Long, Extent> entry = extents.floorEntry(next);
+                long skipped = next - entry.getKey();
+                buffer.put(image.read(entry.getValue().position + skipped, (int) Math.min(buffer.remaining(), entry.getValue().length - skipped)));
             }
+            buffer.flip();
+            return buffer;
         }
 
         private void write(long from, OutputStream out, Runnable onRead) throws IOException {
-            long position = 0;
-            for (Record extent : extents) {
-                long block = extent.value.getLong(8);
-                if (extent.key.getLong(8) != position || block == 0) {
-                    throw new IOException("An extent of the stream 0x" + Long.toHexString(id) + " is for " + extent.key.getLong(8) + " at the block " + block + ", not for " + position);
-                }
-                long end = Math.min(size, position + (extent.value.getLong(0) & 0xffffffffffffffL));
-                long start = block * blockSize - position;
-                for (long next = Math.max(position, from); next < end; ) {
-                    int length = (int) Math.min(end - next, 1 << 20);
-                    out.write(image.read(start + next, length).array());
-                    next += length;
-                    onRead.run();
-                }
-                position = end;
+            for (long position = from; position < size; position += PART_SIZE) {
+                out.write(read(position, (int) Math.min(PART_SIZE, size - position)).array());
+                onRead.run();
             }
-            if (position != size) {
-                throw new IOException("The stream 0x" + Long.toHexString(id) + " has " + position + " of " + size + " bytes");
-            }
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+
+    private static final class Extent {
+        private final long position; // in the image
+        private final long length;
+        private Extent(long position, long length) {
+            this.position = position;
+            this.length = length;
         }
     }
 

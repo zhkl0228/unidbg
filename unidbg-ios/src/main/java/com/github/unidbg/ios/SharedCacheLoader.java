@@ -45,7 +45,7 @@ final class SharedCacheLoader extends MachOLoader {
 
     private SharedCacheLoader(Emulator<DarwinFileIO> emulator, UnixSyscallHandler<DarwinFileIO> syscallHandler, String[] envs, File firmware, String systemVersion) throws IOException {
         super(emulator, syscallHandler, addDefaults(envs, new SystemVersion(systemVersion)), firmware);
-        this.cache = new DyldSharedCache(new File(firmware, DyldSharedCache.PATH));
+        this.cache = DyldSharedCache.find(firmware);
         this.version = new SystemVersion(systemVersion);
         setSystemVersion(systemVersion);
 
@@ -150,7 +150,7 @@ final class SharedCacheLoader extends MachOLoader {
             return ObjcOptimizations.ofCache(emulator, cache);
         }
         MachOModule module = (MachOModule) findModule("libobjc.A.dylib");
-        return ObjcOptimizations.ofLibrary(emulator, cache, module.objcSections.get("__objc_opt_ro").addr());
+        return ObjcOptimizations.ofLibrary(emulator, cache, Objects.requireNonNull(module).objcSections.get("__objc_opt_ro").addr());
     }
 
     /**
@@ -162,6 +162,10 @@ final class SharedCacheLoader extends MachOLoader {
 
     long getCacheAddress() {
         return cache.mappings.get(0).address;
+    }
+
+    String getCachePath() {
+        return cache.path;
     }
 
     byte[] getCacheUUID() {
@@ -341,7 +345,7 @@ final class SharedCacheLoader extends MachOLoader {
      */
     @Override
     void scanSegment(ImageLayout layout, String segname, long vmaddr, long vmsize, long filesize) {
-        if (!cache.contains(vmaddr)) {
+        if (cache.isOutside(vmaddr)) {
             super.scanSegment(layout, segname, vmaddr, vmsize, filesize);
         } else if ("__TEXT".equals(segname)) {
             layout.size = vmaddr + vmsize;
@@ -350,7 +354,7 @@ final class SharedCacheLoader extends MachOLoader {
 
     @Override
     void mapSegment(MappedImage image, String segname, Segment segment, MachO.VmProt initprot) {
-        if (!cache.contains(segment.vmAddr)) {
+        if (cache.isOutside(segment.vmAddr)) {
             super.mapSegment(image, segname, segment, initprot);
             return;
         }

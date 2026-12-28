@@ -4,6 +4,7 @@ import com.github.unidbg.arm.backend.Backend;
 import unicorn.UnicornConst;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -17,13 +18,28 @@ import java.util.Map;
 
 /**
  * The dyld shared cache of a device: the libraries of its system, each at its own address and bound to the others already. This
- * reads those of iOS 7 to 18 for arm64, whose pointers are described by slide info of version 1 or 2. Up to iOS 14 it is a single
- * file. Then it has some more next to it, each with its own mappings, and the data of a library is in another one than its code.
+ * reads those of iOS 7 to 18 for arm64, and those of arm64e, which a device from the A12 on has for all programs. Up to iOS 14 it
+ * is a single file. Then it has some more next to it, each with its own mappings, and the data of a library is in another one than
+ * its code.
  */
 final class DyldSharedCache {
 
-    static final String PATH = "/System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64";
-    private static final String MAGIC = "dyld_v1   arm64";
+    private static final String PATH = "/System/Library/Caches/com.apple.dyld/dyld_shared_cache_";
+    private static final String[] ARCHITECTURES = {"arm64", "arm64e"};
+
+    /**
+     * @param firmware a directory with the files of a system
+     */
+    static DyldSharedCache find(File firmware) throws IOException {
+        for (String architecture : ARCHITECTURES) {
+            String path = PATH + architecture;
+            File file = new File(firmware, path);
+            if (file.exists()) {
+                return new DyldSharedCache(file, path);
+            }
+        }
+        throw new FileNotFoundException(PATH + String.join(" or ", ARCHITECTURES) + " in " + firmware);
+    }
 
     static final class Mapping {
         final long address;
@@ -72,18 +88,17 @@ final class DyldSharedCache {
     }
 
     private final File file;
+    /** On the device. */
+    final String path;
     private final ByteBuffer buffer;
     /** In the order of their addresses, the first one with the header. */
     final List<Mapping> mappings = new ArrayList<>();
     private final Map<String, SharedCacheImage> images = new LinkedHashMap<>();
 
-    DyldSharedCache(File file) throws IOException {
+    private DyldSharedCache(File file, String path) throws IOException {
         this.file = file;
+        this.path = path;
         buffer = map(file);
-        String magic = readString(buffer, 0);
-        if (!MAGIC.equals(magic)) {
-            throw new UnsupportedOperationException("The dyld shared cache " + file + " is of another kind: " + magic);
-        }
         addMappings(file, buffer);
         boolean split = getHeaderSize(buffer) > IMAGES_OFFSET; // since iOS 15
         if (split) {
@@ -97,11 +112,11 @@ final class DyldSharedCache {
         int offsets = split ? IMAGES_OFFSET : 0x18;
         int imagesOffset = buffer.getInt(offsets), imagesCount = buffer.getInt(offsets + 4);
         for (int i = 0; i < imagesCount; i++) {
-            int image = imagesOffset + i * 32;
-            long address = buffer.getLong(image);
-            int pathOffset = buffer.getInt(image + 24);
-            String path = readString(buffer, pathOffset);
-            images.put(path, new SharedCacheImage(this, path, mappings.get(0).address + pathOffset, address));
+            int entry = imagesOffset + i * 32;
+            long address = buffer.getLong(entry);
+            int pathOffset = buffer.getInt(entry + 24);
+            String image = readString(buffer, pathOffset);
+            images.put(image, new SharedCacheImage(this, image, mappings.get(0).address + pathOffset, address));
         }
     }
 
@@ -161,15 +176,7 @@ final class DyldSharedCache {
         if (offset == 0) {
             return null;
         }
-        int version = buffer.getInt(Math.toIntExact(offset));
-        switch (version) {
-            case 1: // up to iOS 9 it only tells where the pointers are, which are as they are used
-                return null;
-            case 2:
-                return new SlideInfo(buffer, (int) offset);
-            default:
-                throw new UnsupportedOperationException("slide info of version " + version);
-        }
+        return SlideInfo.read(buffer, Math.toIntExact(offset));
     }
 
     private static final int MAPPING_WITH_SLIDE_OFFSET = 0x138;
@@ -225,8 +232,8 @@ final class DyldSharedCache {
 
     private static final int NLIST_SIZE = 16;
 
-    boolean contains(long address) {
-        return mappings.stream().anyMatch(mapping -> mapping.contains(address));
+    boolean isOutside(long address) {
+        return mappings.stream().noneMatch(mapping -> mapping.contains(address));
     }
 
     /**
@@ -278,7 +285,7 @@ final class DyldSharedCache {
             if (mapping.slideInfo == null) {
                 continue;
             }
-            int pageSize = mapping.slideInfo.getPageSize();
+            int pageSize = mapping.slideInfo.pageSize;
             long end;
             for (long offset = 0; offset < mapping.size; offset = end) {
                 end = offset + pageSize;
@@ -300,80 +307,11 @@ final class DyldSharedCache {
 
     /**
      * @param address where the file has it
-     * @param raw     a pointer as the file has it
+     * @param raw     a pointer as the file has it. The null pointers are not packed
      */
     long decodePointer(long address, long raw) {
         Mapping mapping = findMapping(address);
-        return mapping.slideInfo == null ? raw : mapping.slideInfo.decodePointer(raw);
-    }
-
-    /**
-     * How the pointers of a mapping are packed since iOS 10, with which the kernel finds them. The cache is always where it was made
-     * for, so there is no slide to add.
-     */
-    private static final class SlideInfo {
-
-        private static final int DYLD_CACHE_SLIDE_PAGE_ATTR_NO_REBASE = 0x4000;
-        private static final int DYLD_CACHE_SLIDE_PAGE_ATTR_EXTRA = 0x8000;
-
-        private final ByteBuffer buffer;
-        private final int offset; // of dyld_cache_slide_info2
-        private final long deltaMask, valueAdd;
-
-        SlideInfo(ByteBuffer buffer, int offset) {
-            this.buffer = buffer;
-            this.offset = offset;
-            this.deltaMask = buffer.getLong(offset + 24);
-            this.valueAdd = buffer.getLong(offset + 32);
-        }
-
-        int getPageSize() {
-            return buffer.getInt(offset + 4);
-        }
-
-        /**
-         * @return where the first pointer of the page is
-         */
-        private int getPageStart(long offset) {
-            return buffer.getShort(this.offset + buffer.getInt(this.offset + 8) + (int) (offset / getPageSize()) * 2) & 0xffff;
-        }
-
-        /**
-         * @param offset of the page in the mapping
-         */
-        boolean hasPointers(long offset) {
-            return getPageStart(offset) != DYLD_CACHE_SLIDE_PAGE_ATTR_NO_REBASE;
-        }
-
-        /**
-         * The pointers of a page are a chain: some bits of each have the distance to the next one, in words of four bytes.
-         *
-         * @param data   whole pages that have pointers
-         * @param offset of them in the mapping
-         */
-        void decodePointers(ByteBuffer data, long offset) {
-            int pageSize = getPageSize();
-            int deltaShift = Long.numberOfTrailingZeros(deltaMask) - 2;
-            for (int page = 0; page < data.capacity(); page += pageSize) {
-                int start = getPageStart(offset + page);
-                if ((start & DYLD_CACHE_SLIDE_PAGE_ATTR_EXTRA) != 0) {
-                    throw new UnsupportedOperationException("the page at offset 0x" + Long.toHexString(offset + page) + " has more than one chain: 0x" + Integer.toHexString(start));
-                }
-                int position = page + start * 4;
-                long delta;
-                do {
-                    long raw = data.getLong(position);
-                    delta = (raw & deltaMask) >>> deltaShift;
-                    data.putLong(position, decodePointer(raw));
-                    position += (int) delta;
-                } while (delta != 0);
-            }
-        }
-
-        long decodePointer(long raw) {
-            long value = raw & ~deltaMask;
-            return value == 0 ? 0 : value + valueAdd;
-        }
+        return raw == 0 || mapping.slideInfo == null ? raw : mapping.slideInfo.decodePointer(raw);
     }
 
 }
