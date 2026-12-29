@@ -29,6 +29,8 @@ Use it at your own risk !
 
 ## Quick Start
 
+A harness that was written for 0.9.9 mostly works as it is: [UPGRADING.md](UPGRADING.md) tells what has changed.
+
 `AndroidApp` and `DarwinApp` open a file and find out what it needs: 32-bit or 64-bit, the system libraries, the name of the process and its user, its file system below `~/.unidbg/rootfs`, threads. What unidbg keeps for all harnesses is in `~/.unidbg`, or in the directory that `-Dunidbg.home=DIRECTORY` names.
 
 ### Android
