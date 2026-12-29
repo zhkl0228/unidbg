@@ -88,14 +88,19 @@ static int watch(int fd, unsigned notes) {
   return kevent(queue, &change, 1, NULL, 0, NULL);
 }
 
-// What happened to the socket, 0 for nothing: the notes and the state
-static long happened() {
+// What happens to the socket until then, 0 for nothing: the notes and the state
+static long wait_for_event(int seconds, long nanoseconds) {
   struct kevent event;
-  struct timespec time = {0, 100000000};
+  struct timespec time = {seconds, nanoseconds};
   return kevent(queue, NULL, 0, &event, 1, &time) == 1 && event.filter == SOCKET_FILTER ? (long) event.fflags << 8 | event.data : 0;
 }
 
-#define HAPPENED(notes, state) CHECK(happened() == ((long) (notes) << 8 | (state)))
+static long happened() {
+  return wait_for_event(0, 100000000);
+}
+
+// Windows takes 2 seconds to tell that nobody listens
+#define HAPPENED(notes, state) CHECK(wait_for_event(10, 0) == ((long) (notes) << 8 | (state)))
 
 API int network_events() {
   start();

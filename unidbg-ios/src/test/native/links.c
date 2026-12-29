@@ -60,6 +60,14 @@ static bool is_open_as(int fd, const char *name) {
   return fcntl(fd, F_GETPATH, buffer) == 0 && is_path(buffer, name);
 }
 
+// Does not leave the file open, as Windows does not rename a directory that has an open one
+static bool opens(const char *path, const char *name) {
+  int fd = open(path, O_RDONLY);
+  bool same = is_open_as(fd, name);
+  close(fd);
+  return same;
+}
+
 static int mode_of(const char *path) {
   struct stat st;
   return stat(path, &st) ? -1 : st.st_mode;
@@ -130,8 +138,8 @@ API int working_directory() {
   put("made/new", "new");
   CHECK(mode_of("../dir/made") == (S_IFDIR | 0700));
   CHECK(!rename("made/new", "../moved") && has("../moved", "new") && !rmdir("made"));
-  CHECK(is_open_as(open("../dir/./sub/../sub/inner", O_RDONLY), "/dir/sub/inner"));
-  CHECK(is_open_as(open("..", O_RDONLY), ""));
+  CHECK(opens("../dir/./sub/../sub/inner", "/dir/sub/inner"));
+  CHECK(opens("..", ""));
   CHECK(realpath("sub/../../moved", buffer) && is_path(buffer, "/moved"));
   // the directory gets another name, and then none
   CHECK(!rename("../dir", "../other") && in("/other"));
@@ -169,7 +177,7 @@ API int symbolic_links() {
   CHECK(has("directory/../sub/inner", "inner") && has("directory/../../file", "content"));
   FAILS(ENOENT, open("directory/../file", O_RDONLY));
   CHECK(realpath("directory/inner", buffer) && is_path(buffer, "/dir/sub/inner"));
-  CHECK(is_open_as(open("absolute", O_RDONLY), "/file") && is_open_as(open("directory/inner", O_RDONLY), "/dir/sub/inner"));
+  CHECK(opens("absolute", "/file") && opens("directory/inner", "/dir/sub/inner"));
   CHECK(!chdir("directory") && in("/dir/sub") && !chdir("../..") && in(""));
   CHECK(mode_of("directory") == (S_IFDIR | 0755) && link_mode_of("directory") == (S_IFLNK | 0755) && link_mode_of("directory/") == (S_IFDIR | 0755));
   FAILS(ENOTDIR, lstat("relative/", &st));
