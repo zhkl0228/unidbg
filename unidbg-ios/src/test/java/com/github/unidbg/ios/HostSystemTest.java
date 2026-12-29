@@ -156,7 +156,7 @@ public class HostSystemTest {
 
     @Test
     public void heap() throws IOException {
-        check(run("heap"), "heap");
+        check(run("heap"), "heap", "memory 0: d d 0 0", "two 0: d d", "code 0: 185");
     }
 
     /**

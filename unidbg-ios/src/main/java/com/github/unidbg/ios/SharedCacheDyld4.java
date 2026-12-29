@@ -58,6 +58,7 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
             context.getPointerArg(1).write(0, getModule(context).getUUID(), 0, 16);
             return 1;
         });
+        add("__dyld_get_dlopen_image_header", context -> getModule(context).machHeader); // const mach_header* (void* handle), and the header is the handle here
         add("__dyld_shared_cache_contains_path", context -> getRealPath(context) == null ? 0 : 1);
         add("__dyld_shared_cache_real_path", context -> { // const char* (const char* path)
             String path = getRealPath(context);

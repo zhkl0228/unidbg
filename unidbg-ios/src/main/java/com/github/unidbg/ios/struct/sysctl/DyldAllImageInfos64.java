@@ -36,7 +36,9 @@ public class DyldAllImageInfos64 extends UnidbgStructure {
     public long sharedCacheSlide;
     public byte[] sharedCacheUUID = new byte[16];
     public long sharedCacheBaseAddress; // since version 15
-    public long[] reserved = new long[15];
+    public long infoArrayChangeTimestamp;
+    public long dyldPath;
+    public long[] reserved = new long[13]; // the first four are ports that are told of changes
     public long compactInfo; // since version 16
     public long compactInfoSize;
     public int platform;
@@ -48,7 +50,7 @@ public class DyldAllImageInfos64 extends UnidbgStructure {
         return Arrays.asList("version", "infoArrayCount", "infoArray", "notification", "processDetachedFromSharedRegion", "libSystemInitialized",
                 "dyldImageLoadAddress", "jitInfo", "dyldVersion", "errorMessage", "terminationFlags", "coreSymbolicationShmPage", "systemOrderFlag",
                 "uuidArrayCount", "uuidArray", "dyldAllImageInfosAddress", "initialImageCount", "errorKind", "errorClientOfDylibPath", "errorTargetDylibPath", "errorSymbol",
-                "sharedCacheSlide", "sharedCacheUUID", "sharedCacheBaseAddress", "reserved",
+                "sharedCacheSlide", "sharedCacheUUID", "sharedCacheBaseAddress", "infoArrayChangeTimestamp", "dyldPath", "reserved",
                 "compactInfo", "compactInfoSize", "platform", "aotInfoCount", "aotInfo");
     }
 }

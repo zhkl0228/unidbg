@@ -80,6 +80,12 @@ public class DarwinARM64Emulator extends AbstractARM64Emulator<DarwinFileIO> {
     }
 
     @Override
+    protected void closeInternal() {
+        super.closeInternal();
+        ((MachOLoader) memory).close();
+    }
+
+    @Override
     protected boolean isPaddingArgument() {
         return false;
     }

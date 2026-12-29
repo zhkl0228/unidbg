@@ -4,6 +4,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
+import com.github.unidbg.spi.AbstractLoader;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadDispatcher;
 import com.sun.jna.Pointer;
@@ -18,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
@@ -92,6 +94,7 @@ public final class TaskRequests implements Mach {
     private static final int HOST_PROCESSOR_INFO = 204;
     private static final int HOST_STATISTICS = 216;
     private static final int HOST_STATISTICS64 = 219;
+    private static final int HOST_GET_SPECIAL_PORT = 412;
     private static final int TASK_THREADS = 3402;
     private static final int MACH_PORTS_REGISTER = 3403;
     private static final int MACH_PORTS_LOOKUP = 3404;
@@ -99,9 +102,12 @@ public final class TaskRequests implements Mach {
     private static final int TASK_SET_INFO = 3406;
     private static final int TASK_CREATE_IDENTITY_TOKEN = 3457;
     private static final int THREAD_GET_STATE = 3603;
+    private static final int THREAD_SET_STATE = 3604;
     private static final int THREAD_SUSPEND = 3605;
     private static final int THREAD_RESUME = 3606;
     private static final int THREAD_INFO = 3612;
+    private static final int THREAD_SWAP_EXCEPTION_PORTS = 3615;
+    private static final int MACH_VM_PAGE_RANGE_QUERY = 4820;
     private static final int MACH_VM_DEFERRED_RECLAMATION_BUFFER_ALLOCATE = 4822;
     private static final int MACH_VM_DEFERRED_RECLAMATION_BUFFER_FLUSH = 4823;
     private static final int MACH_VM_DEFERRED_RECLAMATION_BUFFER_RESIZE = 4826;
@@ -147,6 +153,8 @@ public final class TaskRequests implements Mach {
             case HOST_STATISTICS:
             case HOST_STATISTICS64:
                 return getHostStatistics(request);
+            case HOST_GET_SPECIAL_PORT: // for which it takes the port that only the superuser gets
+                return request.createReply(Mach.KERN_INVALID_ARGUMENT);
             case TASK_THREADS:
                 return getThreads(request);
             case MACH_PORTS_REGISTER:
@@ -161,11 +169,17 @@ public final class TaskRequests implements Mach {
                 return request.createReply(new MachPort("identity of the task").makeSend());
             case THREAD_GET_STATE:
                 return reply(request, KERN_INVALID_ARGUMENT, getThreadState(request, request.getArgument(0), request.getArgument(1)));
+            case THREAD_SET_STATE:
+                return request.createReply(setThreadState(request, request.getArgument(0)));
             case THREAD_SUSPEND:
             case THREAD_RESUME:
                 return request.createReply(changeThread(request));
             case THREAD_INFO:
                 return reply(request, KERN_INVALID_ARGUMENT, getThreadInfo(request, request.getArgument(0), request.getArgument(1)));
+            case THREAD_SWAP_EXCEPTION_PORTS: // exceptions only come as signals, and the gadget of Frida takes those then
+                return request.createReply(KERN_FAILURE);
+            case MACH_VM_PAGE_RANGE_QUERY:
+                return request.createReply(KERN_SUCCESS, new Fields().addLongs(queryPages(request.getArguments())).toArray());
             case MACH_VM_DEFERRED_RECLAMATION_BUFFER_ALLOCATE:
                 return source.getKernelVersion() < ReclaimRing.VERSION ? request.createReply(ReclaimRing.VM_RECLAIM_NOT_SUPPORTED) : replySample(request, reclaimRing.allocate(request.getArgument(1)));
             case MACH_VM_DEFERRED_RECLAMATION_BUFFER_FLUSH:
@@ -211,6 +225,37 @@ public final class TaskRequests implements Mach {
         return request.createReply(KERN_SUCCESS, new Fields().addLongs(value, ReclaimRing.getNextSample()).toArray());
     }
 
+    private static final int VM_PAGE_QUERY_PAGE_PRESENT = 0x1;
+    private static final int VM_PAGE_QUERY_PAGE_REF = 0x4;
+    private static final int VM_PAGE_QUERY_PAGE_DIRTY = 0x8;
+    private static final int VM_PAGE_QUERY_PAGE_EXTERNAL = 0x80;
+    private static final int VM_PAGE_QUERY_PAGE_CS_VALIDATED = 0x100;
+
+    /**
+     * Writes to the guest which pages of a range there are, with which malloc leaves out those that nobody has used yet. Those of memory
+     * that can be written count as used here, and the others as pages of a file.
+     *
+     * @return how many pages there are in the range
+     */
+    private long queryPages(ByteBuffer arguments) {
+        long address = arguments.getLong(), size = arguments.getLong(), dispositions = arguments.getLong(), capacity = arguments.getLong();
+        if (size == 0) {
+            return capacity;
+        }
+        int pageSize = emulator.getPageSize();
+        long start = address & -pageSize;
+        int[] pages = new int[(int) Math.min(capacity, (address + size - start + pageSize - 1) / pageSize)];
+        for (MemoryMap map : ((AbstractLoader<?>) emulator.getMemory()).getLayout()) {
+            long from = Math.max(0, (map.base - start) / pageSize), to = Math.min(pages.length, (map.base + map.size - start) / pageSize);
+            if (from < to && map.prot != UnicornConst.UC_PROT_NONE) {
+                Arrays.fill(pages, (int) from, (int) to, VM_PAGE_QUERY_PAGE_PRESENT | VM_PAGE_QUERY_PAGE_REF |
+                        ((map.prot & UnicornConst.UC_PROT_WRITE) != 0 ? VM_PAGE_QUERY_PAGE_DIRTY : VM_PAGE_QUERY_PAGE_EXTERNAL | VM_PAGE_QUERY_PAGE_CS_VALIDATED));
+            }
+        }
+        Objects.requireNonNull(UnidbgPointer.pointer(emulator, dispositions)).write(0, pages, 0, pages.length);
+        return pages.length;
+    }
+
     /**
      * mach_vm_reclaim_update_kernel_accounting_trap: nothing was taken that malloc did not ask for.
      */
@@ -225,7 +270,7 @@ public final class TaskRequests implements Mach {
      */
     private static final class Fields {
 
-        private final ByteBuffer buffer = MachMessage.allocate(0x200);
+        private final ByteBuffer buffer = MachMessage.allocate(0x210);
 
         private Fields addInts(int... values) {
             Arrays.stream(values).forEach(buffer::putInt);
@@ -678,7 +723,21 @@ public final class TaskRequests implements Mach {
         }
     }
 
-    private static final int ARM_THREAD_STATE64 = 6;
+    private static final int ARM_THREAD_STATE = 1, ARM_THREAD_STATE64 = 6, ARM_NEON_STATE64 = 17;
+    private static final int ARM_THREAD_STATE64_COUNT = 68;
+
+    /** x0 to x28, fp, lr, sp and pc, which cpsr and flags follow */
+    private static final int[] REGISTERS = new int[33];
+
+    static {
+        for (int i = 0; i < 29; i++) {
+            REGISTERS[i] = Arm64Const.UC_ARM64_REG_X0 + i;
+        }
+        REGISTERS[29] = Arm64Const.UC_ARM64_REG_FP;
+        REGISTERS[30] = Arm64Const.UC_ARM64_REG_LR;
+        REGISTERS[31] = Arm64Const.UC_ARM64_REG_SP;
+        REGISTERS[32] = Arm64Const.UC_ARM64_REG_PC;
+    }
 
     /**
      * @return the registers of a thread, which are all 0 before it runs
@@ -688,23 +747,77 @@ public final class TaskRequests implements Mach {
         if (thread == null) {
             return null;
         }
-        if (flavor != ARM_THREAD_STATE64) {
-            log.warn("Unknown flavor of thread_get_state: flavor={}, count={}", flavor, count);
-            return null;
-        }
-        long[] registers = new long[33]; // x0 to x28, fp, lr, sp and pc
-        int[] flags = new int[1];
-        readRegisters(thread, backend -> {
-            for (int i = 0; i < 29; i++) {
-                registers[i] = backend.reg_read(Arm64Const.UC_ARM64_REG_X0 + i).longValue();
+        Fields state = new Fields();
+        switch (flavor) {
+            case ARM_THREAD_STATE: // which has either of the states behind the flavor and the size of it
+                state.addInts(ARM_THREAD_STATE64, ARM_THREAD_STATE64_COUNT);
+            case ARM_THREAD_STATE64: {
+                long[] registers = new long[REGISTERS.length];
+                int[] flags = new int[2];
+                readRegisters(thread, backend -> {
+                    for (int i = 0; i < registers.length; i++) {
+                        registers[i] = backend.reg_read(REGISTERS[i]).longValue();
+                    }
+                    flags[0] = backend.reg_read(Arm64Const.UC_ARM64_REG_NZCV).intValue();
+                });
+                return state.addLongs(registers).addInts(flags).toArray(count);
             }
-            registers[29] = backend.reg_read(Arm64Const.UC_ARM64_REG_FP).longValue();
-            registers[30] = backend.reg_read(Arm64Const.UC_ARM64_REG_LR).longValue();
-            registers[31] = backend.reg_read(Arm64Const.UC_ARM64_REG_SP).longValue();
-            registers[32] = backend.reg_read(Arm64Const.UC_ARM64_REG_PC).longValue();
-            flags[0] = backend.reg_read(Arm64Const.UC_ARM64_REG_NZCV).intValue();
+            case ARM_NEON_STATE64: {
+                byte[] vectors = new byte[VECTORS * 16];
+                int[] status = new int[4]; // fpsr, fpcr and what aligns the structure
+                readRegisters(thread, backend -> {
+                    for (int i = 0; i < VECTORS; i++) {
+                        System.arraycopy(backend.reg_read_vector(Arm64Const.UC_ARM64_REG_Q0 + i), 0, vectors, i * 16, 16);
+                    }
+                    status[0] = backend.reg_read(Arm64Const.UC_ARM64_REG_FPSR).intValue();
+                    status[1] = backend.reg_read(Arm64Const.UC_ARM64_REG_FPCR).intValue();
+                });
+                return state.addBytes(vectors).addInts(status).toArray(count);
+            }
+            default:
+                log.warn("Unknown flavor of thread_get_state: flavor={}, count={}", flavor, count);
+                return null;
+        }
+    }
+
+    private static final int VECTORS = 32;
+
+    /**
+     * Changes the registers of a thread. One that waits in a system call goes on waiting, and has the result of that in x0 afterwards.
+     */
+    private int setThreadState(MachMessage request, int flavor) {
+        Task thread = getThread(request);
+        if (thread == null) {
+            return KERN_TERMINATED;
+        }
+        ByteBuffer state = request.getArguments();
+        state.position(8); // the flavor and the count
+        if (!thread.isContextSaved() || isRunning(thread) || flavor != ARM_NEON_STATE64 && flavor != ARM_THREAD_STATE64 && flavor != ARM_THREAD_STATE) {
+            log.warn("Unsupported thread_set_state: flavor={}, thread={}, message={}, LR={}", flavor, thread, request, emulator.getContext().getLRPointer());
+            return KERN_INVALID_ARGUMENT;
+        }
+        if (flavor == ARM_THREAD_STATE) {
+            state.position(state.position() + 8);
+        }
+        Backend backend = emulator.getBackend();
+        thread.withContext(emulator, () -> {
+            if (flavor == ARM_NEON_STATE64) {
+                byte[] vector = new byte[16];
+                for (int i = 0; i < VECTORS; i++) {
+                    state.get(vector);
+                    backend.reg_write_vector(Arm64Const.UC_ARM64_REG_Q0 + i, vector);
+                }
+                backend.reg_write(Arm64Const.UC_ARM64_REG_FPSR, state.getInt());
+                backend.reg_write(Arm64Const.UC_ARM64_REG_FPCR, state.getInt());
+            } else {
+                for (int register : REGISTERS) {
+                    backend.reg_write(register, state.getLong());
+                }
+                backend.reg_write(Arm64Const.UC_ARM64_REG_NZCV, state.getInt() & 0xf0000000L);
+            }
+            thread.saveContext(emulator);
         });
-        return new Fields().addLongs(registers).addInts(flags[0], 0).toArray(count);
+        return KERN_SUCCESS;
     }
 
     /**
@@ -724,12 +837,7 @@ public final class TaskRequests implements Mach {
         if (isRunning(thread)) {
             reader.accept(backend);
         } else if (thread.isContextSaved()) {
-            long context = backend.context_alloc();
-            backend.context_save(context);
-            thread.restoreContext(emulator);
-            reader.accept(backend);
-            backend.context_restore(context);
-            backend.context_free(context);
+            thread.withContext(emulator, () -> reader.accept(backend));
         }
     }
 

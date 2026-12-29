@@ -10,6 +10,7 @@ import com.github.unidbg.arm.ArmHook;
 import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.arm.HookStatus;
 import com.github.unidbg.arm.backend.FileChanges;
+import com.github.unidbg.arm.backend.HostPages;
 import com.github.unidbg.arm.context.Arm32RegisterContext;
 import com.github.unidbg.arm.context.Arm64RegisterContext;
 import com.github.unidbg.file.FileIO;
@@ -400,6 +401,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      */
     private void notifyBound() {
         List<MachOModule> modules = new ArrayList<>(this.modules.values());
+        call(getNotifications(modules));
         call(getMappedCalls(modules));
         for (MachOModule module : modules) {
             if (!module.isVirtual() && (emulator.is64Bit() || !module.executable)) {
@@ -408,6 +410,13 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
         call(getBulkCalls(modules));
         call(imageStates.getBoundCalls(modules));
+    }
+
+    /**
+     * @return the call that tells debuggers of those of the modules that they were not told of yet
+     */
+    final List<long[]> getNotifications(Collection<MachOModule> modules) {
+        return allImageInfos.getNotifications(emulator, modules);
     }
 
     /**
@@ -2768,6 +2777,71 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return executableModule;
     }
 
+    private final List<HostPages> pagesOfSeveralAddresses = new ArrayList<>();
+
+    /**
+     * Has the memory of the process at another address too: what is written at one of them is there at the other as well.
+     *
+     * @param size of whole pages
+     * @return the other address, 0 when a part of the memory is not there or there are no addresses left
+     */
+    final long mapAgain(long source, long size) {
+        List<MemoryMap> parts = new ArrayList<>();
+        long found = 0;
+        for (MemoryMap map : getMemoryMap()) {
+            long from = Math.max(source, map.base), to = Math.min(source + size, map.base + map.size);
+            if (from < to && !map.reserved) {
+                parts.add(map.part(from, to - from, map.prot));
+                found += to - from;
+            }
+        }
+        long target = allocateMapAddress(0, size);
+        if (found != size || !hasAddresses(target, size)) {
+            return 0;
+        }
+        for (MemoryMap part : parts) {
+            MemoryMap shared = share(part);
+            mapPages(MemoryMap.ofFile(target + (part.base - source), part.size, part.prot, shared.file, shared.offset, false));
+        }
+        return target;
+    }
+
+    /**
+     * @return what is allowed in all of the memory
+     */
+    final int getCommonProtection(long address, long size) {
+        return getMemoryMap().stream().filter(map -> map.base < address + size && address < map.base + map.size).mapToInt(map -> map.prot).reduce(UnicornConst.UC_PROT_ALL, (a, b) -> a & b);
+    }
+
+    /**
+     * Moves the memory to pages that can be at several addresses, unless it is in such already.
+     */
+    private MemoryMap share(MemoryMap part) {
+        if (part.file != null && ((SharedMapping) part.file).getPages() != null) {
+            return part;
+        }
+        HostPages pages = HostPages.allocate((part.size + HostPages.ALIGNMENT - 1) & -HostPages.ALIGNMENT);
+        pagesOfSeveralAddresses.add(pages);
+        pages.getMemory().write(0, backend.mem_read(part.base, part.size), 0, (int) part.size);
+        munmap(part.base, part.size);
+        MemoryMap shared = MemoryMap.ofFile(part.base, part.size, part.prot, SharedMapping.ofMemory(pages), 0, false);
+        mapPages(shared);
+        return shared;
+    }
+
+    private void mapPages(MemoryMap map) {
+        backend.mem_map_ptr(map.base, map.size, map.prot, ((SharedMapping) map.file).getPages().getMemory().share(map.offset));
+        addMapping(map);
+    }
+
+    /**
+     * Call before the emulator closes: the memory of {@link #mapAgain} is not that of the backend.
+     */
+    final void close() {
+        getMemoryMap().stream().filter(map -> map.file != null && ((SharedMapping) map.file).getPages() != null).forEach(map -> backend.mem_unmap(map.base, map.size));
+        pagesOfSeveralAddresses.forEach(HostPages::close);
+    }
+
     /**
      * Maps what is at another address once more, with its protection. It is not the same memory: what is written at one address later is
      * not seen at the other.
@@ -2823,10 +2897,10 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                 return error;
             }
         }
-        if (shared) {
-            addMapping(MemoryMap.ofFile(addr, aligned, prot, file == null ? SharedMapping.ofMemory() : SharedMapping.ofFile(emulator, (DarwinFileIO) file), offset, true));
+        if (file != null || shared) {
+            addMapping(MemoryMap.ofFile(addr, aligned, prot, file == null ? SharedMapping.ofMemory() : SharedMapping.ofFile(emulator, (DarwinFileIO) file, checkMapping(file, UnicornConst.UC_PROT_WRITE, shared) == 0), offset, shared));
         } else {
-            addMapping(new MemoryMap(addr, aligned, prot, file == null));
+            addMapping(new MemoryMap(addr, aligned, prot));
         }
         if (log.isDebugEnabled()) {
             log.debug("mmap2 addr=0x{}, mmapBaseAddress=0x{}, start=0x{}, length=0x{}, prot={}, flags=0x{}, fd={}, offset=0x{}", Long.toHexString(addr), Long.toHexString(mmapBaseAddress), Long.toHexString(start), Long.toHexString(length), prot, Integer.toHexString(flags), fd, Long.toHexString(offset));

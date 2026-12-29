@@ -72,6 +72,12 @@ public class DarwinARMEmulator extends AbstractARMEmulator<DarwinFileIO> {
     }
 
     @Override
+    protected void closeInternal() {
+        super.closeInternal();
+        ((MachOLoader) memory).close();
+    }
+
+    @Override
     protected Dlfcn createDyld(SvcMemory svcMemory) {
         return new Dyld32((MachOLoader) memory, svcMemory);
     }

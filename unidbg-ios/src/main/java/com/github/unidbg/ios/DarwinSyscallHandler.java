@@ -2124,10 +2124,22 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         VmRemapRequest args = new VmRemapRequest(request);
         args.unpack();
         log.debug("vm_remap args={}", args);
-        if (args.anywhere != MachO.VM_FLAGS_OVERWRITE && args.anywhere != MachO.VM_FLAGS_FIXED || args.mask != 0) {
-            throw new UnsupportedOperationException("vm_remap anywhere=0x" + Integer.toHexString(args.anywhere) + ", mask=0x" + Long.toHexString(args.mask));
+        boolean anywhere = args.anywhere == MachO.VM_FLAGS_ANYWHERE;
+        if (!anywhere && args.anywhere != MachO.VM_FLAGS_OVERWRITE && args.anywhere != MachO.VM_FLAGS_FIXED || anywhere && args.copy != 0 || args.mask != 0) {
+            throw new UnsupportedOperationException("vm_remap " + args);
         }
-        int prot = ((MachOLoader) emulator.getMemory()).remap(args.target_address, args.getSourceAddress(), args.size);
+        MachOLoader loader = (MachOLoader) emulator.getMemory();
+        int prot;
+        if (anywhere) {
+            long size = ARM.alignSize(args.size, emulator.getPageSize());
+            args.target_address = loader.mapAgain(args.getSourceAddress(), size);
+            if (args.target_address == 0) {
+                return replyResult(request, header, Mach.KERN_INVALID_ADDRESS);
+            }
+            prot = loader.getCommonProtection(args.target_address, size);
+        } else {
+            prot = loader.remap(args.target_address, args.getSourceAddress(), args.size);
+        }
 
         VmRemapReply reply = new VmRemapReply(request);
         header.toReply(false, reply.size());
@@ -2136,7 +2148,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         reply.target_address1 = (int) args.target_address;
         reply.target_address2 = (int) (args.target_address >> 32);
         reply.cur_protection = prot;
-        reply.max_protection = prot;
+        reply.max_protection = new MemoryRegions(emulator).getMaxProtection(args.target_address, args.size);
         reply.pack();
         return MACH_MSG_SUCCESS;
     }

@@ -692,7 +692,7 @@ public class Dyld64 extends Dyld {
      * @param added a module comes after those it needs
      */
     private List<long[]> getCallsForAdded(Emulator<?> emulator, List<MachOModule> added) {
-        List<long[]> calls = new ArrayList<>();
+        List<long[]> calls = new ArrayList<>(loader.getNotifications(added));
         for (int i = added.size() - 1; i >= 0; i--) {
             MachOModule mm = added.get(i);
             for (UnidbgPointer callback : loader.addImageCallbacks) {

@@ -1124,11 +1124,12 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
     private long sys_icache_invalidate(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        Pointer address = context.getPointerArg(0);
+        UnidbgPointer address = context.getPointerArg(0);
         long size = context.getLongArg(1);
         if (log.isDebugEnabled()) {
             log.debug("sys_icache_invalidate address={}, size={}", address, size);
         }
+        emulator.getBackend().removeJitCodeCache(address.peer, address.peer + size);
         return 0;
     }
 
@@ -1744,9 +1745,12 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int PROC_SELFSET_THREADNAME = 2;
 
     private static final int PROC_INFO_CALL_PIDINFO = 0x2;
+    private static final int PROC_PIDREGIONINFO = 7;
+    private static final int PROC_PIDREGIONPATHINFO = 8;
     private static final int PROC_PIDPATHINFO = 11;
     private static final int PROC_PIDT_SHORTBSDINFO = 13;
     private static final int PROC_PIDUNIQIDENTIFIERINFO = 17;
+    private static final int PROC_PIDREGIONPATHINFO2 = 22;
 
     private static final int PROC_UNIQUE_IDENTIFIER_INFO_SIZE = 56; // struct proc_uniqidentifierinfo
 
@@ -1829,6 +1833,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             byte[] info = ByteBuffer.allocate(PROC_UNIQUE_IDENTIFIER_INFO_SIZE).order(ByteOrder.LITTLE_ENDIAN).put(uuid).putLong(pid).putLong(getParent(emulator, process)).array(); // no other process ever has these numbers
             buffer.write(0, info, 0, info.length);
             return info.length;
+        } else if (PROC_INFO_CALL_PIDINFO == callNum && pid == emulator.getPid() && (flavor == PROC_PIDREGIONINFO || flavor == PROC_PIDREGIONPATHINFO || flavor == PROC_PIDREGIONPATHINFO2)) {
+            return getRegionInfo(emulator, flavor, arg, buffer, bufferSize);
         } else if (PROC_INFO_CALL_PIDINFO == callNum && PROC_PIDPATHINFO == flavor && executable != null) {
             byte[] data = executable.getBytes(StandardCharsets.UTF_8);
             if (bufferSize < data.length + 1) {
@@ -1844,6 +1850,22 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             }
             return -1;
         }
+    }
+
+    /**
+     * @return the size of what it tells of the region at the address, or of the next one
+     */
+    private static int getRegionInfo(Emulator<?> emulator, int flavor, long address, Pointer buffer, int bufferSize) {
+        if (bufferSize < (flavor == PROC_PIDREGIONINFO ? MemoryRegions.REGION_INFO_SIZE : MemoryRegions.REGION_WITH_PATH_INFO_SIZE)) {
+            return -UnixEmulator.ENOMEM;
+        }
+        MemoryRegions regions = new MemoryRegions(emulator);
+        byte[] info = flavor == PROC_PIDREGIONINFO ? regions.getRegionInfo(address) : regions.getRegionInfoWithPath(address, flavor == PROC_PIDREGIONPATHINFO2);
+        if (info == null) {
+            return -UnixEmulator.EINVAL;
+        }
+        buffer.write(0, info, 0, info.length);
+        return info.length;
     }
 
     private int semwait_signal(Emulator<?> emulator) {
@@ -2794,34 +2816,25 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     log.debug("vm_region_recurse_64 args={}", args);
                 }
 
-                MemoryMap memoryMap = null;
-                for (MemoryMap mm : emulator.getMemory().getMemoryMap()) {
-                    if (args.getAddress() >= mm.base && args.getAddress() < mm.base + mm.size) {
-                        memoryMap = mm;
-                        break;
-                    }
-                }
+                MemoryRegions regions = new MemoryRegions(emulator);
+                MemoryMap memoryMap = regions.find(args.getAddress());
                 if (memoryMap == null) {
                     return replyResult(request, header, Mach.KERN_INVALID_ADDRESS);
                 }
 
+                byte[] info = regions.getSubmapInfo(memoryMap, args.infoCnt);
                 VmRegionRecurse64Reply reply = new VmRegionRecurse64Reply(request);
-                reply.unpack();
-
-                header.toReply(false, reply.size());
-
+                header.toReply(false, reply.size() + info.length);
                 reply.NDR = args.NDR;
-                reply.retCode = 0; // success
+                reply.retCode = Mach.KERN_SUCCESS;
                 reply.addressLow = (int) memoryMap.base;
                 reply.addressHigh = (int) (memoryMap.base >> 32L);
                 reply.sizeLow = (int) memoryMap.size;
                 reply.sizeHigh = (int) (memoryMap.size >> 32L);
-                reply.infoCnt = 7;
-                reply.nestingDepth = args.nestingDepth;
-                reply.info.protection = memoryMap.prot;
-                reply.info.max_protection = memoryMap.prot;
-                reply.info.inheritance = memoryMap.prot;
+                reply.nestingDepth = 0;
+                reply.infoCnt = info.length / 4;
                 reply.pack();
+                request.write(reply.size(), info, 0, info.length);
 
                 if (log.isDebugEnabled()) {
                     log.debug("vm_region_recurse_64 reply={}, memoryMap={}", reply, memoryMap);
@@ -2958,14 +2971,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
                 header.toReply(true, reply.size());
 
-                MemoryMap memoryRegion = null;
-                for (MemoryMap memoryMap : emulator.getMemory().getMemoryMap()) {
-                    if (memoryMap.base >= args.address) {
-                        memoryRegion = memoryMap;
-                        break;
-                    }
-                }
-
+                MemoryRegions regions = new MemoryRegions(emulator);
+                MemoryMap memoryRegion = regions.find(args.address);
                 if (memoryRegion == null) {
                     log.debug("vm_region_64 no region at address=0x{}", Long.toHexString(args.address));
                     return replyResult(request, header, Mach.KERN_INVALID_ADDRESS);
@@ -2978,11 +2985,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 reply.address = memoryRegion.base;
                 reply.size = memoryRegion.size;
                 reply.info.protection = memoryRegion.prot;
-                reply.info.max_protection = memoryRegion.prot;
-                reply.info.inheritance = 0;
-                reply.info.shared = false;
+                reply.info.max_protection = regions.getMaxProtection(memoryRegion);
+                reply.info.inheritance = regions.getInheritance(memoryRegion);
+                reply.info.shared = memoryRegion.shared;
                 reply.info.reserved = false;
-                reply.info.offset = 0;
+                reply.info.offset = regions.getOffset(memoryRegion);
                 reply.info.behavior = 0;
                 reply.info.user_wired_count = 0;
                 reply.pack();

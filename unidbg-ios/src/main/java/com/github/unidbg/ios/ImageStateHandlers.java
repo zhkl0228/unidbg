@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * The functions that were given to dyld_register_image_state_change_handler. That is how libdyld and the Objective-C runtime
@@ -25,6 +26,8 @@ final class ImageStateHandlers {
     private static final int dyld_image_state_bound = 40;
     private static final int dyld_image_state_dependents_initialized = 45; // Only single notification for this
     private static final int dyld_image_state_terminated = 60; // Only single notification for this
+
+    private static final int dyld_image_adding = 0; // enum dyld_image_mode
 
     private static final int MH_MAGIC = 0xfeedface;
     private static final int MH_MAGIC_64 = 0xfeedfacf;
@@ -153,6 +156,14 @@ final class ImageStateHandlers {
         header.setInt(0, emulator.is64Bit() ? MH_MAGIC_64 : MH_MAGIC);
         header.setInt(12, MH_EXECUTE);
         return new Image(header, emulator.getSvcMemory().writeStackString(emulator.getProcessName()));
+    }
+
+    /**
+     * @param notification of struct dyld_all_image_infos, which has the parameters of a handler
+     * @param added        each after those it needs
+     */
+    long[] createAddingCall(UnidbgPointer notification, List<MachOModule> added) {
+        return createCall(notification, dyld_image_adding, added.stream().map(this::createImage).collect(Collectors.toList()));
     }
 
     /**

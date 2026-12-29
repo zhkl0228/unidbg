@@ -19,12 +19,11 @@ public class VmRegionRecurse64Reply extends UnidbgStructure {
     public int sizeLow;
     public int sizeHigh;
     public int nestingDepth;
-    public int infoCnt = 7;
-    public VmRegionSubMapShortInfo64 info;
+    public int infoCnt; // int32_t of the information that follows
 
     @Override
     protected List<String> getFieldOrder() {
-        return Arrays.asList("NDR", "retCode", "addressLow", "addressHigh", "sizeLow", "sizeHigh", "nestingDepth", "infoCnt", "info");
+        return Arrays.asList("NDR", "retCode", "addressLow", "addressHigh", "sizeLow", "sizeHigh", "nestingDepth", "infoCnt");
     }
 
 }

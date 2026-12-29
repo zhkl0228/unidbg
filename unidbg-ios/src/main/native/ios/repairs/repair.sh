@@ -12,3 +12,4 @@ for library in usr/lib/libicucore.A.dylib usr/lib/system/{libcompiler_rt,libcore
   python3 repair.py ../../../resources/ios/7.1/"$library" "$object"
   rm "$object"
 done
+find ../../../resources/ios/{7.1,override} -type f -exec python3 compact_exports.py {} +

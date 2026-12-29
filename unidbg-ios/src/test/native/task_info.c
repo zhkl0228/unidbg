@@ -98,6 +98,8 @@ API int info_of_host() {
   CHECK(host_info(host, HOST_BASIC_INFO, (host_info_t) &basic, &count) == KERN_SUCCESS && count == BASIC_INFO_FIRST_COUNT);
   count = BASIC_INFO_FIRST_COUNT - 1;
   CHECK(host_info(host, HOST_BASIC_INFO, (host_info_t) &basic, &count) == KERN_FAILURE);
+  mach_port_t privileged = MACH_PORT_NULL;
+  CHECK(host_get_host_priv_port(host, &privileged) == KERN_INVALID_ARGUMENT); // only for the superuser
 
   host_sched_info_data_t schedule;
   count = HOST_SCHED_INFO_COUNT;
@@ -437,5 +439,110 @@ API int suspended_threads() {
   CHECK(counter > stopped);
   leave = 1;
   CHECK(pthread_join(thread, NULL) == 0);
+  return 0;
+}
+
+// What dyld tells debuggers: the images, and a function that it calls with new ones
+struct image_info {
+  const void *header;
+  const char *path;
+  uintptr_t modified;
+};
+
+struct image_infos { // the first members of struct dyld_all_image_infos
+  uint32_t version, count;
+  const struct image_info *infos;
+  void (*notification)(int mode, uint32_t count, const struct image_info *infos);
+};
+
+static void (*original)(int mode, uint32_t count, const struct image_info *infos);
+static int new_images, found_library;
+
+static void on_images(int mode, uint32_t count, const struct image_info *infos) {
+  for (uint32_t i = 0; mode == 0 && i < count; i++) {
+    new_images++;
+    found_library |= strstr(infos[i].path, "libsqlite3") != NULL && *(uint32_t *) infos[i].header == 0xfeedfacf;
+  }
+  original(mode, count, infos);
+}
+
+API int info_of_images() {
+  task_dyld_info_data_t info;
+  mach_msg_type_number_t count = TASK_DYLD_INFO_COUNT;
+  SUCCESS(task_info(SELF, TASK_DYLD_INFO, (task_info_t) &info, &count));
+  struct image_infos *all = (struct image_infos *) info.all_image_info_addr;
+  uint32_t before = all->count;
+  CHECK(all->version >= 14 && before > 0 && all->notification != NULL);
+  original = all->notification;
+  new_images = found_library = 0;
+  all->notification = on_images;
+  void *library = dlopen("/usr/lib/libsqlite3.dylib", RTLD_NOW);
+  all->notification = original;
+  CHECK(library != NULL && new_images > 0 && found_library && all->count == before + new_images);
+  return 0;
+}
+
+// Turns round until somebody changes a register of it
+struct spinner {
+  volatile int started;
+  uint64_t x20, low, high;
+};
+
+static void *spin(void *arg) {
+  struct spinner *spinner = arg;
+  uint64_t x20, low, high;
+  __asm__ volatile("mov x19, #1\n"
+      "mov x20, #2\n"
+      "fmov d8, x20\n"
+      "mov v8.d[1], x19\n"
+      "str w19, [%[started]]\n"
+      "1: cbnz x19, 1b\n"
+      "mov %[x20], x20\n"
+      "fmov %[low], d8\n"
+      "mov %[high], v8.d[1]\n"
+      : [x20] "=&r" (x20), [low] "=&r" (low), [high] "=&r" (high)
+      : [started] "r" (&spinner->started)
+      : "x19", "x20", "v8", "memory");
+  spinner->x20 = x20;
+  spinner->low = low;
+  spinner->high = high;
+  return NULL;
+}
+
+API int states_of_threads() {
+  struct spinner spinner = {0};
+  pthread_t thread;
+  CHECK(pthread_create(&thread, NULL, spin, &spinner) == 0);
+  while (!spinner.started) {
+    usleep(1000);
+  }
+  thread_t port = pthread_mach_thread_np(thread);
+  SUCCESS(thread_suspend(port));
+
+  arm_unified_thread_state_t unified; // which has the kind of the state before it
+  mach_msg_type_number_t count = ARM_UNIFIED_THREAD_STATE_COUNT;
+  SUCCESS(thread_get_state(port, ARM_THREAD_STATE, (thread_state_t) &unified, &count));
+  CHECK(count == ARM_UNIFIED_THREAD_STATE_COUNT && unified.ash.flavor == ARM_THREAD_STATE64 && unified.ash.count == ARM_THREAD_STATE64_COUNT);
+  arm_thread_state64_t state;
+  count = ARM_THREAD_STATE64_COUNT;
+  SUCCESS(thread_get_state(port, ARM_THREAD_STATE64, (thread_state_t) &state, &count));
+  CHECK(memcmp(&state, &unified.ts_64, sizeof(state)) == 0 && state.__x[19] == 1 && state.__x[20] == 2);
+  arm_neon_state64_t neon;
+  count = ARM_NEON_STATE64_COUNT;
+  SUCCESS(thread_get_state(port, ARM_NEON_STATE64, (thread_state_t) &neon, &count));
+  CHECK(count == ARM_NEON_STATE64_COUNT && neon.__v[8] == ((__uint128_t) 1 << 64 | 2));
+
+  state.__x[20] = 77;
+  SUCCESS(thread_set_state(port, ARM_THREAD_STATE64, (thread_state_t) &state, ARM_THREAD_STATE64_COUNT));
+  neon.__v[8] = (__uint128_t) 99 << 64 | 88;
+  SUCCESS(thread_set_state(port, ARM_NEON_STATE64, (thread_state_t) &neon, ARM_NEON_STATE64_COUNT));
+  count = ARM_UNIFIED_THREAD_STATE_COUNT;
+  SUCCESS(thread_get_state(port, ARM_THREAD_STATE, (thread_state_t) &unified, &count));
+  CHECK(unified.ts_64.__x[20] == 77 && unified.ts_64.__pc == state.__pc);
+  unified.ts_64.__x[19] = 0;
+  SUCCESS(thread_set_state(port, ARM_THREAD_STATE, (thread_state_t) &unified, ARM_UNIFIED_THREAD_STATE_COUNT));
+  SUCCESS(thread_resume(port));
+  CHECK(pthread_join(thread, NULL) == 0);
+  CHECK(spinner.x20 == 77 && spinner.low == 88 && spinner.high == 99);
   return 0;
 }
