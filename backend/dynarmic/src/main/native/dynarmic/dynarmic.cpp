@@ -269,11 +269,11 @@ struct step_state : run_state {
 };
 
 /*
- * The JITs, each with the monitor of its exclusive accesses. A JIT cannot run again while it runs: the first one runs
- * what Java starts, and each next one what Java starts in a callback of a run of the one before, see suspend_run. They
- * share the callbacks, and with them the memory, the hooks and the thread registers.
+ * The JITs. A JIT cannot run again while it runs: the first one runs what Java starts, and each next one what Java
+ * starts in a callback of a run of the one before, see suspend_run. They share the callbacks, and with them the memory,
+ * the hooks and the thread registers, and the translated code: what one of them does to it, it does for all.
  */
-template <typename Jit, typename Config, typename Context>
+template <typename Jit, typename Context>
 struct jit_levels {
     struct suspended_run {
         run_state run;
@@ -281,48 +281,36 @@ struct jit_levels {
         Context context;
     };
 
-    Config config;
     std::vector<Jit *> jits;
-    std::vector<Dynarmic::ExclusiveMonitor *> monitors;
+    Dynarmic::ExclusiveMonitor monitor{1};
     // The runs suspended, of the first JITs
     std::vector<suspended_run> suspended;
 
     /*
-     * Makes the next JIT, with the settings the hooks have.
+     * Makes the first JIT.
      */
-    Jit *add(const step_state &steps) {
-        monitors.push_back(new Dynarmic::ExclusiveMonitor(1));
-        config.global_monitor = monitors.back();
-        config.keep_sets_before_memory_access = steps.keep_sets;
-        config.end_block_after_memory_access = steps.end_blocks;
+    template <typename Config>
+    Jit *start(Config config) {
+        config.global_monitor = &monitor;
         jits.push_back(new Jit(config));
-        return jits.back();
+        return jits[0];
     }
 
     void destroy() {
         for(Jit *jit : jits) {
-            jit->ClearCache();
-            jit->Reset();
             delete jit;
-        }
-        for(Dynarmic::ExclusiveMonitor *monitor : monitors) {
-            delete monitor;
         }
     }
 
     /*
-     * Drops the code translated from the range, by every JIT: a run suspended drops it when it goes on.
+     * Drops the code translated from the range: a run suspended leaves it when it goes on.
      */
     void invalidate(u64 address, size_t size) {
-        for(Jit *jit : jits) {
-            jit->InvalidateCacheRange(address, size);
-        }
+        jits[0]->InvalidateCacheRange(address, size);
     }
 
     void clear_cache() {
-        for(Jit *jit : jits) {
-            jit->ClearCache();
-        }
+        jits[0]->ClearCache();
     }
 };
 
@@ -626,7 +614,7 @@ public:
     jobject callback = NULL;
     // The JIT of the run, or of the next one
     Dynarmic::A32::Jit *cpu;
-    jit_levels<Dynarmic::A32::Jit, Dynarmic::A32::UserConfig, context32> levels;
+    jit_levels<Dynarmic::A32::Jit, context32> levels;
     step_state steps;
     // The pages the JIT read code from, whose code written over goes from its cache, see read_code
     std::unordered_set<u64> code_pages;
@@ -888,7 +876,7 @@ public:
     jobject callback = NULL;
     // The JIT of the run, or of the next one
     Dynarmic::A64::Jit *cpu;
-    jit_levels<Dynarmic::A64::Jit, Dynarmic::A64::UserConfig, context64> levels;
+    jit_levels<Dynarmic::A64::Jit, context64> levels;
     step_state steps;
     // The pages the JIT read code from, whose code written over goes from its cache, see read_code
     std::unordered_set<u64> code_pages;
@@ -1606,8 +1594,6 @@ static void save_context(DynarmicCallbacks32 *cb, context32 *ctx) {
 
 // The JITs one dynarmic has at most, as many as the runs unicorn nests
 static const size_t MAX_LEVELS = 64;
-// The code cache of the JITs after the first, whose runs are short: 128 MB, the default, for each would be 8 GB
-static const size_t NESTED_CODE_CACHE_SIZE = 16 * 1024 * 1024;
 
 static void leave_it_block(Dynarmic::A64::Jit *) {
 }
@@ -1633,8 +1619,7 @@ static bool suspend_run(Callbacks *cb) {
   cb->steps.begin_run();
   size_t level = levels.suspended.size();
   if(level == levels.jits.size()) {
-    levels.config.code_cache_size = NESTED_CODE_CACHE_SIZE;
-    levels.add(cb->steps);
+    levels.jits.push_back(levels.jits[0]->MakeNested().release());
   }
   cb->cpu = levels.jits[level];
   load_context(cb, &context);
@@ -1805,26 +1790,18 @@ static void set_memory_hooks(t_dynarmic dynarmic, std::vector<std::pair<u64, u64
   if(hooked != steps.keep_sets) {
     steps.keep_sets = hooked;
     if(dynarmic->is64Bit) {
-      for(auto *jit : dynarmic->cb64->levels.jits) {
-        jit->SetKeepSetsBeforeMemoryAccess(hooked);
-      }
+      dynarmic->cb64->levels.jits[0]->SetKeepSetsBeforeMemoryAccess(hooked);
     } else {
-      for(auto *jit : dynarmic->cb32->levels.jits) {
-        jit->SetKeepSetsBeforeMemoryAccess(hooked);
-      }
+      dynarmic->cb32->levels.jits[0]->SetKeepSetsBeforeMemoryAccess(hooked);
     }
   }
   bool end_blocks = hooked && !record;
   if(end_blocks != steps.end_blocks) {
     steps.end_blocks = end_blocks;
     if(dynarmic->is64Bit) {
-      for(auto *jit : dynarmic->cb64->levels.jits) {
-        jit->SetEndBlockAfterMemoryAccess(end_blocks);
-      }
+      dynarmic->cb64->levels.jits[0]->SetEndBlockAfterMemoryAccess(end_blocks);
     } else {
-      for(auto *jit : dynarmic->cb32->levels.jits) {
-        jit->SetEndBlockAfterMemoryAccess(end_blocks);
-      }
+      dynarmic->cb32->levels.jits[0]->SetEndBlockAfterMemoryAccess(end_blocks);
     }
   }
 }
@@ -1968,8 +1945,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     config.enable_cycle_counting = false;
 
     dynarmic->cb64 = callbacks;
-    callbacks->levels.config = config;
-    dynarmic->jit64 = callbacks->levels.add(callbacks->steps);
+    dynarmic->jit64 = callbacks->levels.start(config);
     callbacks->cpu = dynarmic->jit64;
   } else {
     DynarmicCallbacks32 *callbacks = new DynarmicCallbacks32();
@@ -2015,8 +1991,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
     config.enable_cycle_counting = false;
 
     dynarmic->cb32 = callbacks;
-    callbacks->levels.config = config;
-    dynarmic->jit32 = callbacks->levels.add(callbacks->steps);
+    dynarmic->jit32 = callbacks->levels.start(config);
     callbacks->cpu = dynarmic->jit32;
   }
   return (jlong) dynarmic;
