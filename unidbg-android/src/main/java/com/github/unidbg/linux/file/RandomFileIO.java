@@ -6,6 +6,7 @@ import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.sun.jna.Pointer;
 
+import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 
 public class RandomFileIO extends DriverFileIO {
@@ -42,7 +43,7 @@ public class RandomFileIO extends DriverFileIO {
     @Override
     public int ioctl(Emulator<?> emulator, long request, long argp) {
         if (request == RNDGETENTCNT) {
-            UnidbgPointer.pointer(emulator, argp).setInt(0, ENTROPY_COUNT);
+            Objects.requireNonNull(UnidbgPointer.pointer(emulator, argp)).setInt(0, ENTROPY_COUNT);
             return 0;
         }
         return super.ioctl(emulator, request, argp);

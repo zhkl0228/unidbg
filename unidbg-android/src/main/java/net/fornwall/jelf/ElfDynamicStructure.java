@@ -1,11 +1,12 @@
 package net.fornwall.jelf;
 
 import com.github.unidbg.linux.EmptySymbolLocator;
+import org.apache.commons.codec.binary.Hex;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -353,70 +354,16 @@ public class ElfDynamicStructure {
 			};
 		}
 
-        if (relOffset > 0) {
-            int num_entries = relSize / relEntrySize;
-            rel = MemoizedObject.uncheckedArray(num_entries);
-            final long fileOffset = elfFile.virtualMemoryAddrToFileOffset(relOffset);
-            for (int i = 0; i < num_entries; i++) {
-                final long relocationOffset = fileOffset + ((long) i * relEntrySize);
-                rel[i] = new MemoizedObject<ElfRelocation>() {
-                    @Override
-                    public ElfRelocation computeValue() throws IOException {
-                        SymbolLocator locator = symbolStructure == null ? new EmptySymbolLocator() : symbolStructure.getValue();
-                        return new ElfRelocation(parser, relocationOffset, relEntrySize, locator);
-                    }
-                };
-            }
-        }
-
-        if (pltRelOffset > 0) {
-            int num_entries = pltRelSize / relEntrySize;
-            pltRel = MemoizedObject.uncheckedArray(num_entries);
-            final long fileOffset = elfFile.virtualMemoryAddrToFileOffset(pltRelOffset);
-            for (int i = 0; i < num_entries; i++) {
-                final long relocationOffset = fileOffset + ((long) i * relEntrySize);
-                pltRel[i] = new MemoizedObject<ElfRelocation>() {
-                    @Override
-                    public ElfRelocation computeValue() throws IOException {
-                        SymbolLocator locator = symbolStructure == null ? new EmptySymbolLocator() : symbolStructure.getValue();
-                        return new ElfRelocation(parser, relocationOffset, relEntrySize, locator);
-                    }
-                };
-            }
-        }
-
+		if (relOffset > 0) {
+			rel = relocations(elfFile, parser, relOffset, relSize);
+		}
+		if (pltRelOffset > 0) {
+			pltRel = relocations(elfFile, parser, pltRelOffset, pltRelSize);
+		}
 		if (androidRelOffset > 0) {
-			androidRelocation = new MemoizedObject<AndroidRelocation>() {
-				@Override
-				protected AndroidRelocation computeValue() throws ElfException, IOException {
-					parser.seek(elfFile.virtualMemoryAddrToFileOffset(androidRelOffset));
-					byte[] magic = new byte[4];
-					parser.read(magic);
-					if (androidRelSize >= 4 && "APS2".equals(new String(magic))) {
-						ByteBuffer androidRelData = parser.readBuffer(androidRelSize - 4);
-						SymbolLocator locator = symbolStructure == null ? new EmptySymbolLocator() : symbolStructure.getValue();
-						return new AndroidRelocation(parser, locator, androidRelData, false);
-					} else {
-						throw new IllegalStateException("bad android relocation header.");
-					}
-				}
-			};
+			androidRelocation = androidRelocation(elfFile, parser, androidRelOffset, androidRelSize, false);
 		} else if (androidRelAOffset > 0) {
-			androidRelocation = new MemoizedObject<AndroidRelocation>() {
-				@Override
-				protected AndroidRelocation computeValue() throws ElfException, IOException {
-					parser.seek(elfFile.virtualMemoryAddrToFileOffset(androidRelAOffset));
-					byte[] magic = new byte[4];
-					parser.read(magic);
-					if (androidRelASize >= 4 && "APS2".equals(new String(magic))) {
-						ByteBuffer androidRelData = parser.readBuffer(androidRelASize - 4);
-						SymbolLocator locator = symbolStructure == null ? new EmptySymbolLocator() : symbolStructure.getValue();
-						return new AndroidRelocation(parser, locator, androidRelData, true);
-					} else {
-						throw new IllegalStateException("bad android relocation header.");
-					}
-				}
-			};
+			androidRelocation = androidRelocation(elfFile, parser, androidRelAOffset, androidRelASize, true);
 		}
 
 		if (relrOffset > 0) {
@@ -476,6 +423,43 @@ public class ElfDynamicStructure {
 			};
 		}
 		return null;
+	}
+
+	private SymbolLocator getSymbolLocator() throws IOException {
+		return symbolStructure == null ? new EmptySymbolLocator() : symbolStructure.getValue();
+	}
+
+	private MemoizedObject<ElfRelocation>[] relocations(ElfFile elfFile, final ElfParser parser, long offset, int size) throws IOException {
+		MemoizedObject<ElfRelocation>[] relocations = MemoizedObject.uncheckedArray(size / relEntrySize);
+		final long fileOffset = elfFile.virtualMemoryAddrToFileOffset(offset);
+		for (int i = 0; i < relocations.length; i++) {
+			final long relocationOffset = fileOffset + (long) i * relEntrySize;
+			relocations[i] = new MemoizedObject<ElfRelocation>() {
+				@Override
+				public ElfRelocation computeValue() throws IOException {
+					return new ElfRelocation(parser, relocationOffset, relEntrySize, getSymbolLocator());
+				}
+			};
+		}
+		return relocations;
+	}
+
+	/**
+	 * @param addends whether they are packed ones of DT_RELA, and not of DT_REL
+	 */
+	private MemoizedObject<AndroidRelocation> androidRelocation(final ElfFile elfFile, final ElfParser parser, final long offset, final int size, final boolean addends) {
+		return new MemoizedObject<AndroidRelocation>() {
+			@Override
+			protected AndroidRelocation computeValue() throws ElfException, IOException {
+				parser.seek(elfFile.virtualMemoryAddrToFileOffset(offset));
+				byte[] magic = new byte[4];
+				parser.read(magic);
+				if (size < 4 || !"APS2".equals(new String(magic, StandardCharsets.ISO_8859_1))) {
+					throw new IllegalStateException("bad android relocation header: magic=" + Hex.encodeHexString(magic) + ", offset=0x" + Long.toHexString(offset) + ", size=" + size);
+				}
+				return new AndroidRelocation(parser, getSymbolLocator(), parser.readBuffer(size - 4), addends);
+			}
+		};
 	}
 
 	public String getSOName(String fileName) throws IOException {
