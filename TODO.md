@@ -120,11 +120,12 @@ take out what gets done, and add what a change leaves open.
 
 ### A module that runs the Java code of an app
 
-Looked into in December 2026: the real ART of Android 16 runs in the emulator, so a module that loads an APK and runs its dex
-files with the libraries of `sdk36` is possible. `unidbg-art` has the first step of it, the files. It would take the place of
-`DalvikVM` with its `Jni`: the classes of the app and those of Java are real, and so are references, exceptions and the garbage
-collector. An interpreter for dex in Java, or a translation to classes of the host, would need another model of each of these, and
-packers and hook frameworks look into the structures of ART itself.
+Looked into in December 2026: the real ART of Android 16 runs in the emulator, so a module that loads an APK and runs its
+dex files with the libraries of `sdk36` is possible. `unidbg-art` has the first four steps of it but for the JIT:
+`ArtApp` runs classes that need no `Context`. It would take the place of `DalvikVM` with its `Jni`: the classes of the app
+and those of Java are real, and so are references, exceptions and the garbage collector. An interpreter for dex in Java, or
+a translation to classes of the host, would need another model of each of these, and packers and hook frameworks look into
+the structures of ART itself.
 
 What was tried, with the modules `com.android.art`, `com.android.i18n`, `com.android.conscrypt` and `com.android.tzdata`, and
 `/system/framework` of the image `arm64-v8a-36_r02` of the Android SDK in the root directory:
@@ -134,23 +135,23 @@ What was tried, with the modules `com.android.art`, `com.android.i18n`, `com.and
   end that takes 1.7 s with dynarmic and 5.5 s with unicorn2.
 - `System.load` of a library of the app calls its `JNI_OnLoad` with the `JNIEnv` of ART, and calls go both ways.
 - With the jars of the framework classes such as `android.util.Base64`, `TextUtils` and `Bundle` work. `libandroid_runtime.so`
-  loads with all 246 libraries it needs (83 MB), and its `registerFrameworkNatives` registers most of the native methods, until
-  it fails for `android.media.AudioSystem`.
+  loads with all 246 libraries it needs (83 MB), and its `registerFrameworkNatives` registers the native methods of the framework.
 
 What it takes, about in this order:
 
 1. Done: the files. `SystemImage.ANDROID_16.getFiles()` takes them from the image, of which it downloads 444 MB, and keeps 741 MB
    below `~/.unidbg/firmware`, like a `Firmware` of iOS.
-2. The loader: the namespaces of the linker (`android_create_namespace` and the six others of `libdl_android.so`, for which the
-   test had functions that only succeed), a search in `/apex/*/lib64`, environment variables like `ANDROID_ART_ROOT` and
-   `ANDROID_TZDATA_ROOT`, and `/linkerconfig/apex.libraries.config.txt`.
-3. `userfaultfd`, which the boot image is compiled for: without it ART takes another garbage collector, and then neither the image
-   nor its compiled code. Two mappings of one `memfd` that have the same memory at once, see the last entry of `unidbg-api`:
-   without that the JIT aborts, which `-Xusejit:false` avoids.
-4. An API as short as that of `AndroidApp`: call a method of Java by its name, have a method of Java replaced by one of the host,
-   and arguments and results as objects of the host.
-5. The rest of the framework's native methods, and an `Application` with a `Context`, a `LoadedApk` and the class loader of the APK,
-   made without `ActivityThread.main`.
+2. Done: the loader, with the namespaces of the linker (`android_create_namespace` and the others of `libdl_android.so`) for the
+   libraries of apps. Those of the system are all in one namespace, where a device has one for each module, so of two libraries
+   with the same name in two modules only the first one is there.
+3. Done: the boot image, the classes of the system with their compiled code. It is for the garbage collector CMC, which wants
+   `userfaultfd` to work while the threads run. Without that all of them wait, which is as well here. Missing is the JIT for the code
+   of the app, which is interpreted: it needs two mappings of one `memfd` that have the same memory at once, see the last entry of
+   `unidbg-api`, and aborts without, which `-Xusejit:false` avoids.
+4. Done: an API as short as that of `AndroidApp`. Methods and fields by their names, objects of the host as arguments and
+   results, and code of the host in place of a method. The last one writes to the `ArtMethod` of Android 16. Compiled code of the
+   system that has a method of it inlined does not see that one replaced.
+5. An `Application` with a `Context`, a `LoadedApk` and the class loader of the APK, made without `ActivityThread.main`.
 6. What an app asks the system for: package manager, settings, telephony and so on are services behind Binder, which there is
    none of. A proxy for each interface in `ServiceManager.sCache`, made by a small dex file of the project, that asks the harness
    for the answer is shorter than a driver for Binder. This is what one has to fill in for an app then, and it has no end.

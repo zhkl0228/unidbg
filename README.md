@@ -10,6 +10,7 @@ Use it at your own risk !
 - [One line](#quick-start) to open an APK, an IPA, a library or a program, and one to call a JNI method, a C function or an Objective-C method.
 - Support [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) for [AI-assisted debugging](#mcp-debugger-ai-integration) with Cursor and other AI tools.
 - An [agent skill](#harness-skill-ai-integration) that scaffolds a harness and patches the emulated environment.
+- [The Java code of an APK](#android-with-the-java-code-of-the-app) with the real ART and classes of Android 16, as far as it needs no `Context`.
 - Emulation of the JNI Invocation API so JNI_OnLoad can be called.
 - Support JavaVM, JNIEnv.
 - Emulation of syscalls instruction.
@@ -66,6 +67,34 @@ app.setJni(new AbstractJni() {
     }
 });
 ```
+
+### Android, with the Java code of the app
+
+`ArtApp` of the module `unidbg-art` runs the dex files of an APK as well, with the real runtime (ART) and classes of Android 16. Native methods find the classes of the app and of Java, with nothing to answer in a `Jni`:
+
+```java
+ArtApp app = ArtApp.open("app.apk"); // or a JAR or a DEX file
+
+// a static method; or an object, its methods and its fields
+String sign = app.callStatic("com/example/Sign", "sign(Ljava/lang/String;)Ljava/lang/String;", "hello");
+ArtObject signer = app.findClass("com/example/Signer").newObject("(I)V", 1);
+byte[] out = signer.call("sign([B)[B", new byte[]{1, 2});
+String key = signer.getField("key:Ljava/lang/String;");
+
+// code of the host in place of a method of the app or of the system
+app.replace("com/example/Device", "getId()Ljava/lang/String;", call -> "0123456789abcdef");
+app.replace("com/example/Sign", "digest([B)[B", call -> {
+    byte[] digest = call.callOriginal(call.getArgs());
+    System.out.println(Arrays.toString(digest));
+    return digest;
+});
+
+app.close();
+```
+
+What the code throws, the guest gets, and the other way round an exception of the guest is an `ArtException` here. Methods can be replaced with all backends but kvm.
+
+The first use downloads 444 MB of the system image of the Android SDK from Google, whose license terms apply to it, and keeps 741 MB in `~/.unidbg/firmware`. Only 64-bit code runs. There is no `Context` yet and no system service, so this is for classes that need neither; [TODO.md](TODO.md) has what is missing.
 
 ### iOS
 
