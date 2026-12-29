@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.stream.IntStream;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -35,7 +36,8 @@ public class OptionalInstructionsTest {
             0x5e281820, 0x5e024020, 0x5e025020, 0x5e282820, 0x5e026020};
     private static final int[] CRYPTO32 = {0xf3b00302, 0xf3b00342, 0xf3b00382, 0xf3b003c2, 0xf2a20e04, 0xf2020c44, 0xf2120c44, 0xf2220c44, 0xf3b902c2, 0xf2320c44,
             0xf3ba0382, 0xf3020c44, 0xf3120c44, 0xf3ba03c2, 0xf3220c44};
-    private static final int PMULL2 = 0x4ee2e020; // which 32-bit code does not have
+    /** pmull2, and sqrdmlah and sqrdmlsh of each form, which 32-bit code does not have */
+    private static final int[] ONLY64 = {0x4ee2e020, 0x2e428420, 0x6f52d820, 0x6e428c20, 0x7e428c20, 0x7f72d820, 0x6e828420, 0x2fa2f820, 0x7e828420, 0x7fa2f020};
 
     /** x2 to x15, then v0 to v31 */
     private static final int GENERAL64 = 14 * 8;
@@ -108,9 +110,8 @@ public class OptionalInstructionsTest {
 
     /** unicorn2 has them in software on any host */
     @Test
-    public void crypto64() throws IOException {
-        int[] instructions = Arrays.copyOf(CRYPTO64, CRYPTO64.length + 1);
-        instructions[CRYPTO64.length] = PMULL2;
+    public void vectors64() throws IOException {
+        int[] instructions = IntStream.concat(Arrays.stream(CRYPTO64), Arrays.stream(ONLY64)).toArray();
         for (int seed = 0; seed < 3; seed++) {
             byte[] input = random(SIZE64, seed);
             byte[][] expected = run(new Unicorn2Factory(false), true, input, instructions);

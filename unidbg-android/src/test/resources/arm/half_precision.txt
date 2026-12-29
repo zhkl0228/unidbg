@@ -219,3 +219,10 @@
 5f225820 fmls h0, h1, v2.h[6]
 0f025820 fmls v0.4h, v1.4h, v2.h[4]
 4f325020 fmls v0.8h, v1.8h, v2.h[3]
+2e42cc20 fcmla v0.4h, v1.4h, v2.4h, #90
+6e42c420 fcmla v0.8h, v1.8h, v2.8h, #0
+6f425820 fcmla v0.8h, v1.8h, v2.h[2], #180
+2f627020 fcmla v0.4h, v1.4h, v2.h[1], #270
+6f627020 fcmla v0.8h, v1.8h, v2.h[1], #270
+2e42e420 fcadd v0.4h, v1.4h, v2.4h, #90
+6e42f420 fcadd v0.8h, v1.8h, v2.8h, #270

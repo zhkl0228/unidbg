@@ -154,3 +154,8 @@
 4fc21020 fmla v0.2d, v1.2d, v2.d[0]
 5fc25020 fmls d0, d1, v2.d[0]
 4fc25820 fmls v0.2d, v1.2d, v2.d[1]
+6ec2c420 fcmla v0.2d, v1.2d, v2.2d, #0
+6ec2dc20 fcmla v0.2d, v1.2d, v2.2d, #270
+6ec2e420 fcadd v0.2d, v1.2d, v2.2d, #90
+6ec2f420 fcadd v0.2d, v1.2d, v2.2d, #270
+1e7e0023 fjcvtzs w3, d1
