@@ -119,12 +119,14 @@ ArtObject listener = app.implement("com/example/Listener", call -> {
 app.runMessages(1, TimeUnit.SECONDS); // what the app posts to its main thread, with a Handler for example
 ```
 
-A module for Xposed is loaded before the start of the app, and hooks it as on a device. What is there is the API of XposedBridge 90 (`de.robv.android.xposed`), except for the hooks of resources:
+A module for Xposed is loaded before the start of the app, and hooks it as on a device. It can have the API of LSPosed (`io.github.libxposed.api` 102) or that of XposedBridge 90 (`de.robv.android.xposed`), of which the hooks of resources are missing:
 
 ```java
 app.loadXposedModule(new File("module.apk"));
 ArtObject application = app.getApplication();
 ```
+
+What the app of a module gives it on a device, `getRemotePreferences` and `openRemoteFile` read from the root directory of the emulator: `data/adb/xposed/<package of the module>/shared_prefs/<group>.xml` and `files/<name>`.
 
 The guest cannot call code of the host with the backend kvm, so replaced methods, interfaces, a `Context` and modules need another one.
 

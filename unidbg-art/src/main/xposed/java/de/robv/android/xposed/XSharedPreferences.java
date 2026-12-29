@@ -25,7 +25,7 @@ import de.robv.android.xposed.services.FileResult;
  * read-only and without listeners support. Instead, it is made to be
  * compatible with all ROMs.
  */
-public final class XSharedPreferences implements SharedPreferences {
+public class XSharedPreferences implements SharedPreferences {
 	private static final String TAG = "XSharedPreferences";
 	private final File mFile;
 	private final String mFilename;

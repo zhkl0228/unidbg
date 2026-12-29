@@ -11,6 +11,7 @@
 
     <application
         android:name="com.example.App"
+        android:appComponentFactory="com.example.Factory"
         android:label="@string/label">
 
         <service android:name="com.example.Service">

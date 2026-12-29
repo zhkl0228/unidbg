@@ -10,10 +10,10 @@ import java.lang.reflect.Member;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Map;
 import java.util.Set;
+
+import com.github.unidbg.xposed.HookedMethod;
 
 import de.robv.android.xposed.XC_MethodHook.MethodHookParam;
 
@@ -38,9 +38,6 @@ public final class XposedBridge {
 	public static int XPOSED_BRIDGE_VERSION = getXposedVersion();
 
 	private static final Object[] EMPTY_ARRAY = new Object[0];
-
-	// built-in handlers
-	private static final Map<Member, HookedMethod> sHookedMethods = new HashMap<>();
 
 	private XposedBridge() {}
 
@@ -99,15 +96,7 @@ public final class XposedBridge {
 			throw new IllegalArgumentException("Cannot hook abstract methods: " + hookMethod.toString());
 		}
 
-		HookedMethod hooked;
-		synchronized (sHookedMethods) {
-			hooked = sHookedMethods.get(hookMethod);
-			if (hooked == null) {
-				hooked = new HookedMethod(hookMethod);
-				sHookedMethods.put(hookMethod, hooked);
-			}
-		}
-		hooked.callbacks.add(callback);
+		HookedMethod.hook((Executable) hookMethod).callbacks.add(callback);
 
 		return callback.new Unhook(hookMethod);
 	}
@@ -123,13 +112,9 @@ public final class XposedBridge {
 	 */
 	@Deprecated
 	public static void unhookMethod(Member hookMethod, XC_MethodHook callback) {
-		HookedMethod hooked;
-		synchronized (sHookedMethods) {
-			hooked = sHookedMethods.get(hookMethod);
-			if (hooked == null)
-				return;
-		}
-		hooked.callbacks.remove(callback);
+		HookedMethod hooked = HookedMethod.find((Executable) hookMethod);
+		if (hooked != null)
+			hooked.callbacks.remove(callback);
 	}
 
 	/**
@@ -168,8 +153,10 @@ public final class XposedBridge {
 
 	/**
 	 * This method is called as a replacement for hooked methods.
+	 *
+	 * @hide
 	 */
-	/*package*/ static Object handleHookedMethod(HookedMethod hooked, Object thisObject, Object[] args) throws Throwable {
+	public static Object handleHookedMethod(HookedMethod hooked, Object thisObject, Object[] args) throws Throwable {
 		Object[] callbacksSnapshot = hooked.callbacks.getSnapshot();
 		final int callbacksLength = callbacksSnapshot.length;
 		if (callbacksLength == 0) {
@@ -272,10 +259,7 @@ public final class XposedBridge {
 			args = EMPTY_ARRAY;
 		}
 
-		HookedMethod hooked;
-		synchronized (sHookedMethods) {
-			hooked = sHookedMethods.get(method);
-		}
+		HookedMethod hooked = HookedMethod.find((Executable) method);
 		Method original = hooked == null ? HookedMethod.toMethod((Executable) method) : hooked.original;
 		return original.invoke(thisObject, args);
 	}

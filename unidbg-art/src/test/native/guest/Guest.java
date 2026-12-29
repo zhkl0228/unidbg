@@ -124,6 +124,21 @@ public class Guest {
 
     }
 
+    /** Something else has to use it before it is initialized. */
+    public static class Initialized {
+
+        private static int number = 1;
+
+        static {
+            number *= 7;
+        }
+
+        public static int getNumber() {
+            return number;
+        }
+
+    }
+
     public static void main(String... args) {
         System.out.println(String.join(" ", args));
         count = args.length;

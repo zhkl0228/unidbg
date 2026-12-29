@@ -15,7 +15,6 @@ import com.github.unidbg.linux.android.dvm.apk.ApkFactory;
 import com.github.unidbg.linux.file.SimpleFileIO;
 
 import java.io.File;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
@@ -216,17 +215,15 @@ public final class ArtApp extends AbstractApp<AndroidFileIO, AndroidEmulator> {
      * app.loadXposedModule(new File("module.apk"));
      * app.getApplication();
      * </pre>
-     * The module has the API of XposedBridge 90, but cannot replace resources. It hooks a method for the calls of the host too. What
-     * <code>initZygote</code> and <code>handleLoadPackage</code> throw ends this, where Xposed only logs it. As on a device, what a
-     * hook throws is logged, and the method goes on without it. The backend of KVM cannot do this, see {@link ArtClass#replace}.
+     * The module has the API of LSPosed, <code>io.github.libxposed.api</code> 102, or that of XposedBridge 90 without resources. It hooks
+     * a method for the calls of the host too. What it throws while it loads ends this, where a device only logs it. As on a device, what
+     * a hook throws is logged, and the method goes on without it. The backend of KVM cannot do this, see {@link ArtClass#replace}.
+     * <p>
+     * What the app of a module for LSPosed gives it is in the root directory, below <code>/data/adb/xposed/PACKAGE</code>:
+     * <code>shared_prefs/GROUP.xml</code> for <code>getRemotePreferences</code> and <code>files</code> for <code>openRemoteFile</code>.
      */
     public void loadXposedModule(File file) {
-        byte[] classNames = ApkFactory.createApk(file).openAsset("xposed_init");
-        if (classNames == null) {
-            throw new UnsupportedOperationException("No module for the API of XposedBridge, as it has no assets/xposed_init: " + file);
-        }
-        getProcess().loadXposedModule(emulator.getDalvikVM().install(file), Arrays.stream(new String(classNames, StandardCharsets.UTF_8).split("\n"))
-                .map(String::trim).filter(line -> !line.isEmpty() && !line.startsWith("#")).toArray(String[]::new));
+        getProcess().loadXposedModule(XposedModule.read(file), emulator.getDalvikVM().install(file));
     }
 
     /**

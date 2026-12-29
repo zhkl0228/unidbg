@@ -166,12 +166,13 @@ What it takes, about in this order:
 
 - There are no activities, windows or views on a display.
 - The app has one process. A content provider that the manifest puts into another one cannot be used.
-- `ArtApp.loadXposedModule` has the API of XposedBridge 90, for the modules with `assets/xposed_init`. Those for the newer
-  interface of LSPosed (`io.github.libxposed.api`, with `META-INF/xposed/java_init.list`) are not loaded, and there are no hooks
-  for resources and layouts.
+- `ArtApp.loadXposedModule` has the APIs of LSPosed (`io.github.libxposed.api` 102) and XposedBridge 90, without the hooks for
+  resources and layouts. The libraries in `META-INF/xposed/native_init.list` load like any other, but nobody calls their
+  `native_init`, which would get functions to hook native code. That needs an inline hook that can be taken back, which the
+  Dobby here cannot. A module is not reloaded, as its app does not run.
 - A replaced or hooked method of the system is missed where compiled code has it inlined without a trace, which is one that calls
   nothing and cannot fail, such as a getter, and where it has instructions of its own for the method, such as those for
-  `String.length`. LSPosed misses these too.
+  `String.length`. LSPosed misses these too, a module for it calls `deoptimize` for the caller.
 - `/dev/binder` answers nothing but the ping of the service manager. Native code of the system that asks a service ends the
   runtime with an exception that names it. `SystemSensorManager` has its native methods replaced for that reason.
 - `disabledCompatChanges` is empty, so an app for an older Android gets the changes for newer ones too. The system has them in

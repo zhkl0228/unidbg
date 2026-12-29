@@ -37,7 +37,7 @@ final class PackageServices {
      * An app has what its manifest asks for.
      */
     int checkPermission(String permission, int owner) {
-        String[] requested = owner == uid ? getPackageInfo(GET_PERMISSIONS).getField("requestedPermissions:[Ljava/lang/String;") : null;
+        String[] requested = owner == uid ? getPackageInfo(app, GET_PERMISSIONS).getField("requestedPermissions:[Ljava/lang/String;") : null;
         return requested != null && Arrays.asList(requested).contains(permission) ? PERMISSION_GRANTED : PERMISSION_DENIED;
     }
 
@@ -45,9 +45,9 @@ final class PackageServices {
         String manager = "android/content/pm/IPackageManager";
         services.answerByDefault(manager, "getPackagesForUid(I)[Ljava/lang/String;", call -> call.<Integer>getArg(0) == uid ? new String[]{app.name} : null);
         services.answerByDefault(manager, "getPackageInfo(Ljava/lang/String;JI)Landroid/content/pm/PackageInfo;",
-                call -> app.name.equals(call.getArg(0)) ? getPackageInfo(call.getArg(1)) : null);
+                call -> app.name.equals(call.getArg(0)) ? getPackageInfo(app, call.getArg(1)) : null);
         services.answerByDefault(manager, "getApplicationInfo(Ljava/lang/String;JI)Landroid/content/pm/ApplicationInfo;",
-                call -> app.name.equals(call.getArg(0)) ? getApplicationInfo(getPackageInfo(call.getArg(1))) : null);
+                call -> app.name.equals(call.getArg(0)) ? getApplicationInfo(getPackageInfo(app, call.getArg(1))) : null);
         for (Component component : Component.values()) {
             services.answerByDefault(manager, component.method + "(Landroid/content/ComponentName;JI)" + component.type, call -> getComponentInfo(component, call.getArg(0), call.getArg(1)));
         }
@@ -82,26 +82,27 @@ final class PackageServices {
     }
 
     /**
-     * @param flags those of android.content.pm.PackageManager
+     * @param installed the app, or one that the package manager keeps from it
+     * @param flags     those of android.content.pm.PackageManager
      */
-    ArtObject getPackageInfo(long flags) {
+    ArtObject getPackageInfo(InstalledPackage installed, long flags) {
         ArtObject context = runtime.findClass("android/app/ActivityThread").<ArtObject>callStatic("currentActivityThread()Landroid/app/ActivityThread;")
                 .call("getSystemContext()Landroid/app/ContextImpl;");
         ArtObject manager = context.call("getPackageManager()Landroid/content/pm/PackageManager;");
         ArtObject flagsObject = runtime.findClass("android/content/pm/PackageManager$PackageInfoFlags").callStatic("of(J)Landroid/content/pm/PackageManager$PackageInfoFlags;", flags);
-        ArtObject info = manager.call("getPackageArchiveInfo(Ljava/lang/String;Landroid/content/pm/PackageManager$PackageInfoFlags;)Landroid/content/pm/PackageInfo;", app.getDirectory(), flagsObject);
+        ArtObject info = manager.call("getPackageArchiveInfo(Ljava/lang/String;Landroid/content/pm/PackageManager$PackageInfoFlags;)Landroid/content/pm/PackageInfo;", installed.getDirectory(), flagsObject);
         if (info == null) {
-            throw new IllegalStateException("Android does not install an APK like that of " + app.name + ", the log tells why: flags=0x" + Long.toHexString(flags));
+            throw new IllegalStateException("Android does not install an APK like that of " + installed.name + ", the log tells why: flags=0x" + Long.toHexString(flags));
         }
 
         // What the installation adds to that
         ArtObject application = getApplicationInfo(info);
-        String dataDirectory = app.getDataDirectory();
-        application.setField("uid:I", uid);
+        String dataDirectory = installed.getDataDirectory();
+        application.setField("uid:I", installed == app ? uid : uid + 1);
         application.setField("dataDir:Ljava/lang/String;", dataDirectory);
         application.setField("credentialProtectedDataDir:Ljava/lang/String;", dataDirectory);
         application.setField("deviceProtectedDataDir:Ljava/lang/String;", dataDirectory.replace("/user/", "/user_de/"));
-        application.setField("nativeLibraryDir:Ljava/lang/String;", app.libraries);
+        application.setField("nativeLibraryDir:Ljava/lang/String;", installed.libraries);
         application.setField("primaryCpuAbi:Ljava/lang/String;", "arm64-v8a");
         if ((flags & MATCH_DISABLED_COMPONENTS) == 0) {
             for (Component component : Component.values()) {
@@ -143,7 +144,7 @@ final class PackageServices {
     }
 
     private List<ArtObject> getComponents(Component component, long flags) {
-        Object[] components = getPackageInfo(flags | component.flag).getField(component.name + ":[" + component.type);
+        Object[] components = getPackageInfo(app, flags | component.flag).getField(component.name + ":[" + component.type);
         return components == null ? Collections.emptyList() : Arrays.stream(components).map(ArtObject.class::cast).collect(Collectors.toList());
     }
 

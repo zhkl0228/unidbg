@@ -9,8 +9,8 @@ cd "$(dirname "$0")"
 work=$(mktemp -d)
 resources=../resources/com/github/unidbg/art
 "$NDK_HOME/ndk-build" NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=./Android.mk NDK_APPLICATION_MK=./Application.mk NDK_OUT="$work/obj" NDK_LIBS_OUT="$work/lib"
-javac --release 11 -cp "$ANDROID_JAR" -d "$work/stubs" $(find stubs -name '*.java')
-javac --release 11 -Xlint:-options -cp "$work/stubs:$ANDROID_JAR" -d "$work/classes" $(find java -name '*.java')
+javac --release 17 -cp "$ANDROID_JAR" -d "$work/stubs" $(find stubs -name '*.java')
+javac --release 17 -Xlint:-options -cp "$work/stubs:$ANDROID_JAR" -d "$work/classes" $(find java -name '*.java')
 java -cp "$R8" com.android.tools.r8.D8 --release --min-api 36 --lib "$ANDROID_JAR" --classpath "$work/stubs" --output "$work" $(find "$work/classes" -name '*.class')
 cp "$work/classes.dex" $resources/xposed.dex
 cp "$work/lib/arm64-v8a/libxposed.so" $resources/libxposed.so

@@ -46,7 +46,10 @@ final class AppProcess {
         // What the activity manager sends then
         ArtObject data = runtime.findClass("android/app/ActivityThread$AppBindData").newObject("()V");
         data.setField("processName:Ljava/lang/String;", app.name);
-        data.setField("appInfo:Landroid/content/pm/ApplicationInfo;", PackageServices.getApplicationInfo(packages.getPackageInfo(0)));
+        ArtObject info = PackageServices.getApplicationInfo(packages.getPackageInfo(app, 0));
+        String componentFactory = info.getField(COMPONENT_FACTORY);
+        info.setField(COMPONENT_FACTORY, null); // startCode() has it
+        data.setField("appInfo:Landroid/content/pm/ApplicationInfo;", info);
         data.setField("restrictedBackupMode:Z", true); // without the code of the app
         data.setField("config:Landroid/content/res/Configuration;", getConfiguration());
         data.setField("compatInfo:Landroid/content/res/CompatibilityInfo;",
@@ -56,6 +59,7 @@ final class AppProcess {
         thread.setField("mCoreSettings:Landroid/os/Bundle;", runtime.findClass("android/os/Bundle").newObject("()V"));
         thread.call("handleBindApplication(Landroid/app/ActivityThread$AppBindData;)V", data);
         this.loadedApk = data.getField("info:Landroid/app/LoadedApk;");
+        getApplicationInfo().setField(COMPONENT_FACTORY, componentFactory);
 
         this.mainLooper = runtime.findClass("android/os/Looper").callStatic("getMainLooper()Landroid/os/Looper;");
         this.handler = runtime.findClass("android/os/Handler").newObject("(Landroid/os/Looper;)V", mainLooper);
@@ -141,11 +145,43 @@ final class AppProcess {
     }
 
     private static final String APPLICATION = "mInitialApplication:Landroid/app/Application;";
+    private static final String COMPONENT_FACTORY = "appComponentFactory:Ljava/lang/String;";
+
+    private ArtObject getApplicationInfo() {
+        return loadedApk.call("getApplicationInfo()Landroid/content/pm/ApplicationInfo;");
+    }
+
+    private boolean codeStarted;
+
+    /**
+     * The first code of the app that runs is its component factory, which can make another class loader. Until then the process has that
+     * of Android.
+     */
+    private void startCode() {
+        if (codeStarted) {
+            return;
+        }
+        codeStarted = true;
+        ArtObject factory = loadedApk.call("createAppFactory(Landroid/content/pm/ApplicationInfo;Ljava/lang/ClassLoader;)Landroid/app/AppComponentFactory;",
+                getApplicationInfo(), getDefaultClassLoader());
+        loadedApk.setField("mAppComponentFactory:Landroid/app/AppComponentFactory;", factory);
+        loadedApk.setField("mClassLoader:Ljava/lang/ClassLoader;", null);
+        getClassLoader(); // has the factory make it
+    }
+
+    private ArtObject getDefaultClassLoader() {
+        return loadedApk.getField("mDefaultClassLoader:Ljava/lang/ClassLoader;");
+    }
+
+    private ArtObject getClassLoader() {
+        return loadedApk.call("getClassLoader()Ljava/lang/ClassLoader;");
+    }
 
     private boolean hasApplication; // that of the app
 
     ArtObject getApplication() {
         if (!hasApplication) {
+            startCode();
             ArtObject context = getContext();
             loadedApk.setField("mApplication:Landroid/app/Application;", null);
             loadedApk.getType().<ArtObject>getStaticField("sApplications:Landroid/util/ArrayMap;").call("clear()V");
@@ -157,13 +193,24 @@ final class AppProcess {
     }
 
     /**
-     * @param classNames those of the module that Xposed starts
+     * @param app that the module is in
      */
-    void loadXposedModule(InstalledApp module, String[] classNames) {
+    void loadXposedModule(XposedModule module, InstalledApp app) {
         if (xposed == null) {
             xposed = new XposedFramework(runtime, emulator);
         }
-        xposed.load(module, classNames, thread.call("getProcessName()Ljava/lang/String;"), loadedApk);
+        String processName = thread.call("getProcessName()Ljava/lang/String;");
+        if (module.targetApi == 0) {
+            startCode();
+            xposed.load(app, module.classNames, processName, getApplicationInfo(), getClassLoader());
+            return;
+        }
+        InstalledPackage installed = new InstalledPackage(module.apk.getPackageName(), app.getApkPaths(), app.getLibraryDirectory(), module.apk.getTargetSdkVersion());
+        ArtObject loaded = xposed.load(module, PackageServices.getApplicationInfo(packages.getPackageInfo(installed, 0)), processName);
+        loaded.call("packageLoaded(Landroid/content/pm/ApplicationInfo;Ljava/lang/ClassLoader;)V", getApplicationInfo(), getDefaultClassLoader());
+        startCode();
+        loaded.call("packageReady(Landroid/content/pm/ApplicationInfo;Ljava/lang/ClassLoader;Landroid/app/AppComponentFactory;Ljava/lang/ClassLoader;)V",
+                getApplicationInfo(), getDefaultClassLoader(), loadedApk.call("getAppFactory()Landroid/app/AppComponentFactory;"), getClassLoader());
     }
 
     private XposedFramework xposed;
@@ -208,6 +255,7 @@ final class AppProcess {
         if (provider == null) {
             return null;
         }
+        startCode();
         startProviders(getContext(), Collections.singletonList(provider));
         return getProviderRecord(provider).getField("mHolder:Landroid/app/ContentProviderHolder;");
     }

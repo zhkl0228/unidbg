@@ -13,7 +13,9 @@ import java.nio.charset.StandardCharsets;
 final class ArtMethod {
 
     // Where it has what
-    private static final int DECLARING_CLASS = 0, ACCESS_FLAGS = 4, NUMBER = 8, DATA = 16, ENTRY_POINT = 24;
+    private static final int DECLARING_CLASS = 0, ACCESS_FLAGS = 4, NUMBER = 8, DATA = 16, ENTRY_POINT = 24, SIZE = 32;
+
+    private static final int ARRAY_HEADER = 8; // of the methods of a class, with their count
 
     // Where the objects of the runtime have it, see runtime/mirror
     private static final int CLASS_LOADER = 8, DEX_CACHE = 16; // java.lang.Class
@@ -38,6 +40,17 @@ final class ArtMethod {
 
     long getAddress() {
         return method.peer;
+    }
+
+    /**
+     * @param methods where the runtime has those of a class
+     */
+    static long getAddress(long methods, int index) {
+        return methods + ARRAY_HEADER + index * (long) SIZE;
+    }
+
+    boolean isInitializer() {
+        return (method.getInt(ACCESS_FLAGS) & (CONSTRUCTOR | STATIC)) == (CONSTRUCTOR | STATIC);
     }
 
     boolean isAbstract() {
@@ -86,6 +99,22 @@ final class ArtMethod {
         method.setInt(ACCESS_FLAGS, flags & kept | NATIVE | COMPILE_DO_NOT_BOTHER);
         method.setPointer(DATA, function);
         method.setLong(ENTRY_POINT, compiledCode.getNativeStub());
+    }
+
+    boolean hasCode() {
+        return (method.getInt(ACCESS_FLAGS) & (NATIVE | ABSTRACT)) == 0;
+    }
+
+    /**
+     * Has the interpreter run this from now on, which must have code.
+     */
+    void interpret(CompiledCode compiledCode) {
+        long code = runtime.getSystemCode(method);
+        if (code != 0) {
+            compiledCode.interpret(code); // which the method gets again when its class is initialized
+        }
+        method.setInt(ACCESS_FLAGS, method.getInt(ACCESS_FLAGS) | COMPILE_DO_NOT_BOTHER);
+        method.setLong(ENTRY_POINT, compiledCode.getInterpreter());
     }
 
     /**

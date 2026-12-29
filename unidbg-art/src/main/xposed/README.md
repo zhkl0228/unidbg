@@ -1,4 +1,4 @@
-# The API of Xposed in the guest
+# The APIs of Xposed in the guest
 
 `ArtApp.loadXposedModule` loads these classes, which a module is compiled against and does not have. `build.sh` makes
 `src/main/resources/com/github/unidbg/art/xposed.dex` and `libxposed.so` of them, its first lines tell what it needs.
@@ -9,6 +9,10 @@
   `a535c02ed9dfd53683cc0274d9f95bcb6ffb9f79`, which is version 90. Copyright 2013 rovo89, Tungstwenty, Apache License 2.0.
 - `java/external`: the classes `ClassUtils` and `MemberUtils` of Apache Commons Lang, with the changes that XposedBridge has
   made to them. They are in `app/src/main/apacheCommonsLang` there. Apache License 2.0.
+- `java/io`: the [API of LSPosed](https://github.com/libxposed/api), tag `102.0.0`, commit
+  `45e7c5cfe54725b6d828d8b7be65e22ce60c67e4`, as it is there. Apache License 2.0.
+- `java/com/github/unidbg` and `hook.c` are not from there. They are what the frameworks have on a device: how a method is hooked,
+  and what a module for LSPosed gets.
 
 `NOTICE.txt` is that of XposedBridge.
 
@@ -18,12 +22,17 @@
   these throw is not caught.
 - `XposedBridge` has no code for Zygote and no native methods. A hooked method is a `HookedMethod`, and `invokeOriginalMethod`
   runs the `Method` that it has for the original code.
-- `HookedMethod` and `hook.c` are not from there. They are what the native part of Xposed does on a device, which is for Android 8
-  at most. The runtime calls a function of JNI for a hooked method. `ArtRuntime.setFunction` makes it a native one, and
-  `CompiledCode` takes it out of the compiled code of the system that has it inlined.
 - Without the hooks for resources and layouts: `XResources` is there as a type only, `XModuleResources` lacks `fwd`, and
   `XResForwarder`, `DexCreator` and `XC_LayoutInflated` are missing.
+- `XSharedPreferences` can have a subclass.
 - Files are read as they are, without the services for SELinux: `BinderService` and `ZygoteService` are missing.
 - Of Apache Commons Lang only what XposedBridge calls.
 
-`stubs` has the hidden classes of Android that the code is compiled against.
+## How a method is hooked
+
+The runtime calls a function of JNI for a `HookedMethod`. `ArtRuntime.setFunction` makes the method a native one, and `CompiledCode`
+takes it out of the compiled code of the system that has it inlined. The function runs the hooks for the API of LSPosed, the one with
+the highest priority first, the last of them those for the API of XposedBridge, and the last of these a copy of the method with the
+code that it had, which `ArtRuntime.copyMethod` makes.
+
+`stubs` has the hidden classes of Android that the code is compiled against, and the annotations of the API of LSPosed.

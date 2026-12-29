@@ -104,11 +104,22 @@ final class CompiledCode {
         if (codes == null) {
             return;
         }
-        long interpreter = getStub(INTERPRETER_BRIDGE);
-        for (long code : codes) {
-            Objects.requireNonNull(UnidbgPointer.pointer(emulator, code)).setInt(0, encodeBranch(interpreter - code));
-        }
+        codes.forEach(this::interpret);
         log.debug("Method {} of {} was in {} other ones", method, dexFile, codes.size());
+    }
+
+    /**
+     * @return what a call of a method runs that has no compiled code
+     */
+    long getInterpreter() {
+        return getStub(INTERPRETER_BRIDGE);
+    }
+
+    /**
+     * @param code that methods have, which the interpreter runs from now on
+     */
+    void interpret(long code) {
+        Objects.requireNonNull(UnidbgPointer.pointer(emulator, code)).setInt(0, encodeBranch(getInterpreter() - code));
     }
 
     private static final int BRANCH = 0x14000000, BRANCH_BITS = 26;

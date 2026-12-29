@@ -92,8 +92,8 @@ uint64_t call_hook(const struct hook *hook, const uint64_t *registers, const uin
   return (uint64_t) values[0];
 }
 
-/* XposedBridge lets one thread at a time make a HookedMethod */
-JNIEXPORT jlong JNICALL Java_de_robv_android_xposed_HookedMethod_createFunction(JNIEnv *env, jobject this, jstring types, jboolean is_static) {
+/* One thread at a time makes a HookedMethod */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_xposed_HookedMethod_createFunction(JNIEnv *env, jobject this, jstring types, jboolean is_static) {
   static struct function *functions;
   static size_t left;
   if (left == 0) {
@@ -127,4 +127,9 @@ JNIEXPORT jlong JNICALL Java_de_robv_android_xposed_HookedMethod_createFunction(
   };
   __builtin___clear_cache((char *) function, (char *) (function + 1));
   return (jlong) function;
+}
+
+JNIEXPORT jobject JNICALL Java_com_github_unidbg_xposed_ConstructorInvoker_allocate(JNIEnv *env, jclass this, jclass type) {
+  (void) this;
+  return (*env)->AllocObject(env, type);
 }

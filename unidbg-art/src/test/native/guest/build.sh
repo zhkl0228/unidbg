@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 work=$(mktemp -d)
 "$NDK_HOME/ndk-build" NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=./Android.mk NDK_APPLICATION_MK=./Application.mk NDK_OUT="$work/obj" NDK_LIBS_OUT="$work/app/lib"
 javac --release 11 -d "$work/stubs" $(find stubs -name '*.java')
-javac --release 11 -cp "$work/stubs" -d "$work/classes" Guest.java App.java Provider.java
+javac --release 11 -cp "$work/stubs" -d "$work/classes" Guest.java App.java Factory.java Provider.java
 java -cp "$R8" com.android.tools.r8.D8 --release --min-api 26 --classpath "$work/stubs" --output "$work/app" "$work"/classes/com/example/*.class
 "$AAPT2" compile --dir res -o "$work/res.zip"
 "$AAPT2" link --manifest AndroidManifest.xml -I "$FRAMEWORK" -A assets -o "$work/guest.apk" "$work/res.zip"

@@ -382,20 +382,73 @@ final class ArtRuntime {
      *
      * @param method   a <code>java.lang.reflect.Executable</code>
      * @param function as JNI has it for a native method
-     * @param original a <code>java.lang.reflect.Method</code>, which runs the code that the method had
      */
-    void setFunction(ArtObject method, long function, ArtObject original) {
+    void setFunction(ArtObject method, long function) {
         run(() -> {
             ArtMethod changed = toArtMethod(env.fromReflectedMethod(method.reference));
-            long artMethod = getFieldId(original.getType(), false, "artMethod:J");
+            changeMethods(() -> changed.setFunction(compiledCode, UnidbgPointer.pointer(emulator, function)));
+            return null;
+        });
+    }
+
+    /**
+     * Lets an object of reflection run the code that a method has now, whatever the method runs later and which one overrides it.
+     *
+     * @param method a <code>java.lang.reflect.Executable</code>
+     * @param object a <code>java.lang.reflect.Method</code>
+     */
+    void copyMethod(ArtObject method, ArtObject object) {
+        run(() -> {
+            ArtMethod copied = toArtMethod(env.fromReflectedMethod(method.reference));
+            long artMethod = getFieldId(object.getType(), false, "artMethod:J");
             changeMethods(() -> {
-                ArtMethod copy = changed.copy();
+                ArtMethod copy = copied.copy();
                 copy.makeDirect();
-                env.setField(original.reference, false, artMethod, 'J', copy.getAddress());
-                changed.setFunction(compiledCode, UnidbgPointer.pointer(emulator, function));
+                env.setField(object.reference, false, artMethod, 'J', copy.getAddress());
             });
             return null;
         });
+    }
+
+    /**
+     * Lets a method call each one that it uses, also those that its compiled code has inlined.
+     *
+     * @param method a <code>java.lang.reflect.Executable</code>
+     * @return false for a method without code of its own
+     */
+    boolean deoptimize(ArtObject method) {
+        return run(() -> {
+            ArtMethod changed = toArtMethod(env.fromReflectedMethod(method.reference));
+            boolean hasCode = changed.hasCode();
+            if (hasCode) {
+                changeMethods(() -> changed.interpret(compiledCode));
+            }
+            return hasCode;
+        });
+    }
+
+    /**
+     * @return the code that the method has in a file of the system, 0 for none
+     */
+    long getSystemCode(UnidbgPointer method) {
+        return call(library, "_ZN3art9ArtMethod21GetOatMethodQuickCodeENS_11PointerSizeE", method, POINTER_SIZE).longValue();
+    }
+
+    /**
+     * JNI would run it to find it.
+     *
+     * @return where the runtime has the static initializer of a class, 0 for one that has none
+     */
+    long findInitializer(ArtObject type) {
+        long methods = type.getField("methods:J");
+        int direct = type.<Short>getField("virtualMethodsOffset:S"); // the other ones come after them
+        for (int i = 0; i < direct; i++) {
+            ArtMethod method = toArtMethod(ArtMethod.getAddress(methods, i));
+            if (method.isInitializer()) {
+                return method.getAddress();
+            }
+        }
+        return 0;
     }
 
     /**
