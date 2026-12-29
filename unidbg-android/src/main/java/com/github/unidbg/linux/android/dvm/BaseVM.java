@@ -633,6 +633,16 @@ public abstract class BaseVM implements VM, DvmClassFactory {
     }
 
     @Override
+    public final List<String> getApkPaths() {
+        return installedApp.getApkPaths();
+    }
+
+    @Override
+    public final String getLibraryDirectory() {
+        return installedApp.getLibraryDirectory();
+    }
+
+    @Override
     public LibraryFile findLibrary(String soName) {
         if (apk == null) {
             throw new UnsupportedOperationException("There is no APK to find " + soName + " in");

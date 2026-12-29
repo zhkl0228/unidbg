@@ -33,7 +33,7 @@ public abstract class AppBuilder<T extends NewFileIO, B extends AppBuilder<T, B>
     }
 
     @SuppressWarnings("unchecked")
-    private B self() {
+    protected final B self() {
         return (B) this;
     }
 

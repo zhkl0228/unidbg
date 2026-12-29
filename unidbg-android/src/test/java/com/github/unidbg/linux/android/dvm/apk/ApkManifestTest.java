@@ -23,6 +23,7 @@ public class ApkManifestTest {
         assertEquals(7, apk.getVersionCode());
         assertEquals("1.2.3", apk.getVersionName());
         assertTrue(apk.getManifestXml().contains("com.github.unidbg.noresources"));
+        assertEquals(34, apk.getTargetSdkVersion());
         assertEquals(40, apk.getFileData("resources.arsc").length);
     }
 
@@ -32,6 +33,7 @@ public class ApkManifestTest {
         assertEquals("com.github.unidbg.noresources", apk.getPackageName());
         assertEquals(0, apk.getVersionCode());
         assertNull(apk.getVersionName());
+        assertEquals(1, apk.getTargetSdkVersion()); // it tells of no version of Android at all
     }
 
     @Test

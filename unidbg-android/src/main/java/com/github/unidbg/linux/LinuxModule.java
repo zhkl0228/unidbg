@@ -272,6 +272,45 @@ public class LinuxModule extends Module {
         return list;
     }
 
+    private LinkerNamespace namespace;
+    private LinuxModule groupRoot;
+    private boolean global;
+
+    void setNamespace(LinkerNamespace namespace) {
+        this.namespace = namespace;
+    }
+
+    /**
+     * @return null for a library of the system
+     */
+    LinkerNamespace getNamespace() {
+        return namespace;
+    }
+
+    /**
+     * @param root the library that this one was loaded with, which is there first
+     */
+    void setGroupRoot(LinuxModule root) {
+        if (groupRoot == null) {
+            groupRoot = root;
+        }
+    }
+
+    LinuxModule getGroupRoot() {
+        return groupRoot;
+    }
+
+    /**
+     * Has the symbols for every library of its namespace.
+     */
+    void setGlobal() {
+        global = true;
+    }
+
+    boolean isGlobal() {
+        return global;
+    }
+
     private boolean permanent;
     private boolean unused;
 
@@ -303,6 +342,14 @@ public class LinuxModule extends Module {
         info.setPointer(8, threadLocalSegment == null ? null : loader.getThreadLocals().findBlock(threadLocalSegment));
     }
 
+    /**
+     * @return the path that the linker knows the library by
+     */
+    String getLinkerPath(Emulator<?> emulator) {
+        LibraryFile file = getLibraryFile();
+        return file instanceof GuestLibraryFile ? file.getPath() : file != null ? file.getMapRegionName() : "/system/" + (emulator.is64Bit() ? "lib64/" : "lib/") + name;
+    }
+
     private UnidbgPointer pathMemory;
 
     /**
@@ -313,8 +360,7 @@ public class LinuxModule extends Module {
             return createPathMemory(emulator.getSvcMemory());
         }
         if (pathMemory == null) {
-            LibraryFile file = getLibraryFile();
-            String path = file instanceof GuestLibraryFile ? file.getPath() : file != null ? file.getMapRegionName() : "/system/" + (emulator.is64Bit() ? "lib64/" : "lib/") + name;
+            String path = getLinkerPath(emulator);
             byte[] data = (path + '\0').getBytes(StandardCharsets.UTF_8);
             pathMemory = emulator.getSvcMemory().allocate(data.length, "LinuxModule.path: " + path);
             pathMemory.write(data);

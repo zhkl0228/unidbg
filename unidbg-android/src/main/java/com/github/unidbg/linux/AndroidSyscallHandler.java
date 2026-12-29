@@ -2609,7 +2609,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return 0;
     }
 
-    private static final int X_OK = 1;
+    private static final int X_OK = 1, W_OK = 2;
 
     protected int faccessat(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
@@ -2618,7 +2618,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     /**
-     * The guest is root, who may read and write any file, but execute only one that somebody may.
+     * The guest is root, who may read and write any file, but execute only one that somebody may. What cannot be opened for writing, as
+     * the files of an app that the system has installed, is no different here.
      */
     protected final int faccessat(Emulator<AndroidFileIO> emulator, String path, int mode) {
         FileResult<AndroidFileIO> result = lookup(emulator, path);
@@ -2627,6 +2628,12 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             Inode inode = result.io.getInode(emulator);
             if (inode != null && inode.isNotExecutable()) {
                 ret = -UnixEmulator.EACCES;
+            }
+        }
+        if (ret == 0 && (mode & W_OK) != 0 && !(result.io instanceof FifoFileIO)) {
+            FileResult<AndroidFileIO> writable = resolve(emulator, path, IOConstants.O_WRONLY);
+            if (writable != null && !writable.isSuccess() && (writable.errno == UnixEmulator.EACCES || writable.errno == UnixEmulator.EROFS)) {
+                ret = -writable.errno;
             }
         }
         log("faccessat path=" + path + ", mode=" + mode + ", ret=" + ret, emulator, ret != 0);

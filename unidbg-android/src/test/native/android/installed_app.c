@@ -62,7 +62,7 @@ int files() {
   void *end = mmap(NULL, status.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
   result += 10 * (end != MAP_FAILED && memmem(end, status.st_size, "PK\5\6", 4) != NULL);
   close(fd);
-  result += 100 * (fails(BASE, O_RDWR, EACCES) && fails(LIBRARIES "libinstalled_app.so", O_WRONLY | O_TRUNC, EACCES));
+  result += 100 * (fails(BASE, O_RDWR, EACCES) && fails(LIBRARIES "libinstalled_app.so", O_WRONLY | O_TRUNC, EACCES) && access(BASE, R_OK) == 0 && access(BASE, W_OK) == -1 && errno == EACCES);
   result += 1000 * (fails(APP "split_other.apk", O_RDONLY, ENOENT) && fails(LIBRARIES "libother.so", O_RDONLY, ENOENT));
   result += 10000 * (starts_with(LIBRARIES "libinstalled_app.so", "\177ELF") && starts_with(LIBRARIES "libinit_steps.so", "\177ELF"));
   return result;

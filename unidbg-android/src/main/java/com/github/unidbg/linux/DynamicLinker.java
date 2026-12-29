@@ -10,6 +10,7 @@ import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.spi.LibraryFile;
+import com.sun.jna.Pointer;
 import org.apache.commons.io.FilenameUtils;
 
 import java.io.IOException;
@@ -53,14 +54,130 @@ public final class DynamicLinker {
         return sdk != 0 && sdk < ANDROID_5;
     }
 
+    private final List<LinkerNamespace> namespaces = new ArrayList<>(Collections.singletonList(null)); // that of the system
+    private LinkerNamespace anonymous; // for code that belongs to no library
+
+    private static final int NAMESPACE_EXEMPT = 0x8000000, NAMESPACE_ANONYMOUS = 0x10000000;
+
     /**
-     * Takes a reference to a library, which it loads if need be.
+     * What an app that targets Android 6 or older gets from the system, although it is not for apps.
+     */
+    private static final String EXEMPT_LIBRARIES = "libandroid_runtime.so:libbinder.so:libcrypto.so:libcutils.so:libexpat.so:libgui.so:libmedia.so:"
+            + "libnativehelper.so:libsqlite.so:libssl.so:libstagefright.so:libui.so:libutils.so";
+
+    /**
+     * Makes a namespace, see {@link LinkerNamespace}.
+     *
+     * @return what native code calls it
+     */
+    public int createNamespace(String name, String libraryPath, String defaultPath, long type, String permittedPath) {
+        if ((type & ~(LinkerNamespace.ISOLATED | NAMESPACE_EXEMPT | NAMESPACE_ANONYMOUS)) != 0) { // as a shared one, which has the libraries of its parent
+            throw new UnsupportedOperationException("android_create_namespace name=" + name + ", libraryPath=" + libraryPath + ", defaultPath=" + defaultPath + ", type=0x" + Long.toHexString(type) + ", permittedPath=" + permittedPath);
+        }
+        LinkerNamespace namespace = new LinkerNamespace(name, (type & LinkerNamespace.ISOLATED) != 0, libraryPath, defaultPath, permittedPath);
+        namespaces.add(namespace);
+        if ((type & NAMESPACE_EXEMPT) != 0) {
+            namespace.link(null, EXEMPT_LIBRARIES);
+        }
+        if ((type & NAMESPACE_ANONYMOUS) != 0) {
+            anonymous = namespace;
+        }
+        return namespaces.size();
+    }
+
+    /**
+     * @return what native code calls the namespace of the system and of its modules
+     */
+    public int getSystemNamespace() {
+        return 1;
+    }
+
+    /**
+     * Lets the libraries of one namespace use some of another.
+     *
+     * @param to        0 for that of the system
+     * @param libraries their names
+     */
+    public void linkNamespaces(int from, int to, String libraries) {
+        getNamespace(from).link(to == 0 ? null : getNamespace(to), libraries);
+    }
+
+    LinkerNamespace getNamespace(int handle) {
+        return namespaces.get(handle - 1);
+    }
+
+    /**
+     * Where a library is: in memory already, or in a file.
+     */
+    private static final class Found {
+
+        private final LinuxModule loaded;
+        private final LibraryFile file;
+        private final LinkerNamespace namespace;
+
+        /**
+         * @param file null when there is no such library, unless it is loaded
+         */
+        Found(LinuxModule loaded, LibraryFile file, LinkerNamespace namespace) {
+            this.loaded = loaded;
+            this.file = file;
+            this.namespace = namespace;
+        }
+    }
+
+    /**
+     * Takes a reference to a library for native code, which it loads if need be. The caller calls the init functions.
+     *
+     * @param info   android_dlextinfo, null for none
+     * @param caller the address of the code that asks
+     * @throws LinkerException when there is no such library
+     */
+    public LinuxModule open(String name, int flags, Pointer info, long caller) throws LinkerException {
+        LinuxModule module = (LinuxModule) loader.findModuleByAddress(caller);
+        LoadOptions options = LoadOptions.read(emulator, info, this);
+        return open(name, flags, options.hasNamespace() ? options : options.in(module == null ? anonymous : module.getNamespace()), module == null ? "(unknown)" : module.getLinkerPath(emulator), false);
+    }
+
+    /**
+     * Takes a reference to a library of the system, which it loads if need be.
      *
      * @param callInit whether to call the init functions: the caller does otherwise
      * @throws LinkerException when there is no such library
      */
-    public LinuxModule open(String name, int flags, LoadOptions options, boolean callInit) throws LinkerException {
+    LinuxModule open(String name, boolean callInit) throws LinkerException {
+        return open(name, 0, LoadOptions.NONE, "(unknown)", callInit);
+    }
+
+    private LinuxModule open(String name, int flags, LoadOptions options, String caller, boolean callInit) throws LinkerException {
         checkFlags(flags);
+        Found found = options.namespace == null ? find(name, options) : find(options.namespace, name, options, caller);
+        if (found.loaded != null) {
+            found.loaded.addReferenceCount();
+            return found.loaded;
+        }
+        if (found.file == null) {
+            throw new LinkerException("library \"" + name + "\" not found");
+        }
+        if (found.file instanceof GuestLibraryFile) {
+            checkHeader((GuestLibraryFile) found.file);
+        }
+        if ((flags & RTLD_NOLOAD) != 0) {
+            throw new LinkerException("library \"" + name + "\" wasn't loaded and RTLD_NOLOAD prevented it");
+        }
+        LinuxModule module = loader.loadLibrary(found.file, options.in(found.namespace), callInit);
+        if ((flags & (RTLD_NODELETE | getGlobalFlag())) != 0) {
+            module.setPermanent();
+        }
+        if ((flags & getGlobalFlag()) != 0) {
+            module.setGlobal();
+        }
+        return module;
+    }
+
+    /**
+     * Looks for a library in the namespace of the system.
+     */
+    private Found find(String name, LoadOptions options) throws LinkerException {
         LinuxModule loaded = findLoaded(name);
         LibraryFile file = null;
         if (loaded == null) {
@@ -73,24 +190,114 @@ public final class DynamicLinker {
                 file = loaded == null ? findLibrary(name) : null;
             }
         }
-        if (loaded != null) {
-            loaded.addReferenceCount();
-            return loaded;
+        return new Found(loaded, file, null);
+    }
+
+    /**
+     * Looks for a library in a namespace, and then in those that it is linked to.
+     *
+     * @param user the path of the library that needs it
+     */
+    private Found find(LinkerNamespace namespace, String name, LoadOptions options, String user) throws LinkerException {
+        if (!isPath(name)) {
+            LinuxModule loaded = findLoaded(namespace, name);
+            if (loaded != null) {
+                return new Found(loaded, null, namespace);
+            }
         }
-        if (file == null) {
-            throw new LinkerException("library \"" + name + "\" not found");
+        GuestLibraryFile opened = options.isFromDescriptor() ? readLibrary(name, options) : openLibrary(namespace, name);
+        if (opened != null) {
+            LinuxModule same = options.isForced() ? null : findSame(namespace, opened);
+            if (same == null && !namespace.isAccessible(opened.getPath()) && !opened.getPath().startsWith("/memfd:")) {
+                throw new LinkerException("library \"" + name + "\" needed or dlopened by \"" + user + "\" is not accessible for the namespace \"" + namespace + "\"");
+            }
+            return new Found(same, opened, namespace);
         }
-        if (file instanceof GuestLibraryFile) {
-            checkHeader((GuestLibraryFile) file);
+        for (LinkerNamespace linked : namespace.getLinks()) {
+            if (namespace.canUse(linked, name)) {
+                Found found = linked == null ? find(name, options) : new Found(null, openLibrary(linked, name), linked);
+                if (found.loaded != null || found.file != null) {
+                    return found;
+                }
+            }
         }
-        if ((flags & RTLD_NOLOAD) != 0) {
-            throw new LinkerException("library \"" + name + "\" wasn't loaded and RTLD_NOLOAD prevented it");
+        return new Found(null, null, namespace);
+    }
+
+    /**
+     * @return the library with the name that those of the namespace find, null when none is loaded
+     */
+    private LinuxModule findLoaded(LinkerNamespace namespace, String name) {
+        LinuxModule linked = null;
+        for (LinuxModule module : loader.getModules()) {
+            if (module.name.equals(name) && namespace.canUse(module)) {
+                if (module.getNamespace() == namespace) {
+                    return module;
+                }
+                linked = linked == null ? module : linked;
+            }
         }
-        LinuxModule module = loader.loadLibrary(file, options, callInit);
-        if ((flags & (RTLD_NODELETE | getGlobalFlag())) != 0) {
-            module.setPermanent();
+        return linked;
+    }
+
+    /**
+     * @param path of the library in the guest
+     * @return null when it is not loaded
+     */
+    public Module findModule(String path) {
+        for (LinuxModule module : loader.getModules()) {
+            if (path.equals(module.getLinkerPath(emulator))) {
+                return module;
+            }
         }
-        return module;
+        return null;
+    }
+
+    private GuestLibraryFile openLibrary(LinkerNamespace namespace, String name) throws LinkerException {
+        if (isPath(name)) {
+            return openLibrary(name);
+        }
+        for (String directory : namespace.getDirectories()) {
+            GuestLibraryFile library = openLibrary(directory + "/" + name);
+            if (library != null) {
+                return library;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @return the library of a namespace that is loaded from the file already, null without one
+     */
+    private LinuxModule findSame(LinkerNamespace namespace, GuestLibraryFile opened) {
+        for (LinuxModule module : loader.getModules()) {
+            if (namespace.canUse(module) && isSame(module, opened)) {
+                return module;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isSame(LinuxModule module, GuestLibraryFile opened) {
+        LibraryFile file = module.getLibraryFile();
+        return file instanceof GuestLibraryFile ? ((GuestLibraryFile) file).isSame(opened) : file != null && file.getPath().equals(opened.getPath()) && opened.getOffset() == 0;
+    }
+
+    /**
+     * Loads a library of the namespace for another one that needs it, unless it is loaded already.
+     *
+     * @param user the path of the other one
+     * @throws LinkerException when there is no such library
+     */
+    LinuxModule loadNeeded(LinkerNamespace namespace, String name, String user) throws IOException {
+        Found found = find(namespace, name, LoadOptions.NONE, user);
+        if (found.loaded != null) {
+            return found.loaded;
+        }
+        if (found.file == null) {
+            throw new LinkerException("library \"" + name + "\" not found: needed by " + user + " in namespace " + namespace);
+        }
+        return loader.loadInternal(found.file, LoadOptions.NONE.in(found.namespace));
     }
 
     private int getGlobalFlag() {
@@ -194,12 +401,11 @@ public final class DynamicLinker {
     }
 
     /**
-     * @return the library that is loaded from the file already, null without one
+     * @return the library of the system that is loaded from the file already, null without one
      */
     private LinuxModule findSame(GuestLibraryFile opened) {
         for (LinuxModule module : loader.getModules()) {
-            LibraryFile file = module.getLibraryFile();
-            if (file instanceof GuestLibraryFile ? ((GuestLibraryFile) file).isSame(opened) : file != null && file.getPath().equals(opened.getPath()) && opened.getOffset() == 0) {
+            if (module.getNamespace() == null && isSame(module, opened)) {
                 return module;
             }
         }
@@ -266,6 +472,21 @@ public final class DynamicLinker {
     }
 
     /**
+     * @return whether a library of the namespace needs it, or it is one of them itself
+     */
+    private boolean isVisible(LinkerNamespace namespace, LinuxModule library) {
+        if (library.getNamespace() == namespace) {
+            return true;
+        }
+        for (LinuxModule module : loader.getModules()) {
+            if (module.getNamespace() == namespace && module.getNeededLibraries().contains(library)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Gives a reference to a library back.
      *
      * @return the libraries that nobody needs any longer, in the order in which their destructors are called before all are
@@ -291,6 +512,15 @@ public final class DynamicLinker {
         for (Module library : needed) {
             release((LinuxModule) library, unused);
         }
+    }
+
+    /**
+     * Gives a reference to a library back before its init functions have run.
+     */
+    void discard(Module library) {
+        List<LinuxModule> unused = new ArrayList<>();
+        release((LinuxModule) library, unused);
+        unused.forEach(loader::unload);
     }
 
     /**
@@ -321,11 +551,15 @@ public final class DynamicLinker {
     public Symbol findSymbol(long handle, String name, String version, long caller) {
         long next = emulator.is64Bit() ? -1 : -2;
         if ((emulator.is64Bit() ? handle : (int) handle) != next) {
-            return loader.dlsym(handle, name, version);
+            LinuxModule user = handle == next + 1 ? (LinuxModule) loader.findModuleByAddress(caller) : null; // of RTLD_DEFAULT
+            return user != null && user.getNamespace() != null ? findInNamespace(user, name, version, false) : loader.dlsym(handle, name, version);
         }
         LinuxModule module = (LinuxModule) loader.findModuleByAddress(caller);
         if (module == null) {
             return null;
+        }
+        if (module.getNamespace() != null) {
+            return findInNamespace(module, name, version, true);
         }
         Symbol symbol = findInTree(module, name, version, module);
         for (LinuxModule other : loader.getModules()) {
@@ -337,6 +571,23 @@ public final class DynamicLinker {
     }
 
     /**
+     * Looks in the libraries of a namespace that are there for all of them, and then in those that were loaded together with the caller.
+     *
+     * @param next whether to look only behind the caller
+     */
+    private Symbol findInNamespace(LinuxModule caller, String name, String version, boolean next) {
+        boolean skipped = next;
+        for (LinuxModule module : loader.getModules()) {
+            Symbol symbol = skipped || !module.isGlobal() || module.getNamespace() != caller.getNamespace() ? null : module.findSymbol(name, version);
+            if (symbol != null) {
+                return loader.callHooks(symbol, name);
+            }
+            skipped &= module != caller;
+        }
+        return loader.callHooks(findInTree(caller.getGroupRoot(), name, version, next ? caller : null), name);
+    }
+
+    /**
      * Looks in a library, and since Android 5 in what it needs as well.
      */
     Symbol findInLibrary(LinuxModule module, String name, String version) {
@@ -344,17 +595,17 @@ public final class DynamicLinker {
     }
 
     /**
-     * Goes breadth first.
+     * Goes breadth first. What a library of the system needs is not there for those of another namespace.
      *
      * @param except a library to leave out, null for none
      */
-    private static Symbol findInTree(LinuxModule root, String name, String version, LinuxModule except) {
+    private Symbol findInTree(LinuxModule root, String name, String version, LinuxModule except) {
         Queue<LinuxModule> queue = new ArrayDeque<>();
         Set<LinuxModule> seen = new HashSet<>();
         queue.add(root);
         while (!queue.isEmpty()) {
             LinuxModule module = queue.remove();
-            if (!seen.add(module)) {
+            if (!seen.add(module) || root.getNamespace() != null && !isVisible(root.getNamespace(), module)) {
                 continue;
             }
             Symbol symbol = module == except ? null : module.findSymbol(name, version);

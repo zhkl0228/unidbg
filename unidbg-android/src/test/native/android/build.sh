@@ -50,3 +50,4 @@ build static_program.mk sdk33_static.mk
 build installed_app.mk sdk19.mk
 build thread_locals.mk sdk29.mk
 build android16.mk sdk33.mk
+build namespaces.mk sdk33.mk

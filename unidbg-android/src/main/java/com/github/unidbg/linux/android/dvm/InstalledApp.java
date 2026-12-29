@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * The files of the app where the system has installed it: its APKs, and the libraries that it takes out of them. What a
@@ -52,6 +53,13 @@ final class InstalledApp implements IOResolver<AndroidFileIO> {
 
     String getBasePath() {
         return getDirectory() + "/" + BASE;
+    }
+
+    /**
+     * @return the APKs, that of the app itself first
+     */
+    List<String> getApkPaths() {
+        return getApks().keySet().stream().map(name -> getDirectory() + "/" + name).collect(Collectors.toList());
     }
 
     String getLibraryDirectory() {

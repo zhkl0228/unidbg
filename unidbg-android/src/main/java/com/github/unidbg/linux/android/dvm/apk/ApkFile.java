@@ -68,6 +68,19 @@ class ApkFile implements Apk {
     }
 
     @Override
+    public int getTargetSdkVersion() {
+        return getTargetSdkVersion(getApkMeta());
+    }
+
+    /**
+     * Without it that is the oldest version the app runs on, and without that one the first there was.
+     */
+    static int getTargetSdkVersion(ApkMeta meta) {
+        String version = meta.getTargetSdkVersion() == null ? meta.getMinSdkVersion() : meta.getTargetSdkVersion();
+        return version == null ? 1 : Integer.parseInt(version);
+    }
+
+    @Override
     public String getManifestXml() {
         try (ManifestParser apkFile = new ManifestParser(this.apkFile)) {
             return apkFile.getManifestXml();

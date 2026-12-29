@@ -13,9 +13,11 @@ import java.util.Map;
 /**
  * The libnetd_client.so that libc.so loads when it starts. Since Android 10 that connects to the service which resolves
  * names, without it libc.so asks DNS servers itself, which the process does not know. The rest of the library is about the
- * network that a socket belongs to.
+ * network that a socket belongs to. The libraries that come with unidbg are without it, and those of a whole system have it.
  */
 class NetdClient extends VirtualModule<Void> {
+
+    static final String NAME = "libnetd_client.so";
 
     /**
      * Each gets the address of the function of libc.so that it may replace.
@@ -25,7 +27,7 @@ class NetdClient extends VirtualModule<Void> {
     private static final byte[] SERVICE = "/dev/socket/dnsproxyd".getBytes(StandardCharsets.UTF_8);
 
     NetdClient(Emulator<?> emulator) {
-        super(emulator, "libnetd_client.so");
+        super(emulator, NAME);
     }
 
     @Override

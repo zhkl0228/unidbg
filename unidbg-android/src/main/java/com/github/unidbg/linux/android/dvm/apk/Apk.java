@@ -13,6 +13,11 @@ public interface Apk {
 
     String getManifestXml();
 
+    /**
+     * @return the version of Android that the app is made for, which the system behaves like in some ways
+     */
+    int getTargetSdkVersion();
+
     byte[] openAsset(String fileName);
 
     CertificateMeta[] getSignatures();

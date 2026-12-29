@@ -26,6 +26,20 @@ public class ArmLD64 extends AndroidLD {
     }
 
     @Override
+    Svc createEmptyFunction(String name) {
+        return new Arm64Svc() {
+            @Override
+            public UnidbgPointer onRegister(SvcMemory svcMemory, int svcNumber) {
+                return writeCode(svcMemory, name, ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(0xd65f03c0 /* ret */).array());
+            }
+            @Override
+            public long handle(Emulator<?> emulator) {
+                throw new UnsupportedOperationException(name);
+            }
+        };
+    }
+
+    @Override
     Svc createCallingSvc(String name, CallingFunction function, boolean untilResult) {
         return new Arm64Svc() {
             @Override

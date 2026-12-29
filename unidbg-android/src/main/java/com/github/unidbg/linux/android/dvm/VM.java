@@ -8,6 +8,7 @@ import com.sun.jna.Pointer;
 import net.dongliu.apk.parser.bean.CertificateMeta;
 
 import java.io.File;
+import java.util.List;
 
 @SuppressWarnings("unused")
 public interface VM {
@@ -63,6 +64,16 @@ public interface VM {
     DalvikModule loadLibrary(File elfFile, boolean forceCallInit);
 
     LibraryFile findLibrary(String soName);
+
+    /**
+     * @return where the guest finds the APKs of the app, that of the app itself first. There are none without a package name
+     */
+    List<String> getApkPaths();
+
+    /**
+     * @return where the guest finds the libraries of the app
+     */
+    String getLibraryDirectory();
 
     int addLocalObject(DvmObject<?> object);
     int addGlobalObject(DvmObject<?> object);

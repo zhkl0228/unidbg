@@ -40,6 +40,12 @@ class ApkDir implements Apk {
     }
 
     @Override
+    public int getTargetSdkVersion() {
+        parseManifest();
+        return ApkFile.getTargetSdkVersion(apkMeta);
+    }
+
+    @Override
     public String getManifestXml() {
         parseManifest();
         return manifestXml;

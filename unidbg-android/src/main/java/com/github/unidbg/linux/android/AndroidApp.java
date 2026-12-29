@@ -1,12 +1,9 @@
 package com.github.unidbg.linux.android;
 
 import com.github.unidbg.AbstractApp;
-import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.AndroidEmulator;
-import com.github.unidbg.AppBuilder;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.linux.AndroidFileIO;
-import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.linux.android.dvm.AbstractJni;
 import com.github.unidbg.linux.android.dvm.DalvikModule;
 import com.github.unidbg.linux.android.dvm.DvmObject;
@@ -14,8 +11,6 @@ import com.github.unidbg.linux.android.dvm.Jni;
 import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.linux.android.dvm.apk.Apk;
 import com.github.unidbg.linux.android.dvm.apk.ApkFactory;
-import com.github.unidbg.memory.SvcMemory;
-import com.github.unidbg.unix.UnixSyscallHandler;
 import com.github.unidbg.virtualmodule.android.AndroidModule;
 import com.github.unidbg.virtualmodule.android.JniGraphics;
 
@@ -63,16 +58,10 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
      * The process has the package name of the APK or the name of the ELF file, and so has the root directory, in
      * <code>~/.unidbg/rootfs</code>.
      */
-    public static final class Builder extends AppBuilder<AndroidFileIO, Builder> {
-
-        /**
-         * The apps that come after those of the system get numbers like this one: it is u0_a100.
-         */
-        private static final int APP_UID = 10100;
+    public static final class Builder extends AndroidAppBuilder<Builder> {
 
         private Integer sdk;
         private Boolean is64Bit;
-        private Integer uid;
 
         private Builder(File file) {
             super(file);
@@ -95,41 +84,17 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
             return this;
         }
 
-        /**
-         * The user that the process is: by default an app for an APK, and root for an ELF file. From 10000 on it is an app, see
-         * {@link AndroidSyscallHandler#setUser}.
-         */
-        public Builder setUid(int uid) {
-            this.uid = uid;
-            return this;
-        }
-
         public AndroidApp open() {
             ByteBuffer header = file.isDirectory() ? null : readHeader(EI_CLASS + 1);
             boolean isApk = header == null || isZip(header);
             Apk apk = isApk ? ApkFactory.createApk(file) : null;
-            String name = isApk ? apk.getPackageName() : file.getName();
-            if (processName == null) {
-                processName = name;
-            }
-            if (rootDir == null) {
-                rootDir = AbstractEmulator.getRootDir(name);
-            }
             if (is64Bit == null) {
                 is64Bit = isApk ? hasLibraries64(apk) : header.get(EI_CLASS) == ELFCLASS64;
             }
             if (sdk == null) {
                 sdk = is64Bit ? 36 : 23;
             }
-            AndroidEmulator emulator = is64Bit ? createEmulator64() : createEmulator32();
-            emulator.getMemory().setLibraryResolver(new AndroidResolver(sdk));
-            if (uid == null) {
-                uid = isApk ? APP_UID : 0;
-            }
-            ((AndroidSyscallHandler) emulator.getSyscallHandler()).setUser(emulator, uid);
-            if (isApk) { // what the system does before the app starts
-                emulator.getFileSystem().mkdir("/data/user/0/" + name, sdk < 28 ? 0751 : 0700);
-            }
+            AndroidEmulator emulator = createEmulator(isApk ? apk.getPackageName() : file.getName(), isApk, is64Bit, new AndroidResolver(sdk));
             VM vm = emulator.createDalvikVM(isApk ? file : null);
             new AndroidModule(emulator, vm).register(emulator.getMemory());
             new JniGraphics(emulator, vm).register(emulator.getMemory());
@@ -163,24 +128,6 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
 
         private static boolean hasDirectory(Apk apk, String path) {
             return !apk.list(path).isEmpty();
-        }
-
-        private AndroidEmulator createEmulator64() {
-            return new AndroidARM64Emulator(processName, rootDir, backendFactories) {
-                @Override
-                protected UnixSyscallHandler<AndroidFileIO> createSyscallHandler(SvcMemory svcMemory) {
-                    return syscallHandlerFactory == null ? super.createSyscallHandler(svcMemory) : syscallHandlerFactory.apply(svcMemory);
-                }
-            };
-        }
-
-        private AndroidEmulator createEmulator32() {
-            return new AndroidARMEmulator(processName, rootDir, backendFactories) {
-                @Override
-                protected UnixSyscallHandler<AndroidFileIO> createSyscallHandler(SvcMemory svcMemory) {
-                    return syscallHandlerFactory == null ? super.createSyscallHandler(svcMemory) : syscallHandlerFactory.apply(svcMemory);
-                }
-            };
         }
 
     }

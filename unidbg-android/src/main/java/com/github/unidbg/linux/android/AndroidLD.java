@@ -12,7 +12,6 @@ import com.github.unidbg.linux.BionicLinker;
 import com.github.unidbg.linux.DynamicLinker;
 import com.github.unidbg.linux.LinkerException;
 import com.github.unidbg.linux.LinuxModule;
-import com.github.unidbg.linux.LoadOptions;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.Dlfcn;
@@ -29,7 +28,8 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * The functions of libdl.so, which the linker of Android implements. The subclasses have the instructions for them.
+ * The functions of libdl.so and libdl_android.so, which the linker of Android implements. The subclasses have the instructions
+ * for them.
  */
 abstract class AndroidLD extends Dlfcn {
 
@@ -134,13 +134,18 @@ abstract class AndroidLD extends Dlfcn {
     abstract Svc createSvc(Function function);
 
     /**
+     * A function that does nothing, without a call of Java.
+     */
+    abstract Svc createEmptyFunction(String name);
+
+    /**
      * @param untilResult whether the first function that does not return 0 is the last one, whose result it returns
      */
     abstract Svc createCallingSvc(String name, CallingFunction function, boolean untilResult);
 
     @Override
     public final long hook(SvcMemory svcMemory, String libraryName, String symbolName, long old) {
-        if (!"libdl.so".equals(libraryName)) {
+        if (!"libdl.so".equals(libraryName) && !"libdl_android.so".equals(libraryName)) {
             return 0;
         }
         if (log.isDebugEnabled()) {
@@ -161,9 +166,9 @@ abstract class AndroidLD extends Dlfcn {
             case "__loader_remove_thread_local_dtor":
                 return createCallingSvc(symbolName, this::removeThreadLocalDestructor, false);
             case "dlopen":
-                return createCallingSvc(symbolName, (emulator, calls) -> dlopen(emulator, calls, LoadOptions.NONE, 2), false);
+                return createCallingSvc(symbolName, (emulator, calls) -> dlopen(emulator, calls, null, 2), false);
             case "android_dlopen_ext":
-                return createCallingSvc(symbolName, this::android_dlopen_ext, false);
+                return createCallingSvc(symbolName, (emulator, calls) -> dlopen(emulator, calls, emulator.getContext().getPointerArg(2), 3), false);
             case "dladdr":
                 return createSvc(AndroidLD::dladdr);
             case "dlsym":
@@ -177,17 +182,71 @@ abstract class AndroidLD extends Dlfcn {
             case "__aeabi_read_tp": // of libc.so too, 32-bit code finds the thread pointer with it
                 return createSvc(emulator -> emulator.getBackend().reg_read(ArmConst.UC_ARM_REG_C13_C0_3).longValue());
             case "android_get_application_target_sdk_version":
-                return createSvc(AndroidLD::getTargetSdk);
+                return createSvc(this::getTargetSdk);
+            case "android_set_application_target_sdk_version":
+                return createSvc(this::setTargetSdk);
+            case "android_get_LD_LIBRARY_PATH":
+                return createSvc(AndroidLD::getLibraryPath);
+            case "android_get_exported_namespace":
+                return createSvc(emulator -> getLinker(emulator).getSystemNamespace());
+            case "android_create_namespace":
+                return createSvc(AndroidLD::createNamespace);
+            case "android_link_namespaces":
+                return createSvc(AndroidLD::linkNamespaces);
+            case "android_handle_signal": // of a fault that has to do with the pages of a library
+                return createSvc(emulator -> 0);
+            case "__cfi_slowpath": // Control flow integrity: whether a function of another library may be called there
+            case "__cfi_slowpath_diag":
+                return createEmptyFunction(symbolName);
             default:
                 return null;
         }
+    }
+
+    private static long createNamespace(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        String name = context.getPointerArg(0).getString(0);
+        String libraryPath = getString(context, 1), defaultPath = getString(context, 2), permittedPath = getString(context, 4);
+        log.debug("android_create_namespace name={}, libraryPath={}, defaultPath={}, permittedPath={}", name, libraryPath, defaultPath, permittedPath);
+        return getLinker(emulator).createNamespace(name, libraryPath, defaultPath, context.getLongArg(3), permittedPath);
+    }
+
+    private static String getString(RegisterContext context, int index) {
+        Pointer pointer = context.getPointerArg(index);
+        return pointer == null ? null : pointer.getString(0);
+    }
+
+    private static long linkNamespaces(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        String libraries = context.getPointerArg(2).getString(0);
+        log.debug("android_link_namespaces from={}, to={}, libraries={}", context.getIntArg(0), context.getIntArg(1), libraries);
+        getLinker(emulator).linkNamespaces(context.getIntArg(0), context.getIntArg(1), libraries);
+        return 1;
+    }
+
+    private int targetSdk; // 0 until the guest sets it
+
+    private long setTargetSdk(Emulator<?> emulator) {
+        targetSdk = emulator.getContext().getIntArg(0);
+        return 0;
+    }
+
+    /**
+     * There are no other directories than those of the {@link com.github.unidbg.LibraryResolver}.
+     */
+    private static long getLibraryPath(Emulator<?> emulator) {
+        emulator.getContext().getPointerArg(0).setString(0, "");
+        return 0;
     }
 
     /**
      * An app that targets the version it runs on gets everything that the libraries do for such. Those of the older ones do not
      * look at it.
      */
-    private static long getTargetSdk(Emulator<?> emulator) {
+    private long getTargetSdk(Emulator<?> emulator) {
+        if (targetSdk != 0) {
+            return targetSdk;
+        }
         int sdk = ((AndroidSyscallHandler) emulator.getSyscallHandler()).getSdk();
         return sdk == BionicLinker.SDK ? sdk : 0;
     }
@@ -205,32 +264,23 @@ abstract class AndroidLD extends Dlfcn {
         return module != null && "libdl.so".equals(module.name) ? context.getLongArg(index) : context.getLR();
     }
 
-    private long android_dlopen_ext(Emulator<?> emulator, Calls calls) {
-        LoadOptions options;
-        try {
-            options = LoadOptions.read(emulator, emulator.getContext().getPointerArg(2));
-        } catch (LinkerException e) {
-            setError("dlopen failed: " + e.getMessage());
-            return 0;
-        }
-        return dlopen(emulator, calls, options, 3);
-    }
-
     /**
+     * @param info        android_dlextinfo, null for none
      * @param callerIndex see {@link #getCaller}
      */
-    private long dlopen(Emulator<?> emulator, Calls calls, LoadOptions options, int callerIndex) {
+    private long dlopen(Emulator<?> emulator, Calls calls, Pointer info, int callerIndex) {
         RegisterContext context = emulator.getContext();
         Pointer path = context.getPointerArg(0);
         int flags = context.getIntArg(1);
+        long caller = getCaller(emulator, callerIndex);
 
         String filename;
         if (path == null) {
-            Module caller = emulator.getMemory().findModuleByAddress(getCaller(emulator, callerIndex));
-            if (caller == null) {
+            Module module = emulator.getMemory().findModuleByAddress(caller);
+            if (module == null) {
                 throw new UnsupportedOperationException();
             }
-            filename = caller.name;
+            filename = module.name;
         } else {
             filename = path.getString(0);
         }
@@ -238,7 +288,7 @@ abstract class AndroidLD extends Dlfcn {
 
         LinuxModule module;
         try {
-            module = getLinker(emulator).open(filename, flags, options, false);
+            module = getLinker(emulator).open(filename, flags, info, caller);
         } catch (LinkerException e) {
             if ("libnetd_client.so".equals(filename)) {
                 log.debug("dlopen failed: {}", e.getMessage());
