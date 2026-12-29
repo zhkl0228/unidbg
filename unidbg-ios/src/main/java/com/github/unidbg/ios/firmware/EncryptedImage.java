@@ -2,6 +2,7 @@ package com.github.unidbg.ios.firmware;
 
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
+import com.github.unidbg.firmware.Storage;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.io.IOUtils;
 

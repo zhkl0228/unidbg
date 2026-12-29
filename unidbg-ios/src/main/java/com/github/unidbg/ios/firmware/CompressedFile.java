@@ -1,5 +1,8 @@
 package com.github.unidbg.ios.firmware;
 
+import com.github.unidbg.firmware.Packed;
+import com.github.unidbg.firmware.Storage;
+
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;

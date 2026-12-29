@@ -8,6 +8,7 @@
     <modules>
         <module>unidbg-api</module>
         <module>unidbg-android</module>
+        <module>unidbg-art</module>
         <module>unidbg-ios</module>
         <module>backend/dynarmic</module>
         <module>backend/hypervisor</module>

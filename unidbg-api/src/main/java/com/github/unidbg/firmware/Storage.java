@@ -1,4 +1,4 @@
-package com.github.unidbg.ios.firmware;
+package com.github.unidbg.firmware;
 
 import java.io.Closeable;
 import java.io.IOException;
@@ -7,7 +7,7 @@ import java.nio.ByteBuffer;
 /**
  * Something large of which only parts are read: a file, or one on a server.
  */
-interface Storage extends Closeable {
+public interface Storage extends Closeable {
 
     long getLength();
 
@@ -21,6 +21,12 @@ interface Storage extends Closeable {
      */
     default long getStoredSize(long position, int length) {
         return length;
+    }
+
+    /**
+     * Gets everything up to there, when it is downloaded or unpacked to a file as far as it is read. The console shows how far that is.
+     */
+    default void prepare(long end) throws IOException {
     }
 
     @Override

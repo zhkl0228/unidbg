@@ -1,6 +1,10 @@
 package com.github.unidbg.ios.firmware;
 
 import com.dd.plist.NSDictionary;
+import com.github.unidbg.firmware.Progress;
+import com.github.unidbg.firmware.Storage;
+import com.github.unidbg.firmware.StorageStream;
+import com.github.unidbg.firmware.ZipArchive;
 import org.apache.commons.codec.binary.Hex;
 
 import java.io.DataInputStream;
@@ -69,10 +73,11 @@ final class UpdatePackage implements SystemPackage {
             return;
         }
         try (Storage content = archive.openLocally(payload, image)) {
+            content.prepare(payload.size);
             check(content, payload);
             unpack(content, directory);
         } catch (ZipException e) {
-            Files.deleteIfExists(image.toPath());
+            ZipArchive.deleteLocal(image);
             throw e;
         }
     }

@@ -4,6 +4,8 @@ import com.dd.plist.NSArray;
 import com.dd.plist.NSData;
 import com.dd.plist.NSDictionary;
 import com.dd.plist.NSObject;
+import com.github.unidbg.firmware.Packed;
+import com.github.unidbg.firmware.Storage;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;

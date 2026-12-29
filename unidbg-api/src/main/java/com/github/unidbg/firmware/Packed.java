@@ -1,4 +1,4 @@
-package com.github.unidbg.ios.firmware;
+package com.github.unidbg.firmware;
 
 import org.apache.commons.codec.binary.Hex;
 
@@ -7,7 +7,7 @@ import java.util.Arrays;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 
-final class Packed {
+public final class Packed {
 
     private Packed() {
     }
@@ -16,7 +16,7 @@ final class Packed {
      * @param size what it has unpacked
      * @param raw  without the header of zlib, as in a ZIP file
      */
-    static byte[] inflate(byte[] data, int offset, int length, int size, boolean raw) throws IOException {
+    public static byte[] inflate(byte[] data, int offset, int length, int size, boolean raw) throws IOException {
         Inflater inflater = new Inflater(raw);
         try {
             inflater.setInput(data, offset, length);

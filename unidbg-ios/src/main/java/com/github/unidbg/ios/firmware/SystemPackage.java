@@ -1,5 +1,8 @@
 package com.github.unidbg.ios.firmware;
 
+import com.github.unidbg.firmware.Storage;
+import com.github.unidbg.firmware.ZipArchive;
+
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;

@@ -119,8 +119,8 @@ take out what gets done, and add what a change leaves open.
 
 ### A module that runs the Java code of an app
 
-Looked into in December 2026: the real ART of Android 16 runs in the emulator, so a module (`unidbg-art`) that loads an APK and
-runs its dex files with the libraries of `sdk36` is possible. Nothing of it is in the project yet. It would take the place of
+Looked into in December 2026: the real ART of Android 16 runs in the emulator, so a module that loads an APK and runs its dex
+files with the libraries of `sdk36` is possible. `unidbg-art` has the first step of it, the files. It would take the place of
 `DalvikVM` with its `Jni`: the classes of the app and those of Java are real, and so are references, exceptions and the garbage
 collector. An interpreter for dex in Java, or a translation to classes of the host, would need another model of each of these, and
 packers and hook frameworks look into the structures of ART itself.
@@ -138,8 +138,8 @@ What was tried, with the modules `com.android.art`, `com.android.i18n`, `com.and
 
 What it takes, about in this order:
 
-1. The files. 280 MB are too much for the project: like a `Firmware` of iOS they would be taken from the image, a download of 811 MB,
-   into `~/.unidbg`, by Java alone: the partitions of `super`, ext4, and the modules (`.apex` and `.capex`, a zip in a zip).
+1. Done: the files. `SystemImage.ANDROID_16.getFiles()` takes them from the image, of which it downloads 444 MB, and keeps 741 MB
+   below `~/.unidbg/firmware`, like a `Firmware` of iOS.
 2. The loader: the namespaces of the linker (`android_create_namespace` and the six others of `libdl_android.so`, for which the
    test had functions that only succeed), a search in `/apex/*/lib64`, environment variables like `ANDROID_ART_ROOT` and
    `ANDROID_TZDATA_ROOT`, and `/linkerconfig/apex.libraries.config.txt`.

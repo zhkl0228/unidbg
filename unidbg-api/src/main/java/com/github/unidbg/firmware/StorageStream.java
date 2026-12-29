@@ -1,4 +1,4 @@
-package com.github.unidbg.ios.firmware;
+package com.github.unidbg.firmware;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -7,7 +7,7 @@ import java.nio.ByteBuffer;
 /**
  * For what is read from the start to the end.
  */
-final class StorageStream extends InputStream {
+public final class StorageStream extends InputStream {
 
     private static final int BLOCK_SIZE = 1 << 20;
 
@@ -18,14 +18,14 @@ final class StorageStream extends InputStream {
     /**
      * @param storage which is not closed with this
      */
-    StorageStream(Storage storage) {
+    public StorageStream(Storage storage) {
         this.storage = storage;
     }
 
     /**
      * @return how much was read
      */
-    long getPosition() {
+    public long getPosition() {
         return position - block.remaining();
     }
 

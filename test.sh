@@ -5,4 +5,4 @@ cd "$(dirname "$0")"
 
 TESTS=$(grep -v '^#' .github/tests.txt | tr -s '[:space:]' ',')
 TESTS=${TESTS#,}
-"${MVN:-./mvnw}" -pl unidbg-android,unidbg-ios -am -Dmaven.test.skip=false -DfailIfNoTests=false "-Dtest=${TESTS%,}" "$@" test
+"${MVN:-./mvnw}" -pl unidbg-android,unidbg-art,unidbg-ios -am -Dmaven.test.skip=false -DfailIfNoTests=false "-Dtest=${TESTS%,}" "$@" test

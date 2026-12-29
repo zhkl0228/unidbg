@@ -1,4 +1,4 @@
-package com.github.unidbg.ios.firmware;
+package com.github.unidbg.firmware;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * A file on a server that gives parts of it.
  */
-final class HttpStorage implements Storage {
+public final class HttpStorage implements Storage {
 
     private static final Logger log = LoggerFactory.getLogger(HttpStorage.class);
 
@@ -45,7 +45,7 @@ final class HttpStorage implements Storage {
     };
     private long lastBlock;
 
-    HttpStorage(URL url) throws IOException {
+    public HttpStorage(URL url) throws IOException {
         this.url = url;
         HttpURLConnection connection = connect();
         connection.setRequestMethod("HEAD");

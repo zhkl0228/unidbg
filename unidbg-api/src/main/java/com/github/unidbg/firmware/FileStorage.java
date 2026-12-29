@@ -1,21 +1,26 @@
-package com.github.unidbg.ios.firmware;
+package com.github.unidbg.firmware;
 
 import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.OpenOption;
 import java.nio.file.StandardOpenOption;
 
-final class FileStorage implements Storage {
+public final class FileStorage implements Storage {
 
     private final File file;
     private final FileChannel channel;
-    private final long length;
+    private long length;
 
-    FileStorage(File file) throws IOException {
+    public FileStorage(File file) throws IOException {
+        this(file, StandardOpenOption.READ);
+    }
+
+    FileStorage(File file, OpenOption... options) throws IOException {
         this.file = file;
-        this.channel = FileChannel.open(file.toPath(), StandardOpenOption.READ);
+        this.channel = FileChannel.open(file.toPath(), options);
         this.length = channel.size();
     }
 
@@ -34,6 +39,13 @@ final class FileStorage implements Storage {
         }
         buffer.flip();
         return buffer;
+    }
+
+    void append(byte[] data, int size) throws IOException {
+        ByteBuffer buffer = ByteBuffer.wrap(data, 0, size);
+        while (buffer.hasRemaining()) {
+            length += channel.write(buffer, length);
+        }
     }
 
     @Override

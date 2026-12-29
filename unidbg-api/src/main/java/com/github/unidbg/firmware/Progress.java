@@ -1,4 +1,4 @@
-package com.github.unidbg.ios.firmware;
+package com.github.unidbg.firmware;
 
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
@@ -7,7 +7,7 @@ import java.util.concurrent.TimeUnit;
  * Shows on the console how far something is that takes minutes, whatever the harness logs: in one line of a terminal, or in a
  * line now and then elsewhere.
  */
-final class Progress {
+public final class Progress {
 
     private static final long MEGABYTE = 1 << 20;
 
@@ -23,20 +23,20 @@ final class Progress {
     /**
      * @param action such as Downloading
      */
-    Progress(String action, long total) {
+    public Progress(String action, long total) {
         this.action = action;
         this.total = total;
     }
 
-    static void print(String message) {
+    public static void print(String message) {
         System.out.println("[firmware] " + message);
     }
 
-    static String toMegabytes(long bytes) {
+    public static String toMegabytes(long bytes) {
         return bytes / MEGABYTE + " MB";
     }
 
-    void show(long done) {
+    public void show(long done) {
         long now = System.nanoTime();
         if (now - shownNanos < intervalNanos) {
             return;
@@ -54,7 +54,7 @@ final class Progress {
         }
     }
 
-    void finish(String message) {
+    public void finish(String message) {
         if (width > 0) {
             System.out.println();
         }

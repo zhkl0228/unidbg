@@ -1,5 +1,8 @@
 package com.github.unidbg.ios.firmware;
 
+import com.github.unidbg.firmware.FileStorage;
+import com.github.unidbg.firmware.HttpStorage;
+import com.github.unidbg.firmware.Storage;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.IOUtils;
@@ -545,7 +548,7 @@ public class FirmwareImageTest {
             SystemPackage.open(storage);
             fail();
         } catch (IOException e) {
-            assertTrue(e.getMessage(), e.getMessage().startsWith("Not the ZIP file of a firmware"));
+            assertTrue(e.getMessage(), e.getMessage().startsWith("Not a ZIP file, or not all of it"));
         }
     }
 

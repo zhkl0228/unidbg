@@ -1,4 +1,4 @@
-package com.github.unidbg.ios.firmware;
+package com.github.unidbg.firmware;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -6,13 +6,13 @@ import java.nio.ByteBuffer;
 /**
  * A part of another one, which stays open when this one is closed.
  */
-final class StoragePart implements Storage {
+public final class StoragePart implements Storage {
 
     private final Storage storage;
     private final long offset;
     private final long length;
 
-    StoragePart(Storage storage, long offset, long length) {
+    public StoragePart(Storage storage, long offset, long length) {
         this.storage = storage;
         this.offset = offset;
         this.length = length;
@@ -26,6 +26,11 @@ final class StoragePart implements Storage {
     @Override
     public ByteBuffer read(long position, int length) throws IOException {
         return storage.read(offset + position, length);
+    }
+
+    @Override
+    public void prepare(long end) throws IOException {
+        storage.prepare(offset + end);
     }
 
     @Override

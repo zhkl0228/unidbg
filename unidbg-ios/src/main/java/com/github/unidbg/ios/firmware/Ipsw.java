@@ -2,11 +2,12 @@ package com.github.unidbg.ios.firmware;
 
 import com.dd.plist.NSArray;
 import com.dd.plist.NSDictionary;
+import com.github.unidbg.firmware.Progress;
+import com.github.unidbg.firmware.Storage;
+import com.github.unidbg.firmware.ZipArchive;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
@@ -16,10 +17,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.zip.CRC32;
-import java.util.zip.Inflater;
-import java.util.zip.InflaterInputStream;
-import java.util.zip.ZipException;
 
 /**
  * The firmware of a device as Apple offers it for a restore, which has an image of the system: since iOS 10 one that is not
@@ -33,8 +30,6 @@ final class Ipsw implements SystemPackage {
 
     static final String SYSTEM = "OS";
     static final String CRYPTEX = "Cryptex1,SystemOS";
-
-    private static final int BLOCK_SIZE = 1 << 20;
 
     private final ZipArchive archive;
     private final NSDictionary manifest;
@@ -63,46 +58,9 @@ final class Ipsw implements SystemPackage {
     Storage openImage(String name, File file) throws IOException {
         String path = ((NSDictionary) ((NSDictionary) images.get(name)).get("Info")).get("Path").toString();
         ZipArchive.Entry entry = archive.find(path);
-        if (!entry.isDeflated()) {
-            Storage image = archive.open(entry);
-            return image.read(0, 4).getInt() == EncryptedImage.SIGNATURE ? new EncryptedImage(image) : image;
-        }
-        if (!file.exists()) {
-            unpack(entry, file);
-        }
-        return new FileStorage(file);
-    }
-
-    private void unpack(ZipArchive.Entry entry, File file) throws IOException {
-        File download = new File(file.getPath() + ".deflated"); // to go on with it after an interruption, which is not possible with what is unpacked
-        try (Storage packed = archive.openLocally(entry, download)) {
-            inflate(packed, entry, file);
-        } catch (ZipException e) {
-            Files.deleteIfExists(download.toPath());
-            throw e;
-        }
-        Files.deleteIfExists(download.toPath());
-    }
-
-    private static void inflate(Storage packed, ZipArchive.Entry entry, File file) throws IOException {
-        Path part = new File(file.getPath() + ".part").toPath();
-        StorageStream stream = new StorageStream(packed);
-        Progress progress = new Progress("Decompressing", packed.getLength());
-        CRC32 checksum = new CRC32();
-        Inflater inflater = new Inflater(true);
-        try (InputStream in = new InflaterInputStream(stream, inflater, BLOCK_SIZE); OutputStream out = Files.newOutputStream(part)) {
-            byte[] block = new byte[BLOCK_SIZE];
-            for (int count = in.read(block); count != -1; count = in.read(block)) {
-                checksum.update(block, 0, count);
-                out.write(block, 0, count);
-                progress.show(stream.getPosition());
-            }
-        } finally {
-            inflater.end();
-        }
-        entry.check(checksum.getValue());
-        Files.move(part, file.toPath());
-        progress.finish("The image with " + Progress.toMegabytes(entry.size) + " is decompressed");
+        Storage image = archive.openUnpacked(entry, file);
+        image.prepare(image.getLength()); // a disk image is read from its end
+        return image.read(0, 4).getInt() == EncryptedImage.SIGNATURE ? new EncryptedImage(image) : image;
     }
 
     @Override

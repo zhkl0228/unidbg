@@ -1,18 +1,14 @@
 package com.github.unidbg.ios.firmware;
 
 import com.dd.plist.NSDictionary;
-import com.github.unidbg.UnidbgHome;
+import com.github.unidbg.firmware.FileStorage;
+import com.github.unidbg.firmware.FirmwareDirectory;
+import com.github.unidbg.firmware.Storage;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.net.URL;
-import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 
 /**
@@ -115,14 +111,15 @@ public enum Firmware {
 
     private final String version;
     private final String build;
-    private final String device;
     private final String url;
+    private final FirmwareDirectory directory;
 
     Firmware(String version, String build, String device, String url) {
         this.version = version;
         this.build = build;
-        this.device = device;
         this.url = url;
+        this.directory = new FirmwareDirectory(device + "_" + version + "_" + build, toString(), Selection.describe(),
+                (storage, directory, image, action) -> SystemPackage.open(storage).copy(directory, image, action));
     }
 
     @Override
@@ -155,21 +152,10 @@ public enum Firmware {
     }
 
     /**
-     * Below <code>~/.unidbg/firmware</code>, see {@link UnidbgHome}.
-     */
-    private File getDirectory() {
-        return new File(UnidbgHome.getDirectory(), "firmware/" + device + "_" + version + "_" + build);
-    }
-
-    /**
      * @return the directory with the files, which are downloaded from Apple when they are not there yet
      */
     public File getFiles() {
-        File directory = getDirectory();
-        if (!isComplete(directory)) {
-            unpack(directory, () -> new HttpStorage(new URL(url)), "Downloading");
-        }
-        return directory;
+        return directory.download(url);
     }
 
     /**
@@ -178,75 +164,7 @@ public enum Firmware {
      */
     public static File getFiles(File file) {
         Firmware firmware = identify(file);
-        if (file.isDirectory()) {
-            return file.getAbsoluteFile();
-        }
-        File directory = firmware.getDirectory();
-        if (!isComplete(directory)) {
-            firmware.unpack(directory, () -> new FileStorage(file), "Unpacking");
-        }
-        return directory;
-    }
-
-    private static Path getList(File directory) {
-        return new File(directory.getPath() + ".list").toPath();
-    }
-
-    /**
-     * An older version of unidbg may have unpacked less.
-     */
-    private static boolean isComplete(File directory) {
-        try {
-            Path list = getList(directory);
-            return directory.exists() && Files.exists(list) && new String(Files.readAllBytes(list), StandardCharsets.UTF_8).equals(Selection.describe());
-        } catch (IOException e) {
-            throw new UncheckedIOException("Read what was unpacked to " + directory, e);
-        }
-    }
-
-    private interface Source {
-        Storage open() throws IOException;
-    }
-
-    /**
-     * Another process may do the same at the time, so the second one waits. What an attempt before has left is used.
-     */
-    private synchronized void unpack(File directory, Source source, String action) {
-        try {
-            Files.createDirectories(directory.getParentFile().toPath());
-            Path lockFile = new File(directory.getPath() + ".lock").toPath();
-            try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE); FileLock ignored = lock(channel, directory)) {
-                if (isComplete(directory)) {
-                    return;
-                }
-                Path part = new File(directory.getPath() + ".part").toPath();
-                if (directory.exists()) {
-                    Progress.print(action + " what " + directory + " does not have yet of " + this);
-                    Files.move(directory.toPath(), part);
-                } else {
-                    Progress.print(action + " " + this + " to " + directory + ", which is only done once");
-                }
-                File image = new File(directory.getPath() + ".image");
-                try (Storage storage = source.open()) {
-                    Progress.print("Read the list of files of " + storage);
-                    SystemPackage.open(storage).copy(part, image, action);
-                }
-                Files.move(part, directory.toPath());
-                Files.write(getList(directory), Selection.describe().getBytes(StandardCharsets.UTF_8));
-                Files.deleteIfExists(image.toPath());
-            }
-        } catch (IOException e) {
-            throw new UncheckedIOException(action + " " + this + " to " + directory + " failed: the next attempt goes on from there", e);
-        }
-    }
-
-    private static FileLock lock(FileChannel channel, File directory) throws IOException {
-        FileLock lock = channel.tryLock();
-        if (lock == null) {
-            Progress.print("Wait for another process, which makes " + directory);
-            lock = channel.lock();
-        }
-        return lock;
+        return file.isDirectory() ? file.getAbsoluteFile() : firmware.directory.unpack(file);
     }
 
 }

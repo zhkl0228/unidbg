@@ -1,13 +1,15 @@
-package com.github.unidbg.ios.firmware;
+package com.github.unidbg.firmware;
+
+import org.apache.commons.codec.binary.Hex;
 
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,10 +18,11 @@ import java.util.zip.ZipException;
 /**
  * A ZIP file of which only parts are read, as it may be on a server.
  */
-final class ZipArchive {
+public final class ZipArchive {
 
     private static final int END_SIGNATURE = 0x06054b50;
-    private static final int END_SIZE = 22; // without a comment, which none has
+    private static final int END_SIZE = 22;
+    private static final int MAX_COMMENT_SIZE = 4095; // behind it: a module of Android has zeros there up to a multiple of 4096
     private static final int LOCATOR_SIGNATURE = 0x07064b50; // before the end of a file with more than 4 GB
     private static final int LOCATOR_SIZE = 20;
     private static final int LARGE_END_SIGNATURE = 0x06064b50;
@@ -34,13 +37,11 @@ final class ZipArchive {
     private static final int STORED = 0;
     private static final int DEFLATED = 8;
 
-    private static final int BLOCK_SIZE = 1 << 20;
-
-    static final class Entry {
-        final String name;
-        final long packedSize;
-        final long size;
-        final long offset;
+    public static final class Entry {
+        public final String name;
+        public final long packedSize;
+        public final long size;
+        public final long offset;
         private final int method;
         private final int checksum;
         private Entry(String name, int method, int checksum, long packedSize, long size, long offset) {
@@ -51,13 +52,13 @@ final class ZipArchive {
             this.size = size;
             this.offset = offset;
         }
-        boolean isDeflated() throws IOException {
+        public boolean isDeflated() throws IOException {
             if (method != STORED && method != DEFLATED) {
                 throw new IOException(name + " has the compression method " + method);
             }
             return method == DEFLATED;
         }
-        void check(long crc) throws ZipException {
+        public void check(long crc) throws ZipException {
             if ((int) crc != checksum) {
                 throw new ZipException(name + " is damaged: its CRC is 0x" + Long.toHexString(crc) + ", not 0x" + Integer.toHexString(checksum));
             }
@@ -67,10 +68,11 @@ final class ZipArchive {
     private final Storage storage;
     private final Map<String, Entry> entries = new HashMap<>();
 
-    ZipArchive(Storage storage) throws IOException {
+    public ZipArchive(Storage storage) throws IOException {
         this.storage = storage;
-        ByteBuffer end = read(storage.getLength() - END_SIZE, END_SIZE, END_SIGNATURE);
-        ByteBuffer directory = storage.read(end.getInt(16) == -1 ? readLargeStart() : Integer.toUnsignedLong(end.getInt(16)), end.getInt(12)).order(ByteOrder.LITTLE_ENDIAN);
+        long endOffset = findEnd();
+        ByteBuffer end = read(endOffset, END_SIZE, END_SIGNATURE);
+        ByteBuffer directory = storage.read(end.getInt(16) == -1 ? readLargeStart(endOffset) : Integer.toUnsignedLong(end.getInt(16)), end.getInt(12)).order(ByteOrder.LITTLE_ENDIAN);
         while (directory.hasRemaining()) { // the number of entries is there too, but has only 16 bits: iOS 7.1.2 has 69323
             int start = directory.position();
             if (directory.getInt(start) != ENTRY_SIGNATURE) {
@@ -89,11 +91,23 @@ final class ZipArchive {
         }
     }
 
+    private long findEnd() throws IOException {
+        int size = (int) Math.min(storage.getLength(), END_SIZE + MAX_COMMENT_SIZE);
+        long start = storage.getLength() - size;
+        ByteBuffer last = storage.read(start, size).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = size - END_SIZE; i >= 0; i--) {
+            if (last.getInt(i) == END_SIGNATURE && i + END_SIZE + (last.getShort(i + 20) & 0xffff) == size) {
+                return start + i;
+            }
+        }
+        throw new IOException("Not a ZIP file, or not all of it: " + storage + " ends with " + Hex.encodeHexString(Arrays.copyOfRange(last.array(), size - END_SIZE, size)));
+    }
+
     /**
      * @return the offset of the directory, which is behind the first 4 GB
      */
-    private long readLargeStart() throws IOException {
-        ByteBuffer locator = read(storage.getLength() - END_SIZE - LOCATOR_SIZE, LOCATOR_SIZE, LOCATOR_SIGNATURE);
+    private long readLargeStart(long end) throws IOException {
+        ByteBuffer locator = read(end - LOCATOR_SIZE, LOCATOR_SIZE, LOCATOR_SIGNATURE);
         return read(locator.getLong(8), LARGE_END_SIZE, LARGE_END_SIGNATURE).getLong(48);
     }
 
@@ -122,7 +136,7 @@ final class ZipArchive {
     private ByteBuffer read(long position, int length, int signature) throws IOException {
         ByteBuffer buffer = storage.read(position, length).order(ByteOrder.LITTLE_ENDIAN);
         if (buffer.getInt(0) != signature) {
-            throw new IOException("Not the ZIP file of a firmware: " + storage + " has 0x" + Integer.toHexString(buffer.getInt(0)) + " at " + position + ", not 0x" + Integer.toHexString(signature));
+            throw new IOException(storage + " has 0x" + Integer.toHexString(buffer.getInt(0)) + " at " + position + ", not 0x" + Integer.toHexString(signature));
         }
         return buffer;
     }
@@ -130,11 +144,11 @@ final class ZipArchive {
     /**
      * @return null when there is none
      */
-    Entry find(String name) {
+    public Entry find(String name) {
         return entries.get(name);
     }
 
-    List<Entry> getEntries() {
+    public List<Entry> getEntries() {
         return new ArrayList<>(entries.values());
     }
 
@@ -142,7 +156,7 @@ final class ZipArchive {
      * @return the unpacked content of a small file
      */
     @SuppressWarnings("resource")
-    byte[] read(String name) throws IOException {
+    public byte[] read(String name) throws IOException {
         Entry entry = entries.get(name);
         byte[] packed = open(entry).read(0, (int) entry.packedSize).array();
         return entry.isDeflated() ? Packed.inflate(packed, 0, packed.length, (int) entry.size, true) : packed;
@@ -151,35 +165,57 @@ final class ZipArchive {
     /**
      * @return the content as it is in the file, which is packed or not
      */
-    Storage open(Entry entry) throws IOException {
+    public Storage open(Entry entry) throws IOException {
         ByteBuffer header = read(entry.offset, LOCAL_SIZE, LOCAL_SIGNATURE);
         long start = entry.offset + LOCAL_SIZE + (header.getShort(26) & 0xffff) + (header.getShort(28) & 0xffff);
         return new StoragePart(storage, start, entry.packedSize);
     }
 
     /**
-     * As {@link #open}, for what can only be unpacked from the start: from a server it is downloaded first, which goes on after an
-     * interruption.
+     * As {@link #open}, for what is read from the start to the end: from a server it is downloaded as far as it is read, which goes on
+     * after an interruption.
      *
      * @param download where that is put, and stays
      */
-    Storage openLocally(Entry entry, File download) throws IOException {
-        Storage packed = open(entry);
-        if (storage instanceof FileStorage) {
-            return packed;
+    public Storage openLocally(Entry entry, File download) throws IOException {
+        Storage content = open(entry);
+        return storage instanceof FileStorage ? content : new DownloadedStorage(content, download);
+    }
+
+    /**
+     * @return where a packed entry is as it was downloaded, until all of it is unpacked
+     */
+    static File getDownload(File file) {
+        return new File(file.getPath() + ".deflated");
+    }
+
+    /**
+     * @return where the content of a packed entry is until there is all of it
+     */
+    static File getPart(File file) {
+        return new File(file.getPath() + ".part");
+    }
+
+    /**
+     * @param file where one that is packed is unpacked to, as far as it is read. When there is all of it, the next attempt finds it there.
+     */
+    public Storage openUnpacked(Entry entry, File file) throws IOException {
+        if (!entry.isDeflated()) {
+            return open(entry);
         }
-        long start = download.length(), size = packed.getLength();
-        if (start < size) {
-            Progress progress = new Progress("Downloading", size - start);
-            try (OutputStream out = new FileOutputStream(download, true)) {
-                for (long position = start; position < size; position += BLOCK_SIZE) {
-                    out.write(packed.read(position, (int) Math.min(BLOCK_SIZE, size - position)).array());
-                    progress.show(position - start);
-                }
-            }
-            progress.finish(entry.name + " with " + Progress.toMegabytes(size) + " is downloaded");
+        if (file.exists()) {
+            return new FileStorage(file);
         }
-        return new FileStorage(download);
+        return new InflatedStorage(entry, openLocally(entry, getDownload(file)), file);
+    }
+
+    /**
+     * Deletes what {@link #openLocally} and {@link #openUnpacked} have left.
+     */
+    public static void deleteLocal(File file) throws IOException {
+        for (File each : new File[]{file, getPart(file), getDownload(file)}) {
+            Files.deleteIfExists(each.toPath());
+        }
     }
 
 }

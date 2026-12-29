@@ -4,6 +4,9 @@
 # com.github.unidbg.file
 OpenFileTest
 
+# com.github.unidbg.firmware
+ZipArchiveTest
+
 # com.github.unidbg.arm
 CallingThreadTest CounterTest FailureTest GuestBreakTest IdRegisterTest MemoryHookPcTest MemoryHookTest MemoryMapTest
 FloatingPointTest OptionalInstructionsTest PatchedCodeTest SingleStepTest
@@ -24,6 +27,9 @@ AndroidAppTest
 # com.github.unidbg.linux.android.dvm
 ApkManifestTest ApkResourcesTest AppFilesTest BuiltInJniTest DirectByteBufferTest InstalledAppTest JavaApiTest JniFunctionsTest
 JniIdTest JniLocalRefTest JniNestedCallTest JniStringTest JniThreadsTest ReleasedCopiesTest SplitApkTest
+
+# com.github.unidbg.art
+SystemImageTest
 
 # com.github.unidbg.ios
 BinaryPlist16Test BinaryPropertiesTest CommonCryptoTest ConfigurationTest ConnectionTest CoreMediaTest CppLibraryOlderTest
