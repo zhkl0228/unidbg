@@ -30,6 +30,18 @@ public class SlideInfoTest {
                 0x1cd0261a0L, 0x1cd026218L, 0x1801d99f0L, 0, 0x1c11e3be8L);
     }
 
+    /** The end of a page of iOS 10.3.3, whose last pointer goes on in the next one and is stored as it is. */
+    @Test
+    public void pointerOfTwoPages() {
+        ByteBuffer info = createInfo(2, 4096, VERSION_2_HEADER, 0x4000, 0xff4 / 4);
+        info.putInt(8, VERSION_2_HEADER).putInt(12, 2).putLong(24, 0xffff0000000000L);
+        ByteBuffer page = ByteBuffer.allocate(4096).order(ByteOrder.LITTLE_ENDIAN);
+        page.putLong(0xff4, 0x20188abb6ccL).putInt(0xffc, 0x88abb72c);
+        SlideInfo.read(info, 0).decodePointers(page, 0, 4096);
+        assertEquals(0x188abb6ccL, page.getLong(0xff4));
+        assertEquals(0x88abb72c, page.getInt(0xffc));
+    }
+
     /** That of iOS 17.7 for arm64e, where some pointers are signed. */
     @Test
     public void version3() {

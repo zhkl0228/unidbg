@@ -76,7 +76,7 @@ abstract class SlideInfo {
             distance = getDistance(raw);
             data.putLong(position, decodePointer(raw));
             position += distance;
-        } while (distance != 0);
+        } while (distance != 0 && position + 8 <= page + pageSize); // a last one that goes on in the next page is not encoded
     }
 
     /**
