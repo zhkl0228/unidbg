@@ -324,6 +324,9 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         endWait(task.getWaiter());
         task.destroy(emulator);
         taskList.remove(task);
+        if (!task.getSignalTaskList().isEmpty()) { // which do not return, and the main thread goes on with what is called next
+            getSignalOps(task).setSigMaskSet(new UnixSigSet(task.getSignalTaskList().get(0).getReturnMask()));
+        }
         for (SignalTask signalTask : task.getSignalTaskList()) {
             endWait(signalTask.getWaiter());
             signalTask.destroy(emulator);
@@ -441,6 +444,10 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                     return false;
                 }
                 log.debug("End run signalTask={}, ret={}", signalTask, ret);
+                if (isFailed(ret)) { // also with a fault whose signal it blocks, where the code would only fault again
+                    finish(task, ret);
+                    return false;
+                }
                 RunnableTask left = getInterruptedTask(task, signalTask, interrupted);
                 if (left != null) {
                     leaveHandler(task, signalTask, left);
@@ -541,13 +548,17 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         task.removeSignalTask(signalTask);
     }
 
+    private static boolean isFailed(Number ret) {
+        return ret instanceof EndedCall && ((EndedCall) ret).getCause() != null;
+    }
+
     private void finish(Task task, Number ret) {
         task.setResult(emulator, ret);
         remove(task);
         if (processes.getCurrent().exit != null) { // which has stopped the code
             return;
         }
-        boolean fails = ret instanceof EndedCall && ((EndedCall) ret).getCause() != null;
+        boolean fails = isFailed(ret);
         if (processes.isChild() && (fails || task instanceof ForkedTask)) { // what fails ends the process there, as a kernel does
             if (!fails) {
                 log.warn("A child returns to Java, which goes on for its parent only: {} ends, result={}", processes.getCurrent(), ret);

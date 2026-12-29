@@ -21,6 +21,11 @@ public interface SignalTask extends RunnableTask {
     void onReturn(AbstractEmulator<?> emulator, RunnableTask interrupted);
 
     /**
+     * @return the signals that the thread blocks after the handler
+     */
+    long getReturnMask();
+
+    /**
      * @return whether the stack pointer is one of the handler, which has not jumped out of it then
      */
     boolean isOnStack(long sp);

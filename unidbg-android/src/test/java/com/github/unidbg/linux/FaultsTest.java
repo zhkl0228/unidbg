@@ -121,6 +121,7 @@ public class FaultsTest extends NativeLibraryTest {
             fails(app, "no_space", "The stack has no space for the handler of signal 11");
             assertEquals("faults_handled", 0, app.call("faults_handled").intValue());
             assertNull(app.getEmulator().getFailure());
+            fails(app, "handler_fails", "address=0x28,");
             fails(app, "while_blocked", "address=0x8,");
             assertEquals("faults_handled", 0, app.call("faults_handled").intValue());
             assertNull(app.getEmulator().getFailure());

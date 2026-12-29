@@ -502,6 +502,15 @@ int without_handler() {
   return fault_read(8);
 }
 
+static void failing_handler(int signo, siginfo_t *info, void *ptr) {
+  fault_read(40);
+}
+
+int handler_fails() { // the signal is blocked by then
+  handle(SIGSEGV, failing_handler, 0);
+  return fault_read(8);
+}
+
 int while_blocked() {
   handle(SIGSEGV, info_handler, 0);
   sigset_t set;

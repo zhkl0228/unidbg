@@ -62,6 +62,11 @@ public abstract class AbstractSignalTask extends BaseTask implements SignalTask 
         this.returnMask = mask;
     }
 
+    @Override
+    public final long getReturnMask() {
+        return returnMask;
+    }
+
     private UnidbgPointer stack;
     private AlternateStack alternateStack; // the one it runs on, null for that of the code it interrupts
     private long returnMask;
