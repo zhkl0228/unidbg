@@ -22,7 +22,8 @@ import java.util.function.LongUnaryOperator;
  * the address in FAR_EL1, whatever the instruction.
  * <p>
  * A page maps to itself, but for memory that the host has already, which may be shared with other pages, or lie in the
- * pages of the host otherwise than the guest has it: that is at the physical addresses from {@link #ALIASES} on.
+ * pages of the host otherwise than the guest has it: that is at the physical addresses from {@link #ALIASES} on. So is the
+ * memory of the pages that have these addresses in the guest, such as those the kernel of iOS gives a process.
  * <p>
  * The host gives the guest its memory in pages of its own, which may be larger: the 16 KB ones of an Apple Silicon Mac, or
  * up to 64 KB with Linux. One is there as long as a page of mem_map is on it, whatever the permissions, which the tables
@@ -90,7 +91,7 @@ public class Stage1PageTables {
     }
 
     /**
-     * Memory that the host had, at the physical addresses from ALIASES on.
+     * Memory at the physical addresses from ALIASES on.
      */
     private static class Alias {
         final long size;
@@ -195,7 +196,8 @@ public class Stage1PageTables {
     public void map(long address, long size, int perms) {
         checkNotMapped(address, size);
         if (address + size > ALIASES) {
-            throw new BackendException("No physical memory at these addresses: address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size));
+            mapAliased(address, size, perms, 0);
+            return;
         }
         long[] hostPages = freeHostPages(address, size);
         if (hostPages[0] < hostPages[1]) {
@@ -215,16 +217,21 @@ public class Stage1PageTables {
         if ((hostAddress & (GRANULE - 1)) != 0) {
             throw new BackendException("Not pages in the memory of the host: address=0x" + Long.toHexString(address) + ", hostAddress=0x" + Long.toHexString(hostAddress));
         }
-        long physicalAddress;
         if (shared || ((address | size | hostAddress) & (hostPageSize - 1)) != 0 || address + size > ALIASES) {
-            physicalAddress = mapAlias(size, hostAddress);
-            memory.setPhysicalAddress(address, size, physicalAddress);
+            mapAliased(address, size, perms, hostAddress);
         } else {
-            physicalAddress = address;
             memory.map(address, size, hostAddress);
+            mapPages(address, size, page -> closed(page, el0Page(page, perms)));
         }
-        long flags = physicalAddress == address ? 0 : ALIASED;
-        mapPages(address, size, page -> closed(page, el0Page(page - address + physicalAddress, perms) | flags));
+    }
+
+    /**
+     * @param hostAddress 0 for new memory
+     */
+    private void mapAliased(long address, long size, int perms, long hostAddress) {
+        long physicalAddress = mapAlias(size, hostAddress);
+        memory.setPhysicalAddress(address, size, physicalAddress);
+        mapPages(address, size, page -> closed(page, el0Page(page - address + physicalAddress, perms) | ALIASED));
     }
 
     /**
@@ -243,7 +250,7 @@ public class Stage1PageTables {
             begin = alias.getKey() + alias.getValue().size;
         }
         if (begin + hostSize > ADDRESS_SPACE) {
-            throw new BackendException("No physical addresses left for shared memory: size=0x" + Long.toHexString(size));
+            throw new BackendException("No physical addresses left for memory of the host: size=0x" + Long.toHexString(size));
         }
         memory.map(begin, hostSize, hostBegin);
         aliases.put(begin, new Alias(hostSize, size));

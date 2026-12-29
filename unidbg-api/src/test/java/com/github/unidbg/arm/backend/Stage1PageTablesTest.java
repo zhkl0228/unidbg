@@ -140,7 +140,8 @@ public class Stage1PageTablesTest {
     public void changesOfPages() {
         for (int hostPageSize : new int[]{0x1000, 0x4000, 0x10000}) {
             for (int seed = 0; seed < 20; seed++) {
-                changesOfPages(hostPageSize, new Random(seed));
+                changesOfPages(hostPageSize, new Random(seed), BEGIN);
+                changesOfPages(hostPageSize, new Random(seed), Stage1PageTables.ALIASES + BEGIN); // memory of the host is there too
             }
         }
     }
@@ -149,11 +150,13 @@ public class Stage1PageTablesTest {
      * What each page is to have.
      */
     private static class Expected {
+        final long begin;
         final int[] perms = new int[PAGES];
         final byte[] contents = new byte[PAGES];
         final int[] sharedPages = new int[PAGES]; // which of those that the host shares, or NONE
         final byte[] sharedContents = new byte[SHARED_PAGES];
-        Expected() {
+        Expected(long begin) {
+            this.begin = begin;
             Arrays.fill(perms, NONE);
             Arrays.fill(sharedPages, NONE);
         }
@@ -179,15 +182,15 @@ public class Stage1PageTablesTest {
     /**
      * Maps, protects and unmaps at random.
      */
-    private void changesOfPages(int hostPageSize, Random random) {
+    private void changesOfPages(int hostPageSize, Random random, long begin) {
         Host host = new Host(hostPageSize);
         Stage1PageTables tables = new Stage1PageTables(host, hostPageSize, TABLES);
-        Expected expected = new Expected();
+        Expected expected = new Expected(begin);
         for (int i = 0; i < 400; i++) {
             int first = random.nextInt(PAGES);
             int count = 1 + random.nextInt(Math.min(PAGES - first, random.nextInt(4) == 0 ? PAGES : 6));
             int perms = random.nextInt(8);
-            long address = BEGIN + (long) first * PAGE;
+            long address = begin + (long) first * PAGE;
             long size = (long) count * PAGE;
             int mapped = 0;
             for (int page = first; page < first + count; page++) {
@@ -205,7 +208,7 @@ public class Stage1PageTablesTest {
                 case 1:
                     int sharedPage = random.nextInt(SHARED_PAGES - Math.min(count, SHARED_PAGES) + 1);
                     if (mapped > 0 || count > SHARED_PAGES) {
-                        assertRefused(() -> tables.map(BEGIN, (long) PAGES * PAGE + (1L << 36), perms, SHARED, true));
+                        assertRefused(() -> tables.map(begin, (long) PAGES * PAGE + (1L << 36), perms, SHARED, true));
                         break;
                     }
                     tables.map(address, size, perms, SHARED + (long) (3 + sharedPage) * PAGE, true);
@@ -242,7 +245,7 @@ public class Stage1PageTablesTest {
         }
         for (int page = 0; page < PAGES; page++) {
             if (expected.perms[page] != NONE) {
-                tables.unmap(BEGIN + (long) page * PAGE, PAGE);
+                tables.unmap(begin + (long) page * PAGE, PAGE);
                 expected.perms[page] = NONE;
             }
         }
@@ -265,7 +268,7 @@ public class Stage1PageTablesTest {
     private void check(Host host, Stage1PageTables tables, Expected expected, byte value) {
         boolean[] held = new boolean[PAGES * PAGE / host.pageSize + 2];
         for (int i = 0; i < PAGES; i++) {
-            long page = BEGIN + (long) i * PAGE;
+            long page = expected.begin + (long) i * PAGE;
             int perms = expected.perms[i];
             assertEquals(perms != NONE, tables.isMapped(page));
             boolean writable = perms != NONE && (perms & UnicornConst.UC_PROT_WRITE) != 0;
@@ -283,12 +286,12 @@ public class Stage1PageTablesTest {
                 host.write(physicalAddress, bytes);
                 expected.setContent(i, (byte) (value + i));
                 if (physicalAddress == page) {
-                    held[(int) (page / host.pageSize - BEGIN / host.pageSize)] = true;
+                    held[(int) (page / host.pageSize - expected.begin / host.pageSize)] = true;
                 }
             }
         }
         for (int i = 0; i < held.length; i++) {
-            long hostPage = (BEGIN / host.pageSize + i) * host.pageSize;
+            long hostPage = (expected.begin / host.pageSize + i) * host.pageSize;
             assertEquals("memory of 0x" + Long.toHexString(hostPage), held[i], host.pages.containsKey(hostPage));
         }
     }
@@ -319,9 +322,8 @@ public class Stage1PageTablesTest {
         assertRefused(() -> tables.map(0x1000, PAGE, UnicornConst.UC_PROT_READ, SHARED + 0x800, false));
         assertFalse(tables.isMapped(1L << 36));
         assertFalse(tables.isMapped(0xffffff80001fc000L));
-        assertRefused(() -> tables.map(Stage1PageTables.ALIASES, PAGE, UnicornConst.UC_PROT_READ)); // where memory of the host goes
-        tables.map(Stage1PageTables.ALIASES - PAGE, PAGE, UnicornConst.UC_PROT_READ);
-        assertTrue(tables.isMapped(Stage1PageTables.ALIASES - 1));
+        tables.map(Stage1PageTables.ALIASES - PAGE, 2 * PAGE, UnicornConst.UC_PROT_READ);
+        assertTrue(tables.isMapped(Stage1PageTables.ALIASES - PAGE, 2 * PAGE));
         tables.map((1L << 36) - PAGE, PAGE, UnicornConst.UC_PROT_READ, SHARED, false);
         assertTrue(tables.isMapped((1L << 36) - 1));
         assertFalse(tables.isMapped((1L << 36) - 8, 16));

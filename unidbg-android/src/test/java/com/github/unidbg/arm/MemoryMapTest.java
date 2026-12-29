@@ -229,6 +229,29 @@ public class MemoryMapTest {
         });
     }
 
+    /**
+     * Where the kernel of iOS has pages for each process: the last addresses of 36 bits.
+     */
+    @Test
+    public void lastAddresses() throws IOException {
+        check((backend, guest) -> {
+            if (!guest.emulator.is64Bit()) {
+                return;
+            }
+            long first = 0xfffff4000L, last = 0xfffffc000L;
+            for (long address : new long[]{first, last}) {
+                backend.mem_map(address, 0x4000, UnicornConst.UC_PROT_ALL);
+            }
+            backend.mem_write(first, guest.returnNumber(42));
+            backend.mem_write(last + 0x3000, guest.returnNumber(43));
+            assertEquals(42, guest.call(first));
+            assertEquals(43, guest.call(last + 0x3000));
+            assertArrayEquals(new byte[8], backend.mem_read(last, 8));
+            backend.mem_unmap(first, 0x4000);
+            assertEquals(43, guest.call(last + 0x3000));
+        });
+    }
+
     @Test
     public void middle() throws IOException {
         check((backend, guest) -> {
