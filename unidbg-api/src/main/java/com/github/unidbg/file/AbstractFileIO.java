@@ -115,7 +115,8 @@ public abstract class AbstractFileIO implements NewFileIO {
     @Override
     public final long mmap2(Emulator<?> emulator, long addr, int aligned, int prot, long offset, int length) throws IOException {
         Backend backend = emulator.getBackend();
-        byte[] data = getMmapData(addr, offset, length);
+        int partSize = getMmapPartSize();
+        byte[] data = getMmapData(addr, offset, Math.min(length, partSize));
         if (data == null) {
             int error = getMmapError();
             log.warn("mmap fails with errno {} for what has no content to map: offset={}, length={}, file={} of {}, LR={}", -error, offset, length, this, getClass().getName(), emulator.getContext().getLRPointer());
@@ -123,14 +124,25 @@ public abstract class AbstractFileIO implements NewFileIO {
         }
         backend.mem_map(addr, aligned, prot);
         emulator.getMemory().pointer(addr).write(data);
+        for (int copied = data.length; data.length == partSize && copied < length; copied += data.length) {
+            data = getMmapData(addr + copied, offset + copied, Math.min(length - copied, partSize));
+            emulator.getMemory().pointer(addr + copied).write(data);
+        }
         return addr;
     }
 
     /**
-     * @return null for what is no file that can be mapped
+     * @return the content from the offset on, shorter than the length where the file ends, or null for what is no file that can be mapped
      */
     protected byte[] getMmapData(long addr, long offset, int length) throws IOException {
         return null;
+    }
+
+    /**
+     * @return how much of the content is asked for at a time: all of it, unless the parts of a large one cost no more
+     */
+    protected int getMmapPartSize() {
+        return Integer.MAX_VALUE;
     }
 
     /**

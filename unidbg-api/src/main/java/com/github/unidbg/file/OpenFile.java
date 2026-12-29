@@ -11,6 +11,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.OpenOption;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 
 /**
  * A file of the host that the guest has open, and may rename or delete meanwhile. Windows refuses both for a file that a
@@ -80,6 +81,25 @@ public abstract class OpenFile implements Closeable {
             }
             total += read;
         }
+    }
+
+    /**
+     * Does not move the file pointer.
+     *
+     * @return what the file has at a position, at most length bytes
+     */
+    public final byte[] read(long position, int length) throws IOException {
+        byte[] data = new byte[(int) Math.max(0, Math.min(length, length() - position))];
+        int total = 0;
+        while (total < data.length) {
+            // RandomAccessFile takes as much native memory as it is to read
+            int read = read(data, total, Math.min(data.length - total, 0x10000), position + total);
+            if (read == -1) {
+                return Arrays.copyOf(data, total);
+            }
+            total += read;
+        }
+        return data;
     }
 
     /**

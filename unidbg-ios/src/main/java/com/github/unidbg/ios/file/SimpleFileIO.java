@@ -20,7 +20,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedOutputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -165,31 +164,14 @@ public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO, Sha
         return Utils.readFile(openFile, pointer, _count);
     }
 
-    @SuppressWarnings("resource")
     @Override
     protected byte[] getMmapData(long addr, long offset, int length) throws IOException {
-        OpenFile openFile = checkOpenFile();
-        long remaining = openFile.length() - offset;
-        ByteArrayOutputStream baos = remaining <= 0 ? new ByteArrayOutputStream() : new ByteArrayOutputStream((int) Math.min(length, remaining));
-        byte[] buf = new byte[1024];
-        do {
-            int count = length - baos.size();
-            if (count == 0) {
-                break;
-            }
+        return checkOpenFile().read(offset, length);
+    }
 
-            if (count > buf.length) {
-                count = buf.length;
-            }
-
-            int read = openFile.read(buf, 0, count, offset + baos.size());
-            if (read == -1) {
-                break;
-            }
-
-            baos.write(buf, 0, read);
-        } while (true);
-        return baos.toByteArray();
+    @Override
+    protected int getMmapPartSize() {
+        return 0x40000;
     }
 
     @Override

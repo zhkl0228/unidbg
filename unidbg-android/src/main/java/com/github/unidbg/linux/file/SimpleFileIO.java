@@ -19,7 +19,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedOutputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -189,56 +188,14 @@ public class SimpleFileIO extends BaseAndroidFileIO implements SharedFile {
         return 0;
     }
 
-    private static final class MmapBuffer extends ByteArrayOutputStream {
-        MmapBuffer() {
-        }
-
-        MmapBuffer(int capacity) {
-            super(capacity);
-        }
-
-        void readFrom(OpenFile file, long offset, int length) throws IOException {
-            byte[] overflow = null;
-            while (true) {
-                int remaining = length - count;
-                if (remaining == 0) {
-                    return;
-                }
-                int available = buf.length - count;
-                if (available > 0) {
-                    // Limit per-read native scratch while filling the owned result buffer.
-                    int read = file.read(buf, count, Math.min(remaining, Math.min(available, 64 * 1024)), offset + count);
-                    if (read == -1) {
-                        return;
-                    }
-                    count += read;
-                } else {
-                    // Preserve growth when the file changes after its initial length query.
-                    if (overflow == null) {
-                        overflow = new byte[1024];
-                    }
-                    int read = file.read(overflow, 0, Math.min(remaining, overflow.length), offset + count);
-                    if (read == -1) {
-                        return;
-                    }
-                    write(overflow, 0, read);
-                }
-            }
-        }
-
-        byte[] finish() {
-            // This one-shot buffer is never retained or reused after return.
-            return count == buf.length ? buf : toByteArray();
-        }
+    @Override
+    protected byte[] getMmapData(long addr, long offset, int length) throws IOException {
+        return checkOpenFile().read(offset, length);
     }
 
     @Override
-    protected byte[] getMmapData(long addr, long offset, int length) throws IOException {
-        OpenFile openFile = checkOpenFile();
-        long remaining = openFile.length() - offset;
-        MmapBuffer baos = remaining <= 0 ? new MmapBuffer() : new MmapBuffer((int) Math.min(length, remaining));
-        baos.readFrom(openFile, offset, length);
-        return baos.finish();
+    protected int getMmapPartSize() {
+        return 0x40000;
     }
 
     @Override

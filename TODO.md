@@ -19,6 +19,9 @@ take out what gets done, and add what a change leaves open.
 - What the guest stores to a file that it mapped with `MAP_SHARED` gets into the file with the next call that reads, writes or
   maps the file, with `msync` and `munmap`, and when the emulator is closed. The other mappings of the file have it from then
   on too, so two threads that use two mappings of one file without such a call do not see what the other stores.
+- A file that the guest maps is copied, which takes about 70 ms and 200 MB of memory for one of 200 MB. `mem_map_file` of the
+  backends, which maps the shared cache of a firmware, would take neither. But who shortens or overwrites the file on the host
+  meanwhile, as for a new version of the APK of a service that runs, ends the JVM with `SIGBUS` then.
 
 ## unidbg-android
 
