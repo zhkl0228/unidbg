@@ -29,10 +29,17 @@ void new_objc_msgSend(id self, SEL _cmd) {
     "ldp q2, q3, [sp], #32\n"
     "ldp q4, q5, [sp], #32\n"
     "ldp q6, q7, [sp], #32\n"
-    // If pre_objc_msgSend returned NULL, use lr so br x9 acts as ret.
-    "cmp x9, #0\n"
-    "csel x9, lr, x9, eq\n"
-    // Call through to the original objc_msgSend (or return if x9 was NULL).
+    "cbz x9, 1f\n"
+    // Call through to the original objc_msgSend.
     "br x9\n"
+    // The message is skipped, which gives what one to nil does.
+    "1:\n"
+    "mov x0, #0\n"
+    "mov x1, #0\n"
+    "movi d0, #0\n"
+    "movi d1, #0\n"
+    "movi d2, #0\n"
+    "movi d3, #0\n"
+    "ret\n"
   );
 }

@@ -49,15 +49,8 @@ uintptr_t pre_objc_msgSend(id self, SEL _cmd, ...) {
   Class class = object_getClass(self);
   bool systemClass = isSystemClass(class);
   if(callback) {
-    NSString *format = callback(systemClass, class ? class_getName(class) : NULL, sel_getName(_cmd), lr);
-    if(format) {
-      if([format isEqualToString:sel_getName(_cmd)]) {
-        return 0;
-      }
-      va_list args;
-      va_start(args, _cmd);
-      NSLogv(format, args);
-      va_end(args);
+    if(callback(systemClass, class ? class_getName(class) : NULL, sel_getName(_cmd), lr)) {
+      return 0;
     }
   } else {
     char buf[512];

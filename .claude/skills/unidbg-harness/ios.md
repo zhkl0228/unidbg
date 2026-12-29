@@ -143,7 +143,7 @@ The target asks the system or the app through ObjC: `UIDevice`, `NSBundle`, `NSU
 ```java
 HookLoader.load(emulator).hookObjcMsgSend((emu, systemClass, className, cmd, lr) -> {
     System.out.printf("[%s %s] from %s%n", className, cmd, lr); // className can be null
-    return false; // false: send it; true: skip it
+    return false; // false: send it; true: skip it, which gives nil or 0
 });
 ```
 
@@ -303,13 +303,7 @@ A Swift target that jumps to the address 0, or reads from a low one inside of `l
 
 ### Threads and dispatch queues
 
-Keep the thread dispatcher on, as `DarwinApp` has it (`emulator.getSyscallHandler().setEnableThreadDispatcher(true)` for an emulator made otherwise): without it neither a thread the target starts nor a block it sends to a global queue ever runs. With it both run while the function that is called waits, as for a semaphore, or in turns with it once it has run for 100 ms, and go on with the next call. `dispatch_sync` waits for what is on the queue before it, but runs its block at once when the queue is the main one, or without the dispatcher. Blocks sent to dispatch queues can also be steered:
-
-```java
-HookLoader.load(emulator).hookDispatchAsync((emu, dq, fun, isBarrierAsync) -> DispatchAsyncCallback.Result.direct_run);
-```
-
-`direct_run` runs the block at once, `thread_run` on a thread of its own, `skip` drops it (a timer, analytics, networking the target does not need for the result).
+Keep the thread dispatcher on, as `DarwinApp` has it (`emulator.getSyscallHandler().setEnableThreadDispatcher(true)` for an emulator made otherwise): without it neither a thread the target starts nor a block it sends to a global queue ever runs. With it both run while the function that is called waits, as for a semaphore, or in turns with it once it has run for 100 ms, and go on with the next call. `dispatch_sync` waits for what is on the queue before it, but runs its block at once when the queue is the main one, or without the dispatcher. To drop a block that the result does not need, a timer or analytics, hook the function of the target that sends it.
 
 Of the system daemons there are those for names (`mDNSResponder`), for the configuration of the network (`configd`), for notifications (`notifyd`, within the process) and for the keychain and certificates (`securityd`), and those that the libraries of a firmware ask besides, for telephony, the types of files, the location, Touch ID and the like. An XPC connection to another one becomes invalid, logged once as `No such service: <name>`, and the target gets the error. Hook the function that asks the daemon if the result needs its answer.
 

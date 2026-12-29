@@ -1,12 +1,10 @@
 package com.github.unidbg.ios;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.debugger.DebugRunnable;
 import com.github.unidbg.file.ios.DarwinFileIO;
-import com.github.unidbg.hook.DispatchAsyncCallback;
 import com.github.unidbg.hook.HookLoader;
 import com.github.unidbg.hook.MsgSendCallback;
 import com.github.unidbg.ios.classdump.ClassDumper;
@@ -18,7 +16,6 @@ import com.github.unidbg.ios.objc.NSString;
 import com.github.unidbg.ios.objc.ObjC;
 import com.github.unidbg.ios.struct.objc.ObjcClass;
 import com.github.unidbg.ios.struct.objc.ObjcObject;
-import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.SyscallHandler;
 import com.github.unidbg.thread.UniThreadDispatcher;
 import com.sun.jna.Pointer;
@@ -27,7 +24,7 @@ import org.apache.log4j.Logger;
 
 import java.io.File;
 
-public class FrameworkLoaderTest implements EmulatorConfigurator, DispatchAsyncCallback, MsgSendCallback {
+public class FrameworkLoaderTest implements EmulatorConfigurator, MsgSendCallback {
 
     public static void main(String[] args) throws Exception {
         FrameworkLoaderTest test = new FrameworkLoaderTest();
@@ -50,7 +47,6 @@ public class FrameworkLoaderTest implements EmulatorConfigurator, DispatchAsyncC
         final ObjC objc = ObjC.getInstance(emulator);
         System.out.println("load offset=" + (System.currentTimeMillis() - start) + "ms");
         final HookLoader hookLoader = HookLoader.load(emulator);
-        hookLoader.hookDispatchAsync(this);
         final ObjcClass cApproov = objc.getClass("Approov");
         String initialConfig = "#447440#GLWOzh88IjYKBLg5szMsGeOR4VhqPwen5Qrq0rNtdQs=";
         boolean success = cApproov.callObjcInt("initialize:updateConfig:comment:error:",
@@ -91,23 +87,6 @@ public class FrameworkLoaderTest implements EmulatorConfigurator, DispatchAsyncC
 
     @Override
     public void onExecutableLoaded(Emulator<DarwinFileIO> emulator, MachOModule executable) {
-    }
-
-    @Override
-    public Result canDispatch(Emulator<?> emulator, Pointer dq, Pointer fun, boolean is_barrier_async) {
-        long address = UnidbgPointer.nativeValue(fun);
-        Module module = emulator.getMemory().findModuleByAddress(address);
-        if ("Approov".equals(module.name)) {
-            long offset = address - module.base;
-            if (offset == 0x4c0e0) {
-                return Result.thread_run;
-            }
-            if (offset == 0xd2d4) {
-                return Result.thread_run;
-            }
-        }
-        System.out.println("canDispatch dq=" + dq + ", fun=" + fun + ", is_barrier_async=" + is_barrier_async);
-        return Result.skip;
     }
 
 }
