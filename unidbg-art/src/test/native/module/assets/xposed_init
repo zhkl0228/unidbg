@@ -1,0 +1,4 @@
+# for XposedModuleTest
+com.example.module.Module
+
+com.example.module.Other

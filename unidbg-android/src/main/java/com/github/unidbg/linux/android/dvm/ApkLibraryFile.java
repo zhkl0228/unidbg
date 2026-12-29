@@ -8,20 +8,16 @@ import java.nio.ByteBuffer;
 
 class ApkLibraryFile implements LibraryFile {
 
-    private final BaseVM baseVM;
+    private final InstalledApp app;
     private final Apk apk;
     private final String soName;
     private final byte[] soData;
-    private final String packageName;
-    private final boolean is64Bit;
 
-    ApkLibraryFile(BaseVM baseVM, Apk apk, String soName, byte[] soData, String packageName, boolean is64Bit) {
-        this.baseVM = baseVM;
+    ApkLibraryFile(InstalledApp app, Apk apk, String soName, byte[] soData) {
+        this.app = app;
         this.apk = apk;
         this.soName = soName;
         this.soData = soData;
-        this.packageName = packageName;
-        this.is64Bit = is64Bit;
     }
 
     @Override
@@ -41,11 +37,11 @@ class ApkLibraryFile implements LibraryFile {
 
     @Override
     public LibraryFile resolveLibrary(Emulator<?> emulator, String soName) {
-        byte[] libData = baseVM.loadLibraryData(apk, soName);
+        byte[] libData = app.loadLibraryData(apk, soName);
         if (libData == null) { // The app may have it in another of its APKs
-            return baseVM.findLibrary(soName);
+            return app.findLibrary(soName);
         }
-        return new ApkLibraryFile(baseVM, this.apk, soName, libData, packageName, is64Bit);
+        return new ApkLibraryFile(app, apk, soName, libData);
     }
 
     @Override
@@ -55,6 +51,6 @@ class ApkLibraryFile implements LibraryFile {
 
     @Override
     public String getPath() {
-        return InstalledApp.getDirectory(packageName) + "/lib/" + (is64Bit ? "arm64/" : "arm/") + soName;
+        return app.getLibraryDirectory() + "/" + soName;
     }
 }

@@ -75,6 +75,11 @@ public interface VM {
      */
     String getLibraryDirectory();
 
+    /**
+     * Installs another app, such as one that the app loads code of.
+     */
+    InstalledApp install(File apkFile);
+
     int addLocalObject(DvmObject<?> object);
     int addGlobalObject(DvmObject<?> object);
 

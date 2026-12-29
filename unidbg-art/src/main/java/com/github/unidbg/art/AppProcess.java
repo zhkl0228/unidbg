@@ -1,5 +1,8 @@
 package com.github.unidbg.art;
 
+import com.github.unidbg.AndroidEmulator;
+import com.github.unidbg.linux.android.dvm.InstalledApp;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -14,6 +17,7 @@ import java.util.stream.Collectors;
  */
 final class AppProcess {
 
+    private final AndroidEmulator emulator;
     private final ArtRuntime runtime;
     private final PackageServices packages;
     private final ArtObject thread;
@@ -23,7 +27,8 @@ final class AppProcess {
     private final ArtObject end; // comes after the messages that are to run
     private boolean endReached;
 
-    AppProcess(ArtRuntime runtime, SystemServices services, SystemConfiguration configuration, InstalledPackage app) {
+    AppProcess(AndroidEmulator emulator, ArtRuntime runtime, SystemServices services, SystemConfiguration configuration, InstalledPackage app) {
+        this.emulator = emulator;
         this.runtime = runtime;
         this.packages = new PackageServices(runtime, services, configuration, app);
         new DefaultServices(runtime, services, packages, this::startProvider);
@@ -148,6 +153,18 @@ final class AppProcess {
         }
         return getContext();
     }
+
+    /**
+     * @param classNames those of the module that Xposed starts
+     */
+    void loadXposedModule(InstalledApp module, String[] classNames) {
+        if (xposed == null) {
+            xposed = new XposedFramework(runtime, emulator);
+        }
+        xposed.load(module, classNames, thread.call("getProcessName()Ljava/lang/String;"), loadedApk);
+    }
+
+    private XposedFramework xposed;
 
     void startProviders(String... classNames) {
         ArtObject application = getApplication();

@@ -151,7 +151,7 @@ What it takes, about in this order:
    1,000,000 calls takes 5.5 ms like that with dynarmic, 3.6 ms otherwise, and 53 ms in the interpreter.
 4. Done: an API as short as that of `AndroidApp`. Methods and fields by their names, objects of the host as arguments and
    results, and code of the host in place of a method. The last one writes to the `ArtMethod` of Android 16. Compiled code of the
-   system that has a method of it inlined does not see that one replaced.
+   system that has the method inlined goes back to the interpreter.
 5. Done: a `Context` and the `Application` of the manifest, by `ActivityThread.handleBindApplication`, which `AppProcess` calls
    in place of the activity manager.
 6. Done: the services of the system are proxies for their interfaces in `ServiceManager.sCache`. `DefaultServices` answers what
@@ -161,15 +161,12 @@ What it takes, about in this order:
 
 - There are no activities, windows or views on a display.
 - The app has one process. A content provider that the manifest puts into another one cannot be used.
-- `ArtApp` should load Xposed modules beside the app: `handleLoadPackage` of the classes that `assets/xposed_init` of the module
-  names, before the `Application` of the app is made. The module has none of the classes it is compiled against
-  (`XposedBridge`, `XposedHelpers`, `XC_MethodHook`, `XC_LoadPackage` of `de.robv.android.xposed`), so a dex with them has to come
-  with `unidbg-art`, for the class loader of the module. What is there already is `ArtClass.replace`, which `XposedBridge.hookMethod`
-  can use: the hooks before and after, by priority, with `param.setResult`, `setThrowable` and `invokeOriginalMethod`. It is given
-  a method of reflection, also an inherited or an abstract one, and has to take the hook away again (`unhook`), which `replace` cannot.
-  A hook of a method that compiled code of the system has inlined needs that code to go back to the interpreter, as the
-  `deoptimizeMethod` of LSPosed does. After that `initZygote`, `XSharedPreferences`, and the newer interface of LSPosed
-  (`io.github.libxposed.api`, with `META-INF/xposed/java_init.list`); hooks of resources last, if at all.
+- `ArtApp.loadXposedModule` has the API of XposedBridge 90, for the modules with `assets/xposed_init`. Those for the newer
+  interface of LSPosed (`io.github.libxposed.api`, with `META-INF/xposed/java_init.list`) are not loaded, and there are no hooks
+  for resources and layouts.
+- A replaced or hooked method of the system is missed where compiled code has it inlined without a trace, which is one that calls
+  nothing and cannot fail, such as a getter, and where it has instructions of its own for the method, such as those for
+  `String.length`. LSPosed misses these too.
 - `/dev/binder` answers nothing but the ping of the service manager. Native code of the system that asks a service ends the
   runtime with an exception that names it. `SystemSensorManager` has its native methods replaced for that reason.
 - `disabledCompatChanges` is empty, so an app for an older Android gets the changes for newer ones too. The system has them in
@@ -463,6 +460,24 @@ newer system, or expect what iOS 7.1 has.
 - `TCP_INFO` tells of no round trip times and counts a packet for each call.
 - Inside of the cache the images are bound to each other already, so a `HookListener` sees only the symbols of the target. An
   inline hook reaches the others.
+
+### Apps of macOS
+
+`DmgLoader64` loads the directory of an app of macOS, `X.app`, with the libraries of iOS 7.1 and the stand-ins. These lack AppKit
+and most of what such an app needs, so it does not get far.
+
+- A disk image, the `.dmg` that an app comes in, is to be opened as it is, by the new API as an IPA by `DarwinApp`. The code that
+  reads the images of a firmware (`DiskImage`, `ApfsVolume`) is a start. What an image can have besides is to be seen from real
+  ones, such as HFS+ in place of APFS and other compressions.
+- The app is to run on the dyld shared cache of the Mac that it runs on: `dyld_shared_cache_arm64e` in
+  `/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld`, 82 files with 7.2 GB in macOS 27.2. So there is nothing to download
+  or to unpack. The files cannot be mapped as those of a firmware are, though: the host executes their pages itself, and macOS
+  27.2 panics (`VIOLATION_ILLEGAL_MAPPING_TYPE` of the SPTM) when `hv_vm_map` gives such a page to a guest. The guest needs a
+  copy of the content. Only a Mac with Apple silicon and the hypervisor backend have to be supported. `Firmware`
+  does not fit, as it names the versions that were tested: the system of the host is any version, and changes with its updates.
+- `SharedCacheLoader` has to learn what differs from iOS: the platform of the images, libraries for Mac Catalyst in
+  `/System/iOSSupport`, frameworks with `Versions/A`, AppKit with the window server in place of UIKit, and the daemons that
+  the libraries of macOS ask.
 
 ## Backends
 

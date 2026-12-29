@@ -113,7 +113,7 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         this.localRefs = new LocalRefs(emulator, globalObjectMap);
         this.monitors = new Monitors(emulator);
         this.apk = apkFile == null ? null : ApkFactory.createApk(apkFile);
-        this.installedApp = new InstalledApp(this, emulator.is64Bit());
+        this.installedApp = new InstalledApp(apk, emulator.is64Bit());
         if (apk != null) {
             emulator.getSyscallHandler().addIOResolver(installedApp);
             if (!emulator.is64Bit()) { // the system makes this link for 32-bit libraries only
@@ -614,24 +614,6 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         }
     }
 
-    /**
-     * @return where an APK has libraries for this process, the best ones first
-     */
-    final String[] getLibraryDirectories() {
-        return emulator.is64Bit() ? new String[]{"lib/arm64-v8a"} : new String[]{"lib/armeabi-v7a", "lib/armeabi"};
-    }
-
-    final byte[] loadLibraryData(Apk apk, String soName) {
-        for (String directory : getLibraryDirectories()) {
-            byte[] data = apk.getFileData(directory + "/" + soName);
-            if (data != null) {
-                log.debug("resolve {} library: {}", directory, soName);
-                return data;
-            }
-        }
-        return null;
-    }
-
     @Override
     public final List<String> getApkPaths() {
         return installedApp.getApkPaths();
@@ -648,37 +630,21 @@ public abstract class BaseVM implements VM, DvmClassFactory {
             throw new UnsupportedOperationException("There is no APK to find " + soName + " in");
         }
 
-        LibraryFile libraryFile = findLibrary(apk, soName);
-        if (libraryFile != null) {
-            return libraryFile;
-        }
-        File config = new File(apk.getParentFile(), emulator.is64Bit() ? "config.arm64_v8a.apk" : "config.armeabi_v7a.apk");
-        if (config.canRead()) {
-            libraryFile = findLibrary(ApkFactory.createApk(config), soName);
-        }
-        for (Iterator<Apk> iterator = getSplits().iterator(); libraryFile == null && iterator.hasNext(); ) {
-            libraryFile = findLibrary(iterator.next(), soName);
-        }
-        return libraryFile;
-    }
-
-    private List<Apk> splits;
-
-    private List<Apk> getSplits() {
-        if (splits == null) {
-            splits = ApkFactory.findSplits(apk);
-        }
-        return splits;
+        return installedApp.findLibrary(soName);
     }
 
     /**
      * @return the APK, and the others that are installed with it
      */
     final List<Apk> getApks() {
-        List<Apk> apks = new ArrayList<>();
-        apks.add(apk);
-        apks.addAll(getSplits());
-        return apks;
+        return installedApp.getApks();
+    }
+
+    @Override
+    public final InstalledApp install(File apkFile) {
+        InstalledApp app = new InstalledApp(ApkFactory.createApk(apkFile), emulator.is64Bit());
+        emulator.getSyscallHandler().addIOResolver(app);
+        return app;
     }
 
     @Override
@@ -699,15 +665,6 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         }
         Module module = emulator.getMemory().load(new ElfLibraryRawFile(libname, raw, emulator.is64Bit()), forceCallInit);
         return new DalvikModule(this, module);
-    }
-
-    private ApkLibraryFile findLibrary(Apk apk, String soName) {
-        byte[] libData = loadLibraryData(apk, soName);
-        if (libData == null) {
-            return null;
-        }
-
-        return new ApkLibraryFile(this, apk, soName, libData, apk.getPackageName(), emulator.is64Bit());
     }
 
     @Override
@@ -737,11 +694,13 @@ public abstract class BaseVM implements VM, DvmClassFactory {
         if (apk == null) {
             return null;
         }
-        byte[] asset = apk.openAsset(fileName);
-        for (Iterator<Apk> iterator = getSplits().iterator(); asset == null && iterator.hasNext(); ) {
-            asset = iterator.next().openAsset(fileName);
+        for (Apk each : getApks()) {
+            byte[] asset = each.openAsset(fileName);
+            if (asset != null) {
+                return asset;
+            }
         }
-        return asset;
+        return null;
     }
 
     @Override

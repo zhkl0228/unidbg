@@ -2,35 +2,20 @@ package com.github.unidbg.art;
 
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.context.Arm64RegisterContext;
-import com.github.unidbg.pointer.UnidbgPointer;
-import org.apache.commons.codec.binary.Hex;
 import unicorn.Arm64Const;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Function;
 
 /**
- * A method of the guest that runs code of the host: it becomes a native one, whose function is a supervisor call. The runtime has an
- * ArtMethod for each method, see runtime/art_method.h and libdexfile/dex/modifiers.h of ART in Android 16.
+ * A method of the guest that runs code of the host: it becomes a native one, whose function is a supervisor call.
  */
 final class ReplacedMethod extends Arm64Svc {
-
-    // Where ArtMethod has what
-    private static final int ACCESS_FLAGS = 4, DATA = 16, ENTRY_POINT = 24;
-
-    private static final int JAVA_FLAGS = 0xffff, CONSTRUCTOR = 0x10000, DECLARED_SYNCHRONIZED = 0x20000;
-    private static final int NATIVE = 0x100, ABSTRACT = 0x400;
-    private static final int DEFAULT = 0x400000, COPIED = 0x1000000, HIDDEN_API = 0x30000000;
-    private static final int COMPILE_DO_NOT_BOTHER = 0x2000000;
-    private static final int INTRINSIC = 0x80000000; // its number is in the bits that mean something else otherwise
 
     private static final int REGISTERS = 8; // that arguments are in, of each kind
 
@@ -40,14 +25,12 @@ final class ReplacedMethod extends Arm64Svc {
     private final boolean isStatic;
     private final ArtClass resultType;
     private final Function<ArtCall, Object> code;
-    private final UnidbgPointer method;
-    private final UnidbgPointer original;
+    private final ArtMethod original;
 
     /**
-     * @param method     its ArtMethod
      * @param resultType null for a primitive one
      */
-    ReplacedMethod(ArtRuntime runtime, AndroidEmulator emulator, ArtClass type, Signature signature, boolean isStatic, UnidbgPointer method, ArtClass resultType, Function<ArtCall, Object> code) {
+    ReplacedMethod(ArtRuntime runtime, AndroidEmulator emulator, CompiledCode compiledCode, ArtClass type, Signature signature, boolean isStatic, ArtMethod method, ArtClass resultType, Function<ArtCall, Object> code) {
         super(type.getName() + "->" + signature);
         this.runtime = runtime;
         this.type = type;
@@ -55,57 +38,15 @@ final class ReplacedMethod extends Arm64Svc {
         this.isStatic = isStatic;
         this.resultType = resultType;
         this.code = code;
-        this.method = method;
-
-        int flags = method.getInt(ACCESS_FLAGS);
-        if ((flags & ABSTRACT) != 0) {
+        if (method.isAbstract()) {
             throw new IllegalArgumentException(getName() + " has no code, replace the method of a class that implements it");
         }
-        this.original = runtime.copyMethod(method); // stack traces and calls that run have it
-        UnidbgPointer entryPoint = method.getPointer(ENTRY_POINT);
-        if (runtime.contains(entryPoint)) { // the fast interpreter, where the copy has the slow one
-            this.original.setPointer(ENTRY_POINT, entryPoint);
-        }
-
-        int kept = JAVA_FLAGS | CONSTRUCTOR | DECLARED_SYNCHRONIZED | ((flags & INTRINSIC) == 0 ? DEFAULT | COPIED | HIDDEN_API : 0);
-        method.setInt(ACCESS_FLAGS, flags & kept | NATIVE | COMPILE_DO_NOT_BOTHER);
-        method.setPointer(DATA, emulator.getSvcMemory().registerSvc(this));
-        method.setLong(ENTRY_POINT, getNativeStub(emulator));
-    }
-
-    /**
-     * @param method the ArtMethod of one without a result
-     */
-    static void skipFirstCall(AndroidEmulator emulator, UnidbgPointer method) {
-        UnidbgPointer code = method.getPointer(ENTRY_POINT);
-        method.setPointer(ENTRY_POINT, emulator.getSvcMemory().registerSvc(new Arm64Svc("skipFirstCall") {
-            @Override
-            public long handle(Emulator<?> emulator) {
-                method.setPointer(ENTRY_POINT, code);
-                return 0;
-            }
-        }));
-    }
-
-    private static final String OAT_VERSION = "oat\n259\0";
-    private static final int GENERIC_JNI_TRAMPOLINE = 48; // where the header has it, which begins with the version
-
-    /**
-     * @return what a call of a native method runs that has no compiled code of its own: it calls the function as JNI wants. The header
-     * of the compiled code of the system tells where it is, see OatHeader in runtime/oat/oat.h
-     */
-    private static long getNativeStub(AndroidEmulator emulator) {
-        Module compiled = emulator.getMemory().findModule("boot.oat");
-        UnidbgPointer header = Objects.requireNonNull(UnidbgPointer.pointer(emulator, compiled.findSymbolByName("oatdata", false).getAddress()));
-        byte[] version = header.getByteArray(0, OAT_VERSION.length());
-        if (!OAT_VERSION.equals(new String(version, StandardCharsets.UTF_8))) {
-            throw new IllegalStateException("The compiled code of the system has another version than Android 16: " + Hex.encodeHexString(version));
-        }
-        return header.peer + header.getInt(GENERIC_JNI_TRAMPOLINE);
+        this.original = method.copy();
+        method.setFunction(compiledCode, emulator.getSvcMemory().registerSvc(this));
     }
 
     private Object callOriginal(ArtObject target, Object[] args) {
-        return runtime.callOriginal(target, type, isStatic, original.peer, signature, args);
+        return runtime.callOriginal(target, type, isStatic, original.getAddress(), signature, args);
     }
 
     @Override

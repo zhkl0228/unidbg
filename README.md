@@ -117,7 +117,14 @@ ArtObject listener = app.implement("com/example/Listener", call -> {
 app.runMessages(1, TimeUnit.SECONDS); // what the app posts to its main thread, with a Handler for example
 ```
 
-The guest cannot call code of the host with the backend kvm, so replaced methods, interfaces and a `Context` need another one.
+A module for Xposed is loaded before the start of the app, and hooks it as on a device. What is there is the API of XposedBridge 90 (`de.robv.android.xposed`), except for the hooks of resources:
+
+```java
+app.loadXposedModule(new File("module.apk"));
+ArtObject application = app.getApplication();
+```
+
+The guest cannot call code of the host with the backend kvm, so replaced methods, interfaces, a `Context` and modules need another one.
 
 The first use downloads 444 MB of the system image of the Android SDK from Google, whose license terms apply to it, and keeps 741 MB in `~/.unidbg/firmware`. Only 64-bit code runs, and there are no activities; [TODO.md](TODO.md) has what is missing.
 

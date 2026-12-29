@@ -1,13 +1,7 @@
 package com.github.unidbg.art;
 
-import org.apache.commons.io.IOUtils;
-
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Function;
 
 /**
@@ -27,8 +21,7 @@ final class HostObjects {
      */
     HostObjects(ArtRuntime runtime, Function<ArtCall, Object> services) {
         this.runtime = runtime;
-        ArtObject dex = runtime.findClass("java/nio/ByteBuffer").callStatic("wrap([B)Ljava/nio/ByteBuffer;", (Object) readClasses());
-        ArtObject classLoader = runtime.findClass("dalvik/system/InMemoryDexClassLoader").newObject("(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V", dex, null);
+        ArtObject classLoader = runtime.createClassLoader("host.dex", null);
         String name = getClass().getPackage().getName();
         this.hostObject = classLoader.call("loadClass(Ljava/lang/String;)Ljava/lang/Class;", name + ".HostObject");
         hostObject.replace(CALL, this::call);
@@ -37,14 +30,6 @@ final class HostObjects {
         this.hostService = classLoader.call("loadClass(Ljava/lang/String;)Ljava/lang/Class;", name + ".HostService");
         ArtClass all = classLoader.call("loadClass(Ljava/lang/String;)Ljava/lang/Class;", name + ".HostService$All");
         runtime.findClass("android/os/ServiceManager").setStaticField("sCache:Ljava/util/Map;", all.newObject("()V"));
-    }
-
-    private static byte[] readClasses() {
-        try (InputStream dex = HostObjects.class.getResourceAsStream("host.dex")) {
-            return IOUtils.toByteArray(Objects.requireNonNull(dex));
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 
     /**

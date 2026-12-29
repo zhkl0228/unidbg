@@ -7,7 +7,11 @@ import com.github.unidbg.Module;
 import com.github.unidbg.linux.AndroidElfLoader;
 import com.github.unidbg.memory.MemoryBlock;
 import com.github.unidbg.pointer.UnidbgPointer;
+import org.apache.commons.io.IOUtils;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.lang.ref.PhantomReference;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
@@ -34,6 +38,7 @@ final class ArtRuntime {
 
     private final AndroidEmulator emulator;
     private final Module library;
+    private final CompiledCode compiledCode;
     private JniEnv env; // of the thread that runs
     private final ArtObject classLoader; // of the app
     private final HostObjects hostObjects;
@@ -50,6 +55,7 @@ final class ArtRuntime {
         setEnvironment("ANDROID_I18N_ROOT", "/apex/com.android.i18n");
         setEnvironment("ANDROID_TZDATA_ROOT", "/apex/com.android.tzdata");
         setEnvironment("BOOTCLASSPATH", bootClassPath);
+        this.compiledCode = new CompiledCode(emulator, bootClassPath, system::getFile);
 
         this.env = createVirtualMachine("-Xbootclasspath:" + bootClassPath, "-Ximage:" + BOOT_IMAGE,
                 "-Xcompiler-option", "--inline-max-code-units=0"); // or a method that is replaced goes on in those the JIT put it into
@@ -358,12 +364,44 @@ final class ArtRuntime {
                 id = getMethodId(type, false, signature);
             }
             ArtClass resultType = Primitives.isPrimitive(signature.result) ? null : getResultType(type, id, isStatic);
-            replaceMethod(type, signature, isStatic, UnidbgPointer.pointer(emulator, id), resultType, code);
+            replaceMethod(type, signature, isStatic, toArtMethod(id), resultType, code);
             return null;
         });
     }
 
-    private void replaceMethod(ArtClass type, Signature signature, boolean isStatic, UnidbgPointer method, ArtClass resultType, Function<ArtCall, Object> code) {
+    private ArtMethod toArtMethod(long id) {
+        return new ArtMethod(emulator, this, UnidbgPointer.pointer(emulator, id));
+    }
+
+    private void replaceMethod(ArtClass type, Signature signature, boolean isStatic, ArtMethod method, ArtClass resultType, Function<ArtCall, Object> code) {
+        changeMethods(() -> new ReplacedMethod(this, emulator, compiledCode, type, signature, isStatic, method, resultType, code));
+    }
+
+    /**
+     * Lets a method run a function of the guest.
+     *
+     * @param method   a <code>java.lang.reflect.Executable</code>
+     * @param function as JNI has it for a native method
+     * @param original a <code>java.lang.reflect.Method</code>, which runs the code that the method had
+     */
+    void setFunction(ArtObject method, long function, ArtObject original) {
+        run(() -> {
+            ArtMethod changed = toArtMethod(env.fromReflectedMethod(method.reference));
+            long artMethod = getFieldId(original.getType(), false, "artMethod:J");
+            changeMethods(() -> {
+                ArtMethod copy = changed.copy();
+                copy.makeDirect();
+                env.setField(original.reference, false, artMethod, 'J', copy.getAddress());
+                changed.setFunction(compiledCode, UnidbgPointer.pointer(emulator, function));
+            });
+            return null;
+        });
+    }
+
+    /**
+     * Keeps other threads of the runtime away from the methods.
+     */
+    private void changeMethods(Runnable change) {
         List<MemoryBlock> blocks = new ArrayList<>();
         UnidbgPointer jitSuspend = allocate(POINTER_SIZE, blocks), collectorSuspend = allocate(3 * POINTER_SIZE, blocks);
         call(library, "_ZN3art3jit16ScopedJitSuspendC1Ev", jitSuspend); // It may compile the method just now
@@ -371,7 +409,7 @@ final class ArtRuntime {
             call(library, "_ZN3art2gc23ScopedGCCriticalSectionC1EPNS_6ThreadENS0_7GcCauseENS0_13CollectorTypeE",
                     collectorSuspend, env.getThread(), CAUSE_INSTRUMENTATION, COLLECTOR_INSTRUMENTATION); // It moves the class of the method
             try {
-                new ReplacedMethod(this, emulator, type, signature, isStatic, method, resultType, code);
+                change.run();
             } finally {
                 call(library, "_ZN3art2gc23ScopedGCCriticalSectionD1Ev", collectorSuspend);
             }
@@ -403,11 +441,11 @@ final class ArtRuntime {
     }
 
     /**
-     * @return its ArtMethod. The function of JNI for a static one initializes the class.
+     * The function of JNI that finds a static method initializes the class.
      */
-    private UnidbgPointer findMethodWithoutInitialization(ArtClass type, String name, ArtClass... parameters) {
+    private ArtMethod findMethodWithoutInitialization(ArtClass type, String name, ArtClass... parameters) {
         ArtObject method = type.call("getDeclaredMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", name, parameters);
-        return run(() -> UnidbgPointer.pointer(emulator, env.fromReflectedMethod(method.reference)));
+        return run(() -> toArtMethod(env.fromReflectedMethod(method.reference)));
     }
 
     /**
@@ -421,7 +459,7 @@ final class ArtRuntime {
      * Lets the first call of a static method without a result do nothing, not even initialize the class.
      */
     void skipFirstCall(ArtClass type, String name, ArtClass... parameters) {
-        ReplacedMethod.skipFirstCall(emulator, findMethodWithoutInitialization(type, name, parameters));
+        findMethodWithoutInitialization(type, name, parameters).skipFirstCall();
     }
 
     private ArtClass getResultType(ArtClass type, long method, boolean isStatic) {
@@ -505,6 +543,25 @@ final class ArtRuntime {
         }
         long object = Primitives.isPrimitive(type) ? box(Primitives.toType(type.charAt(0), result)) : toGuest(type, result);
         return keep(new ArtObject(this, env.newGlobalRef(object), toClass(env.getObjectClass(object))));
+    }
+
+    /**
+     * Loads classes of this module.
+     *
+     * @param dex    see {@link #readResource(String)}
+     * @param parent null for one that finds the classes of the system only for its own ones
+     */
+    ArtObject createClassLoader(String dex, ArtObject parent) {
+        ArtObject buffer = findClass("java/nio/ByteBuffer").callStatic("wrap([B)Ljava/nio/ByteBuffer;", (Object) readResource(dex));
+        return findClass("dalvik/system/InMemoryDexClassLoader").newObject("(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V", buffer, parent);
+    }
+
+    static byte[] readResource(String name) {
+        try (InputStream resource = ArtRuntime.class.getResourceAsStream(name)) {
+            return IOUtils.toByteArray(Objects.requireNonNull(resource));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     HostObjects getHostObjects() {

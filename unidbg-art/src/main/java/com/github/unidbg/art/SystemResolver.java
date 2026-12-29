@@ -56,7 +56,7 @@ final class SystemResolver extends AndroidResolver {
         return configuration;
     }
 
-    private File getFile(String path) {
+    File getFile(String path) {
         return new File(directory, path.substring(1));
     }
 
