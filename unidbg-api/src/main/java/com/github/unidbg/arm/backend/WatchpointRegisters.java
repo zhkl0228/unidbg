@@ -23,6 +23,13 @@ public final class WatchpointRegisters {
     public final long dbgwcr;
     public final long dbgwvr;
 
+    /**
+     * @param hook that is added for the range
+     */
+    public static WatchpointRegisters of(Object hook, long begin, long end, boolean write) {
+        return new WatchpointRegisters(hook instanceof OverlapHook ? ((OverlapHook) hook).getWatchedBegin() : begin, end, write);
+    }
+
     public WatchpointRegisters(long begin, long end, boolean write) {
         if (Long.compareUnsigned(begin, end) > 0) {
             throw new IllegalArgumentException("Watchpoint begin must not be above end: begin=0x" + Long.toHexString(begin) + ", end=0x" + Long.toHexString(end));

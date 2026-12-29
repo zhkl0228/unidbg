@@ -24,7 +24,7 @@ final class KvmWatchpoint {
     final WatchpointRegisters registers;
 
     KvmWatchpoint(Object callback, long begin, long end, Object user, boolean write) {
-        this.registers = new WatchpointRegisters(begin, end, write);
+        this.registers = WatchpointRegisters.of(callback, begin, end, write);
         this.callback = write ? (WriteHook) callback : (ReadHook) callback;
         this.begin = begin;
         this.end = end;

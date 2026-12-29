@@ -17,6 +17,10 @@ public class GuestFaultException extends BackendException {
         UNALIGNED,
         /** A breakpoint instruction, such as of __builtin_trap(). */
         BREAKPOINT,
+        /** An instruction that the guest has set a hardware breakpoint for. */
+        HARDWARE_BREAKPOINT,
+        /** An access to memory that the guest has set a watchpoint for. */
+        WATCHPOINT,
         /** An instruction that the CPU does not know, or keeps from a program. */
         UNDEFINED,
         /** A system call that a filter of the guest traps. */

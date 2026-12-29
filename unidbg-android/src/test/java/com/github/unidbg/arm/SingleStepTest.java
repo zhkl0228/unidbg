@@ -86,4 +86,12 @@ public class SingleStepTest {
         check(new int[]{2, 3}, "break 1", "hook 2", "hook 3", "break 4");
     }
 
+    /** The hypervisor has a hardware breakpoint for the hook then, as for that of the debugger. */
+    @Test
+    public void hookOne() throws IOException {
+        check(new int[]{1, 1}, "hook 1", "break 1", "break 4");
+        check(new int[]{3, 3}, "break 1", "hook 3", "break 4");
+        check(new int[]{4, 4}, "break 1", "hook 4", "break 4");
+    }
+
 }

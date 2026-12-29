@@ -55,7 +55,7 @@ class LinuxSignalContext64 extends LinuxSignalContext {
         Pointer records = getRegisters(context).share(RECORDS_OFFSET);
         records.setInt(0, FPSIMD_MAGIC);
         records.setInt(4, FPSIMD_SIZE);
-        if (fault != null && fault.getAccess() != null) {
+        if (fault != null && fault.getAccess() != null && fault.getKind() != GuestFaultException.Kind.WATCHPOINT) {
             getRegisters(context).setLong(0, fault.getAddress());
             records.setInt(FPSIMD_SIZE, ESR_MAGIC);
             records.setInt(FPSIMD_SIZE + 4, ESR_SIZE);

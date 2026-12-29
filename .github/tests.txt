@@ -8,7 +8,7 @@ OpenFileTest
 ZipArchiveTest
 
 # com.github.unidbg.arm
-CallingThreadTest CounterTest FailureTest GuestBreakTest IdRegisterTest MemoryHookPcTest MemoryHookTest MemoryMapTest
+CallingThreadTest CodeHooksTest CounterTest FailureTest GuestBreakTest IdRegisterTest MemoryHookPcTest MemoryHookTest MemoryMapTest
 FloatingPointTest OptionalInstructionsTest PatchedCodeTest SingleStepTest
 
 # com.github.unidbg.arm.backend

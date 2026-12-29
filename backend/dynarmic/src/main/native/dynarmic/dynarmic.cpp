@@ -1487,7 +1487,7 @@ static bool run_steps(JNIEnv *env, Jit *jit, Callbacks *cb) {
 template <typename Jit, typename Callbacks>
 static jint run_loop(JNIEnv *env, Jit *jit, Callbacks *cb) {
   cb->steps.begin_run();
-  jit->ClearHalt(INTERRUPT);
+  jit->ClearHalt(INTERRUPT | EMU_STOP); // One that a code hook asked for as it threw, before the step that would have taken it
   cb->steps.env = env;
   bool interrupted = run_steps(env, jit, cb);
   if(!env->ExceptionCheck()) {

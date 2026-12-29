@@ -74,6 +74,39 @@ check("exception handler", () => {
   new NativeFunction(libc.getExportByName("memset"), "pointer", ["pointer", "int", "size_t"], { exceptions: "propagate" })(memory, 7, 1);
   return address !== null && memory.readU8() === 7;
 });
+// Has the thread stop, until the handler of the script takes the register back.
+function stopThread(set, unset, run) {
+  const find = () => Process.enumerateThreads().find(thread => thread.id === me), stops = [];
+  handleTrap = context => {
+    stops.push(context.pc);
+    unset(find());
+  };
+  set(find());
+  const result = run();
+  handleTrap = null;
+  return [result, stops];
+}
+
+let handleTrap = null;
+Process.setExceptionHandler(details => {
+  if (handleTrap === null || details.type !== "breakpoint" && details.type !== "single-step") {
+    return false;
+  }
+  handleTrap(details.context);
+  return true;
+});
+check("hardware breakpoint", () => {
+  const address = libc.getExportByName("abs"), abs = new NativeFunction(address, "int", ["int"], { exceptions: "propagate" });
+  const [result, stops] = stopThread(thread => thread.setHardwareBreakpoint(0, address), thread => thread.unsetHardwareBreakpoint(0), () => abs(-5));
+  return result === 5 && abs(-6) === 6 && stops.length === 1 && stops[0].equals(address) || result + " " + stops;
+});
+check("hardware watchpoint", () => {
+  const memory = Memory.alloc(16), store = new CModule("void store(int *at, int value) { at[1] = value; }");
+  const write = new NativeFunction(store.store, "void", ["pointer", "int"], { exceptions: "propagate" });
+  const [, stops] = stopThread(thread => thread.setHardwareWatchpoint(1, memory.add(4), 4, "w"), thread => thread.unsetHardwareWatchpoint(1), () => write(memory, 7));
+  write(memory, memory.add(4).readInt() + 1);
+  return memory.add(4).readInt() === 8 && stops.length === 1 && stops[0].sub(store.store).toInt32() < 32 || memory.add(4).readInt() + " " + stops;
+});
 check("patch", () => {
   const code = Memory.alloc(Process.pageSize);
   Memory.patchCode(code, 8, writable => {

@@ -546,3 +546,119 @@ API int states_of_threads() {
   CHECK(spinner.x20 == 77 && spinner.low == 88 && spinner.high == 99);
   return 0;
 }
+
+// The hardware breakpoints and watchpoints. What these functions expect is what macOS 27 does, they have not run on an iPhone.
+
+#define ENABLED 5 // for code that is not the kernel
+#define LOADS 8
+#define STORES 0x10
+
+static struct {
+  int hits, wrong;
+  uint32_t syndrome;
+  uint64_t address;
+  uint64_t x0; // when it is an instruction that changes it
+  volatile uint64_t *data; // that is not to change
+} expected;
+
+static int set_debug_state(const arm_debug_state64_t *state) {
+  thread_t thread = mach_thread_self();
+  int result = thread_set_state(thread, ARM_DEBUG_STATE64, (thread_state_t) state, ARM_DEBUG_STATE64_COUNT);
+  mach_port_deallocate(mach_task_self(), thread);
+  return result;
+}
+
+// Clears them with the second hit.
+static void on_trap(int number, siginfo_t *info, void *context) {
+  mcontext_t registers = ((ucontext_t *) context)->uc_mcontext;
+  if (number != SIGTRAP || info->si_code != 0 || (uint64_t) info->si_addr != registers->__ss.__pc) {
+    expected.wrong |= 1;
+  }
+  if (registers->__es.__esr != expected.syndrome || registers->__es.__far != expected.address || registers->__es.__exception != 0) {
+    expected.wrong |= 2;
+  }
+  if (expected.x0 != 0 && registers->__ss.__x[0] != expected.x0) {
+    expected.wrong |= 4;
+  }
+  if (expected.data != NULL && *expected.data != 0x11) {
+    expected.wrong |= 8;
+  }
+  if (++expected.hits == 2) {
+    arm_debug_state64_t state = {0};
+    if (set_debug_state(&state) != KERN_SUCCESS) {
+      expected.wrong |= 16;
+    }
+  }
+}
+
+static void expect(uint32_t syndrome, uint64_t address, uint64_t x0, volatile uint64_t *data) {
+  struct sigaction action = {0};
+  action.sa_sigaction = on_trap;
+  action.sa_flags = SA_SIGINFO;
+  sigaction(SIGTRAP, &action, NULL);
+  expected.hits = expected.wrong = 0;
+  expected.syndrome = syndrome;
+  expected.address = address;
+  expected.x0 = x0;
+  expected.data = data;
+}
+
+__attribute__((noinline)) static int next(int value) {
+  __asm__ volatile("nop");
+  return value + 1;
+}
+
+static void *call_next(void *arg) {
+  return (void *) (long) next((int) (long) arg);
+}
+
+// It stops the thread before the instruction, as often as it is there, but no other thread.
+API int hardware_breakpoint() {
+  thread_t me = mach_thread_self();
+  arm_debug_state64_t state, zero = {0};
+  mach_msg_type_number_t count = ARM_DEBUG_STATE64_COUNT;
+  memset(&state, 0x88, sizeof(state));
+  SUCCESS(thread_get_state(me, ARM_DEBUG_STATE64, (thread_state_t) &state, &count));
+  CHECK(count == ARM_DEBUG_STATE64_COUNT && memcmp(&state, &zero, sizeof(state)) == 0);
+
+  expect(0xc2000022, 0, 0, NULL);
+  state.__bvr[0] = (uint64_t) next;
+  state.__bcr[0] = 0xf << 5 | ENABLED;
+  SUCCESS(set_debug_state(&state));
+  SUCCESS(thread_get_state(me, ARM_DEBUG_STATE64, (thread_state_t) &state, &count));
+  CHECK(state.__bvr[0] == (uint64_t) next && state.__bcr[0] == 0x1e5 && state.__bcr[1] == 4 && state.__wcr[15] == 4);
+  pthread_t thread;
+  void *value;
+  CHECK(pthread_create(&thread, NULL, call_next, (void *) 5L) == 0 && pthread_join(thread, &value) == 0);
+  CHECK((long) value == 6 && expected.hits == 0);
+  CHECK(next(1) == 2 && expected.hits == 2 && expected.wrong == 0);
+  CHECK(next(2) == 3 && expected.hits == 2);
+  SUCCESS(thread_get_state(me, ARM_DEBUG_STATE64, (thread_state_t) &state, &count)); // as none is on
+  CHECK(memcmp(&state, &zero, sizeof(state)) == 0);
+  mach_port_deallocate(mach_task_self(), me);
+  return 0;
+}
+
+// It stops the thread before the access, of which nothing is done yet.
+API int watchpoint() {
+  static volatile uint64_t data[8] __attribute__((aligned(64)));
+  arm_debug_state64_t state = {0};
+  data[1] = 0x11;
+  expect(0xd2000062, (uint64_t) &data[1], (uint64_t) &data[1], &data[1]);
+  state.__wvr[0] = (uint64_t) &data[1];
+  state.__wcr[0] = 0xff << 5 | STORES | ENABLED;
+  SUCCESS(set_debug_state(&state));
+  register volatile uint64_t *x0 __asm__("x0") = &data[1];
+  __asm__ volatile("str %1, [%0], #8" : "+r"(x0) : "r"(0x22L) : "memory");
+  volatile uint64_t *end = x0;
+  CHECK(end == &data[2] && data[1] == 0x22 && expected.hits == 2 && expected.wrong == 0);
+
+  expect(0xd2000022, (uint64_t) &data[1], (uint64_t) &data[1], NULL); // as the handler would stop there again
+  state.__wcr[0] = 0xff << 5 | LOADS | ENABLED;
+  SUCCESS(set_debug_state(&state));
+  x0 = &data[1];
+  __asm__ volatile("str %1, [%0]\n\tldr %0, [%0]" : "+r"(x0) : "r"(0x33L) : "memory");
+  uint64_t loaded = (uint64_t) x0;
+  CHECK(loaded == 0x33 && expected.hits == 2 && expected.wrong == 0);
+  return 0;
+}

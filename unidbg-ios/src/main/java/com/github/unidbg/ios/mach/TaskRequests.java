@@ -7,6 +7,8 @@ import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.AbstractLoader;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadDispatcher;
+import com.github.unidbg.unix.DebugRegisters;
+import com.github.unidbg.unix.HardwareBreakpoints;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -87,6 +89,8 @@ public final class TaskRequests implements Mach {
          * @return whether the dyld shared cache is there, which every process has
          */
         boolean isShared(long address);
+
+        HardwareBreakpoints getHardwareBreakpoints();
 
     }
 
@@ -723,7 +727,7 @@ public final class TaskRequests implements Mach {
         }
     }
 
-    private static final int ARM_THREAD_STATE = 1, ARM_THREAD_STATE64 = 6, ARM_NEON_STATE64 = 17;
+    private static final int ARM_THREAD_STATE = 1, ARM_THREAD_STATE64 = 6, ARM_DEBUG_STATE64 = 15, ARM_NEON_STATE64 = 17;
     private static final int ARM_THREAD_STATE64_COUNT = 68;
 
     /** x0 to x28, fp, lr, sp and pc, which cpsr and flags follow */
@@ -774,6 +778,11 @@ public final class TaskRequests implements Mach {
                 });
                 return state.addBytes(vectors).addInts(status).toArray(count);
             }
+            case ARM_DEBUG_STATE64: {
+                DebugRegisters registers = source.getHardwareBreakpoints().get(thread);
+                return state.addLongs(registers.breakpointAddresses).addLongs(registers.breakpointControls).
+                        addLongs(registers.watchpointAddresses).addLongs(registers.watchpointControls).addLongs(0).toArray(count);
+            }
             default:
                 log.warn("Unknown flavor of thread_get_state: flavor={}, count={}", flavor, count);
                 return null;
@@ -792,6 +801,9 @@ public final class TaskRequests implements Mach {
         }
         ByteBuffer state = request.getArguments();
         state.position(8); // the flavor and the count
+        if (flavor == ARM_DEBUG_STATE64) {
+            return setDebugState(thread, state);
+        }
         if (!thread.isContextSaved() || isRunning(thread) || flavor != ARM_NEON_STATE64 && flavor != ARM_THREAD_STATE64 && flavor != ARM_THREAD_STATE) {
             log.warn("Unsupported thread_set_state: flavor={}, thread={}, message={}, LR={}", flavor, thread, request, emulator.getContext().getLRPointer());
             return KERN_INVALID_ARGUMENT;
@@ -818,6 +830,43 @@ public final class TaskRequests implements Mach {
             thread.saveContext(emulator);
         });
         return KERN_SUCCESS;
+    }
+
+    /* Of DBGBCR and DBGWCR */
+    private static final long CONTEXT_BREAKPOINT = 1 << 21, LINKED = 1 << 20;
+    private static final long BREAKPOINT_FIELDS = 0x1e1, WATCHPOINT_FIELDS = 0x1f001ff9; // that a thread can change
+
+    private static final int SINGLE_STEP = 1; // of MDSCR
+
+    /**
+     * Sets the hardware breakpoints and watchpoints of a thread, also of the one that asks for it. See machine_thread_set_state in
+     * osfmk/arm64/status.c of XNU, which takes all of them out once none is on.
+     */
+    private int setDebugState(Task thread, ByteBuffer state) {
+        DebugRegisters registers = new DebugRegisters();
+        for (long[] values : new long[][]{registers.breakpointAddresses, registers.breakpointControls, registers.watchpointAddresses, registers.watchpointControls}) {
+            for (int i = 0; i < values.length; i++) {
+                values[i] = state.getLong();
+            }
+        }
+        long control = state.getLong();
+        if ((control & SINGLE_STEP) != 0) {
+            log.warn("thread_set_state has no single step: thread={}, mdscr=0x{}, LR={}", thread, Long.toHexString(control), emulator.getContext().getLRPointer());
+            return KERN_INVALID_ARGUMENT;
+        }
+        boolean inUse = false;
+        for (int i = 0; i < DebugRegisters.COUNT; i++) {
+            long breakpoint = registers.breakpointControls[i], watchpoint = registers.watchpointControls[i];
+            if ((breakpoint & (CONTEXT_BREAKPOINT | LINKED)) != 0 || (watchpoint & LINKED) != 0) {
+                return KERN_PROTECTION_FAILURE;
+            }
+            inUse |= ((breakpoint | watchpoint) & DebugRegisters.ENABLED) != 0;
+            registers.breakpointAddresses[i] &= -4;
+            registers.breakpointControls[i] = breakpoint & BREAKPOINT_FIELDS | DebugRegisters.USER;
+            registers.watchpointAddresses[i] &= -4;
+            registers.watchpointControls[i] = watchpoint & WATCHPOINT_FIELDS | DebugRegisters.USER;
+        }
+        return source.getHardwareBreakpoints().set(thread, inUse ? registers : new DebugRegisters()) ? KERN_SUCCESS : KERN_NO_SPACE;
     }
 
     /**

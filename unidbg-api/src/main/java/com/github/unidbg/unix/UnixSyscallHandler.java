@@ -278,8 +278,20 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         return getSignals(emulator).getThread(task.getId());
     }
 
+    private HardwareBreakpoints hardwareBreakpoints;
+
+    public final HardwareBreakpoints getHardwareBreakpoints(Emulator<?> emulator) {
+        if (hardwareBreakpoints == null) {
+            hardwareBreakpoints = new HardwareBreakpoints(emulator);
+        }
+        return hardwareBreakpoints;
+    }
+
     @Override
     public final boolean raiseFault(Emulator<?> emulator, GuestFaultException fault) {
+        if (fault instanceof WatchpointException) {
+            ((WatchpointException) fault).undo(emulator.getBackend());
+        }
         boolean denied = fault.getKind() == GuestFaultException.Kind.UNMAPPED && isReserved(emulator, fault.getAddress());
         return getSignals(emulator).raise(getCurrentThread(emulator), denied ? fault.toDenied() : fault);
     }

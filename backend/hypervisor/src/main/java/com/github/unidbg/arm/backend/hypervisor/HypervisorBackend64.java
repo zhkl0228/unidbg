@@ -105,7 +105,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
         }
         int freeSlot = -1;
         for (int i = 0; i < breakpoints.length; i++) {
-            if (breakpoints[i] != null && breakpoints[i].getAddress() == address) {
+            if (isBreakPoint(breakpoints[i], address)) {
                 return breakpoints[i];
             }
             if (freeSlot == -1 && breakpoints[i] == null) {
@@ -124,7 +124,7 @@ public class HypervisorBackend64 extends HypervisorBackend {
     @Override
     public boolean removeBreakPoint(long address) {
         for (int i = 0; i < breakpoints.length; i++) {
-            if (breakpoints[i] != null && breakpoints[i].getAddress() == address) {
+            if (isBreakPoint(breakpoints[i], address)) {
                 breakpoints[i] = null;
                 hypervisor.disable_hw_breakpoint(i);
                 return true;
@@ -406,7 +406,11 @@ public class HypervisorBackend64 extends HypervisorBackend {
 
     private void handleBreakpoint(long esr, long elr) {
         SteppingHandler before = steppingHandler;
-        notifyDebugEvent(esr, elr);
+        callPointHooks(elr, false);
+        if (hasBreakPoint(elr)) {
+            notifyDebugEvent(esr, elr);
+        }
+        callPointHooks(elr, true);
         if (deferredStep >= 0) {
             long recorded = deferredStep;
             deferredStep = -1;
@@ -445,8 +449,8 @@ public class HypervisorBackend64 extends HypervisorBackend {
     private long deferredStep = -1;
 
     /**
-     * The instruction under the breakpoint at the address, if the callbacks left one there, runs with it off, and
-     * it goes back after.
+     * The instruction under the breakpoint and the point hooks at the address, if the callbacks left any there, runs with
+     * them off, and they go back after.
      */
     private void stepOverBreakpoint(long address) {
         for (int i = 0; i < breakpoints.length; i++) {
@@ -455,7 +459,6 @@ public class HypervisorBackend64 extends HypervisorBackend {
                 bp.disable(hypervisor);
                 visitorStack.push(new BreakPointRestorer(i, bp));
                 step();
-                break;
             }
         }
     }
@@ -494,7 +497,63 @@ public class HypervisorBackend64 extends HypervisorBackend {
 
     private boolean hasBreakPoint(long address) {
         for (HypervisorBreakPoint bp : breakpoints) {
-            if (bp != null && bp.getAddress() == address) {
+            if (isBreakPoint(bp, address)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isBreakPoint(HypervisorBreakPoint bp, long address) {
+        return bp != null && bp.getAddress() == address && !(bp instanceof PointHook);
+    }
+
+    /**
+     * A code hook on one instruction, which has a hardware breakpoint of its own: unlike the {@link CodeHookEscaper} it
+     * does not have the code around run by steps, and there can be several.
+     */
+    private class PointHook extends HypervisorBreakPoint implements UnHook {
+        private final int slot;
+        private final CodeHook hook;
+        private final Object user;
+        private final boolean afterDebugger = debugCallback != null;
+        PointHook(int slot, long address, CodeHook hook, Object user) {
+            super(slot, address, null);
+            this.slot = slot;
+            this.hook = hook;
+            this.user = user;
+        }
+        @Override
+        public void unhook() {
+            if (breakpoints[slot] == this) {
+                breakpoints[slot] = null;
+                disable(hypervisor);
+            }
+        }
+    }
+
+    /**
+     * Calls the point hooks at the address, those before the debugger or those after it, as unicorn2 calls them all in the
+     * order they were added.
+     */
+    private void callPointHooks(long address, boolean afterDebugger) {
+        for (HypervisorBreakPoint bp : breakpoints.clone()) {
+            if (bp instanceof PointHook && bp.getAddress() == address && ((PointHook) bp).afterDebugger == afterDebugger) {
+                ((PointHook) bp).hook.hook(this, address, INS_SIZE, ((PointHook) bp).user);
+            }
+        }
+    }
+
+    /**
+     * @return whether a slot was free for it
+     */
+    private boolean addPointHook(CodeHook callback, long address, Object userData) {
+        for (int i = 0; i < breakpoints.length; i++) {
+            if (breakpoints[i] == null) {
+                PointHook hook = new PointHook(i, address, callback, userData);
+                hook.install(hypervisor);
+                breakpoints[i] = hook;
+                callback.onAttach(hook);
                 return true;
             }
         }
@@ -897,6 +956,9 @@ public class HypervisorBackend64 extends HypervisorBackend {
             boolean hit = address == hookedAtBreakPoint; // the breakpoint already hit
             hookedAtBreakPoint = -1;
             breaks |= afterDebugger && !hit && hasBreakPoint(address) && isInDebugRange(address);
+            if (breaks) {
+                callPointHooks(address, false);
+            }
             if (breaks && afterDebugger) {
                 onBreak(address);
             }
@@ -905,6 +967,9 @@ public class HypervisorBackend64 extends HypervisorBackend {
             }
             if (breaks && !afterDebugger) {
                 onBreak(address);
+            }
+            if (breaks) {
+                callPointHooks(address, true);
             }
             if (breaks && !pcWritten) {
                 stepOverBreakpoint(address);
@@ -1041,6 +1106,9 @@ public class HypervisorBackend64 extends HypervisorBackend {
 
     @Override
     public void hook_add_new(CodeHook callback, long begin, long end, Object userData) throws BackendException {
+        if (begin == end && addPointHook(callback, begin, userData)) {
+            return;
+        }
         if (steppingHandler != null) {
             throw new IllegalStateException("The hypervisor backend single-steps for one code hook at a time, now for "
                     + steppingHandler.getClass().getSimpleName() + ": begin=0x" + Long.toHexString(begin) + ", end=0x" + Long.toHexString(end));
@@ -1063,7 +1131,9 @@ public class HypervisorBackend64 extends HypervisorBackend {
             steppingHandler.onSoftwareStep(spsr, address, breaks);
         } else if (breaks) {
             hypervisor.enable_single_step(false);
+            callPointHooks(address, false);
             notifyDebugEvent(esr, address);
+            callPointHooks(address, true);
             // A breakpoint there hit with the single step, which finds it: as on unicorn2 it does not hit again as its
             // instruction runs
             if (!takePcWritten()) {

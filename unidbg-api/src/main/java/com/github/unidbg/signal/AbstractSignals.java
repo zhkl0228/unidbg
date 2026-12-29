@@ -9,10 +9,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collection;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The signals of the process: what it does on each, and which of its threads takes one.
@@ -138,6 +140,8 @@ public abstract class AbstractSignals<A extends SignalAction> {
         return action != null && action.hasHandler() && (getMask(thread) & bit(signum)) == 0;
     }
 
+    private static final Set<GuestFaultException.Kind> OFTEN = EnumSet.of(GuestFaultException.Kind.SYSCALL, GuestFaultException.Kind.HARDWARE_BREAKPOINT, GuestFaultException.Kind.WATCHPOINT);
+
     /**
      * Has the thread run its handler for the fault, before the instruction runs again.
      *
@@ -149,7 +153,7 @@ public abstract class AbstractSignals<A extends SignalAction> {
         }
         int signum = getSignum(fault);
         AbstractSignalTask handler = createHandler(signum, getAction(signum), fault);
-        if (fault.getKind() == GuestFaultException.Kind.SYSCALL) { // of which there can be many
+        if (OFTEN.contains(fault.getKind())) {
             log.debug("The guest handles signal {}: {}", signum, fault.getMessage());
         } else {
             log.info("The guest handles signal {} with {}: {}", signum, handler.getHandler(emulator), fault.getMessage());

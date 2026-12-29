@@ -1,6 +1,7 @@
 package com.github.unidbg.ios.signal;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.backend.EventMemHook;
 import com.github.unidbg.arm.backend.GuestFaultException;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.signal.AlternateStack;
@@ -30,6 +31,9 @@ class DarwinSignalContext extends SignalContext {
 
     private static final int SYNDROME_BRK = 0xf2000000; // EC and IL of ESR_EL1
     private static final int SYNDROME_UNKNOWN = 0x02000000;
+    private static final int SYNDROME_BREAKPOINT = 0xc2000022;
+    private static final int SYNDROME_WATCHPOINT = 0xd2000022;
+    private static final int SYNDROME_WATCHPOINT_WRITE = SYNDROME_WATCHPOINT | 0x40;
 
     private final Signals signals;
 
@@ -83,6 +87,13 @@ class DarwinSignalContext extends SignalContext {
                     break;
                 case UNDEFINED:
                     registers.setInt(ESR_OFFSET, SYNDROME_UNKNOWN);
+                    break;
+                case HARDWARE_BREAKPOINT:
+                    registers.setInt(ESR_OFFSET, SYNDROME_BREAKPOINT);
+                    break;
+                case WATCHPOINT:
+                    registers.setLong(0, fault.getAddress());
+                    registers.setInt(ESR_OFFSET, fault.getAccess() == EventMemHook.UnmappedType.Write ? SYNDROME_WATCHPOINT_WRITE : SYNDROME_WATCHPOINT);
                     break;
                 default:
                     registers.setLong(0, fault.getAddress());

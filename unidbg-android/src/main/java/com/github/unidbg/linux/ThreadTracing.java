@@ -10,7 +10,10 @@ import com.github.unidbg.thread.GuestProcesses;
 import com.github.unidbg.thread.RunnableTask;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.BlockingSyscallHandler;
+import com.github.unidbg.unix.DebugRegisters;
+import com.github.unidbg.unix.HardwareBreakpoints;
 import com.github.unidbg.unix.UnixEmulator;
+import com.github.unidbg.unix.UnixSyscallHandler;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,6 +43,8 @@ final class ThreadTracing {
     private static final int PTRACE_SETREGSET = 0x4205;
 
     private static final int NT_PRSTATUS = 1;
+    private static final int NT_ARM_HW_BREAK = 0x402;
+    private static final int NT_ARM_HW_WATCH = 0x403;
     private static final int REGISTERS_SIZE = 34 * 8; // user_pt_regs: x0 to x30, sp, pc and pstate
     private static final int PC = 32 * 8;
 
@@ -121,6 +126,9 @@ final class ThreadTracing {
             case PTRACE_GETREGSET:
             case PTRACE_SETREGSET: {
                 int type = (int) UnidbgPointer.nativeValue(addr);
+                if ((type == NT_ARM_HW_BREAK || type == NT_ARM_HW_WATCH) && emulator.is64Bit()) {
+                    return getProcesses().ask(tracee.process, () -> transferDebugState(tracee.task, request == PTRACE_SETREGSET, type == NT_ARM_HW_WATCH, data));
+                }
                 RunnableTask runnable = tracee.getRunnable();
                 if (type != NT_PRSTATUS || emulator.is32Bit() || !runnable.isContextSaved()) {
                     log.warn("ptrace does not have these registers: request=0x{}, tid={}, type=0x{}, task={}, LR={}", Integer.toHexString(request), tid, Integer.toHexString(type), tracee.task, emulator.getContext().getLRPointer());
@@ -140,6 +148,30 @@ final class ThreadTracing {
                 log.warn("ptrace fails with EIO for a request that is not implemented: request=0x{}, tid={}, addr={}, data={}, LR={}", Integer.toHexString(request), tid, addr, data, emulator.getContext().getLRPointer());
                 return -UnixEmulator.EIO;
         }
+    }
+
+    /**
+     * @param data struct iovec
+     */
+    private int transferDebugState(Task thread, boolean writes, boolean watches, Pointer data) {
+        HardwareBreakpoints breakpoints = ((UnixSyscallHandler<?>) emulator.getSyscallHandler()).getHardwareBreakpoints(emulator);
+        DebugRegisters registers = breakpoints.get(thread);
+        HardwareDebugState state = new HardwareDebugState(registers, watches);
+        Pointer buffer = data.getPointer(0);
+        int size = (int) Math.min(data.getLong(8), HardwareDebugState.SIZE);
+        if (writes) {
+            int error = state.write(buffer.getByteArray(0, size));
+            if (error != 0) {
+                return error;
+            }
+            if (!breakpoints.set(thread, registers)) {
+                return -UnixEmulator.ENOSPC;
+            }
+        } else {
+            buffer.write(0, state.read(), 0, size);
+        }
+        data.setLong(8, size);
+        return 0;
     }
 
     /**

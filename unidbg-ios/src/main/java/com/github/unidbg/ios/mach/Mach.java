@@ -8,6 +8,7 @@ public interface Mach {
     int MIG_BAD_ID = -303; // of a server that does not know the request
     int KERN_SUCCESS = 0;
     int KERN_INVALID_ADDRESS = 1; /* Specified address is not currently valid. */
+    int KERN_PROTECTION_FAILURE = 2; /* Specified memory is valid, but does not permit the required forms of access. */
     int KERN_NO_SPACE = 3; /* The address range specified is already in use, or no address range of the size specified could be found. */
     int KERN_INVALID_ARGUMENT = 4;
     int KERN_FAILURE = 5;

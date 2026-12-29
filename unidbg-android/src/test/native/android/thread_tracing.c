@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -15,6 +16,7 @@
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
+#include <ucontext.h>
 
 #ifndef PR_SET_PTRACER
 #define PR_SET_PTRACER 0x59616d61
@@ -188,10 +190,175 @@ int fail_to_trace() {
   return result * 1000 + shared->result;
 }
 
+#define HARDWARE_BREAKPOINTS 0x402 // NT_ARM_HW_BREAK
+#define WATCHPOINTS 0x403 // NT_ARM_HW_WATCH
+#define ENABLED 5 // for EL0
+#define LOADS 8
+#define STORES 0x10
+
+struct debug_registers {
+  uint32_t info, pad;
+  struct {
+    uint64_t address;
+    uint32_t control, pad;
+  } registers[16];
+};
+
+struct transfer {
+  int tid, request;
+  long type;
+  struct debug_registers state;
+  struct iovec vector;
+  int error;
+};
+
+static int transfer_registers(void *arg) {
+  struct transfer *transfer = arg;
+  if (!attach(transfer->tid)) {
+    transfer->error = -1;
+    return 0;
+  }
+  transfer->error = trace(transfer->request, transfer->tid, (void *) transfer->type, &transfer->vector) == 0 ? 0 : errno;
+  trace(PTRACE_DETACH, transfer->tid, NULL, NULL);
+  return 0;
+}
+
+// As a thread cannot trace itself, a process that shares its memory does so, which is what Frida has.
+static int transfer(struct transfer *transfer, int request, long type, size_t size) {
+  static char stack[65536] __attribute__((aligned(16)));
+  transfer->tid = syscall(__NR_gettid);
+  transfer->request = request;
+  transfer->type = type;
+  transfer->vector = (struct iovec) {&transfer->state, size};
+  waitpid(clone(transfer_registers, stack + sizeof(stack), CLONE_VM | CLONE_FS | CLONE_FILES, transfer), NULL, ALL_CHILDREN);
+  return transfer->error;
+}
+
+static int set_register(long type, int index, uint64_t address, uint32_t control) {
+  struct transfer request;
+  int error = transfer(&request, PTRACE_GETREGSET, type, sizeof(request.state));
+  request.state.registers[index].address = address;
+  request.state.registers[index].control = control;
+  return error != 0 ? error : transfer(&request, PTRACE_SETREGSET, type, 8 + (request.state.info & 0xff) * 16);
+}
+
+static struct {
+  volatile int hits, wrong;
+  int last; // hit, which clears the register
+  long type;
+  uint64_t address; // 0 for the pc
+  uint64_t x0; // when it is an instruction that changes it
+  volatile uint64_t *data; // that is not to change
+} expected;
+
+static void on_trap(int number, siginfo_t *info, void *context) {
+  mcontext_t *registers = &((ucontext_t *) context)->uc_mcontext;
+  uint64_t address = expected.address == 0 ? registers->pc : expected.address;
+  if (number != SIGTRAP || info->si_code != 4 || info->si_errno != 0 || (uint64_t) info->si_addr != address || registers->fault_address != 0) {
+    expected.wrong |= 1;
+  }
+  if (expected.x0 != 0 && registers->regs[0] != expected.x0) {
+    expected.wrong |= 2;
+  }
+  if (expected.data != NULL && *expected.data != 0x11) {
+    expected.wrong |= 4;
+  }
+  if (++expected.hits == expected.last && set_register(expected.type, 0, 0, 0) != 0) {
+    expected.wrong |= 8;
+  }
+}
+
+static void expect(long type, uint64_t address, uint64_t x0, volatile uint64_t *data) {
+  struct sigaction action = {0};
+  action.sa_sigaction = on_trap;
+  action.sa_flags = SA_SIGINFO;
+  sigaction(SIGTRAP, &action, NULL);
+  expected.hits = expected.wrong = 0;
+  expected.last = 2;
+  expected.type = type;
+  expected.address = address;
+  expected.x0 = x0;
+  expected.data = data;
+}
+
+static int was_hit(int hits) {
+  return expected.hits == hits && expected.wrong == 0;
+}
+
+__attribute__((noinline)) static int next(int value) {
+  __asm__ volatile("nop");
+  return value + 1;
+}
+
+static void *call_next(void *arg) {
+  return (void *) (long) next((int) (long) arg);
+}
+
+// It stops the thread before the instruction, as often as it is there, but no other thread.
+int hardware_breakpoint() {
+  prctl(PR_SET_PTRACER, -1L);
+  struct transfer state;
+  memset(&state.state, 0x88, sizeof(state.state));
+  int result = transfer(&state, PTRACE_GETREGSET, HARDWARE_BREAKPOINTS, sizeof(state.state)) == 0 && state.vector.iov_len == 264 &&
+      (state.state.info & 0xff) >= 2 && state.state.registers[0].control == 0 && state.state.registers[15].address == 0;
+  expect(HARDWARE_BREAKPOINTS, 0, 0, NULL);
+  result = result * 10 + (set_register(HARDWARE_BREAKPOINTS, 0, (uint64_t) next, 0xf << 5 | ENABLED) == 0);
+  result = result * 10 + (transfer(&state, PTRACE_GETREGSET, HARDWARE_BREAKPOINTS, sizeof(state.state)) == 0 && state.state.registers[0].address == (uint64_t) next &&
+      state.state.registers[0].control == 0x1e5 && state.state.registers[1].control == 0x1e4);
+  pthread_t thread;
+  void *value;
+  pthread_create(&thread, NULL, call_next, (void *) 5L);
+  pthread_join(thread, &value);
+  result = result * 10 + ((long) value == 6 && was_hit(0));
+  result = result * 10 + (next(1) == 2 && was_hit(2));
+  result = result * 10 + (next(2) == 3 && was_hit(2));
+  result = result * 10 + (set_register(HARDWARE_BREAKPOINTS, 0, 0xffff800000000000, 0xf << 5 | ENABLED) == EINVAL);
+  set_register(HARDWARE_BREAKPOINTS, 0, 0, 0);
+  return result;
+}
+
+static int watch(volatile uint64_t *data, uint32_t control, uint64_t address, uint64_t x0) {
+  expect(WATCHPOINTS, address, x0, control & LOADS ? NULL : data); // whose handler would stop there again
+  return set_register(WATCHPOINTS, 0, (uint64_t) data, control | ENABLED);
+}
+
+// It stops the thread before the access, of which nothing is done yet.
+int watchpoint() {
+  static volatile uint64_t data[8] __attribute__((aligned(64)));
+  prctl(PR_SET_PTRACER, -1L);
+  struct transfer state;
+  int result = transfer(&state, PTRACE_GETREGSET, WATCHPOINTS, sizeof(state.state)) == 0 && (state.state.info & 0xff) >= 2;
+
+  data[1] = 0x11;
+  result = result * 10 + (watch(&data[1], 0xff << 5 | STORES, (uint64_t) &data[1], (uint64_t) &data[1]) == 0);
+  register volatile uint64_t *x0 __asm__("x0") = &data[1];
+  __asm__ volatile("str %1, [%0], #8" : "+r"(x0) : "r"(0x22L) : "memory");
+  volatile uint64_t *end = x0;
+  result = result * 10 + (end == &data[2] && data[1] == 0x22 && was_hit(2));
+
+  data[1] = 0x11;
+  watch(&data[1], 0x10 << 5 | STORES, (uint64_t) &data[1], 0); // one byte, in the middle of what is stored
+  __asm__ volatile("str %1, [%0, #8]\n\tstr %1, [%0, #16]\n\tstrb wzr, [%0, #7]" : : "r"(data), "r"(0x33L) : "memory");
+  result = result * 10 + (data[1] == 0x33 && was_hit(2));
+
+  watch(&data[1], 0xff << 5 | LOADS, (uint64_t) &data[1], (uint64_t) &data[1]);
+  x0 = &data[1];
+  __asm__ volatile("str %1, [%0]\n\tldr %0, [%0]" : "+r"(x0) : "r"(0x22L) : "memory");
+  uint64_t loaded = (uint64_t) x0;
+  result = result * 10 + (loaded == 0x22 && was_hit(2));
+
+  data[1] = 0x11;
+  watch(&data[1], 0xff << 5 | STORES | LOADS, (uint64_t) &data[1], 0);
+  expected.last = 4;
+  __asm__ volatile("ldr x1, [%0, #8]\n\tstr xzr, [%0, #8]" : : "r"(data) : "x1", "memory"); // the load again and again
+  result = result * 10 + (data[1] == 0 && was_hit(4));
+  return result;
+}
+
 #ifdef MAIN
 #define RUN(name) printf(#name " %d\n", name())
 int main() {
-  RUN(stop_thread); RUN(redirect_thread); RUN(fail_to_trace);
+  RUN(stop_thread); RUN(redirect_thread); RUN(fail_to_trace); RUN(hardware_breakpoint); RUN(watchpoint);
   return 0;
 }
 #endif

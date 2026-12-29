@@ -6,6 +6,7 @@ import com.github.unidbg.ios.mach.ThreadPort;
 import com.github.unidbg.ios.struct.sysctl.DyldAllImageInfos64;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.pointer.UnidbgStructure;
+import com.github.unidbg.unix.HardwareBreakpoints;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -95,6 +96,11 @@ final class TaskSource implements TaskRequests.Source {
     @Override
     public boolean isShared(long address) {
         return ((MachOLoader) emulator.getMemory()).isInSharedCache(address);
+    }
+
+    @Override
+    public HardwareBreakpoints getHardwareBreakpoints() {
+        return handler.getHardwareBreakpoints(emulator);
     }
 
 }

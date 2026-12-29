@@ -75,6 +75,7 @@ public class Signals extends AbstractSignals<SigAction> {
     private static final int SEGV_ACCERR = 2;
     private static final int BUS_ADRALN = 1;
     private static final int TRAP_BRKPT = 1;
+    private static final int TRAP_HWBKPT = 4;
     private static final int ILL_ILLOPC = 1;
     private static final int SYS_SECCOMP = 1;
 
@@ -223,6 +224,8 @@ public class Signals extends AbstractSignals<SigAction> {
             case UNALIGNED:
                 return SIGBUS;
             case BREAKPOINT:
+            case HARDWARE_BREAKPOINT:
+            case WATCHPOINT:
                 return SIGTRAP;
             case UNDEFINED:
                 return SIGILL;
@@ -243,6 +246,9 @@ public class Signals extends AbstractSignals<SigAction> {
                 return BUS_ADRALN;
             case BREAKPOINT:
                 return TRAP_BRKPT;
+            case HARDWARE_BREAKPOINT:
+            case WATCHPOINT:
+                return TRAP_HWBKPT;
             case UNDEFINED:
                 return ILL_ILLOPC;
             case SYSCALL:

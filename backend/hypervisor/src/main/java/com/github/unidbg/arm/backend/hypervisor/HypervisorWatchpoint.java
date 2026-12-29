@@ -34,7 +34,7 @@ class HypervisorWatchpoint {
         this.slot = slot;
         this.isWrite = isWrite;
 
-        WatchpointRegisters registers = new WatchpointRegisters(begin, end, isWrite);
+        WatchpointRegisters registers = WatchpointRegisters.of(callback, begin, end, isWrite);
         this.dbgwcr = registers.dbgwcr;
         this.dbgwvr = registers.dbgwvr;
     }

@@ -29,4 +29,9 @@ public class TaskInfoTest extends AbstractNativeTest {
         check("info_of_threads", "info_of_queues", "suspended_threads", "states_of_threads");
     }
 
+    @Test
+    public void debugRegisters() throws IOException {
+        check("hardware_breakpoint", "watchpoint");
+    }
+
 }

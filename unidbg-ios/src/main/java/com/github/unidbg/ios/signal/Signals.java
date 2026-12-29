@@ -185,6 +185,8 @@ public class Signals extends AbstractSignals<SigAction> {
             case UNALIGNED:
                 return SIGBUS;
             case BREAKPOINT:
+            case HARDWARE_BREAKPOINT:
+            case WATCHPOINT:
                 return SIGTRAP;
             case UNDEFINED:
                 return SIGILL;
@@ -204,6 +206,8 @@ public class Signals extends AbstractSignals<SigAction> {
             case UNALIGNED:
                 return BUS_ADRALN;
             case BREAKPOINT:
+            case HARDWARE_BREAKPOINT:
+            case WATCHPOINT:
                 return 0;
             case UNDEFINED:
                 return ILL_ILLTRP;
@@ -215,7 +219,8 @@ public class Signals extends AbstractSignals<SigAction> {
     @Override
     protected AbstractSignalTask createHandler(int signum, SigAction action, GuestFaultException fault) {
         ByteBuffer info = createBuffer(signum, getCode(fault));
-        info.putLong(ADDRESS_OFFSET, fault.getAddress());
+        boolean hasAddress = fault.getKind() != GuestFaultException.Kind.WATCHPOINT; // which only the exception state has
+        info.putLong(ADDRESS_OFFSET, hasAddress ? fault.getAddress() : emulator.getContext().getPCPointer().peer);
         return createHandler(signum, action, info.array(), fault);
     }
 

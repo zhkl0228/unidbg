@@ -7,9 +7,11 @@ take out what gets done, and add what a change leaves open.
 
 - Frida (`AbstractApp.loadFrida` and `listenFrida`) works with 64-bit code of Android and the libraries of Android 16, on iOS and on
   macOS, and with the classes of an `ArtApp`. For the libraries of Android 6.0, 32-bit code among them, the linker of that version
-  would have to be there: the gadget reads its list of libraries. `setHardwareBreakpoint` and `setHardwareWatchpoint` fail, since
-  `ptrace` has no `NT_ARM_HW_BREAK` and `NT_ARM_HW_WATCH`, and `thread_set_state` no debug registers. `frida-server` attaches to
-  other processes, which there are none of.
+  would have to be there: the gadget reads its list of libraries. `frida-server` attaches to other processes, which there are none
+  of.
+- A hardware watchpoint of the guest for loads and stores takes two of the CPU with the hypervisor and KVM backends, one for each
+  hook. With the third of them `ptrace` fails with `ENOSPC`, and `thread_set_state` with `KERN_NO_SPACE`, where a device has 4. The
+  single step of `thread_set_state`, `MDSCR_SS`, fails with `KERN_INVALID_ARGUMENT`.
 - A handler that `emulateSignal` runs gets no context and has a stack of its own.
 - A handler of a signal that goes on with a stack of its own above the one that it interrupted, and is preempted there, is
   taken for one that has left by `siglongjmp`.

@@ -29,4 +29,14 @@ public class ThreadTracingTest extends NativeLibraryTest {
         check64(1111, "fail_to_trace");
     }
 
+    @Test
+    public void hardwareBreakpoint() throws IOException {
+        check64(1111111, "hardware_breakpoint");
+    }
+
+    @Test
+    public void watchpoint() throws IOException {
+        check64(111111, "watchpoint");
+    }
+
 }
