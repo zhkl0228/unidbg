@@ -55,17 +55,17 @@ final class TaskSource implements TaskRequests.Source {
 
     @Override
     public long getMemorySize() {
-        return Sysctls.find("hw.memsize").getLong();
+        return handler.getSysctls(emulator).find("hw.memsize").getLong();
     }
 
     @Override
     public int getProcessorType() {
-        return (int) Sysctls.find("hw.cputype").getLong();
+        return (int) handler.getSysctls(emulator).find("hw.cputype").getLong();
     }
 
     @Override
     public int getProcessorSubtype() {
-        return (int) Sysctls.find("hw.cpusubtype").getLong();
+        return (int) handler.getSysctls(emulator).find("hw.cpusubtype").getLong();
     }
 
     /**
@@ -73,7 +73,7 @@ final class TaskSource implements TaskRequests.Source {
      */
     @Override
     public int[] getLoads() {
-        ByteBuffer average = ByteBuffer.wrap(Sysctls.find("vm.loadavg").getValue()).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer average = ByteBuffer.wrap(handler.getSysctls(emulator).find("vm.loadavg").getValue()).order(ByteOrder.LITTLE_ENDIAN);
         long scale = average.getLong(16);
         int[] loads = new int[3];
         for (int i = 0; i < loads.length; i++) {
@@ -90,6 +90,11 @@ final class TaskSource implements TaskRequests.Source {
     @Override
     public int getKernelVersion() {
         return DarwinSyscallHandler.getKernelVersion(emulator);
+    }
+
+    @Override
+    public boolean isShared(long address) {
+        return ((MachOLoader) emulator.getMemory()).isInSharedCache(address);
     }
 
 }

@@ -1,5 +1,6 @@
 package com.github.unidbg.ios;
 
+import com.github.unidbg.Utils;
 import com.github.unidbg.arm.backend.FileChanges;
 import unicorn.UnicornConst;
 
@@ -33,6 +34,9 @@ final class DyldSharedCache {
      * @param firmware a directory with the files of a system
      */
     static DyldSharedCache find(File firmware) throws IOException {
+        if (HostSystem.ROOT.equals(firmware)) {
+            return new DyldSharedCache(new File(HostSystem.SHARED_CACHE), HostSystem.SHARED_CACHE);
+        }
         for (String architecture : ARCHITECTURES) {
             String path = PATH + architecture;
             File file = new File(firmware, path);
@@ -256,7 +260,40 @@ final class DyldSharedCache {
      * @return null when the cache has none with this path
      */
     SharedCacheImage getImage(String path) {
-        return images.get(path);
+        SharedCacheImage image = images.get(path);
+        return image == null && getHeaderSize(buffer) > PATHS_OFFSET ? findImage(path) : image;
+    }
+
+    private static final int PATHS_OFFSET = 0x108;
+
+    /**
+     * Goes through a trie that also has the other paths of a library: those with a symbolic link, for which there is no file on the
+     * device either.
+     */
+    private SharedCacheImage findImage(String path) {
+        ByteBuffer nodes = getBuffer(buffer.getLong(PATHS_OFFSET)).slice();
+        int matched = 0;
+        while (true) {
+            int terminalSize = Utils.readULEB128(nodes).intValue();
+            if (matched == path.length()) {
+                return terminalSize == 0 ? null : new ArrayList<>(images.values()).get(Utils.readULEB128(nodes).intValue());
+            }
+            nodes.position(nodes.position() + terminalSize);
+            int children = nodes.get() & 0xff, length = -1;
+            for (int i = 0; i < children && length == -1; i++) {
+                String edge = readString(nodes, nodes.position());
+                nodes.position(nodes.position() + edge.length() + 1);
+                int child = Utils.readULEB128(nodes).intValue();
+                if (path.startsWith(edge, matched)) {
+                    length = edge.length();
+                    nodes.position(child);
+                }
+            }
+            if (length == -1) {
+                return null;
+            }
+            matched += length;
+        }
     }
 
     /**

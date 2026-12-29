@@ -48,12 +48,17 @@ final class SharedCacheLoader extends MachOLoader {
         super(emulator, syscallHandler, addDefaults(envs, new SystemVersion(systemVersion)), firmware);
         this.cache = DyldSharedCache.find(firmware);
         this.version = new SystemVersion(systemVersion);
+        if (isHostSystem() && version.major < 26) { // where the numbers of iOS and macOS began to agree
+            throw new UnsupportedOperationException("The libraries of macOS " + systemVersion);
+        }
         setSystemVersion(systemVersion);
 
         for (DyldSharedCache.Mapping mapping : cache.mappings) {
             mapFile(mapping.address, mapping.size, mapping.prot, mapping.file, mapping.offset, mapping);
         }
-        ((DarwinSyscallHandler) syscallHandler).startServices(emulator);
+        DarwinSyscallHandler handler = (DarwinSyscallHandler) syscallHandler;
+        handler.setSandboxed(!isHostSystem()); // until there is a program that is to have one
+        handler.startServices(emulator);
     }
 
     private boolean systemInitialized;
@@ -135,6 +140,11 @@ final class SharedCacheLoader extends MachOLoader {
         return version.major;
     }
 
+    @Override
+    int getPlatform() {
+        return isHostSystem() ? Dyld64.PLATFORM_MACOS : Dyld64.PLATFORM_IOS;
+    }
+
     /**
      * @return the addresses of what a library of the cache does not export
      */
@@ -188,9 +198,14 @@ final class SharedCacheLoader extends MachOLoader {
     @Override
     void describeSharedCache(DyldAllImageInfos64 infos) {
         infos.version = 17;
-        infos.platform = Dyld64.PLATFORM_IOS;
+        infos.platform = getPlatform();
         infos.sharedCacheUUID = getCacheUUID();
         infos.sharedCacheBaseAddress = getCacheAddress();
+    }
+
+    @Override
+    boolean isInSharedCache(long address) {
+        return !cache.isOutside(address);
     }
 
     boolean isImmutable(long begin, long end) {
@@ -229,13 +244,13 @@ final class SharedCacheLoader extends MachOLoader {
     }
 
     /**
-     * CoreFoundation has made an array of the arguments when it was initialized, which is where Foundation has them from.
+     * CoreFoundation of iOS has made an array of the arguments when it was initialized, which is where Foundation has them from.
      */
     @Override
     void setArguments(ProgramArguments arguments) {
         super.setArguments(arguments);
         Module coreFoundation = findModule("CoreFoundation");
-        if (coreFoundation == null) {
+        if (coreFoundation == null || isHostSystem()) {
             return;
         }
         UnidbgPointer callbacks = UnidbgPointer.pointer(emulator, coreFoundation.findSymbolByName("_kCFTypeArrayCallBacks", false).getAddress());
@@ -254,8 +269,8 @@ final class SharedCacheLoader extends MachOLoader {
         if (image != null) {
             return image;
         }
-        File file = new File(firmware, path);
-        return file.isFile() ? new FirmwareLibrary(file, path) : super.findSystemLibrary(path);
+        File file = findFirmwareFile(path);
+        return file != null && file.isFile() ? new FirmwareLibrary(file, path) : super.findSystemLibrary(path);
     }
 
     /**

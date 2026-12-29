@@ -18,7 +18,6 @@ import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.file.ios.DarwinFileSystem;
 import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.hook.HookListener;
-import com.github.unidbg.ios.patch.LibDyldPatcher;
 import com.github.unidbg.ios.struct.kernel.Pthread;
 import com.github.unidbg.ios.struct.kernel.Pthread32;
 import com.github.unidbg.ios.struct.kernel.Pthread64;
@@ -86,6 +85,28 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     final boolean hasBundledLibraries() {
         return firmware == null;
+    }
+
+    boolean isInSharedCache(long address) {
+        return false;
+    }
+
+    final boolean isHostSystem() {
+        return HostSystem.ROOT.equals(firmware);
+    }
+
+    /**
+     * @return where a file of the system is when there is a firmware, null for a path that the system has nothing at
+     */
+    final File findFirmwareFile(String path) {
+        return isHostSystem() ? HostSystem.findFile(path) : new File(firmware, path);
+    }
+
+    /**
+     * @return Dyld64.PLATFORM_*, that of the system libraries
+     */
+    int getPlatform() {
+        return Dyld64.PLATFORM_IOS;
     }
 
     /**
@@ -183,7 +204,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      */
     public final void setSystemVersion(String systemVersion) {
         this.systemVersion = systemVersion;
-        ((DarwinSyscallHandler) syscallHandler).release = SystemRelease.of(systemVersion);
+        ((DarwinSyscallHandler) syscallHandler).release = isHostSystem() ? SystemRelease.ofHost() : SystemRelease.of(systemVersion);
         program.apple.setPointer(0, executablePath.share(new SystemVersion(systemVersion).major >= 9 ? 0 : EXECUTABLE_PATH.length(), 0));
     }
 
@@ -209,6 +230,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
     /** Those of the initializers. */
     private ProgramArguments program;
+    private String[] programArguments = {};
     /** The struct ProgramVars with the addresses of what _NSGetArgc() and the like tell. */
     private UnidbgPointer vars;
     private Pointer errno;
@@ -286,7 +308,18 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             log.debug("initializeTSD tsd={}, thread={}, environ={}, vars={}, sp=0x{}, errno={}", tsd, thread, program.envp, vars, Long.toHexString(getStackPoint()), errno);
         }
 
-        addModuleListener(new LibDyldPatcher(vars, program.argc, program.argv, program.envp));
+        addModuleListener(new LibDyldPatcher(vars, () -> program));
+    }
+
+    /**
+     * Sets the arguments behind the name of the program, for the initializers too: Foundation has some of them read the arguments,
+     * and keeps these. Does nothing when libraries are there already, whose initializers have run.
+     */
+    final void setProgramArguments(String... args) {
+        if (modules.isEmpty()) {
+            programArguments = args;
+            program = createArguments(args);
+        }
     }
 
     private ProgramArguments createArguments(String... args) {
@@ -303,6 +336,9 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      * What the main function of a program gets. An app does not see the arguments elsewhere.
      */
     final ProgramArguments createMainArguments(Module executable, String... args) {
+        if (Arrays.equals(args, programArguments)) {
+            return program;
+        }
         ProgramArguments arguments = createArguments(args);
         if (!isPayloadModule(executable)) {
             setArguments(arguments);
@@ -506,7 +542,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
                                           boolean loadNeeded, boolean checkBootstrap, Collection<RunPath> parentRunPaths) throws IOException {
         MachO machO = new MachO(new ByteBufferKaitaiStream(buffer));
         if (machO.magic() == MachO.MagicType.FAT_BE) {
-            return loadInternalPhase(libraryFile, sliceFatArch(machO, buffer), loadNeeded, checkBootstrap, parentRunPaths);
+            return loadInternalPhase(libraryFile, slice(findSlice(machO), buffer), loadNeeded, checkBootstrap, parentRunPaths);
         }
         checkHeader(libraryFile, machO);
 
@@ -631,7 +667,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * The slice of a fat file for the CPU of the emulator, armv7 first.
      */
-    private ByteBuffer sliceFatArch(MachO machO, ByteBuffer buffer) {
+    private MachO.FatArch findSlice(MachO machO) {
         Map<Long, MachO.FatArch> archMap = new HashMap<>();
         for (MachO.FatArch arch : machO.fatHeader().fatArchs()) {
             if ((arch.cputype() == MachO.CpuType.ARM && emulator.is32Bit()) || (arch.cputype() == MachO.CpuType.ARM64 && emulator.is64Bit())) {
@@ -648,12 +684,28 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         if (arch == null) {
             throw new IllegalArgumentException("find arch failed");
         }
+        return arch;
+    }
+
+    private static ByteBuffer slice(MachO.FatArch arch, ByteBuffer buffer) {
         buffer.limit((int) (arch.offset() + arch.size()));
         buffer.position((int) arch.offset());
         if (log.isDebugEnabled()) {
             log.debug("loadFatArch={}, cpuSubType={}", arch.cputype(), arch.cpusubtype());
         }
         return buffer.slice();
+    }
+
+    /**
+     * @return where the program is in its file: at 0 when that has no other slice
+     */
+    final long getProgramOffset() {
+        try {
+            MachO machO = new MachO(new ByteBufferKaitaiStream(executableModule.getLibraryFile().mapBuffer()));
+            return machO.magic() == MachO.MagicType.FAT_BE ? findSlice(machO).offset() : 0;
+        } catch (IOException e) {
+            throw new UncheckedIOException(executableModule.getPath(), e);
+        }
     }
 
     /**
@@ -2476,6 +2528,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     }
 
     private void processBind(MachOModule m) {
+        m.bindLate();
         bindIndirectSymbolPointers(m);
         setupLazyPointerHandler(m);
     }
@@ -2632,6 +2685,10 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
             executableModule = module;
 
             vars.setPointer(0, UnidbgPointer.pointer(emulator, module.machHeader)); // _NSGetMachExecuteHeader
+            if (isHostSystem()) {
+                DarwinSyscallHandler handler = (DarwinSyscallHandler) syscallHandler;
+                handler.setSandboxed(handler.parseEntitlements(emulator).containsKey(DarwinSyscallHandler.APP_SANDBOX));
+            }
         }
     }
 
@@ -2658,16 +2715,23 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      * Allocates memory at the address, whole pages.
      *
      * @param overwrite whether it takes the place of what is mapped there
-     * @return false if something is mapped there, be it only in part of the range
+     * @return false if something is mapped there, be it only in part of the range, or if a process has no such addresses
      */
-    final boolean allocateAt(long address, long size, boolean overwrite) {
+    final boolean allocateAt(long address, long size, int prot, boolean overwrite) {
+        if (!hasAddresses(address, size)) {
+            return false;
+        }
         if (isMapped(address, size)) {
             if (!overwrite) {
                 return false;
             }
             munmap(address, size);
         }
-        mapMemory(address, size, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
+        if (prot == UnicornConst.UC_PROT_NONE) {
+            addMapping(MemoryMap.reserve(address, size));
+        } else {
+            mapMemory(address, size, prot);
+        }
         if (address + size >= mmapBaseAddress) {
             setMMapBaseAddress(address + size);
         }

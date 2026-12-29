@@ -26,6 +26,14 @@ final class NameService {
 
     private static final int VERSION = 1;
     private static final int HEADER_SIZE = 28; // struct ipc_msg_hdr
+    private static final int IPC_FLAGS_TRAILING_TLVS = 2; // attributes follow, each with its type and its size in front
+
+    private static final int IPC_TLV_TYPE_SERVICE_ATTR_AAAA_POLICY = 3;
+    private static final int IPC_TLV_TYPE_SERVICE_ATTR_FAILOVER_POLICY = 4;
+    private static final int IPC_TLV_TYPE_SERVICE_ATTR_VALIDATION_POLICY = 6;
+    private static final int kDNSServiceAAAAPolicyNone = 0;
+    private static final int kDNSServiceFailoverPolicyAllow = 1; // from servers with an encrypted connection to others
+    private static final int kDNSServiceValidationPolicyNone = 0;
 
     private static final int connection_request = 1;
     private static final int query_request = 8;
@@ -41,8 +49,9 @@ final class NameService {
     private static final int kDNSServiceFlagsSuppressUnusable = 0x8000;
     private static final int kDNSServiceFlagsTimeout = 0x10000;
     private static final int kDNSServiceFlagsPrivateFour = 0x40000000; // of libnetwork, that it knows the path already: the daemon of iOS 12 does not look at it
+    private static final int kDNSServiceFlagsAllowExpiredAnswers = 0x80000000; // which a cache may have
     private static final int KNOWN_FLAGS = kDNSServiceFlagsReturnIntermediates | kDNSServiceFlagsShareConnection |
-            kDNSServiceFlagsSuppressUnusable | kDNSServiceFlagsTimeout | kDNSServiceFlagsPrivateFour;
+            kDNSServiceFlagsSuppressUnusable | kDNSServiceFlagsTimeout | kDNSServiceFlagsPrivateFour | kDNSServiceFlagsAllowExpiredAnswers;
 
     private static final int kDNSServiceProtocol_IPv4 = 1;
     private static final int kDNSServiceProtocol_IPv6 = 2;
@@ -105,7 +114,7 @@ final class NameService {
         int op = request.getInt();
         long context = request.getLong();
         request.getInt(); // only for the records that a client registers
-        if (version != VERSION || ipcFlags != 0) {
+        if (version != VERSION || (ipcFlags & ~IPC_FLAGS_TRAILING_TLVS) != 0) {
             throw unknown(request);
         }
         switch (op) {
@@ -115,7 +124,7 @@ final class NameService {
                 break;
             case query_request:
             case addrinfo_request:
-                resolve(request, op, context);
+                resolve(request, op, context, ipcFlags == IPC_FLAGS_TRAILING_TLVS);
                 break;
             case cancel_request:
                 break; // everything was answered already
@@ -132,7 +141,10 @@ final class NameService {
         socket.write(new byte[4], false); // kDNSServiceErr_NoError
     }
 
-    private void resolve(ByteBuffer request, int op, long context) {
+    /**
+     * @param withAttributes whether some follow at its end, as in macOS 27
+     */
+    private void resolve(ByteBuffer request, int op, long context, boolean withAttributes) {
         if (shared && request.get() != 0) { // where the path of a socket for the result was, before it was sent along
             throw unknown(request);
         }
@@ -170,6 +182,9 @@ final class NameService {
                     throw unknown(request);
             }
         }
+        if (withAttributes) {
+            checkAttributes(request);
+        }
         List<Record> records = new ArrayList<>();
         for (int type : types) {
             List<byte[]> found = find(request, name, type, (flags & kDNSServiceFlagsSuppressUnusable) != 0);
@@ -189,6 +204,31 @@ final class NameService {
         for (int i = 0; i < records.size(); i++) {
             int replyFlags = i < records.size() - 1 ? kDNSServiceFlagsAdd | kDNSServiceFlagsMoreComing : kDNSServiceFlagsAdd;
             reply(op == query_request ? query_reply_op : addrinfo_reply_op, context, replyFlags, name, records.get(i));
+        }
+    }
+
+    /**
+     * None of them changes the answer with the values that are known.
+     */
+    private static void checkAttributes(ByteBuffer request) {
+        while (request.hasRemaining()) {
+            int type = request.getShort(), size = request.getShort();
+            if (size != 4 || request.getInt() != getKnownValue(request, type)) {
+                throw unknown(request);
+            }
+        }
+    }
+
+    private static int getKnownValue(ByteBuffer request, int type) {
+        switch (type) {
+            case IPC_TLV_TYPE_SERVICE_ATTR_AAAA_POLICY:
+                return kDNSServiceAAAAPolicyNone;
+            case IPC_TLV_TYPE_SERVICE_ATTR_FAILOVER_POLICY:
+                return kDNSServiceFailoverPolicyAllow;
+            case IPC_TLV_TYPE_SERVICE_ATTR_VALIDATION_POLICY:
+                return kDNSServiceValidationPolicyNone;
+            default:
+                throw unknown(request);
         }
     }
 

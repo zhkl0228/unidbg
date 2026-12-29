@@ -14,7 +14,7 @@ public final class MachTime {
     private MachTime() {
     }
 
-    static long toTicks(long nanos) {
+    public static long toTicks(long nanos) {
         return nanos / NUMER * DENOM + nanos % NUMER * DENOM / NUMER;
     }
 

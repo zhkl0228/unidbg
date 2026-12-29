@@ -29,12 +29,13 @@ public final class RegistryEntry {
 
     private final long id;
     private final List<String> classes; // its class, the class that one comes from, and so on
-    private final NSDictionary properties = new NSDictionary();
+    private final NSDictionary properties;
     private final Map<Plane, Position> positions = new EnumMap<>(Plane.class);
 
-    RegistryEntry(long id, List<String> classes) {
+    RegistryEntry(long id, List<String> classes, NSDictionary properties) {
         this.id = id;
         this.classes = classes;
+        this.properties = properties;
     }
 
     void setPosition(Plane plane, String name, String location, RegistryEntry parent) {

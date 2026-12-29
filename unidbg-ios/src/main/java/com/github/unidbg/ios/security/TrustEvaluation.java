@@ -17,6 +17,7 @@ import java.security.cert.X509Certificate;
 import java.security.interfaces.ECKey;
 import java.security.interfaces.RSAKey;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -28,6 +29,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * Whether a chain of certificates is trusted: what SecTrustEvaluate asks securityd. The system trusts here what Java does. It
@@ -285,6 +288,35 @@ final class TrustEvaluation {
             case "SSLHostname":
                 requireOfLeaf(name, new HostnameMatcher(leaf).matches((String) value));
                 break;
+            case "KeyUsage":
+                requireOfLeaf(name, ((List<?>) value).stream().anyMatch(bits -> hasUsage(leaf, ((Long) bits).intValue())));
+                break;
+            case "ServerAuthEKU": // which is stricter than ExtendedKeyUsage
+                if (isTrustedBySystem()) {
+                    failIf(name, 0, 1, certificate -> !getUsages(certificate).contains(SERVER_AUTHENTICATION));
+                    failIf(name, 1, last, certificate -> !getUsages(certificate).isEmpty() && Collections.disjoint(getUsages(certificate), Arrays.asList(SERVER_AUTHENTICATION, ANY_USAGE)));
+                } else if (leaf.getNotBefore().toInstant().isAfter(STRICT_USAGE_DATE)) {
+                    requireOfLeaf(name, getUsages(leaf).contains(SERVER_AUTHENTICATION));
+                }
+                break;
+            case "SystemTrustValidityPeriod":
+                requireOfLeaf(name, !isTrustedBySystem() || isShortEnough(leaf, (List<?>) value));
+                break;
+            case "OtherTrustValidityPeriod":
+                requireOfLeaf(name, isShortEnough(leaf, (List<?>) value));
+                break;
+            case "SignatureHashAlgorithms": { // that are not allowed
+                List<String> hashes = ((List<?>) value).stream().map(hash -> ((String) hash).substring("SignatureDigest".length())).collect(Collectors.toList());
+                failIf(name, 0, last + 1, certificate -> isHashedWith(certificate, hashes) && !isSelfSigned(certificate));
+                break;
+            }
+            case "KeySize": {
+                Map<?, ?> sizes = (Map<?, ?>) value; // by the kSecAttrKeyType*
+                failIf(name, 0, last + 1, certificate -> !hasKeyOf(certificate, ((Long) sizes.get("42")).intValue(), ((Long) sizes.get("73")).intValue()));
+                break;
+            }
+            case "UnparseableExtension": // Java does not read such a certificate at all
+            case "DuplicateExtension":
             case "NonEmptySubject": // Java only reads a certificate without one when its other names are critical, which is allowed
             case "BlackListedLeaf": // single certificates of the past that Apple has put on a list
             case "GrayListedLeaf":
@@ -295,6 +327,30 @@ final class TrustEvaluation {
             default:
                 throw new UnsupportedOperationException("Unknown option of a policy: " + name + "=" + value);
         }
+    }
+
+    private static final String SERVER_AUTHENTICATION = "1.3.6.1.5.5.7.3.1";
+    private static final String ANY_USAGE = "2.5.29.37.0";
+    private static final Instant STRICT_USAGE_DATE = Instant.parse("2019-07-01T00:00:00Z");
+
+    /**
+     * @param bits kSecKeyUsage*, 0 for a certificate that does not restrict the usage
+     */
+    private static boolean hasUsage(X509Certificate certificate, int bits) {
+        boolean[] usage = certificate.getKeyUsage();
+        if (bits == 0 || usage == null) {
+            return bits == 0 && usage == null;
+        }
+        return IntStream.range(0, Integer.SIZE).filter(bit -> (bits & 1 << bit) != 0).allMatch(bit -> usage[bit]);
+    }
+
+    /**
+     * @param maximums the longest time that a certificate may be valid, in seconds, each with the date from which on it counts
+     */
+    private static boolean isShortEnough(X509Certificate certificate, List<?> maximums) {
+        Instant start = certificate.getNotBefore().toInstant();
+        long seconds = start.until(certificate.getNotAfter().toInstant(), ChronoUnit.SECONDS);
+        return maximums.stream().map(maximum -> (List<?>) maximum).allMatch(maximum -> start.isBefore((Instant) maximum.get(0)) || seconds <= (Double) maximum.get(1));
     }
 
     /**
@@ -371,13 +427,20 @@ final class TrustEvaluation {
      * @param allowed object identifiers, where an empty one stands for a certificate that does not restrict the usage
      */
     private static boolean isUsable(X509Certificate certificate, List<?> allowed) {
-        List<String> usages;
+        List<String> usages = getUsages(certificate);
+        return allowed.stream().map(id -> toText((byte[]) id)).anyMatch(id -> usages.isEmpty() ? id.isEmpty() : usages.contains(id));
+    }
+
+    /**
+     * @return its extended usages, none for one that does not restrict them
+     */
+    private static List<String> getUsages(X509Certificate certificate) {
         try {
-            usages = certificate.getExtendedKeyUsage();
+            List<String> usages = certificate.getExtendedKeyUsage();
+            return usages == null ? Collections.emptyList() : usages;
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
-        return allowed.stream().map(id -> toText((byte[]) id)).anyMatch(id -> usages == null ? id.isEmpty() : usages.contains(id));
     }
 
     private static String toText(byte[] id) {

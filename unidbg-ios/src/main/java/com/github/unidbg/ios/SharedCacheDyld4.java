@@ -252,7 +252,7 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
     }
 
     private void addVersions() {
-        add("__dyld_get_active_platform", context -> PLATFORM_IOS);
+        add("__dyld_get_active_platform", context -> loader.getPlatform());
         add("__dyld_get_base_platform", context -> getBasePlatform(context.getIntArg(0)));
         add("__dyld_is_simulator_platform", context -> context.getIntArg(0) == PLATFORM_IOS_SIMULATOR ? 1 : 0);
         add("__dyld_get_sdk_version", context -> getSdkVersion(getModule(context)));
@@ -269,15 +269,15 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
         add("__dyld_version_token_at_least", context -> isAtLeast((int) (context.getLongArg(0) >>> 32), context.getLongArg(1)));
         addCalling("__dyld_get_image_versions", (emulator, context) -> { // void (const mach_header* mh, void (^)(dyld_platform_t, uint32_t sdk, uint32_t minimum))
             MachOModule module = getModule(context);
-            CallingSvc.pushCalls(emulator, Collections.singletonList(createBlockCall(context.getPointerArg(1), PLATFORM_IOS, getSdkVersion(module), getMinimumVersion(module))), 0);
+            CallingSvc.pushCalls(emulator, Collections.singletonList(createBlockCall(context.getPointerArg(1), loader.getPlatform(), getSdkVersion(module), getMinimumVersion(module))), 0);
         });
     }
 
     /**
      * @return dyld_build_version_t: a platform and a version
      */
-    private static long createBuildVersion(int version) {
-        return (long) version << 32 | PLATFORM_IOS;
+    private long createBuildVersion(int version) {
+        return (long) version << 32 | loader.getPlatform();
     }
 
     private void addCalling(String name, BiConsumer<Emulator<?>, RegisterContext> function) {
@@ -321,24 +321,28 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
 
     /** In the place of a platform when the version is the name of a set of versions, one for each platform. */
     private static final int VERSION_SET = -1;
-    private static final TreeMap<Integer, Integer> VERSION_SETS = new TreeMap<>();
-    static {
-        for (String line : readLines("/ios/version_sets.txt")) {
+    private static final TreeMap<Integer, Integer> VERSION_SETS = readVersionSets("/ios/version_sets.txt");
+    private static final TreeMap<Integer, Integer> MACOS_VERSION_SETS = readVersionSets("/ios/version_sets_macos.txt");
+
+    private static TreeMap<Integer, Integer> readVersionSets(String resource) {
+        TreeMap<Integer, Integer> sets = new TreeMap<>();
+        for (String line : readLines(resource)) {
             String[] fields = line.split(" ");
-            VERSION_SETS.put(Integer.parseInt(fields[0], 16), new SystemVersion(fields[1]).packed());
+            sets.put(Integer.parseInt(fields[0], 16), new SystemVersion(fields[1]).packed());
         }
+        return sets;
     }
 
     /**
      * @param least dyld_build_version_t
      */
-    private static long isAtLeast(int version, long least) {
+    private long isAtLeast(int version, long least) {
         int platform = (int) least, leastVersion = (int) (least >>> 32);
         if (platform == VERSION_SET) {
-            Map.Entry<Integer, Integer> set = VERSION_SETS.ceilingEntry(leastVersion);
+            Map.Entry<Integer, Integer> set = (loader.getPlatform() == PLATFORM_MACOS ? MACOS_VERSION_SETS : VERSION_SETS).ceilingEntry(leastVersion);
             return set != null && version >= set.getValue() ? 1 : 0;
         }
-        return getBasePlatform(platform) == PLATFORM_IOS && version >= leastVersion ? 1 : 0;
+        return getBasePlatform(platform) == loader.getPlatform() && version >= leastVersion ? 1 : 0;
     }
 
     // --- for the Objective-C runtime

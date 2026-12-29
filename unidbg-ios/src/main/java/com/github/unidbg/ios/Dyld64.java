@@ -30,6 +30,7 @@ public class Dyld64 extends Dyld {
 
     private static final Logger log = LoggerFactory.getLogger(Dyld64.class);
 
+    static final int PLATFORM_MACOS = 1;
     static final int PLATFORM_IOS = 2;
 
     private final MachOLoader loader;
@@ -344,7 +345,7 @@ public class Dyld64 extends Dyld {
                 int count = ctx.getIntArg(0);
                 Pointer versions = ctx.getPointerArg(1); // struct dyld_build_version_t { platform, version }
                 for (int i = 0; i < count; i++) {
-                    if (versions.getInt(i * 8L) == PLATFORM_IOS) { // the first one decides
+                    if (versions.getInt(i * 8L) == loader.getPlatform()) { // the first one decides
                         SystemVersion systemVersion = new SystemVersion(loader.getSystemVersion());
                         int version = versions.getInt(i * 8L + 4);
                         log.debug("_availability_version_check version=0x{}, systemVersion={}", Integer.toHexString(version), systemVersion);

@@ -73,7 +73,7 @@ public class ConnectionTest extends AbstractNativeTest {
         executor.shutdown();
     }
 
-    private static SSLContext createContext() throws Exception {
+    static SSLContext createContext() throws Exception {
         KeyStore store = KeyStore.getInstance("PKCS12");
         try (InputStream input = ConnectionTest.class.getResourceAsStream("/https.p12")) {
             store.load(input, PASSWORD);

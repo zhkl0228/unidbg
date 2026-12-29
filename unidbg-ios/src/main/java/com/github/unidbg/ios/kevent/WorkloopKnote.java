@@ -15,7 +15,8 @@ public final class WorkloopKnote extends Knote {
     private static final int NOTE_WL_THREAD_REQUEST = 0x00000001;
     private static final int NOTE_WL_SYNC_WAIT = 0x00000004;
     private static final int NOTE_WL_SYNC_WAKE = 0x00000008;
-    private static final int NOTE_WL_COMMANDS_MASK = 0x0000000f;
+    private static final int NOTE_WL_SYNC_IPC = 0x80000000; /* a thread waits for the answer that the queue sends to a port */
+    private static final int NOTE_WL_COMMANDS_MASK = 0x8000000f;
     private static final int NOTE_WL_UPDATE_QOS = 0x00000010;
     private static final int NOTE_WL_END_OWNERSHIP = 0x00000020;
     private static final int NOTE_WL_DISCOVER_OWNER = 0x00000080;
@@ -68,12 +69,20 @@ public final class WorkloopKnote extends Knote {
                     return -UnixEmulator.EINVAL;
                 }
                 break;
+            case NOTE_WL_SYNC_IPC:
+                if (isEnabled() || (fflags & (NOTE_WL_UPDATE_QOS | NOTE_WL_DISCOVER_OWNER)) != 0) {
+                    return -UnixEmulator.EINVAL;
+                }
+                break;
             default:
                 return -UnixEmulator.EINVAL;
         }
         int error = checkState(kev);
         if (error != 0) {
             return error;
+        }
+        if (command == NOTE_WL_SYNC_IPC) {
+            return -UnixEmulator.ENOENT; // it only passes on the priority of that thread, and none has given it to the port
         }
         flags |= EV_CLEAR;
         return start(command);

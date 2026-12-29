@@ -9,7 +9,6 @@ import com.dd.plist.PropertyListParser;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -39,13 +38,15 @@ final class FileTypes {
     static final class Type {
 
         private final String bundle;
+        private final boolean ofSystem;
         private final boolean exported;
         private final NSDictionary declaration;
         private final int flags;
         private final Map<String, List<String>> tags = new LinkedHashMap<>();
 
-        private Type(String bundle, boolean exported, NSDictionary declaration) {
+        private Type(String bundle, boolean ofSystem, boolean exported, NSDictionary declaration) {
             this.bundle = bundle;
+            this.ofSystem = ofSystem;
             this.exported = exported;
             this.declaration = declaration;
             NSNumber wildcard = (NSNumber) declaration.get("UTTypeIsWildcard");
@@ -105,7 +106,7 @@ final class FileTypes {
         }
 
         int getRecordFlags() {
-            return flags | (exported ? EXPORTED : 0) | (bundle.equals(TypeService.SYSTEM_TYPES) ? OF_SYSTEM : 0);
+            return flags | (exported ? EXPORTED : 0) | (ofSystem ? OF_SYSTEM : 0);
         }
 
         Map<String, List<String>> getTags() {
@@ -121,31 +122,37 @@ final class FileTypes {
     private final Map<String, Type> types = new LinkedHashMap<>(); // the preferred ones first
 
     /**
-     * @param bundles those that declare types, the ones of the system first
-     * @param files   gives the content of a file
+     * @param system the bundle that declares the types of the system
+     * @param app    that of the program, or null
+     * @param infos  gives the content of the Info.plist of a bundle
      */
-    FileTypes(Collection<String> bundles, Function<String, byte[]> files) {
-        for (String bundle : bundles) {
-            NSDictionary info;
-            try {
-                info = (NSDictionary) PropertyListParser.parse(files.apply(bundle + "/Info.plist"));
-            } catch (Exception e) {
-                throw new IllegalStateException(bundle, e);
-            }
-            List<Type> declared = new ArrayList<>();
-            addTypes(declared, bundle, true, (NSArray) info.get("UTExportedTypeDeclarations"));
-            addTypes(declared, bundle, false, (NSArray) info.get("UTImportedTypeDeclarations"));
-            declared.sort(Comparator.comparing((Type type) -> !type.exported).thenComparing(type -> !type.isPublic()));
-            for (Type type : declared) {
-                types.putIfAbsent(type.getIdentifier(), type);
-            }
+    FileTypes(String system, String app, Function<String, byte[]> infos) {
+        addTypes(system, true, infos.apply(system));
+        if (app != null) {
+            addTypes(app, false, infos.apply(app));
         }
     }
 
-    private static void addTypes(List<Type> types, String bundle, boolean exported, NSArray declarations) {
+    private void addTypes(String bundle, boolean ofSystem, byte[] content) {
+        NSDictionary info;
+        try {
+            info = (NSDictionary) PropertyListParser.parse(content);
+        } catch (Exception e) {
+            throw new IllegalStateException(bundle, e);
+        }
+        List<Type> declared = new ArrayList<>();
+        addTypes(declared, bundle, ofSystem, true, (NSArray) info.get("UTExportedTypeDeclarations"));
+        addTypes(declared, bundle, ofSystem, false, (NSArray) info.get("UTImportedTypeDeclarations"));
+        declared.sort(Comparator.comparing((Type type) -> !type.exported).thenComparing(type -> !type.isPublic()));
+        for (Type type : declared) {
+            types.putIfAbsent(type.getIdentifier(), type);
+        }
+    }
+
+    private static void addTypes(List<Type> types, String bundle, boolean ofSystem, boolean exported, NSArray declarations) {
         if (declarations != null) {
             for (NSObject declaration : declarations.getArray()) {
-                types.add(new Type(bundle, exported, (NSDictionary) declaration));
+                types.add(new Type(bundle, ofSystem, exported, (NSDictionary) declaration));
             }
         }
     }

@@ -60,7 +60,7 @@ public class SocketIoTest extends AbstractNativeTest {
 
     @Test
     public void tcpEnds() throws IOException {
-        check("tcp_shutdown", "tcp_reset", "tcp_statistics");
+        check("tcp_shutdown", "tcp_reset", "tcp_statistics", "tcp_connection_info");
     }
 
     @Test

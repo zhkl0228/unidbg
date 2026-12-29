@@ -26,12 +26,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.net.JarURLConnection;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -125,7 +127,14 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
             return FileResult.<DarwinFileIO>success(new ByteArrayFileIO(oflags, path, _GlobalPreferences));
         }
 
-        URL url = findResource(((MachOLoader) emulator.getMemory()).firmware, path);
+        if (((MachOLoader) emulator.getMemory()).isHostSystem()) {
+            DarwinFileIO io = createHostFileIO(emulator.getProcessName(), path, oflags);
+            if (io == null) {
+                io = createLoadedFileIO(emulator, path, oflags);
+            }
+            return io == null ? null : FileResult.fallback(io);
+        }
+        URL url = findResource((MachOLoader) emulator.getMemory(), path);
         if (path.endsWith(SYSTEM_VERSION) && url != null) {
             String build = ((DarwinSyscallHandler) emulator.getSyscallHandler()).getBuildVersion();
             return FileResult.fallback(createPlist(url, path, oflags, "ProductVersion", ((MachOLoader) emulator.getMemory()).getSystemVersion(), "ProductBuildVersion", build));
@@ -142,16 +151,37 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
         return loaded == null ? null : FileResult.fallback(loaded);
     }
 
+    /**
+     * The guest gets a copy of what the file has, so nothing of it can change the file.
+     *
+     * @param program its app is there for it as a whole
+     * @return null for what is neither a part of macOS nor of the app: that is not to be seen
+     */
+    private static DarwinFileIO createHostFileIO(String program, String path, int oflags) {
+        String app = HostSystem.getApp(program);
+        File file = app != null && (path + "/").startsWith(app + "/") ? new File(path) : HostSystem.findFile(path);
+        if (file == null || !file.exists()) {
+            return null;
+        }
+        if (file.isDirectory()) {
+            return new DirectoryFileIO(oflags, path, file);
+        }
+        try {
+            return new ByteArrayFileIO(oflags, path, Files.readAllBytes(file.toPath()));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     static final String SYSTEM_VERSION = "/System/Library/CoreServices/SystemVersion.plist";
 
     /**
      * What a device has written itself is not in its firmware, so that is the one from here, as what its kernel tells of it is.
      *
-     * @param firmware null for iOS 7.1
      */
-    private URL findResource(File firmware, String path) {
-        if (firmware != null) {
-            File file = new File(firmware, path);
+    private URL findResource(MachOLoader loader, String path) {
+        if (!loader.hasBundledLibraries()) {
+            File file = loader.findFirmwareFile(path);
             if (file.exists()) {
                 try {
                     return file.toURI().toURL();

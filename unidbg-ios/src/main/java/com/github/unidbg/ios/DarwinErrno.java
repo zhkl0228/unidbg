@@ -13,7 +13,7 @@ public final class DarwinErrno {
     }
 
     /**
-     * @param errno a number of {@link UnixEmulator}, or {@link DarwinSyscall#ENOTSUP}, 0 for none
+     * @param errno a number of {@link UnixEmulator}, or {@link DarwinSyscall#ENOTSUP} or {@link DarwinSyscall#EBADEXEC}, 0 for none
      */
     public static int fromLinux(int errno) {
         switch (errno) {
@@ -83,6 +83,8 @@ public final class DarwinErrno {
                 return DarwinSyscall.EOPNOTSUPP;
             case DarwinSyscall.ENOTSUP: // for which Linux has the number of EOPNOTSUPP
                 return DarwinSyscall.ENOTSUP;
+            case DarwinSyscall.EBADEXEC: // which Linux has nothing for
+                return DarwinSyscall.EBADEXEC;
         }
         if (errno > LAST_COMMON) {
             throw new IllegalArgumentException("No number of Darwin is known for errno=" + errno);

@@ -1,8 +1,11 @@
 package com.github.unidbg.ios.file;
 
 import com.alibaba.fastjson.util.IOUtils;
+import com.github.unidbg.Emulator;
 import com.github.unidbg.file.OpenFile;
 import com.github.unidbg.file.StdoutCallback;
+import com.github.unidbg.file.ios.StatStructure;
+import com.github.unidbg.unix.UnixEmulator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -75,27 +78,27 @@ public class Stdout extends SimpleFileIO {
         }
     }
 
+    /**
+     * It is a terminal, see ioctl: the guest prints every line at once then.
+     */
+    @Override
+    public int fstat(Emulator<?> emulator, StatStructure stat) {
+        return statDevice(emulator, stat, Stdin.TERMINAL);
+    }
+
+    @Override
+    public int ioctl(Emulator<?> emulator, long request, long argp) {
+        return Stdin.controlTerminal(emulator, request, argp);
+    }
+
     @Override
     public long lseek(long offset, int whence) {
-        try {
-            OpenFile openFile = getOutput();
-            long position = getOffset(openFile.getFilePointer(), openFile.length(), offset, whence);
-            if (position >= 0) {
-                openFile.seek(position);
-            }
-            return position;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+        return -UnixEmulator.ESPIPE;
     }
 
     @Override
     public int ftruncate(long length) {
-        try {
-            getOutput().setLength(length);
-            return 0;
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+        return 0; // and nothing changes
     }
+
 }

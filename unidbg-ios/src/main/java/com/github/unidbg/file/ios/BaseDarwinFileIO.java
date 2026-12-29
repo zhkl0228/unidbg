@@ -252,6 +252,9 @@ public abstract class BaseDarwinFileIO extends BaseFileIO implements DarwinFileI
             case ATTR_CMN_PARENTID:
                 buffer.addLong(((DarwinFileSystem) emulator.getFileSystem()).getParentNumber(getFullPath(emulator)));
                 return true;
+            case ATTR_CMN_SCRIPT:
+                buffer.addInt(DarwinVolume.of(getPath()).getTextEncoding());
+                return true;
             case ATTR_CMN_CRTIME:
                 buffer.addTime(inode.getBirthTime());
                 return true;

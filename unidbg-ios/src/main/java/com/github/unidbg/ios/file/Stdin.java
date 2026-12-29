@@ -8,12 +8,18 @@ import com.github.unidbg.file.ios.PathLimits;
 import com.github.unidbg.file.ios.StatStructure;
 import com.github.unidbg.ios.kevent.KEventSource;
 import com.github.unidbg.ios.struct.kernel.StatFS;
+import com.github.unidbg.pointer.UnidbgPointer;
+import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.IO;
 import com.sun.jna.Pointer;
 
 import java.io.IOException;
+import java.util.Objects;
 
 public class Stdin extends BaseDarwinFileIO implements KEventSource {
+
+    /** The number of the first terminal. */
+    static final int TERMINAL = 0x10000000;
 
     private static final int OUTPUT_SPACE = 1019; // of a terminal that has nothing to print
 
@@ -92,14 +98,32 @@ public class Stdin extends BaseDarwinFileIO implements KEventSource {
         return 0; // there always is some
     }
 
+    private static final int FIODTYPE = 0x4004667a; /* get d_flags type part */
+    private static final int D_TTY = 3;
+
     @Override
     public int ioctl(Emulator<?> emulator, long request, long argp) {
+        return controlTerminal(emulator, request, argp);
+    }
+
+    /**
+     * What stdin, stdout and stderr answer, the later systems ask with FIODTYPE whether a file is a terminal.
+     */
+    static int controlTerminal(Emulator<?> emulator, long request, long argp) {
+        if (request == FIODTYPE) {
+            Objects.requireNonNull(UnidbgPointer.pointer(emulator, argp)).setInt(0, D_TTY);
+        }
         return 0;
     }
 
     @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
-        return statDevice(emulator, stat, 0x10000000); // the first terminal
+        return statDevice(emulator, stat, TERMINAL);
+    }
+
+    @Override
+    public long lseek(long offset, int whence) {
+        return -UnixEmulator.ESPIPE;
     }
 
     @Override

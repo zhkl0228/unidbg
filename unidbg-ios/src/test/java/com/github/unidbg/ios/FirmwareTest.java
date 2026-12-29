@@ -256,7 +256,7 @@ public class FirmwareTest extends AbstractNativeTest {
     @Test
     public void sockets() throws IOException {
         libraryName = "libsocket_io.dylib";
-        check("tcp_connect", "tcp_shutdown", "tcp_statistics", "udp", "stream_pair");
+        check("tcp_connect", "tcp_shutdown", "tcp_statistics", "tcp_connection_info", "udp", "stream_pair");
     }
 
     @Test

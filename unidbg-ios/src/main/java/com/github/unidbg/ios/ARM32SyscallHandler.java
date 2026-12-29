@@ -1634,7 +1634,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         int tag = flags >> 24;
         boolean anywhere = (flags & MachO.VM_FLAGS_ANYWHERE) != 0;
         if (!anywhere) {
-            return allocateAt(emulator, address, address.getInt(0) & 0xffffffffL, size, flags);
+            return allocateAt(emulator, address, address.getInt(0) & 0xffffffffL, size, flags, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
         }
 
         Pointer value = address.getPointer(0);

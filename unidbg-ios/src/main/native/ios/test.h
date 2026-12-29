@@ -527,14 +527,3 @@ void do_test() {
   test_thread_get_state64();
   test_vm_region();
 }
-
-__attribute__((constructor))
-void init() {
-  uintptr_t lr = (uintptr_t) __builtin_return_address(0);
-  lr &= (~(0x4000-1));
-  char *buf = (char *) malloc(128);
-  memset(buf, 0, 128);
-  hex(buf, (void *)lr, 8);
-  printf("constructor lr=%p, hex=%s\n", (void *)lr, buf);
-  free(buf);
-}

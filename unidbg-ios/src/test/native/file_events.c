@@ -433,7 +433,8 @@ API int standard_input() {
   EXPECT(0, watch(kq, 0, EVFILT_READ, EV_DELETE));
   EXPECT(0, watch(kq, 1, EVFILT_WRITE, EV_ADD));
   CHECK(only(kq, 1, EVFILT_WRITE, EV_ADD, 0, 1));
-  EXPECT(0, lseek(1, 0, SEEK_CUR));
+  EXPECT(-ESPIPE, lseek(0, 0, SEEK_CUR));
+  EXPECT(-ESPIPE, lseek(1, 0, SEEK_CUR)); // they are terminals
   close(kq);
   return 0;
 }

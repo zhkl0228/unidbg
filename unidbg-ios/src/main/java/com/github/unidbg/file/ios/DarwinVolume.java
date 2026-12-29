@@ -176,6 +176,13 @@ public enum DarwinVolume {
         return format.tag;
     }
 
+    /**
+     * @return kTextEncodingMacRoman, or what the kernel gives when the file system has none: kTextEncodingMacUnicode
+     */
+    int getTextEncoding() {
+        return format == Format.HFS ? 0 : 0x7e;
+    }
+
     public void stat(StatFS statFS) {
         statFS.f_bsize = format.blockSize;
         statFS.f_iosize = format.ioBlockSize;

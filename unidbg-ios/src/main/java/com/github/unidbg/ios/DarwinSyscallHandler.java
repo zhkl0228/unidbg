@@ -43,6 +43,7 @@ import com.github.unidbg.ios.mach.EventService;
 import com.github.unidbg.ios.mach.GestaltService;
 import com.github.unidbg.ios.mach.Mach;
 import com.github.unidbg.ios.iokit.Battery;
+import com.github.unidbg.ios.iokit.HostRegistry;
 import com.github.unidbg.ios.iokit.Registry;
 import com.github.unidbg.ios.mach.IOKitServer;
 import com.github.unidbg.ios.mach.HidService;
@@ -65,6 +66,7 @@ import com.github.unidbg.ios.mach.NameServerService;
 import com.github.unidbg.ios.mach.PowerService;
 import com.github.unidbg.ios.mach.ProfileService;
 import com.github.unidbg.ios.mach.RenderServer;
+import com.github.unidbg.ios.mach.SandboxService;
 import com.github.unidbg.ios.mach.SemaphorePort;
 import com.github.unidbg.ios.mach.TaskRequests;
 import com.github.unidbg.ios.mach.ThreadPort;
@@ -118,13 +120,16 @@ import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.unix.thread.WriteWaiter;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
+import org.apache.commons.io.FileUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
@@ -155,18 +160,26 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     /** That of the version of the system. */
     SystemRelease release;
 
+    static boolean isHostSystem(Emulator<?> emulator) {
+        return ((MachOLoader) emulator.getMemory()).isHostSystem();
+    }
+
+    final Sysctls getSysctls(Emulator<?> emulator) {
+        return isHostSystem(emulator) ? HostSystem.SYSCTLS : Sysctls.IPHONE;
+    }
+
     /**
      * sysctl hw.machine
      */
     protected String getHwMachine() {
-        return "iPhone6,2";
+        return release.machine;
     }
 
     /**
      * sysctl hw.model
      */
     protected String getHwModel() {
-        return "N53AP";
+        return release.model;
     }
 
     /**
@@ -199,10 +212,42 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     /**
      * Whether the process is in a sandbox, which denies it every operation that it asks about except on its own files, as an app is.
-     * Programs of the system can be outside of one.
+     * Programs of the system can be outside of one, and one of macOS is unless it has the entitlement com.apple.security.app-sandbox.
      */
     protected boolean isSandboxed() {
-        return true;
+        return sandboxed;
+    }
+
+    static final String APP_SANDBOX = "com.apple.security.app-sandbox";
+
+    private boolean sandboxed = true;
+
+    final void setSandboxed(boolean sandboxed) {
+        this.sandboxed = sandboxed;
+    }
+
+    /**
+     * @return where the files of a process in a sandbox are
+     */
+    final String getContainer(Emulator<?> emulator) {
+        String home = ((MachOLoader) emulator.getMemory()).homeDirectory;
+        return isHostSystem(emulator) ? home + "/Library/Containers/" + getSigningIdentifier(emulator) + "/Data" : home;
+    }
+
+    /**
+     * secinitd makes the container that the program does not have yet.
+     */
+    private SandboxService createSandbox(Emulator<?> emulator) {
+        String container = getContainer(emulator);
+        File directory = new File(emulator.getFileSystem().getRootDir(), container);
+        try {
+            HostSystem.createHome(directory);
+            FileUtils.forceMkdir(new File(directory, "SystemData"));
+            FileUtils.forceMkdir(new File(directory, "tmp"));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return new SandboxService(getSigningIdentifier(emulator), container);
     }
 
     /**
@@ -1871,8 +1916,10 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
                 return new MachPort(name, new NotificationCenter(this::getFirstState));
             case SecurityService.SERVICE_NAME:
                 return new MachPort(name, new SecurityService(emulator.getFileSystem().getRootDir(), parseEntitlements(emulator), systemVersion));
+            case SandboxService.SERVICE_NAME:
+                return new MachPort(name, createSandbox(emulator));
             case TrustService.SERVICE_NAME:
-                return new MachPort(name, new TrustService(systemVersion));
+                return new MachPort(name, new TrustService(systemVersion, isHostSystem(emulator)));
             case DynamicStore.SERVICE_NAME:
                 return new MachPort(name, getDynamicStore());
             case NameServerService.SERVICE_NAME:
@@ -1975,7 +2022,8 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      */
     final void startServices(Emulator<DarwinFileIO> emulator) {
         registrySupplier = () -> getRegistry(emulator);
-        typeServiceSupplier = () -> new TypeService(getApp(emulator), getKernelVersion(emulator), path -> readFile(emulator, path), path -> getMode(emulator, path));
+        typeServiceSupplier = () -> new TypeService(isHostSystem(emulator) ? "/System/Library/CoreServices/CoreTypes.bundle" : "/System/Library/CoreServices/MobileCoreTypes.bundle",
+                getApp(emulator), getKernelVersion(emulator), bundle -> readInfo(emulator, bundle), path -> getMode(emulator, path));
         typeDatabaseSupplier = () -> getTypeDatabase(emulator);
         identifierSupplier = () -> getBundleIdentifier(emulator);
         addServicePorts(emulator);
@@ -1996,7 +2044,14 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      */
     private String getApp(Emulator<DarwinFileIO> emulator) {
         String program = emulator.getProcessName(), folder = program.substring(0, program.lastIndexOf('/') + 1);
+        if (isHostSystem(emulator)) {
+            return HostSystem.getApp(program);
+        }
         return folder.endsWith(".app/") && lookup(emulator, folder + "Info.plist").isSuccess() ? folder.substring(0, folder.length() - 1) : null;
+    }
+
+    private byte[] readInfo(Emulator<DarwinFileIO> emulator, String bundle) {
+        return readFile(emulator, bundle + (isHostSystem(emulator) ? "/Contents/Info.plist" : "/Info.plist"));
     }
 
     /**
@@ -2005,7 +2060,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     private String getBundleIdentifier(Emulator<DarwinFileIO> emulator) {
         String app = getApp(emulator);
         try {
-            return app == null ? null : ((NSDictionary) PropertyListParser.parse(readFile(emulator, app + "/Info.plist"))).get("CFBundleIdentifier").toString();
+            return app == null ? null : ((NSDictionary) PropertyListParser.parse(readInfo(emulator, app))).get("CFBundleIdentifier").toString();
         } catch (Exception e) {
             throw new IllegalStateException(app, e);
         }
@@ -2016,7 +2071,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     private byte[] getTypeDatabase(Emulator<DarwinFileIO> emulator) {
         if (typeDatabase == null) {
             String app = getApp(emulator);
-            typeDatabase = TypeDatabase.create(((MachOLoader) emulator.getMemory()).firmware, app, app == null ? null : readFile(emulator, app + "/Info.plist"));
+            typeDatabase = TypeDatabase.create(((MachOLoader) emulator.getMemory()).firmware, app, app == null ? null : readInfo(emulator, app));
         }
         return typeDatabase;
     }
@@ -2037,8 +2092,12 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
 
     private Registry getRegistry(Emulator<DarwinFileIO> emulator) {
         if (registry == null) {
-            registry = new Registry(path -> readFile(emulator, path));
-            registry.getRoot().getProperties().put("IOKitBuildVersion", getKernelVersion());
+            if (isHostSystem(emulator)) {
+                registry = HostRegistry.read();
+            } else {
+                registry = new Registry(path -> readFile(emulator, path));
+                registry.getRoot().getProperties().put("IOKitBuildVersion", getKernelVersion());
+            }
         }
         return registry;
     }
@@ -2322,16 +2381,16 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     /**
-     * vm_allocate without VM_FLAGS_ANYWHERE, which realloc tries first, to have more memory behind a large block.
+     * vm_allocate and vm_map without VM_FLAGS_ANYWHERE: realloc tries it first, to have more memory behind a large block.
      *
      * @param address where the address is, which becomes that of the first page
      */
-    protected final int allocateAt(Emulator<?> emulator, Pointer address, long start, long size, int flags) {
+    protected final int allocateAt(Emulator<?> emulator, Pointer address, long start, long size, int flags, int prot) {
         long begin = start - start % emulator.getPageSize();
         long length = ARM.alignSize(size, emulator.getPageSize()); // even if that ends before the range does
-        boolean allocated = ((MachOLoader) emulator.getMemory()).allocateAt(begin, length, (flags & MachO.VM_FLAGS_OVERWRITE) != 0);
+        boolean allocated = ((MachOLoader) emulator.getMemory()).allocateAt(begin, length, prot, (flags & MachO.VM_FLAGS_OVERWRITE) != 0);
         if (log.isDebugEnabled()) {
-            log.debug("allocateAt start=0x{}, size=0x{}, flags=0x{}, allocated={}", Long.toHexString(start), Long.toHexString(size), Integer.toHexString(flags), allocated);
+            log.debug("allocateAt start=0x{}, size=0x{}, flags=0x{}, prot={}, allocated={}", Long.toHexString(start), Long.toHexString(size), Integer.toHexString(flags), prot, allocated);
         }
         if (!allocated) {
             return Mach.KERN_NO_SPACE;
@@ -2848,7 +2907,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     }
 
     protected String getKernelVersion() {
-        return String.format("%s Kernel Version %s: Thu May 15 23:17:54 PDT 2014; root:xnu-2423.10.71~1/RELEASE_ARM64_S5L8960X", getKernelOsType(), getKernelOsRelease());
+        return String.format("%s Kernel Version %s: %s", getKernelOsType(), getKernelOsRelease(), release.kernelBuild);
     }
 
     protected String getBuildVersion() {

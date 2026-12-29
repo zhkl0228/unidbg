@@ -32,6 +32,7 @@ final class Objc2Method {
                 }
                 break;
             case 0xc000000f: // relativeMethodSelectorsAreDirectFlag: the same in a dyld shared cache, unique and sorted, with the selector itself
+            case 0xe000000f: // since iOS 27 the types are where such an offset tells as well
                 for (int i = 0; i < count; i++) {
                     long method = list + 8 + 12L * i;
                     methods.add(new Objc2Method(image.readMethodName(method), method + 8 + image.readInt(method + 8)));

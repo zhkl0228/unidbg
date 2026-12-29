@@ -128,6 +128,13 @@ public final class Credentials {
         return id & 0xffffffffL;
     }
 
+    /**
+     * @return the effective, the real and the saved ids, each of the user and then of the group
+     */
+    public int[] getIds() {
+        return new int[]{user.effective, group.effective, user.real, group.real, user.saved, group.saved};
+    }
+
     public int getUid() {
         return user.real;
     }

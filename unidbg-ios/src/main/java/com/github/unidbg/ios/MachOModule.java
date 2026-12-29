@@ -27,6 +27,7 @@ import com.github.unidbg.virtualmodule.VirtualSymbol;
 import com.sun.jna.Pointer;
 import io.kaitai.MachO;
 import io.kaitai.struct.KaitaiStruct;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -138,6 +139,13 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         boolean containsOrdinal = ordinalList.stream().anyMatch(path -> path.equals(module.path) || FilenameUtils.getName(path).equals(module.name));
         unbindTargets.removeIf(fixup -> (containsOrdinal || fixup.isFlatLookup()) && fixup.fixup(emulator));
         log.debug("onLoadNewModule: {}, containsOrdinal={}, unbindTargetSize={}", module, containsOrdinal, unbindTargets.size());
+    }
+
+    /**
+     * Binds what a library that this one needs exports from one that was loaded later, as libobjc of macOS 27 does with objc_msgSend.
+     */
+    final void bindLate() {
+        unbindTargets.removeIf(fixup -> fixup.fixup(emulator));
     }
 
     @Override
@@ -461,6 +469,42 @@ public class MachOModule extends Module implements com.github.unidbg.ios.MachO {
         MachO.CsBlob.CodeDirectory directory = (MachO.CsBlob.CodeDirectory) findSignature(MachO.CsBlob.BlobIndex.CsslotType.CODE_DIRECTORY);
         return directory == null ? null : directory.ident();
     }
+
+    /**
+     * @return CS_*, those that the signature has, 0 without one
+     */
+    final int getSigningFlags() {
+        MachO.CsBlob.CodeDirectory directory = (MachO.CsBlob.CodeDirectory) findSignature(MachO.CsBlob.BlobIndex.CsslotType.CODE_DIRECTORY);
+        return directory == null ? 0 : (int) directory.flags();
+    }
+
+    /**
+     * @return what the kernel takes for the identity of the code, the first 20 bytes of the hash of its directory, null without a
+     * signature
+     */
+    final byte[] getCodeDirectoryHash() {
+        MachO.CsBlob.CodeDirectory directory = (MachO.CsBlob.CodeDirectory) findSignature(MachO.CsBlob.BlobIndex.CsslotType.ALTERNATE_CODE_DIRECTORIES);
+        if (directory == null) { // no stronger one beside the first
+            directory = (MachO.CsBlob.CodeDirectory) findSignature(MachO.CsBlob.BlobIndex.CsslotType.CODE_DIRECTORY);
+        }
+        if (directory == null) {
+            return null;
+        }
+        MachO.CsBlob blob = directory._parent();
+        byte[] data = ByteBuffer.allocate((int) blob.length()).putInt((int) blob.magic().id()).putInt((int) blob.length()).put(blob._raw_body()).array();
+        switch (directory.hashType()) {
+            case CS_HASHTYPE_SHA1:
+                return DigestUtils.sha1(data);
+            case CS_HASHTYPE_SHA256:
+                return Arrays.copyOf(DigestUtils.sha256(data), CS_CDHASH_LEN);
+            default:
+                throw new UnsupportedOperationException("Code directory with the hash type " + directory.hashType() + ": " + path);
+        }
+    }
+
+    static final int CS_CDHASH_LEN = 20;
+    private static final int CS_HASHTYPE_SHA1 = 1;
+    private static final int CS_HASHTYPE_SHA256 = 2;
 
     private KaitaiStruct findSignature(MachO.CsBlob.BlobIndex.CsslotType type) {
         for (MachO.LoadCommand command : machO.loadCommands()) {

@@ -25,7 +25,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * An IPA, a library or a program with 64-bit code, ready to run:
+ * An IPA, a library or a program with 64-bit code, or an app of macOS, ready to run:
  * <pre>
  * try (DarwinApp app = DarwinApp.open("Foo.ipa")) {
  *     app.load();
@@ -42,7 +42,7 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
     /**
      * An emulator with the defaults of {@link Builder}.
      *
-     * @param file an IPA or a Mach-O file
+     * @param file an IPA, a Mach-O file, or the directory <code>X.app</code> of an app of macOS
      */
     public static DarwinApp open(File file) {
         return builder(file).open();
@@ -59,11 +59,12 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
     /**
      * The process has the path of the executable of the IPA or the name of the Mach-O file. The root directory, in
      * <code>~/.unidbg/rootfs</code>, has the bundle identifier or the name of the file. The home directory is that of the app, for
-     * a Mach-O file <code>/var/mobile</code>.
+     * a Mach-O file <code>/var/mobile</code>. An app of macOS runs with the libraries of the Mac, as after {@link #setHostSystem()}.
      */
     public static final class Builder extends AppBuilder<DarwinFileIO, Builder> {
 
         private final List<String> envs = new ArrayList<>();
+        private boolean hostSystem;
 
         private Builder(File file) {
             super(file);
@@ -91,8 +92,19 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
             return addEnv(DarwinARM64Emulator.FIRMWARE_ENV + Firmware.getFiles(file));
         }
 
+        /**
+         * The libraries of the macOS that this runs on, from its dyld shared cache, for a program of macOS. The process has the
+         * path of the program, and finds the files next to it, and those of the system. What it writes is in the root directory, as
+         * always. This needs macOS 26 or later on Apple silicon, and is made for the hypervisor backend.
+         */
+        public Builder setHostSystem() {
+            hostSystem = true;
+            return this;
+        }
+
         public DarwinApp open() {
-            return readHeader(4).getInt() == ZIP_MAGIC ? openIpa() : openFile();
+            hostSystem |= file.isDirectory();
+            return file.isFile() && readHeader(4).getInt() == ZIP_MAGIC ? openIpa() : openFile();
         }
 
         private DarwinApp openIpa() {
@@ -105,27 +117,46 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
                     return Builder.this.createEmulator(executableBundlePath, rootDir, getEnvs(rootDir));
                 }
             };
-            return new DarwinApp(file, loader.createEmulator(), loader);
+            return new DarwinApp(null, loader.createEmulator(), loader);
         }
 
+        /**
+         * A program of macOS gets the path that it has here, as the bundle of an app is found by it.
+         */
         private DarwinApp openFile() {
-            if (processName == null) {
-                processName = file.getName();
+            LibraryFile libraryFile;
+            if (hostSystem) {
+                File program = (file.isDirectory() ? HostSystem.findExecutable(file) : file).toPath().toAbsolutePath().normalize().toFile();
+                libraryFile = new HostLibraryFile(program);
+                if (processName == null) {
+                    processName = program.getPath();
+                }
+            } else {
+                libraryFile = new MachOLibraryFile(file);
+                if (processName == null) {
+                    processName = file.getName();
+                }
             }
             if (rootDir == null) {
                 rootDir = AbstractEmulator.getRootDir(file.getName());
             }
+            List<String> defaults = new ArrayList<>();
             try {
-                FileUtils.forceMkdir(new File(rootDir, HOME));
+                File home = new File(rootDir, HOME);
+                FileUtils.forceMkdir(home);
+                if (hostSystem) {
+                    HostSystem.createHome(home);
+                    defaults.add("HOME=" + HOME);
+                    defaults.add(DarwinARM64Emulator.FIRMWARE_ENV + HostSystem.ROOT);
+                }
             } catch (IOException e) {
                 throw new IllegalStateException(e);
             }
-            List<String> defaults = new ArrayList<>();
             BaseLoader.addEnv(defaults);
             defaults.add("CFFIXED_USER_HOME=" + HOME);
             Emulator<DarwinFileIO> emulator = createEmulator(processName, rootDir, defaults.toArray(new String[0]));
             emulator.getMemory().setLibraryResolver(new DarwinResolver());
-            return new DarwinApp(file, emulator, null);
+            return new DarwinApp(libraryFile, emulator, null);
         }
 
         /**
@@ -144,12 +175,12 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
 
     }
 
-    private final File file;
+    private final LibraryFile libraryFile; // null for an IPA
     private final IpaLoader ipaLoader; // null for a Mach-O file
 
-    private DarwinApp(File file, Emulator<DarwinFileIO> emulator, IpaLoader ipaLoader) {
+    private DarwinApp(LibraryFile libraryFile, Emulator<DarwinFileIO> emulator, IpaLoader ipaLoader) {
         super(emulator);
-        this.file = file;
+        this.libraryFile = libraryFile;
         this.ipaLoader = ipaLoader;
         ((DarwinSyscallHandler) emulator.getSyscallHandler()).setExitEndsCall(true);
     }
@@ -182,7 +213,7 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
      */
     public Module load(Consumer<MachOModule> mapped) {
         if (module != null) {
-            throw new IllegalStateException(file + " is loaded already");
+            throw new IllegalStateException(module.getPath() + " is loaded already");
         }
         if (ipaLoader == null) {
             module = loadFile(mapped);
@@ -195,9 +226,8 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
 
     private Module loadFile(Consumer<MachOModule> mapped) {
         MachOLoader loader = (MachOLoader) emulator.getMemory();
-        LibraryFile libraryFile = new MachOLibraryFile(file);
-        // The initializers of the file, and of the libraries that are beside it, wait for onExecutableLoaded, as those of an app.
-        loader.setLoader(path -> path.startsWith(MachOLibraryFile.DIRECTORY));
+        // The initializers of the file, and of the libraries that come with it, wait for onExecutableLoaded, as those of an app.
+        loader.setLoader(path -> loader.isHostSystem() ? HostSystem.findFile(path) == null : path.startsWith(MachOLibraryFile.DIRECTORY));
         Module module = loader.load(libraryFile);
         if (mapped != null) {
             mapped.accept((MachOModule) module);
@@ -218,12 +248,21 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
 
     /**
      * That of an app calls the UIApplicationMain of unidbg, which returns, or the one of the firmware, see {@link LoadedIpa#callEntry}.
+     * A program can be used further after its main function has returned, so what it gave to atexit is not called. It still writes
+     * what it had not written yet.
      */
     @Override
     protected int runMain(String... args) {
+        if (module == null && ipaLoader == null) {
+            ((MachOLoader) emulator.getMemory()).setProgramArguments(args);
+        }
         load();
         if (ipa == null) {
-            return module.callEntry(emulator, args);
+            int status = module.callEntry(emulator, args);
+            if (emulator.getFailure() == null) {
+                module.findSymbolByName("_fflush", true).call(emulator, (Object) null);
+            }
+            return status;
         }
         if (args.length > 0) {
             throw new IllegalArgumentException("An app gets no arguments: " + String.join(" ", args));

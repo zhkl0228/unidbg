@@ -5,6 +5,7 @@ import com.dd.plist.NSData;
 import com.dd.plist.NSDictionary;
 import com.dd.plist.NSNumber;
 import com.dd.plist.NSObject;
+import com.dd.plist.NSSet;
 import com.dd.plist.NSString;
 
 import java.io.ByteArrayOutputStream;
@@ -26,6 +27,7 @@ public final class BinaryProperties {
 
     private static final int DICTIONARY = 1;
     private static final int ARRAY = 2;
+    private static final int SET = 3;
     private static final int NUMBER = 4; // the size is in bits
     private static final int SYMBOL = 8; // a string with a 0 behind it
     private static final int STRING = 9;
@@ -54,9 +56,9 @@ public final class BinaryProperties {
                 writeContent(out, SYMBOL, Arrays.copyOf(getBytes(entry.getKey()), getBytes(entry.getKey()).length + 1), 0);
                 write(out, entry.getValue(), --left == 0 ? LAST : 0);
             }
-        } else if (value instanceof NSArray) {
-            NSObject[] values = ((NSArray) value).getArray();
-            writeKey(out, ARRAY, values.length, last);
+        } else if (value instanceof NSArray || value instanceof NSSet) {
+            NSObject[] values = value instanceof NSSet ? ((NSSet) value).allObjects() : ((NSArray) value).getArray();
+            writeKey(out, value instanceof NSSet ? SET : ARRAY, values.length, last);
             for (int i = 0; i < values.length; i++) {
                 write(out, values[i], i == values.length - 1 ? LAST : 0);
             }
@@ -138,6 +140,14 @@ public final class BinaryProperties {
                     array.setValue(i, read(buffer, objects));
                 }
                 return array;
+            }
+            case SET: {
+                NSSet set = new NSSet();
+                objects.add(set);
+                for (int i = 0; i < size; i++) {
+                    set.addObject(read(buffer, objects));
+                }
+                return set;
             }
             case NUMBER: {
                 long number = buffer.getLong();

@@ -103,6 +103,7 @@ import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.io.FilenameUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -294,6 +295,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case -61:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, thread_switch(emulator));
                     return;
+                case -63: { // mach_vm_reclaim_update_kernel_accounting_trap
+                    RegisterContext context = emulator.getContext();
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, getMessenger(emulator).getTaskRequests().updateReclaimed(context.getPointerArg(1), context.getPointerArg(2)));
+                    return;
+                }
                 case -89:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, _mach_timebase_info(emulator));
                     return;
@@ -540,7 +546,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     returnResult(emulator, sysctlbyname(emulator));
                     return;
                 case 216:
-                    returnResult(emulator, open_dprotected_np(emulator));
+                    returnResult(emulator, open_dprotected_np(emulator, AT_FDCWD, 0));
+                    return;
+                case 218: // openat_dprotected_np
+                    returnResult(emulator, open_dprotected_np(emulator, emulator.getContext().getIntArg(0), 1));
                     return;
                 case 191:
                     returnResult(emulator, pathconf(emulator, toPath(emulator)));
@@ -800,6 +809,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 case 478:
                     returnResult(emulator, bsdthread_ctl(emulator));
                     return;
+                case 483:
+                    returnResult(emulator, csrctl(emulator));
+                    return;
                 case 482: // thread_selfusage
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, MachTime.toTicks(emulator.getThreadDispatcher().getRunNanos(emulator.get(Task.TASK_KEY))));
                     return;
@@ -961,20 +973,60 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int CS_VALID = 0x00000001; /* dynamically valid */
     private static final int CS_GET_TASK_ALLOW = 0x00000004; /* has get-task-allow entitlement */
     private static final int CS_INSTALLER = 0x00000008; /* has installer entitlement */
+    private static final int CS_FORCED_LV = 0x00000010; /* library validation required by the hardened runtime */
     private static final int CS_HARD = 0x0000100; /* don't load invalid pages */
+    private static final int CS_KILL = 0x0000200; /* kill process if it becomes invalid */
     private static final int CS_RESTRICT = 0x0000800; /* tell dyld to treat restricted */
     private static final int CS_ENFORCEMENT = 0x0001000; /* require enforcement */
     private static final int CS_REQUIRE_LV = 0x0002000; /* require library validation */
     private static final int CS_ENTITLEMENTS_VALIDATED = 0x0004000; /* code signature permits restricted entitlements */
+    private static final int CS_RUNTIME = 0x00010000; /* apply hardened runtime policies */
+    private static final int CS_LINKER_SIGNED = 0x00020000; /* automatically signed by the linker */
     private static final int CS_DYLD_PLATFORM = 0x2000000; /* dyld used to load this is a platform binary */
     private static final int CS_PLATFORM_BINARY = 0x4000000; /* this is a platform binary */
     private static final int CS_DEBUGGED = 0x10000000; /* process is currently or has previously been debugged and allowed to run with invalid pages */
     private static final int CS_SIGNED = 0x20000000; /* process has a signature (may have gone invalid) */
 
     private static final int CS_OPS_CDHASH = 5; /* get code directory hash */
+    private static final int CS_OPS_PIDOFFSET = 6; /* get offset of active Mach-o slice */
     private static final int CS_OPS_ENTITLEMENTS_BLOB = 7; /* get entitlements blob */
     private static final int CS_OPS_IDENTITY = 11; /* get codesign identity */
     private static final int CS_OPS_DER_ENTITLEMENTS_BLOB = 16; /* get der entitlements blob */
+
+    private static final int CSR_SYSCALL_CHECK = 0;
+    private static final int CSR_SYSCALL_GET_ACTIVE_CONFIG = 1;
+
+    /**
+     * System Integrity Protection, which is on: it allows nothing of what a program may ask about.
+     */
+    private int csrctl(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        int op = context.getIntArg(0);
+        Pointer config = context.getPointerArg(1);
+        switch (op) {
+            case CSR_SYSCALL_CHECK:
+                log.debug("csrctl check config=0x{}", Integer.toHexString(config.getInt(0)));
+                return -UnixEmulator.EPERM;
+            case CSR_SYSCALL_GET_ACTIVE_CONFIG:
+                config.setInt(0, 0);
+                return 0;
+            default:
+                throw new UnsupportedOperationException("csrctl op=" + op);
+        }
+    }
+
+    private int getSigningStatus(Emulator<?> emulator) {
+        if (!isHostSystem(emulator)) {
+            return CS_VALID | CS_HARD | CS_RESTRICT | CS_ENFORCEMENT | CS_REQUIRE_LV | CS_ENTITLEMENTS_VALIDATED | CS_DYLD_PLATFORM | CS_PLATFORM_BINARY | CS_SIGNED;
+        }
+        // what macOS 27.2 tells programs that are not its own
+        int flags = CS_VALID | CS_KILL | CS_DYLD_PLATFORM | CS_SIGNED;
+        int signature = ((MachOLoader) emulator.getMemory()).executableModule.getSigningFlags();
+        if ((signature & CS_RUNTIME) != 0) {
+            flags |= CS_FORCED_LV | CS_HARD | CS_ENFORCEMENT;
+        }
+        return flags | signature & (CS_RUNTIME | CS_LINKER_SIGNED);
+    }
 
     private int csops(Emulator<DarwinFileIO> emulator) {
         RegisterContext context = emulator.getContext();
@@ -986,14 +1038,21 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             log.debug("csops pid={}, op={}, addr={}, length={}", pid, op, addr, length);
         }
         if (op == CS_OPS_STATUS) {
-            addr.setInt(0, CS_VALID | CS_HARD | CS_RESTRICT | CS_ENFORCEMENT | CS_REQUIRE_LV | CS_ENTITLEMENTS_VALIDATED | CS_DYLD_PLATFORM | CS_PLATFORM_BINARY | CS_SIGNED);
+            addr.setInt(0, getSigningStatus(emulator));
             return 0;
         } else if (op == CS_OPS_CDHASH) {
-            byte[] cdhash = new byte[length];
-            for (int i = 0; i < length; i++) {
-                cdhash[i] = (byte) (i + 0x10);
+            if (length != MachOModule.CS_CDHASH_LEN) {
+                return -UnixEmulator.EINVAL;
             }
-            addr.write(0, cdhash, 0, length);
+            MachOModule program = ((MachOLoader) emulator.getMemory()).executableModule;
+            byte[] hash = program == null ? null : program.getCodeDirectoryHash();
+            if (hash == null) {
+                return -EBADEXEC;
+            }
+            addr.write(0, hash, 0, hash.length);
+            return 0;
+        } else if (op == CS_OPS_PIDOFFSET) {
+            addr.setLong(0, ((MachOLoader) emulator.getMemory()).getProgramOffset());
             return 0;
         } else if (op == CS_OPS_ENTITLEMENTS_BLOB) {
             byte[] entitlements = getEntitlements(emulator);
@@ -1691,6 +1750,30 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
     private static final int PROC_UNIQUE_IDENTIFIER_INFO_SIZE = 56; // struct proc_uniqidentifierinfo
 
+    private static final int PROC_PIDTBSDINFO = 3;
+    private static final int PROC_BSD_INFO_SIZE = 136; // struct proc_bsdinfo
+    private static final int INITIAL_FILES = 25; // that a process has room for
+
+    private final long startTime = System.currentTimeMillis();
+
+    private static int getProcessFlags(Emulator<?> emulator) {
+        return isHostSystem(emulator) ? 0x404010 : 0x24090;
+    }
+
+    private byte[] createProcessInfo(Emulator<?> emulator, GuestProcess process) {
+        ByteBuffer info = ByteBuffer.allocate(PROC_BSD_INFO_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        info.putInt(getProcessFlags(emulator)).putInt(process.isEnded() ? ProcBsdShortInfo.SZOMB : ProcBsdShortInfo.SRUN).putInt(0);
+        info.putInt(process.getPid()).putInt(getParent(emulator, process));
+        Arrays.stream(credentials.getIds()).forEach(info::putInt);
+        info.putInt(0); // reserved
+        byte[] name = getCommandName(emulator).getBytes(StandardCharsets.UTF_8);
+        info.put(Arrays.copyOf(name, Math.min(name.length, MAXCOMLEN - 1))).position(48 + MAXCOMLEN);
+        info.put(Arrays.copyOf(name, Math.min(name.length, 2 * MAXCOMLEN - 1))).position(48 + 3 * MAXCOMLEN);
+        info.putInt(INITIAL_FILES).putInt(getGroup(process)).putInt(0).putInt(-1).putInt(0).putInt(0); // no terminal and no priority
+        info.putLong(startTime / 1000).putLong(startTime % 1000 * 1000);
+        return info.array();
+    }
+
     private int proc_info(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int callNum = context.getIntArg(0);
@@ -1721,13 +1804,15 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             info.pbsi_pid = pid;
             info.pbsi_status = process != null && process.isEnded() ? ProcBsdShortInfo.SZOMB : ProcBsdShortInfo.SRUN;
             info.pbsi_comm = Arrays.copyOf(Arrays.copyOf(processName.getBytes(), DarwinSyscall.MAXCOMLEN - 1), DarwinSyscall.MAXCOMLEN);
-            info.pbsi_flags = 0x24090;
-            info.pbsi_uid = 0;
-            info.pbsi_ruid = 0;
-            info.pbsi_svuid = 0;
-            info.pbsi_gid = 0;
-            info.pbsi_rgid = 0;
-            info.pbsi_svgid = 0;
+            info.pbsi_flags = getProcessFlags(emulator);
+            int[] ids = credentials.getIds();
+            info.pbsi_uid = ids[0];
+            info.pbsi_gid = ids[1];
+            info.pbsi_ruid = ids[2];
+            info.pbsi_rgid = ids[3];
+            info.pbsi_svuid = ids[4];
+            info.pbsi_svgid = ids[5];
+            info.pbsi_rfu = 0;
             info.pbsi_pgid = process == null ? 0 : getGroup(process);
             info.pbsi_ppid = getParent(emulator, process);
             info.pack();
@@ -1735,6 +1820,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 log.debug("{}, info={}", msg, info);
             }
             return info.size();
+        } else if (PROC_INFO_CALL_PIDINFO == callNum && PROC_PIDTBSDINFO == flavor && process != null) {
+            byte[] info = createProcessInfo(emulator, process);
+            buffer.write(0, info, 0, info.length);
+            return info.length;
         } else if (PROC_INFO_CALL_PIDINFO == callNum && PROC_PIDUNIQIDENTIFIERINFO == flavor && process != null) {
             byte[] uuid = ((MachOLoader) emulator.getMemory()).getProgramUUID();
             byte[] info = ByteBuffer.allocate(PROC_UNIQUE_IDENTIFIER_INFO_SIZE).order(ByteOrder.LITTLE_ENDIAN).put(uuid).putLong(pid).putLong(getParent(emulator, process)).array(); // no other process ever has these numbers
@@ -1768,9 +1857,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         return semwait_signal(emulator, cond_sem, mutex_sem, timeout, relative, tv_sec, tv_nsec);
     }
 
+    private static final int SANDBOX_SET_PROFILE = 0;
     private static final int SANDBOX_CHECK = 2;
     private static final int SANDBOX_CONTAINER_PATH = 4;
     private static final int SANDBOX_ISSUE_EXTENSION = 5;
+    private static final int SANDBOX_CONSUME_EXTENSION = 6;
     private static final int SANDBOX_CONTAINER_EXPECTED = 67;
     private static final int SANDBOX_FILTER_PATH = 1;
     private static final int SANDBOX_FILTER_PREFERENCE_DOMAIN = 28;
@@ -1781,11 +1872,11 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
      *
      * @param filter the path of a file, or the name of a domain of preferences
      */
-    private static boolean isAllowed(String operation, int type, String filter, String homeDirectory) {
+    private static boolean isAllowed(String operation, int type, String filter, String container) {
         if (type == SANDBOX_FILTER_PREFERENCE_DOMAIN) { // UIKit reads this one in every app, for the key of the keyboard that starts dictation
             return "user-preference-read".equals(operation) && "com.apple.assistant.support".equals(filter);
         }
-        return operation.startsWith("file-") && DarwinFileSystem.isIn(filter, homeDirectory);
+        return operation.startsWith("file-") && DarwinFileSystem.isIn(filter, container);
     }
 
     private void sandbox_ms(Emulator<?> emulator) {
@@ -1796,8 +1887,10 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("sandbox_ms policyName={}, call={}, args={}", policyName, call, args);
         }
-        String homeDirectory = ((MachOLoader) emulator.getMemory()).homeDirectory;
+        String container = getContainer(emulator);
         switch (call) {
+            case SANDBOX_SET_PROFILE: // for which SandboxService has given it nothing
+                break;
             case SANDBOX_CHECK: { // the result, the process, the operation, the type of the filter, the filter
                 Pointer operation = args.getPointer(0x10); // null to ask whether there is a sandbox
                 int type = args.getInt(0x18);
@@ -1805,15 +1898,18 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 if (verbose) {
                     System.out.printf("sandbox_check operation=%s, type=%d, filter=%s from %s%n", operation == null ? null : operation.getString(0), type, filter, context.getLRPointer());
                 }
-                boolean allowed = filter != null && isAllowed(Objects.requireNonNull(operation).getString(0), type, filter, homeDirectory);
+                boolean allowed = filter != null && isAllowed(Objects.requireNonNull(operation).getString(0), type, filter, container);
                 args.getPointer(0).setLong(0, isSandboxed() && !allowed ? 1 : 0);
                 break;
             }
             case SANDBOX_CONTAINER_PATH: // the process, its generation since iOS 13, the buffer, its size
-                args.getPointer(getKernelVersion(emulator) >= 13 ? 0x10 : 8).setString(0, isSandboxed() ? homeDirectory : "");
+                args.getPointer(getKernelVersion(emulator) >= 13 ? 0x10 : 8).setString(0, isSandboxed() ? container : "");
                 break;
             case SANDBOX_ISSUE_EXTENSION: // its class, the type, a path, flags, the buffer for the token
                 args.getPointer(0x20).setString(0, "invalid"); // what libsandbox makes itself for one that gives nothing: nobody here could use it
+                break;
+            case SANDBOX_CONSUME_EXTENSION: // the token, its size, the handle for a release
+                args.getPointer(0x10).setLong(0, 1);
                 break;
             case SANDBOX_CONTAINER_EXPECTED: // whether the process should have a container, whether it has it already
                 args.getPointer(0).setLong(0, isSandboxed() ? 1 : 0);
@@ -1992,7 +2088,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             return -UnixEmulator.ENOMEM;
         }
         long size = bufferSize.getLong(0);
-        if (size == 4 && value.length == 8 && isShortened(number)) {
+        if (size == 4 && value.length == 8 && isShortened(emulator, number)) {
             value = Arrays.copyOf(value, 4);
         }
         if (size < value.length) { // which iOS 7.1.2 calls a success, with nothing in the buffer
@@ -2021,25 +2117,24 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     }
 
     private static String getCommandName(Emulator<?> emulator) {
-        String processName = emulator.getProcessName();
-        return processName == null ? "unidbg" : processName;
+        return FilenameUtils.getName(emulator.getProcessName());
     }
 
     /** These two, but not the sizes of the caches for example, fit into an int when the caller has no room for more. */
-    private static boolean isShortened(int[] number) {
-        Sysctls.Sysctl sysctl = Sysctls.find(number);
+    private boolean isShortened(Emulator<?> emulator, int[] number) {
+        Sysctls.Sysctl sysctl = getSysctls(emulator).find(number);
         return sysctl != null && ("hw.memsize".equals(sysctl.name) || "hw.pagesize".equals(sysctl.name));
     }
 
     /** @return null when there is no such name */
-    private static int[] getSysctlNumber(Emulator<?> emulator, String name) {
+    private int[] getSysctlNumber(Emulator<?> emulator, String name) {
         if (name.startsWith(HW_OPTIONAL_PREFIX)) {
             Integer value = emulator.getBackend().getCpuFeatures().get(name.substring(HW_OPTIONAL_PREFIX.length()));
             if (value != null) {
                 return new int[]{CTL_HW, HW_OPTIONAL, value};
             }
         }
-        Sysctls.Sysctl sysctl = Sysctls.find(name);
+        Sysctls.Sysctl sysctl = getSysctls(emulator).find(name);
         return sysctl == null ? null : sysctl.number;
     }
 
@@ -2058,7 +2153,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 throw new IllegalStateException(e);
             }
         }
-        Sysctls.Sysctl sysctl = Sysctls.find(number);
+        Sysctls.Sysctl sysctl = getSysctls(emulator).find(number);
         if (sysctl == null) {
             return null;
         }
@@ -2080,13 +2175,15 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             case "kern.usrstack64":
                 return Sysctls.ofLong(emulator.getMemory().getStackBase());
             case "hw.machine":
-            case "hw.product":
                 return Sysctls.ofText(getHwMachine());
             case "hw.model":
-            case "hw.target":
                 return Sysctls.ofText(getHwModel());
+            case "hw.product": // the names that the other two have for an iPhone, for a Mac it is the other way around
+                return isHostSystem(emulator) ? sysctl.getValue() : Sysctls.ofText(getHwMachine());
+            case "hw.target":
+                return isHostSystem(emulator) ? sysctl.getValue() : Sysctls.ofText(getHwModel());
             case "hw.targettype":
-                return Sysctls.ofText(getHwModel().substring(0, getHwModel().lastIndexOf("AP"))); // "N53" for "N53AP"
+                return isHostSystem(emulator) ? sysctl.getValue() : Sysctls.ofText(getHwModel().substring(0, getHwModel().lastIndexOf("AP"))); // "N53" for "N53AP"
             case "hw.ncpu":
             case "hw.activecpu":
             case "hw.physicalcpu":
@@ -2114,13 +2211,16 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         timeVal.pack();
     }
 
-    private int open_dprotected_np(Emulator<DarwinFileIO> emulator) {
+    /**
+     * @param index of the path in the arguments
+     */
+    private int open_dprotected_np(Emulator<DarwinFileIO> emulator, int dirfd, int index) {
         RegisterContext context = emulator.getContext();
-        int flags = context.getIntArg(1);
-        int _class = context.getIntArg(2);
-        int dpflags = context.getIntArg(3);
-        int mode = context.getIntArg(4);
-        int fd = withPath(emulator, AT_FDCWD, 0, path -> openProtected(emulator, path, flags, _class, mode));
+        int flags = context.getIntArg(index + 1);
+        int _class = context.getIntArg(index + 2);
+        int dpflags = context.getIntArg(index + 3);
+        int mode = context.getIntArg(index + 4);
+        int fd = withPath(emulator, dirfd, index, path -> openProtected(emulator, path, flags, _class, mode));
         if (log.isDebugEnabled()) {
             log.debug("open_dprotected_np fd={}, flags=0x{}, class={}, dpflags=0x{}, mode=0x{}", fd, Integer.toHexString(flags), _class, Integer.toHexString(dpflags), Integer.toHexString(mode));
         }
@@ -2180,10 +2280,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int tag = flags >> 24;
         boolean anywhere = (flags & MachO.VM_FLAGS_ANYWHERE) != 0;
         if (!anywhere) { // malloc of iOS 11 reserves the place of its nano zone
-            if (cur_protection != (UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE)) {
-                throw new BackendException("_kernelrpc_mach_vm_map_trap at a fixed address with protection " + cur_protection);
-            }
-            return allocateAt(emulator, address, address.getLong(0), size, flags);
+            return allocateAt(emulator, address, address.getLong(0), size, flags, cur_protection);
         }
         if (isTooLarge(size)) {
             return Mach.KERN_NO_SPACE;
@@ -2208,6 +2305,31 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
         address.setPointer(0, pointer);
         return 0;
+    }
+
+    /**
+     * mach_vm_map.
+     *
+     * @param request gets the address where the memory is
+     * @return a KERN_*
+     */
+    private int map(Emulator<?> emulator, MachVmMapRequest request) {
+        MachOLoader loader = (MachOLoader) emulator.getMemory();
+        int prot = request.cur_protection & UnicornConst.UC_PROT_ALL; // without VM_PROT_IS_MASK
+        if ((request.flags & MachO.VM_FLAGS_ANYWHERE) == 0) {
+            request.address -= request.address % emulator.getPageSize();
+            if (!loader.allocateAt(request.address, ARM.alignSize(request.size, emulator.getPageSize()), prot, (request.flags & MachO.VM_FLAGS_OVERWRITE) != 0)) {
+                return Mach.KERN_NO_SPACE;
+            }
+        } else if (request.mask != 0) {
+            request.address = loader.allocate(request.size, request.mask);
+        } else {
+            request.address = loader.mmap((int) request.size, prot).peer;
+        }
+        if (request.object != 0) {
+            emulator.getBackend().mem_write(request.address, ((MemoryEntry) ports.getPort(request.object)).getContent(request.offset, request.size));
+        }
+        return Mach.KERN_SUCCESS;
     }
 
     private int _kernelrpc_mach_vm_allocate_trap(Emulator<?> emulator) {
@@ -2236,13 +2358,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 }
             }
         } else {
-            long start = address.getLong(0);
-            Backend backend = emulator.getBackend();
-            if (backend.isHypervisor() && Long.compareUnsigned(start, 1L << 36) >= 0) {
-                log.info("_kernelrpc_mach_vm_allocate_trap fixed: start=0x{} exceeds hypervisor IPA address space (36-bit), size=0x{}, flags=0x{}", Long.toHexString(start), Long.toHexString(size), Integer.toHexString(flags));
-                return -1;
-            }
-            return allocateAt(emulator, address, start, size, flags);
+            return allocateAt(emulator, address, address.getLong(0), size, flags, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
         }
         return 0;
     }
@@ -2942,20 +3058,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                 header.toReply(false, reply.size());
 
                 reply.NDR = args.NDR;
-                reply.retCode = 0;
-                {
-                    MachOLoader loader = (MachOLoader) emulator.getMemory();
-                    UnidbgPointer pointer;
-                    if (args.mask != 0) {
-                        pointer = UnidbgPointer.pointer(emulator, loader.allocate(args.size, args.mask));
-                    } else {
-                        pointer = loader.mmap((int) args.size, args.cur_protection & UnicornConst.UC_PROT_ALL); // without VM_PROT_IS_MASK
-                    }
-                    if (args.object != 0) {
-                        pointer.write(((MemoryEntry) ports.getPort(args.object)).getContent(args.offset, args.size));
-                    }
-                    reply.address = UnidbgPointer.nativeValue(pointer);
-                }
+                reply.retCode = map(emulator, args);
+                reply.address = args.address;
                 reply.pack();
                 log.debug("_kernelrpc_mach_vm_map reply={}, header={}", reply, header);
                 return MACH_MSG_SUCCESS;

@@ -19,21 +19,20 @@ public final class TypeService extends NsXpcService {
 
     public static final String SERVICE_NAME = "com.apple.lsd.mapdb";
 
-    static final String SYSTEM_TYPES = "/System/Library/CoreServices/MobileCoreTypes.bundle";
-
     private final FileTypes types;
     private final TypeRecords records;
     private final int systemVersion;
     private final ToIntFunction<String> modes;
 
     /**
-     * @param app   the bundle of the program, or null
-     * @param files gives the content of a file of the guest
-     * @param modes gives the st_mode of one, and of a symbolic link that of itself
+     * @param systemTypes the bundle that declares the types of the system
+     * @param app         the bundle of the program, or null
+     * @param infos       gives the content of the Info.plist of a bundle
+     * @param modes       gives the st_mode of a file, and of a symbolic link that of itself
      */
-    public TypeService(String app, int systemVersion, Function<String, byte[]> files, ToIntFunction<String> modes) {
+    public TypeService(String systemTypes, String app, int systemVersion, Function<String, byte[]> infos, ToIntFunction<String> modes) {
         this.systemVersion = systemVersion;
-        types = new FileTypes(app == null ? Collections.singleton(SYSTEM_TYPES) : Arrays.asList(SYSTEM_TYPES, app), files);
+        types = new FileTypes(systemTypes, app, infos);
         this.modes = modes;
         records = new TypeRecords(types);
     }

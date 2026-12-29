@@ -6,6 +6,7 @@ import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadDispatcher;
+import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
@@ -80,6 +81,11 @@ public final class TaskRequests implements Mach {
          */
         int getKernelVersion();
 
+        /**
+         * @return whether the dyld shared cache is there, which every process has
+         */
+        boolean isShared(long address);
+
     }
 
     private static final int HOST_INFO = 200;
@@ -96,12 +102,16 @@ public final class TaskRequests implements Mach {
     private static final int THREAD_SUSPEND = 3605;
     private static final int THREAD_RESUME = 3606;
     private static final int THREAD_INFO = 3612;
+    private static final int MACH_VM_DEFERRED_RECLAMATION_BUFFER_ALLOCATE = 4822;
+    private static final int MACH_VM_DEFERRED_RECLAMATION_BUFFER_FLUSH = 4823;
+    private static final int MACH_VM_DEFERRED_RECLAMATION_BUFFER_RESIZE = 4826;
     private static final int TASK_RESTARTABLE_RANGES_REGISTER = 8000;
     private static final int TASK_RESTARTABLE_RANGES_SYNCHRONIZE = 8001;
 
     private final Emulator<?> emulator;
     private final Source source;
     private final RestartableRanges restartableRanges;
+    private final ReclaimRing reclaimRing;
     private final RegisteredPorts registeredPorts = new RegisteredPorts();
     private final long startNanos = System.nanoTime();
 
@@ -112,6 +122,7 @@ public final class TaskRequests implements Mach {
         this.emulator = emulator;
         this.source = source;
         this.restartableRanges = new RestartableRanges(emulator);
+        this.reclaimRing = new ReclaimRing(emulator);
     }
 
     /**
@@ -120,6 +131,7 @@ public final class TaskRequests implements Mach {
      */
     public void inherit(TaskRequests parent, UnaryOperator<MachPort> toOwnPort) {
         restartableRanges.inherit(parent.restartableRanges);
+        reclaimRing.inherit(parent.reclaimRing);
         registeredPorts.inherit(parent.registeredPorts, toOwnPort);
     }
 
@@ -154,6 +166,12 @@ public final class TaskRequests implements Mach {
                 return request.createReply(changeThread(request));
             case THREAD_INFO:
                 return reply(request, KERN_INVALID_ARGUMENT, getThreadInfo(request, request.getArgument(0), request.getArgument(1)));
+            case MACH_VM_DEFERRED_RECLAMATION_BUFFER_ALLOCATE:
+                return source.getKernelVersion() < ReclaimRing.VERSION ? request.createReply(ReclaimRing.VM_RECLAIM_NOT_SUPPORTED) : replySample(request, reclaimRing.allocate(request.getArgument(1)));
+            case MACH_VM_DEFERRED_RECLAMATION_BUFFER_FLUSH:
+                return replySample(request, reclaimRing.flush(request.getArgument(0)));
+            case MACH_VM_DEFERRED_RECLAMATION_BUFFER_RESIZE:
+                return replySample(request, reclaimRing.resize());
             case TASK_RESTARTABLE_RANGES_REGISTER:
                 return request.createReply(restartableRanges.register(request.getArguments()));
             case TASK_RESTARTABLE_RANGES_SYNCHRONIZE:
@@ -184,6 +202,22 @@ public final class TaskRequests implements Mach {
         array[0] = values.length;
         System.arraycopy(values, 0, array, 1, values.length);
         return request.createReply(KERN_SUCCESS, array);
+    }
+
+    /**
+     * @param value the address of the ring, or how many bytes were taken
+     */
+    private static MachMessage replySample(MachMessage request, long value) {
+        return request.createReply(KERN_SUCCESS, new Fields().addLongs(value, ReclaimRing.getNextSample()).toArray());
+    }
+
+    /**
+     * mach_vm_reclaim_update_kernel_accounting_trap: nothing was taken that malloc did not ask for.
+     */
+    public int updateReclaimed(Pointer bytes, Pointer nextSample) {
+        bytes.setLong(0, 0);
+        nextSample.setLong(0, ReclaimRing.getNextSample());
+        return KERN_SUCCESS;
     }
 
     /**
@@ -429,7 +463,7 @@ public final class TaskRequests implements Mach {
     }
 
     /**
-     * How much memory the process has. The libraries of a firmware are not counted as its own, since every process has them.
+     * How much memory the process has. The libraries of a firmware are not counted as its own.
      */
     private final class Usage {
 
@@ -440,7 +474,7 @@ public final class TaskRequests implements Mach {
             for (MemoryMap map : emulator.getMemory().getMemoryMap()) {
                 virtual += map.size;
                 regions++;
-                if (map.reserved || map.base >= SHARED_REGION && map.base < SHARED_REGION_END) {
+                if (map.reserved || source.isShared(map.base)) {
                     continue;
                 }
                 if ((map.prot & UnicornConst.UC_PROT_WRITE) != 0) {
@@ -466,8 +500,6 @@ public final class TaskRequests implements Mach {
         return residentPeak;
     }
 
-    private static final long SHARED_REGION = 0x180000000L;
-    private static final long SHARED_REGION_END = 0x280000000L;
     private static final long MAX_ADDRESS = 0xfc0000000L;
 
     private static final int TASK_ABSOLUTETIME_INFO = 1;

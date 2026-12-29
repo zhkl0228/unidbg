@@ -4,7 +4,9 @@ import com.github.unidbg.utils.Inspector;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
@@ -48,8 +50,19 @@ final class XpcDictionary {
          * @return the format of a message, for a reply to it
          */
         static Format of(MachMessage message) {
-            return read(message.getContent());
+            return read(isLarge(message) ? getMemory(message) : message.getContent());
         }
+    }
+
+    /**
+     * @return whether the dictionary is in pages of memory, for which the message only has a descriptor
+     */
+    private static boolean isLarge(MachMessage message) {
+        return !message.getContent().hasRemaining();
+    }
+
+    private static ByteBuffer getMemory(MachMessage message) {
+        return ByteBuffer.wrap(message.getMemory(0)).order(ByteOrder.LITTLE_ENDIAN);
     }
 
     private static final int NULL = 0x1000; // only the type
@@ -57,6 +70,7 @@ final class XpcDictionary {
     private static final int INT64 = 0x3000;
     private static final int UINT64 = 0x4000;
     private static final int DOUBLE = 0x5000;
+    private static final int DATE = 0x7000; // nanoseconds since 1970
     private static final int DATA = 0x8000;
     private static final int INLINE_SIZE = 0x4000; // larger data is memory to map, whose port goes with the message
     private static final int STRING = 0x9000;
@@ -86,11 +100,12 @@ final class XpcDictionary {
      */
     @SuppressWarnings("unchecked")
     static Map<String, Object> parse(MachMessage message) {
-        ByteBuffer buffer = message.getContent();
+        boolean large = isLarge(message);
+        ByteBuffer buffer = large ? getMemory(message) : message.getContent();
         Format.read(buffer);
-        Iterator<MessageDescriptor> descriptors = message.descriptors.iterator();
+        Iterator<MessageDescriptor> descriptors = message.descriptors.listIterator(large ? 1 : 0);
         Map<String, Object> dictionary = (Map<String, Object>) read(buffer, descriptors);
-        if (buffer.hasRemaining() || descriptors.hasNext()) {
+        if (!large && buffer.hasRemaining() || descriptors.hasNext()) {
             throw new IllegalStateException(Inspector.inspectString(message.body, "XPC message has " + buffer.remaining() + " bytes more"));
         }
         return dictionary;
@@ -111,6 +126,8 @@ final class XpcDictionary {
                 return buffer.getLong();
             case DOUBLE:
                 return buffer.getDouble();
+            case DATE:
+                return Instant.ofEpochSecond(0, buffer.getLong());
             case DATA:
                 return readBytes(buffer, buffer.getInt());
             case STRING: {

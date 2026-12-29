@@ -15,14 +15,16 @@ import java.util.Objects;
 /**
  * The sysctls of a device by their names and by their numbers, with the values that it gave: those of /ios/sysctls.txt.
  */
-final class Sysctls {
+class Sysctls {
+
+    static final Sysctls IPHONE = new Sysctls();
 
     static final class Sysctl {
         final String name;
         final int[] number;
         private final byte[] value;
 
-        private Sysctl(String name, int[] number, byte[] value) {
+        Sysctl(String name, int[] number, byte[] value) {
             this.name = name;
             this.number = number;
             this.value = value;
@@ -80,12 +82,12 @@ final class Sysctls {
     }
 
     /** @return null when there is none of that name */
-    static Sysctl find(String name) {
+    Sysctl find(String name) {
         return BY_NAME.get(name);
     }
 
     /** @return null when there is none of that number */
-    static Sysctl find(int[] number) {
+    Sysctl find(int[] number) {
         return BY_NUMBER.get(IntBuffer.wrap(number));
     }
 
@@ -104,9 +106,6 @@ final class Sysctls {
 
     static byte[] ofLong(long value) {
         return ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(value).array();
-    }
-
-    private Sysctls() {
     }
 
 }

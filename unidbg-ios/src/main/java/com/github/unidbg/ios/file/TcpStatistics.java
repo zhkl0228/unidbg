@@ -8,7 +8,7 @@ import java.nio.ByteOrder;
 import java.util.Objects;
 
 /**
- * What TCP_INFO tells of a connection, in a <code>struct tcp_info</code>. The host does not tell of single packets, so there are as
+ * What TCP_INFO and TCP_CONNECTION_INFO tell of a connection. The host does not tell of single packets, so there are as
  * many as calls that sent or received, and none of them got lost.
  */
 class TcpStatistics {
@@ -52,6 +52,7 @@ class TcpStatistics {
     }
 
     /**
+     * @return a <code>struct tcp_info</code>
      * @param networkInterface the one that the connection goes through, null without a connection
      * @param version the major one of the iOS that the kernel is of, each of which added something at the end
      */
@@ -61,9 +62,9 @@ class TcpStatistics {
         if (networkInterface == null) {
             return buffer;
         }
-        boolean loopback = (networkInterface.getFlags() & DarwinInterface.IFF_LOOPBACK) != 0;
+        boolean loopback = isLoopback(networkInterface);
         boolean cellular = networkInterface.getName().startsWith("pdp_ip");
-        int segmentSize = loopback ? LOOPBACK_SEGMENT_SIZE : SEGMENT_SIZE;
+        int segmentSize = getSegmentSize(networkInterface);
         buffer.put((byte) OPTIONS).put((byte) WINDOW_SCALE).put((byte) WINDOW_SCALE);
         buffer.putInt(0); // flags
         buffer.putInt(0); // the time until something is sent again, of which there is nothing
@@ -84,6 +85,37 @@ class TcpStatistics {
             int flags = loopback ? LOCAL_PEER : cellular ? INTERFACE_CELLULAR : version < 11 ? INTERFACE_WIFI : INTERFACE_WIFI | INTERFACE_WIFI_INFRASTRUCTURE;
             buffer.putInt(FLAGS_OFFSET, flags << (version == 9 ? 14 : version == 10 ? 19 : 20));
         }
+        return buffer;
+    }
+
+    private static boolean isLoopback(DarwinInterface networkInterface) {
+        return (networkInterface.getFlags() & DarwinInterface.IFF_LOOPBACK) != 0;
+    }
+
+    private static int getSegmentSize(DarwinInterface networkInterface) {
+        return isLoopback(networkInterface) ? LOOPBACK_SEGMENT_SIZE : SEGMENT_SIZE;
+    }
+
+    private static final int CONNECTION_INFO_SIZE = 112;
+    private static final int UNCONNECTED_SEGMENT_SIZE = 512;
+    private static final int FIRST_WINDOW = 10; // segments
+
+    /**
+     * @return a <code>struct tcp_connection_info</code>
+     */
+    ByteBuffer toConnectionInfo(int state, DarwinInterface networkInterface, int window) {
+        boolean connected = networkInterface != null;
+        int scale = connected ? WINDOW_SCALE : 0, segmentSize = connected ? getSegmentSize(networkInterface) : UNCONNECTED_SEGMENT_SIZE;
+        ByteBuffer buffer = ByteBuffer.allocate(CONNECTION_INFO_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        buffer.put((byte) state).put((byte) scale).put((byte) scale).put((byte) 0);
+        buffer.putInt(connected ? OPTIONS : 0x2);
+        buffer.putInt(0).putInt(0); // flags, the time until something is sent again
+        buffer.putInt(segmentSize).putInt(SLOW_START_THRESHOLD).putInt(segmentSize * FIRST_WINDOW);
+        buffer.putInt(connected ? window : 0).putInt(0).putInt(connected ? window : 0); // to send, what is still to be sent, to receive
+        buffer.putInt(connected ? 1 : 0).putInt(connected ? 1 : 0).putInt(connected ? 0 : 250); // round trip times in ms, and how they vary
+        buffer.putInt(0); // fast open
+        buffer.putLong(packetsSent).putLong(bytesSent).putLong(0);
+        buffer.putLong(packetsReceived).putLong(bytesReceived).putLong(0).putLong(0);
         return buffer;
     }
 

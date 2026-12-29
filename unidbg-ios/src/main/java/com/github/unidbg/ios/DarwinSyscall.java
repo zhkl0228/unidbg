@@ -103,6 +103,7 @@ public interface DarwinSyscall {
     int ETIMEDOUT = 60; /* Operation timed out */
     int ECONNREFUSED = 61; /* Connection refused */
     int ENOSYS = 78; /* Function not implemented */
+    int EBADEXEC = 85; /* Bad executable (or shared library) */
     int EOPNOTSUPP = 102; /* Operation not supported on socket */
 
 }

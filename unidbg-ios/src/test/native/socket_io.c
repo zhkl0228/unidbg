@@ -473,6 +473,28 @@ API int tcp_statistics() {
   return 0;
 }
 
+// Since iOS 9
+API int tcp_connection_info() {
+  int fds[2], fd = socket(AF_INET, SOCK_STREAM, 0);
+  struct tcp_connection_info info;
+  socklen_t size = sizeof(info);
+  memset(&info, 0xff, sizeof(info));
+  EXPECT(0, getsockopt(fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &size));
+  CHECK(size == 112 && info.tcpi_state == 0 && info.tcpi_options == TCPCI_OPT_SACK && info.tcpi_maxseg == 512 && info.tcpi_rttvar == 250);
+  close(fd);
+
+  CHECK(new_connection(fds));
+  EXPECT(1000, write(fds[0], data, 1000));
+  EXPECT(1000, read(fds[1], buffer, 1000));
+  EXPECT(0, getsockopt(fds[0], IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &size));
+  CHECK(size == 112 && info.tcpi_state == 4 && info.tcpi_snd_wscale > 0 && (info.tcpi_options & 7) == 7 && info.tcpi_maxseg > 1000);
+  CHECK(info.tcpi_snd_wnd > 0 && info.tcpi_rcv_wnd > 0 && info.tcpi_txpackets == 1 && info.tcpi_txbytes == 1000 && info.tcpi_rxbytes == 0);
+  EXPECT(0, getsockopt(fds[1], IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &size));
+  CHECK(info.tcpi_rxpackets == 1 && info.tcpi_rxbytes == 1000 && info.tcpi_txbytes == 0 && info.tcpi_rxoutoforderbytes == 0);
+  close_both(fds);
+  return 0;
+}
+
 API int tcp_refused() {
   int listener = new_listener(), fd = socket(AF_INET, SOCK_STREAM, 0);
   close(listener);

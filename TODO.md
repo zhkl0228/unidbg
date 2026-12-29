@@ -461,23 +461,24 @@ newer system, or expect what iOS 7.1 has.
 - Inside of the cache the images are bound to each other already, so a `HookListener` sees only the symbols of the target. An
   inline hook reaches the others.
 
-### Apps of macOS
+### Programs of macOS
 
-`DmgLoader64` loads the directory of an app of macOS, `X.app`, with the libraries of iOS 7.1 and the stand-ins. These lack AppKit
-and most of what such an app needs, so it does not get far.
+`DarwinApp` runs them with the libraries of the Mac that it runs on, from its dyld shared cache.
 
-- A disk image, the `.dmg` that an app comes in, is to be opened as it is, by the new API as an IPA by `DarwinApp`. The code that
-  reads the images of a firmware (`DiskImage`, `ApfsVolume`) is a start. What an image can have besides is to be seen from real
-  ones, such as HFS+ in place of APFS and other compressions.
-- The app is to run on the dyld shared cache of the Mac that it runs on: `dyld_shared_cache_arm64e` in
-  `/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld`, 82 files with 7.2 GB in macOS 27.2. So there is nothing to download
-  or to unpack. The files cannot be mapped as those of a firmware are, though: the host executes their pages itself, and macOS
-  27.2 panics (`VIOLATION_ILLEGAL_MAPPING_TYPE` of the SPTM) when `hv_vm_map` gives such a page to a guest. The guest needs a
-  copy of the content. Only a Mac with Apple silicon and the hypervisor backend have to be supported. `Firmware`
-  does not fit, as it names the versions that were tested: the system of the host is any version, and changes with its updates.
-- `SharedCacheLoader` has to learn what differs from iOS: the platform of the images, libraries for Mac Catalyst in
-  `/System/iOSSupport`, frameworks with `Versions/A`, AppKit with the window server in place of UIKit, and the daemons that
-  the libraries of macOS ask.
+- A disk image, the `.dmg` that an app comes in, is to be opened as it is. The code that reads the images of a firmware
+  (`DiskImage`, `ApfsVolume`) is a start. What an image can have besides is to be seen from real ones, such as HFS+ in place of
+  APFS and other compressions.
+- There is no window server, and none of the services that AppKit asks to launch an app, so `NSApplicationMain` does not get to
+  the delegate.
+- The keychain of files, which is the default of macOS, needs `securityd` (`com.apple.SecurityServer`), and that asks
+  `com.apple.system.opendirectoryd.libinfo` for the user. Without it `SecKeyCreateRandomKey` fails with -50 unless
+  `kSecUseDataProtectionKeychain` is given.
+- The guest is root with the home directory `/var/mobile`, and `getpwuid` tells of `mobile`. The volumes and the network
+  interfaces are those of an iPhone.
+- A platform binary, one of those that come with macOS, wants 24 GB of addresses for malloc at 0x7180000000, which are above
+  those that the hypervisor backend has.
+- macOS 11 to 15 are refused, as their version numbers are not those of the iOS that has the same dyld.
+- The files are copied when the guest opens them, which takes long for large ones, and links are followed.
 
 ## Backends
 

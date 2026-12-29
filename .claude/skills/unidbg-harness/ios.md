@@ -98,6 +98,21 @@ handler.getIdentifiers().setIdentifierForVendor(UUID.fromString("..."));   // an
 - An offset to hook inside a system library is that of the shared cache.
 - Each emulator takes 0.1 GB of memory more with iOS 12, and 0.4 GB with iOS 18. The files of the system are mapped, so do not delete them while it runs. The values of the stubs, such as `app.getIpa().setModel`, are not for them: `app.run()` throws when one is set.
 
+**A program of macOS** has the libraries of the Mac that the harness runs on, for which nothing is downloaded: Apple silicon, macOS 26 or later, the hypervisor backend.
+
+```java
+DarwinApp app = DarwinApp.builder(new File("/Applications/Foo.app"))   // the directory: its executable is loaded
+        .addBackendFactory(new HypervisorFactory(false)).open();
+DarwinApp tool = DarwinApp.builder(new File("foo"))                    // a program or a dylib
+        .setHostSystem().addBackendFactory(new HypervisorFactory(false)).open();
+```
+
+- `app.run("-v", "a.txt")` in place of `app.load()` lets the initializers see the arguments too: Swift and `NSProcessInfo` keep those that were there at first.
+- The guest sees the files of the system and those of the app, read from the Mac, and besides them only what is in the root directory. It writes only there. Give it a file with `app.addIOResolver`.
+- The home directory is `/var/mobile`. An app of the App Store is in a sandbox, by its entitlement `com.apple.security.app-sandbox`, and has `/var/mobile/Library/Containers/<bundle identifier>/Data` in its place.
+- An offset to hook inside a system library is the one that `dyld_info -disassemble` shows on the Mac, less the address of the library. It changes with each update of macOS.
+- There is no window server, so `NSApplicationMain` does not get to an app that runs: call what the target is made of. A key of `SecKeyCreateRandomKey` needs `kSecUseDataProtectionKeychain`.
+
 `DarwinApp` only puts together what can be used by itself as well: `IpaLoader64` with an `EmulatorConfigurator`, `DarwinEmulatorBuilder` with `memory.setLibraryResolver(new DarwinResolver())`, `emulator.loadLibrary(file)`, `BundleLoader` for a `.framework` directory. An older harness that does it step by step needs no change but to drop `setEnableThreadDispatcher(true)`, which is gone. With `DarwinApp` the `exit` of the target ends the call that is running, and its `abort` fails it; with the older ones `exit` ends the process of Java and `abort` opens the debugger.
 
 ## Call

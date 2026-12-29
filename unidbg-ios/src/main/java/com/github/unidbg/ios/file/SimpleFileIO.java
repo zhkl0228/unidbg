@@ -179,15 +179,6 @@ public class SimpleFileIO extends BaseDarwinFileIO implements RegularFileIO, Sha
         return path;
     }
 
-    @Override
-    public int ioctl(Emulator<?> emulator, long request, long argp) {
-        if (IO.STDOUT.equals(path) || IO.STDERR.equals(path)) {
-            return 0;
-        }
-
-        return super.ioctl(emulator, request, argp);
-    }
-
     @SuppressWarnings("resource")
     @Override
     public long lseek(long offset, int whence) {

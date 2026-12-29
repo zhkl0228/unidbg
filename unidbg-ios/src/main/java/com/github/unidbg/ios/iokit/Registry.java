@@ -36,12 +36,13 @@ public final class Registry {
             "IORegistryEntryID", "IORegistryEntryLocation", "IORegistryEntryName", "IOServiceBusyState", "IOServiceBusyTime", "IOServiceState"));
 
     private final RegistryEntry root;
-    private final Map<String, String> superclasses = new HashMap<>();
+    private final Map<String, String> superclasses;
 
     /**
      * @param files gives the content of a file of the device
      */
     public Registry(Function<String, byte[]> files) {
+        superclasses = new HashMap<>();
         Map<Long, RegistryEntry> entries = new HashMap<>();
         RegistryEntry root = null;
         for (Plane plane : Plane.values()) {
@@ -60,6 +61,11 @@ public final class Registry {
         this.root = root;
     }
 
+    Registry(RegistryEntry root, Map<String, String> superclasses) {
+        this.root = root;
+        this.superclasses = superclasses;
+    }
+
     private static String getPath(Plane plane) {
         return FOLDER + plane.getName() + ".plist";
     }
@@ -76,7 +82,7 @@ public final class Registry {
      */
     private RegistryEntry addEntry(Plane plane, NSDictionary node, RegistryEntry parent, Map<Long, RegistryEntry> entries) {
         long id = ((NSNumber) node.get("IORegistryEntryID")).longValue();
-        RegistryEntry entry = entries.computeIfAbsent(id, key -> new RegistryEntry(id, getClasses(node)));
+        RegistryEntry entry = entries.computeIfAbsent(id, key -> new RegistryEntry(id, getClasses(node), new NSDictionary()));
         for (Map.Entry<String, NSObject> property : node.entrySet()) {
             if (!TOLD.contains(property.getKey())) {
                 entry.getProperties().put(property.getKey(), property.getValue());

@@ -153,20 +153,22 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
         return null;
     }
 
+    private static final int TCP_CONNECTION_INFO = 0x106; // since iOS 9, but an app can ask while the libraries are those of 7.1
     private static final int TCP_INFO = 0x200;
 
     private final TcpStatistics statistics = new TcpStatistics();
 
     @Override
     public int getsockopt(int level, int optname, Pointer optval, Pointer optlen) {
-        if (level != IPPROTO_TCP || optname != TCP_INFO) {
+        if (level != IPPROTO_TCP || optname != TCP_INFO && optname != TCP_CONNECTION_INFO) {
             return super.getsockopt(level, optname, optval, optlen);
         }
         try {
             int state = getState();
             InetSocketAddress local = getLocalSocketAddress();
             DarwinInterface networkInterface = state > TcpStatistics.STATE_LISTEN ? getInterface(local.getAddress()) : null;
-            return writeOption(statistics.toStruct(state, networkInterface, local, getRemoteSocketAddress(), getReceiveBufferSize(), DarwinSyscallHandler.getKernelVersion(emulator)), optval, optlen);
+            return writeOption(optname == TCP_CONNECTION_INFO ? statistics.toConnectionInfo(state, networkInterface, getReceiveBufferSize()) :
+                    statistics.toStruct(state, networkInterface, local, getRemoteSocketAddress(), getReceiveBufferSize(), DarwinSyscallHandler.getKernelVersion(emulator)), optval, optlen);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

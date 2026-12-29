@@ -45,6 +45,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     private static final int ACTION_COPY_RESULT = 4;
     private static final int ACTION_COPY_AGENT = 8;
     private static final int ACTION_COPY_INTERFACE = 9;
+    private static final int ACTION_COPY_ROUTE_STATISTICS = 11;
     private static final int ACTION_COPY_UPDATED_RESULT = 16;
     private static final int ACTION_ADD_FLOW = 17;
     private static final int ACTION_REMOVE_FLOW = 18;
@@ -60,6 +61,8 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     private static final int PARAMETER_IP_PROTOCOL = 11;
     private static final int PARAMETER_LOCAL_ADDRESS = 12;
     private static final int PARAMETER_REMOTE_ADDRESS = 13;
+    private static final int PARAMETER_SCHEME_PORT = 37; // this and the next one only in macOS so far
+    private static final int PARAMETER_POLICY_URL = 42;
     private static final int PARAMETER_PROHIBIT_INTERFACE = 100;
     private static final int PARAMETER_PROHIBIT_IF_TYPE = 101;
     private static final int PARAMETER_PROHIBIT_AGENT = 102;
@@ -74,6 +77,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     private static final int PARAMETER_TRIGGER_AGENT = 130;
     private static final int PARAMETER_ASSERT_AGENT = 131;
     private static final int PARAMETER_UNASSERT_AGENT = 132;
+    private static final int PARAMETER_PARENT_ID = 150; // the client that this one was made for
     private static final int PARAMETER_OF_LIBNETWORK_1 = 151; // these three are for tools that list connections: the kernel does not know them
     private static final int PARAMETER_OF_LIBNETWORK_2 = 152;
     private static final int PARAMETER_URL = 153;
@@ -108,6 +112,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
     private static final int UUID_SIZE = 16;
     private static final int FLOW_ID = 0x1; // in the byte at 9
     private static final int INTERFACE_DETAILS_SIZE = 92; // struct necp_interface_details
+    private static final int ROUTE_STATISTICS_SIZE = 72; // struct necp_stat_counts
     private static final int ADD_FLOW_SIZE = 36; // struct necp_client_add_flow
 
     private static final InetAddress[] ANY = {toAddress(new byte[4]), toAddress(new byte[16])};
@@ -179,6 +184,13 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
             case ACTION_COPY_RESULT:
             case ACTION_COPY_UPDATED_RESULT:
                 return copy(action, id == null ? new byte[UUID_SIZE] : id.getByteArray(0, UUID_SIZE), buffer, size);
+            case ACTION_COPY_ROUTE_STATISTICS: {
+                if (!clients.containsKey(ByteBuffer.wrap(id.getByteArray(0, UUID_SIZE)))) {
+                    return -UnixEmulator.ENOENT;
+                }
+                buffer.write(0, new byte[ROUTE_STATISTICS_SIZE], 0, ROUTE_STATISTICS_SIZE); // as for a route that nothing is counted for
+                return 0;
+            }
             case ACTION_ADD_FLOW: {
                 Client client = clients.get(ByteBuffer.wrap(id.getByteArray(0, UUID_SIZE)));
                 if (client == null) {
@@ -320,6 +332,8 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
                 case PARAMETER_UID:
                 case PARAMETER_TRAFFIC_CLASS:
                 case PARAMETER_IP_PROTOCOL:
+                case PARAMETER_SCHEME_PORT:
+                case PARAMETER_POLICY_URL:
                 case PARAMETER_PROHIBIT_AGENT: // no interface has an agent that could be avoided
                 case PARAMETER_PROHIBIT_AGENT_TYPE:
                 case PARAMETER_PREFER_AGENT:
@@ -328,6 +342,7 @@ final class NetworkPolicyFile extends DatalessFileIO implements KEventSource {
                 case PARAMETER_AVOID_AGENT_TYPE:
                 case PARAMETER_LOCAL_ENDPOINT:
                 case PARAMETER_REMOTE_ENDPOINT:
+                case PARAMETER_PARENT_ID:
                 case PARAMETER_OF_LIBNETWORK_1:
                 case PARAMETER_OF_LIBNETWORK_2:
                 case PARAMETER_URL:

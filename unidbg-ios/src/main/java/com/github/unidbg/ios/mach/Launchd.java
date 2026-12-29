@@ -43,11 +43,15 @@ public final class Launchd implements MachService, Mach {
     // Of the subsystem 2
     private static final int COPY_BOOTSTRAP = 711; // what the process that has started it wants it to know
     // Of the subsystem 3
+    private static final int SWAP = 301; // something about the manager of the services
     private static final int BOOTSTRAP = 800; // with the services at some paths
     private static final int ENTER_DOMAIN = 802; // the libraries and the environment that the process has started with
     private static final int GET_SERVICES = 803; // which are those of the process alone
     private static final int CONNECT = 804; // for a connection
     private static final int USER_SESSIONS = 904; // whether several people share the device, since iOS 16
+
+    private static final int MANAGER_USER = 3; // VPROC_GSK_MGR_UID
+    private static final int MANAGER_NAME = 6; // VPROC_GSK_MGR_NAME
 
     /**
      * What launchd fails with.
@@ -111,7 +115,7 @@ public final class Launchd implements MachService, Mach {
     private MachMessage answer(MachMessage request, int routine, Map<String, Object> arguments) {
         log.debug("handle request={}, routine={}, arguments={}", request, routine, arguments);
         Map<String, Object> reply = new HashMap<>();
-        answer(routine, arguments, reply);
+        answer(routine, arguments, request.sender[3], reply);
         if (!request.reply.isValid()) {
             return null;
         }
@@ -121,7 +125,10 @@ public final class Launchd implements MachService, Mach {
         return XpcDictionary.createMessage(XpcDictionary.Format.of(request), REPLY, request.reply, reply, SENDER);
     }
 
-    private void answer(int routine, Map<String, Object> arguments, Map<String, Object> reply) {
+    /**
+     * @param user the effective one of who asks
+     */
+    private void answer(int routine, Map<String, Object> arguments, int user, Map<String, Object> reply) {
         switch (routine) {
             case LOOK_UP:
             case CONNECT: {
@@ -144,6 +151,17 @@ public final class Launchd implements MachService, Mach {
                 Arrays.stream(SENDER).skip(2).forEach(creator::putInt);
                 reply.put("bootstrap", Collections.emptyMap());
                 reply.put("creator", creator.array());
+                break;
+            }
+            case SWAP: {
+                int key = ((Long) arguments.get("outgsk")).intValue();
+                if (arguments.get("get") == Boolean.TRUE && key == MANAGER_NAME) {
+                    reply.put("out", "Background"); // that of a session without a window server
+                } else if (arguments.get("get") == Boolean.TRUE && key == MANAGER_USER) {
+                    reply.put("out", (long) user);
+                } else {
+                    throw new UnsupportedOperationException("Unknown request for launchd: " + arguments);
+                }
                 break;
             }
             case USER_SESSIONS:

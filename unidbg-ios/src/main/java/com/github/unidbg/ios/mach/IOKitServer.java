@@ -58,6 +58,9 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
 
     @Override
     public MachMessage handle(MachMessage request) {
+        if (request.id == 2877) { // io_server_version
+            return request.createReply(KERN_SUCCESS, SERVER_VERSION, 0);
+        }
         if (registry == null) {
             registry = reader.get();
         }
@@ -95,8 +98,6 @@ public final class IOKitServer implements MachService, IOReturn, Mach {
                 RegistryEntry service = findService(request.getMemory(0));
                 return request.createReply(getRight(service), service == null ? kIOReturnNotFound : KERN_SUCCESS);
             }
-            case 2877: // io_server_version
-                return request.createReply(KERN_SUCCESS, SERVER_VERSION, 0);
             case 2880: { // io_service_get_matching_service_bin
                 RegistryEntry service = findService(readData(arguments));
                 return service == null ? request.createReply(kIOReturnNotFound) : request.createReply(getRight(service));
