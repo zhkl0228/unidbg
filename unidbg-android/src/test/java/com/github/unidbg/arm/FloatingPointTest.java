@@ -155,9 +155,6 @@ public class FloatingPointTest {
         byte[][] expected = run(new Unicorn2Factory(false), instructions, input);
         List<String> differences = new ArrayList<>();
         for (BackendFactory factory : TestBackends.of(true)) {
-            if (size == 2 && !TestBackends.hasFeature(factory, "asimdhp")) {
-                continue;
-            }
             byte[][] outputs = run(factory, instructions, input);
             boolean exceptions = !(factory instanceof DynarmicFactory && Platform.isIntel());
             for (int i = 0; i < instructions.length; i++) {

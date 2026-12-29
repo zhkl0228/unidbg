@@ -251,6 +251,81 @@ public class KvmBackend64 extends KvmBackend {
         }
     }
 
+    /**
+     * Runs the instruction at pc in place of a CPU that does not have it, as that of a Raspberry Pi 4 lacks AES and SHA, and
+     * what came with ARMv8.1 to 8.3. False for one that is undefined here too.
+     */
+    private boolean runOptional(long pc) {
+        int insn = instruction(pc);
+        A64LoadStore ldst = A64LoadStore.decode(insn);
+        if (ldst.isOptional()) {
+            runLoadStore(ldst, pc);
+        } else if (ldst.isAuthenticated()) {
+            loadAuthenticated(ldst, pc);
+        } else if (!kvm.run_vector(insn)) {
+            return false;
+        }
+        kvm.reg_set_pc64(pc + 4);
+        return true;
+    }
+
+    private void setRegister(int index, long value) {
+        if (index != 31) {
+            kvm.reg_write64(index, value);
+        }
+    }
+
+    /**
+     * An access that EL0 may not make faults as that of a CPU that has the instruction does.
+     */
+    private void checkAccess(long pc, long address, boolean read, boolean write) {
+        boolean deniesRead = read && tables.denies(address, false);
+        if (deniesRead || write && tables.denies(address, true)) {
+            long esr = (deniesRead ? 0 : ESR_WNR) | (tables.isMapped(address) ? FSC_PERMISSION : FSC_TRANSLATION);
+            onDataAbort(pc, esr, address);
+            throw handleAbort(EC_DATAABORT, esr, address);
+        }
+    }
+
+    private void loadAuthenticated(A64LoadStore ldst, long pc) {
+        long address = A64LoadStore.untagged(address(ldst));
+        checkAccess(pc, address, true, false);
+        checkAccess(pc, address + ldst.size - 1, true, false);
+        if (watchpoints.watching()) {
+            reportPlain(ldst);
+        }
+        long value = ByteBuffer.wrap(kvm.mem_read(address, ldst.size)).order(ByteOrder.LITTLE_ENDIAN).getLong();
+        if ((ldst.insn & (1 << 11)) != 0) { // LDRAA Xt, [Xn, #simm]!
+            if (ldst.rn == 31) {
+                kvm.reg_set_sp64(address(ldst));
+            } else {
+                kvm.reg_write64(ldst.rn, address(ldst));
+            }
+        }
+        setRegister(ldst.regs[0], value);
+    }
+
+    /**
+     * One that is not within 16 aligned bytes faults.
+     */
+    private void runLoadStore(A64LoadStore ldst, long pc) {
+        long address = A64LoadStore.untagged(address(ldst));
+        int size = ldst.size * ldst.count;
+        boolean atomic = ldst.kind != A64LoadStore.PLAIN;
+        if ((address & 0xf) + size > 16) {
+            throw handleAbort(EC_DATAABORT, (ldst.write ? ESR_WNR : 0) | FSC_ALIGNMENT, address);
+        }
+        checkAccess(pc, address, atomic || !ldst.write, atomic || ldst.write);
+        if (watchpoints.watching()) {
+            if (atomic) {
+                reportAtomic(ldst);
+            } else {
+                reportPlain(ldst);
+            }
+        }
+        kvm.run_load_store(ldst.insn, address);
+    }
+
     @Override
     protected void replayWatch(int after) {
         long pc = recorded(RECORD_PC);
@@ -417,6 +492,9 @@ public class KvmBackend64 extends KvmBackend {
                     throw new UnsupportedOperationException("System register trap esr=0x" + Long.toHexString(esr) + ", pc=0x" + Long.toHexString(elr));
                 }
             case EC_UNKNOWN: // unicorn reports an undefined instruction as EXCP_UDEF, which the handler emulates or throws for
+                if (runOptional(elr)) {
+                    return true;
+                }
                 interruptHookNotifier.notifyCallSVC(this, ARMEmulator.EXCP_UDEF, 0);
                 return true;
             case EC_DATAABORT:

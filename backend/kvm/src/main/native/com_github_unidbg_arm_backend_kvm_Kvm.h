@@ -331,6 +331,22 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1write_1ve
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    run_vector
+ * Signature: (JI)Z
+ */
+JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_run_1vector
+  (JNIEnv *, jclass, jlong, jint);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    run_load_store
+ * Signature: (JIJ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_run_1load_1store
+  (JNIEnv *, jclass, jlong, jint, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
  * Method:    emu_start
  * Signature: (JJ)I
  */

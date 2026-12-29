@@ -8,12 +8,12 @@ Thumb EL0.
 
 ## Instructions that the host does not have
 
-- The guest runs on the processor of the host, so code that takes an instruction for granted that this one lacks ends with
-  `Undefined instruction`. The Cortex-A72 of the Raspberry Pi 4 has no crypto extension (AES, SHA), no LSE atomics and no
-  `LDAPR`: Android libraries are made for that, but the libraries of iOS are not. `CommonCrypto` of iOS 7.1 fails there, and
-  most of what a firmware from iOS 13 on does. The libraries for arm64e, those of iOS 17 and later, also take pointer
-  authentication and half precision. unicorn2 and dynarmic run them on the same board.
-- The vectors get these instructions as an exception, so the backend could do what they do, one exception each.
+- The backend runs the crypto extension (AES, SHA1, SHA256, PMULL), LSE atomics, `LDAPR` to `STLUR`, pointer authentication,
+  `SQRDMLAH`, `FCMLA`, `FCADD`, `FJCVTZS` and half precision for a CPU that lacks them. Any other instruction the host does not
+  have ends the code with `Undefined instruction`: the dot products, `FMLAL`, SHA512, SHA3, SM3 and SM4, `FRINT32Z` to
+  `FRINT64X`, `CFINV`, `RMIF` and `SETF8`, and in 32-bit code the crypto extension.
+- Those of half precision, `SQRDMLAH`, `FCMLA`, `FCADD` and `FJCVTZS` leave the guest, about 20 us each on a Raspberry Pi 4.
+  The others run at EL1 in about 0.5 us, but for a load or store while there are watchpoints.
 
 ## Nested runs
 

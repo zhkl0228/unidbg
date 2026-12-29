@@ -62,6 +62,8 @@ public class Kvm implements Closeable {
     private static native long reg_read(long handle, int index);
     private static native byte[] reg_read_vector(long handle, int index);
     private static native void reg_write_vector(long handle, int index, byte[] vector);
+    private static native boolean run_vector(long handle, int insn);
+    private static native void run_load_store(long handle, int insn, long address);
 
     private static native int emu_start(long handle, long pc);
     private static native int emu_stop(long handle);
@@ -377,6 +379,22 @@ public class Kvm implements Closeable {
 
     public void reg_write_vector(int index, byte[] vector) {
         reg_write_vector(nativeHandle, index, vector);
+    }
+
+    /**
+     * Does what an instruction of the vector registers does that ARMv8.0 leaves to the CPU: AES, SHA1, SHA256 and PMULL, and those of
+     * ARMv8.1 to 8.3, the arithmetic of half precision, SQRDMLAH and SQRDMLSH, FCMLA, FCADD and FJCVTZS. False for any other.
+     */
+    final boolean run_vector(int insn) {
+        return run_vector(nativeHandle, insn);
+    }
+
+    /**
+     * Does what an instruction of {@link A64LoadStore#isOptional()} does, at an address EL0 may access, in place of the one the
+     * guest has left for.
+     */
+    final void run_load_store(int insn, long address) {
+        run_load_store(nativeHandle, insn, address);
     }
 
     /**

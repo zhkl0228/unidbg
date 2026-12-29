@@ -30,9 +30,14 @@
 #define CONTROL_STEPPED_OVER 21
 // Nonzero while CONTROL_SNAPSHOT holds the registers of EL0 the trap saved: x0-x30, then sp_el0, see snapshot in kvm.c
 #define CONTROL_SNAPSHOT_VALID 22
+// MDSCR_EL1 as the host has it, which EL1 would trap to read
+#define CONTROL_MDSCR 23
 #define CONTROL_SNAPSHOT 32
 #define CONTROL_SNAPSHOT_SP (CONTROL_SNAPSHOT + 31)
 #define CONTROL_WATCHPOINT 96
+// For the instructions that the CPU does not have, see undefined.c: v0-v31, and the tables of AES. EL1's stack is after them
+#define CONTROL_VECTORS 128
+#define CONTROL_AES_BOXES 192
 // The step ring, whose records vectors.S writes from its start
 #define STEP_RING_ADDRESS (REG_VBAR_EL1 + 0x100000)
 #define STEP_RECORD_SIZE 0x120
@@ -45,7 +50,12 @@
 
 // vectors.S
 extern const char kvm_vectors[];
-extern const char kvm_vectors_end[];
+extern const char kvm_leaving[];
+extern const char kvm_left[];
+// All of the code of EL1, the vectors first: the section kvm_el1
+extern const char __start_kvm_el1[] __attribute__((visibility("hidden")));
+extern const char __stop_kvm_el1[] __attribute__((visibility("hidden")));
+#define EL1_CODE_SIZE 0x4000
 // The trap's store, 16 bytes below SP_EL1, to a page stage 1 maps for EL1 and no region does
 #define MMIO_TRAP_ADDRESS (CONTROL_ADDRESS - 0x10)
 // The stage 1 tables KvmBackend writes, the level 1 table first

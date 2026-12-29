@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "kvm.h"
+#include "optional.h"
 
 typedef struct kvm_cpu {
   int fd;
@@ -200,6 +201,10 @@ static char *get_memory_page(t_kvm kvm, uint64_t vaddr) {
 static uint64_t *snapshot(t_kvm kvm) {
   uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
   return control != NULL && control[CONTROL_SNAPSHOT_VALID] ? control : NULL;
+}
+
+static t_aes_boxes *aes_boxes(t_kvm kvm) {
+  return (t_aes_boxes *) ((uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS) + CONTROL_AES_BOXES);
 }
 
 /*
@@ -806,7 +811,16 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1set_1nzcv
  */
 JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_install_1vectors
   (JNIEnv *env, jclass clazz, jlong handle) {
-  memcpy(get_memory_page((t_kvm) handle, REG_VBAR_EL1), kvm_vectors, kvm_vectors_end - kvm_vectors);
+  t_kvm kvm = (t_kvm) handle;
+  size_t size = __stop_kvm_el1 - __start_kvm_el1;
+  if(&kvm_vectors[0] != &__start_kvm_el1[0] || size > EL1_CODE_SIZE) {
+    char msg[128];
+    snprintf(msg, sizeof(msg), "The code of EL1 is not as it was linked: vectors at %td, size=0x%zx", kvm_vectors - __start_kvm_el1, size);
+    (*env)->ThrowNew(env, cKvmException, msg);
+    return;
+  }
+  memcpy(get_memory_page(kvm, REG_VBAR_EL1), __start_kvm_el1, size);
+  optional_create_boxes(aes_boxes(kvm));
 }
 
 /*
@@ -846,6 +860,7 @@ static void set_mdscr(t_kvm kvm, uint64_t bits, bool on) {
   }
   kvm->mdscr = mdscr;
   uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
+  control[CONTROL_MDSCR] = mdscr;
   if(control[CONTROL_STEP_OVER]) {
     control[CONTROL_STEP_OVER_MDSCR] = mdscr;
   } else {
@@ -1228,6 +1243,79 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_reg_1write_1ve
 }
 
 /*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    run_vector
+ * Signature: (JI)Z
+ */
+JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_run_1vector
+  (JNIEnv *env, jclass clazz, jlong handle, jint insn) {
+  t_kvm kvm = (t_kvm) handle;
+  t_kvm_cpu cpu = kvm->cpu;
+  uint64_t *saved = snapshot(kvm); // of the trap of this instruction
+  int rd = insn & 0x1f;
+  t_optional_state state;
+  uint32_t used = optional_vectors((uint32_t) insn);
+  for(int i = 0; i < 32; i++) {
+    if(used >> i & 1) {
+      HYP_ASSERT_SUCCESS(hv_vcpu_get_simd_fp_reg(cpu, fgprs[i], (hv_simd_fp_uchar16_t *) &state.v[i]));
+    }
+  }
+  t_vector vector = state.v[rd];
+  if(!optional_crypto((uint32_t) insn, state.v, aes_boxes(kvm))) {
+    uint64_t fpcr = 0;
+    uint64_t fpsr = 0;
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_FPCR, &fpcr));
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_FPSR, &fpsr));
+    memcpy(state.x, saved + CONTROL_SNAPSHOT, 31 * sizeof(uint64_t));
+    state.x[31] = 0;
+    uint64_t pstate = saved[CONTROL_SPSR];
+    state.nzcv = (uint32_t) pstate & 0xf0000000;
+    state.fpcr = (uint32_t) fpcr;
+    state.fpsr = (uint32_t) fpsr;
+    if(!optional_float((uint32_t) insn, &state)) {
+      return JNI_FALSE;
+    }
+    if(state.fpsr != fpsr) {
+      HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_FPSR, state.fpsr));
+    }
+    if(state.nzcv != (pstate & 0xf0000000)) {
+      saved[CONTROL_SPSR] = (pstate & ~0xf0000000ULL) | state.nzcv;
+      HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, saved[CONTROL_SPSR]));
+    }
+    if(rd != 31 && state.x[rd] != saved[CONTROL_SNAPSHOT + rd]) {
+      saved[CONTROL_SNAPSHOT + rd] = state.x[rd];
+      HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, gprs[rd], state.x[rd]));
+    }
+  }
+  if(memcmp(&vector, &state.v[rd], sizeof(vector))) {
+    hv_simd_fp_uchar16_t value = 0;
+    memcpy(&value, &state.v[rd], sizeof(value));
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_simd_fp_reg(cpu, fgprs[rd], value));
+  }
+  return JNI_TRUE;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    run_load_store
+ * Signature: (JIJ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_run_1load_1store
+  (JNIEnv *env, jclass clazz, jlong handle, jint insn, jlong address) {
+  t_kvm kvm = (t_kvm) handle;
+  uint64_t *saved = snapshot(kvm); // of the trap of this instruction
+  uint64_t x[31];
+  memcpy(x, saved + CONTROL_SNAPSHOT, sizeof(x));
+  optional_load_store((uint32_t) insn, x, get_memory_page(kvm, address) + (address & KVM_PAGE_MASK));
+  for(int i = 0; i < 31; i++) {
+    if(x[i] != saved[CONTROL_SNAPSHOT + i]) {
+      HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, gprs[i], x[i]));
+      saved[CONTROL_SNAPSHOT + i] = x[i];
+    }
+  }
+}
+
+/*
  * A load from the pages of set_kernel_pages, which the guest cannot map: they are in the TTBR1_EL1 half, which
  * TCR_EL1.EPD1 turns off, so it faults with a translation fault at level 0. A kernel that sets HCR_EL2.DC, as the one
  * patched for unidbg did, turns stage 1 off instead: the load faults with an address size fault at level 0, as the
@@ -1374,8 +1462,9 @@ static bool can_leave(t_kvm kvm) {
 }
 
 /*
- * As can_leave, where a signal took the vCPU out of the guest: not in EL1, on its way in or out, which has the registers
- * of EL0 in part. ELR_EL1 and SPSR_EL1 hold the pc and pstate of EL0 after, as they do in a trap.
+ * As can_leave, where a signal took the vCPU out of the guest. EL1 has the registers of EL0 in part: it leaves by itself,
+ * unless it was about to return to EL0 and has looked at CONTROL_INTERRUPT already. That is finished here. ELR_EL1 and SPSR_EL1
+ * hold the pc and pstate of EL0 after, as they do in a trap.
  */
 static bool can_leave_guest(t_kvm kvm, t_kvm_cpu cpu) {
   if(!can_leave(kvm)) {
@@ -1383,11 +1472,21 @@ static bool can_leave_guest(t_kvm kvm, t_kvm_cpu cpu) {
   }
   uint64_t pstate = 0;
   HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_CPSR, &pstate));
-  if((pstate & PSR_MODE_MASK) != PSR_MODE_EL0t) {
-    return false;
-  }
   uint64_t pc = 0;
   HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_PC, &pc));
+  if((pstate & PSR_MODE_MASK) != PSR_MODE_EL0t) {
+    uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
+    if(pc - (REG_VBAR_EL1 + (kvm_leaving - kvm_vectors)) >= (uint64_t) (kvm_left - kvm_leaving)) {
+      ((uint32_t *) control)[CONTROL_INTERRUPT] = 1;
+      return false;
+    }
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_ELR_EL1, &pc));
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, &pstate));
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_X0, control[0]));
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_X1, control[1]));
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_PC, pc));
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_CPSR, pstate));
+  }
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, pc));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, pstate));
   ((uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS))[CONTROL_SNAPSHOT_VALID] = 0; // of the last trap

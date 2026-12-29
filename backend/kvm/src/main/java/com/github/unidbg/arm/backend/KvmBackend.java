@@ -27,6 +27,10 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
 
     protected static final long REG_VBAR_EL1 = 0xf0000000L;
     /**
+     * The vectors and what they call, see kvm.h.
+     */
+    private static final int EL1_CODE_SIZE = 0x4000;
+    /**
      * EL1's data, where SP_EL1 points, see vectors.S. Far enough past the vector table to leave the page below it to the
      * trap whatever the page size of the host.
      */
@@ -66,8 +70,8 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     protected static final int EC_AA64_SVC = 0x15;
     private static final int EC_SOFTWARE_STEP = 0x32; // from a lower EL
 
-    private static final int FSC_TRANSLATION = 0x04;
-    private static final int FSC_PERMISSION = 0x0c;
+    protected static final int FSC_TRANSLATION = 0x04;
+    protected static final int FSC_PERMISSION = 0x0c;
     protected static final int FSC_ALIGNMENT = 0x21;
 
     protected final Kvm kvm;
@@ -150,11 +154,12 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     public void onInitialize() {
         super.onInitialize();
 
-        mapRegion(REG_VBAR_EL1, pageSize);
-        tables.mapEl1(REG_VBAR_EL1, pageSize, true);
-        kvm.install_vectors();
+        int codeSize = Math.max(pageSize, EL1_CODE_SIZE);
+        mapRegion(REG_VBAR_EL1, codeSize);
+        tables.mapEl1(REG_VBAR_EL1, codeSize, true);
         mapRegion(CONTROL, pageSize);
         tables.mapEl1(CONTROL, pageSize, false);
+        kvm.install_vectors();
         control = kvm.memory_buffer(CONTROL, pageSize);
         int ringSize = (STEP_RING_RECORDS * STEP_RECORD_SIZE + pageSize - 1) / pageSize * pageSize;
         mapRegion(STEP_RING, ringSize);

@@ -111,6 +111,21 @@ final class A64LoadStore {
         return false;
     }
 
+    /**
+     * Whether ARMv8.0 has no such instruction, which leaves it to the CPU: LDADD to SWP, CAS, CASP, LDAPR, LDAPUR and STLUR.
+     */
+    boolean isOptional() {
+        return kind == ATOMIC || kind == COMPARE_SWAP ||
+                kind == PLAIN && ((insn & 0x3ffffc00) == 0x38bfc000 || (insn & 0x3f200c00) == 0x19000000);
+    }
+
+    /**
+     * LDRAA and LDRAB
+     */
+    boolean isAuthenticated() {
+        return (insn & 0xff200400) == 0xf8200400;
+    }
+
     static A64LoadStore decode(int insn) {
         A64LoadStore ldst = new A64LoadStore(insn);
         ldst.decode();
