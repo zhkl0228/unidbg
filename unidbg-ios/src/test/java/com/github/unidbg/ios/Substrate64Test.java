@@ -8,7 +8,6 @@ import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.hook.HookLoader;
 import com.github.unidbg.hook.MsgSendCallback;
-import com.github.unidbg.ios.ipa.SymbolResolver;
 import com.github.unidbg.ios.struct.kernel.ThreadBasicInfo;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
@@ -32,7 +31,6 @@ public class Substrate64Test implements MsgSendCallback {
                 .open();
         emulator = app.getEmulator();
         FileUtils.forceMkdir(new File(emulator.getFileSystem().getRootDir(), "var/mobile/Documents/WechatPrivate"));
-        emulator.getMemory().addHookListener(new SymbolResolver(emulator));
     }
 
     private void testMS() {

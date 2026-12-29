@@ -33,10 +33,4 @@ public class RunLoopTest extends AbstractNativeTest {
         check("loop_main_queue");
     }
 
-    @Test
-    public void withoutThreads() throws IOException {
-        threads = false;
-        check("loop_timers");
-    }
-
 }

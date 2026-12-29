@@ -23,7 +23,6 @@ public class KQueueTest {
                 .addBackendFactory(new DynarmicFactory(true))
                 .addBackendFactory(new Unicorn2Factory(true))
                 .build();
-        emulator.getSyscallHandler().setEnableThreadDispatcher(true);
         Memory memory = emulator.getMemory();
         memory.setLibraryResolver(new DarwinResolver());
         this.module = memory.load(new File("unidbg-ios/src/test/resources/example_binaries/kqueue"));

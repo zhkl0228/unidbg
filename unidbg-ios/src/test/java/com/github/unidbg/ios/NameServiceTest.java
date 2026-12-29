@@ -43,10 +43,4 @@ public class NameServiceTest extends AbstractNativeTest {
         check("control_socket", "control_sources");
     }
 
-    @Test
-    public void withoutThreads() throws IOException {
-        threads = false;
-        check("name_numbers", "name_local", "name_unknown", "name_of_address", "name_queries", "name_shared_connection", "control_sources");
-    }
-
 }

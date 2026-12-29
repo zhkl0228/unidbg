@@ -15,7 +15,6 @@ import com.github.unidbg.ios.ipa.LoadedBundle;
 import com.github.unidbg.ios.objc.ObjC;
 import com.github.unidbg.ios.struct.objc.ObjcClass;
 import com.github.unidbg.ios.struct.objc.ObjcObject;
-import com.github.unidbg.spi.SyscallHandler;
 import com.github.unidbg.thread.UniThreadDispatcher;
 import com.sun.jna.Pointer;
 import org.apache.log4j.Level;
@@ -77,9 +76,7 @@ public class FrameworkLoaderTest implements EmulatorConfigurator, MsgSendCallbac
 
     @Override
     public void configure(Emulator<DarwinFileIO> emulator, String executableBundlePath, File rootDir, String bundleIdentifier) {
-        SyscallHandler<?> syscallHandler = emulator.getSyscallHandler();
-        syscallHandler.setVerbose(false);
-        syscallHandler.setEnableThreadDispatcher(true);
+        emulator.getSyscallHandler().setVerbose(false);
     }
 
     @Override

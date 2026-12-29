@@ -74,9 +74,6 @@ public abstract class LockCalls<T extends NewFileIO> {
         if (waitMillis == NO_WAIT) {
             return handler.failWithoutWaiting(emulator);
         }
-        if (!handler.canWait(emulator)) {
-            throw new IllegalStateException("Only another thread of the guest can unlock the file: call setEnableThreadDispatcher(true)");
-        }
         return BlockingSyscallHandler.waitFor(emulator, new ReadWaiter(() -> locks.findConflict(inode, lock) == null, () -> {
             locks.add(inode, lock);
             return 0;

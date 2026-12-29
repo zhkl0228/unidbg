@@ -3,12 +3,10 @@ package com.github.unidbg.ios.ipa;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.Symbol;
-import com.github.unidbg.arm.Arm64Hook;
 import com.github.unidbg.arm.ArmHook;
 import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.arm.HookStatus;
 import com.github.unidbg.arm.context.EditableArm32RegisterContext;
-import com.github.unidbg.arm.context.EditableArm64RegisterContext;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.hook.HookListener;
@@ -44,6 +42,9 @@ public class SymbolResolver implements HookListener {
 
     @Override
     public long hook(final SvcMemory svcMemory, String libraryName, String symbolName, final long old) {
+        if (emulator.is64Bit()) {
+            return 0; // the libraries for 64-bit code have all of it
+        }
         if ("_dispatch_sync".equals(symbolName) && "libdispatch.dylib".equals(libraryName)) {
             old_dispatch_sync = old;
         }
@@ -54,43 +55,21 @@ public class SymbolResolver implements HookListener {
                     Symbol symbol = dispatch.findSymbolByName("_dispatch_sync", false);
                     old_dispatch_sync = symbol.getAddress();
                 }
-                if (emulator.is64Bit()) {
-                    _dispatch_group_async = svcMemory.registerSvc(new Arm64Hook() {
-                        @Override
-                        protected HookStatus hook(Emulator<?> emulator) {
-                            if (emulator.getSyscallHandler().isThreadDispatcherEnabled()) {
-                                return HookStatus.RET(emulator, old); // the block runs on a thread of its queue
-                            }
-                            EditableArm64RegisterContext context = emulator.getContext();
-                            Pointer group = context.getPointerArg(0);
-                            UnidbgPointer queue = context.getPointerArg(1);
-                            UnidbgPointer block = context.getPointerArg(2);
-                            log.info("Patch64 dispatch_group_async to dispatch_sync group={}, queue={}, block={}, LR={}", group, queue, block, context.getLRPointer());
-                            context.setXLong(0, queue == null ? 0 : queue.peer);
-                            context.setXLong(1, block == null ? 0 : block.peer);
-                            return HookStatus.RET(emulator, old_dispatch_sync);
-                        }
-                    });
-                } else {
-                    _dispatch_group_async = svcMemory.registerSvc(new ArmHook() {
-                        @Override
-                        protected HookStatus hook(Emulator<?> emulator) {
-                            EditableArm32RegisterContext context = emulator.getContext();
-                            Pointer group = context.getPointerArg(0);
-                            UnidbgPointer queue = context.getPointerArg(1);
-                            UnidbgPointer block = context.getPointerArg(2);
-                            log.info("Patch32 dispatch_group_async to dispatch_sync group={}, queue={}, block={}, LR={}", group, queue, block, context.getLRPointer());
-                            context.setR0(queue == null ? 0 : queue.toIntPeer());
-                            context.setR1(block == null ? 0 : block.toIntPeer());
-                            return HookStatus.RET(emulator, old_dispatch_sync);
-                        }
-                    });
-                }
+                _dispatch_group_async = svcMemory.registerSvc(new ArmHook() {
+                    @Override
+                    protected HookStatus hook(Emulator<?> emulator) {
+                        EditableArm32RegisterContext context = emulator.getContext();
+                        Pointer group = context.getPointerArg(0);
+                        UnidbgPointer queue = context.getPointerArg(1);
+                        UnidbgPointer block = context.getPointerArg(2);
+                        log.info("Patch32 dispatch_group_async to dispatch_sync group={}, queue={}, block={}, LR={}", group, queue, block, context.getLRPointer());
+                        context.setR0(queue == null ? 0 : queue.toIntPeer());
+                        context.setR1(block == null ? 0 : block.toIntPeer());
+                        return HookStatus.RET(emulator, old_dispatch_sync);
+                    }
+                });
             }
             return _dispatch_group_async.peer;
-        }
-        if (emulator.is64Bit()) {
-            return 0; // the libraries for 64-bit code have the rest
         }
         if ("_dispatch_get_global_queue".equals(symbolName)) {
             if (_dispatch_get_global_queue == null) {

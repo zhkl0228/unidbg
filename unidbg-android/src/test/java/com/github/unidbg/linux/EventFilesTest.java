@@ -1,6 +1,5 @@
 package com.github.unidbg.linux;
 
-import com.github.unidbg.AndroidEmulator;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -8,15 +7,8 @@ import java.io.IOException;
 /** Timers, signals and counters that are read as files. In src/test/native/android/event_files.c. */
 public class EventFilesTest extends NativeLibraryTest {
 
-    private boolean threads = true;
-
     public EventFilesTest() {
         super("event_files");
-    }
-
-    @Override
-    protected void configure(AndroidEmulator emulator) {
-        emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
     }
 
     @Test
@@ -77,14 +69,6 @@ public class EventFilesTest extends NativeLibraryTest {
     @Test
     public void signalThread() throws IOException {
         check(0, "signal_thread");
-    }
-
-    @Test
-    public void withoutThreadDispatcher() throws IOException {
-        threads = false;
-        for (String function : new String[]{"timer_once", "timer_interval", "timer_absolute", "timer_errors", "timer_epoll", "signal_set", "signal_epoll"}) {
-            check(0, function);
-        }
     }
 
 }

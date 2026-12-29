@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.assertEquals;
 
 /**
- * Threads that wait for each other through file descriptors, with the thread dispatcher. The source is
+ * Threads that wait for each other through file descriptors. The source is
  * src/test/native/android/blocking_io.c, the expected values are those of Linux.
  */
 public class BlockingIoTest {

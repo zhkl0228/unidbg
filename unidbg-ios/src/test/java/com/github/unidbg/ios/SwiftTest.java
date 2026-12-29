@@ -4,7 +4,6 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.file.ios.DarwinFileIO;
-import com.github.unidbg.ios.ipa.SymbolResolver;
 
 import java.io.File;
 
@@ -16,8 +15,6 @@ public class SwiftTest {
                 .addBackendFactory(new DynarmicFactory(true))
                 .open();
         Emulator<DarwinFileIO> emulator = app.getEmulator();
-        emulator.getMemory().addHookListener(new SymbolResolver(emulator));
-
         app.load();
         long start = System.currentTimeMillis();
         int ret = app.run();

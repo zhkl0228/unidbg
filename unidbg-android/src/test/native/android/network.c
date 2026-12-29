@@ -10,6 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <stddef.h>
+#include <time.h>
 #include <arpa/inet.h>
 #include <dlfcn.h>
 #include <linux/netlink.h>
@@ -21,6 +23,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
+#include <sys/un.h>
 
 #ifndef POLLRDHUP
 #define POLLRDHUP 0x2000
@@ -430,6 +433,46 @@ int list_of_library() {
   return result * 100 + links * 10 + addresses;
 }
 
+static long now() {
+  struct timespec time;
+  clock_gettime(CLOCK_MONOTONIC, &time);
+  return time.tv_sec * 1000 + time.tv_nsec / 1000000;
+}
+
+static int is_late(long start) {
+  long millis = now() - start;
+  return millis >= 49 && millis < 2000;
+}
+
+// The calls that wait for as long as SO_RCVTIMEO lets them, while there is nobody who could end that.
+int waits_in_vain() {
+  int pair[2];
+  char data[10];
+  socketpair(AF_UNIX, SOCK_STREAM, 0, pair);
+  set_timeout(pair[0], 50);
+  long start = now();
+  int result = failed(read(pair[0], data, 1), EAGAIN) && is_late(start);
+  write(pair[1], "abc", 3);
+  start = now();
+  result = result * 10 + (recv(pair[0], data, 10, MSG_WAITALL) == 3 && is_late(start));
+  close(pair[0]), close(pair[1]);
+  socketpair(AF_UNIX, SOCK_DGRAM, 0, pair);
+  set_timeout(pair[0], 50);
+  start = now();
+  result = result * 10 + (failed(recv(pair[0], data, 10, 0), EAGAIN) && is_late(start));
+  close(pair[0]), close(pair[1]);
+  int server = socket(AF_UNIX, SOCK_STREAM, 0), netlink = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
+  struct sockaddr_un name = {AF_UNIX, "\0unidbg alone"};
+  bind(server, (struct sockaddr *) &name, offsetof(struct sockaddr_un, sun_path) + 13), listen(server, 5);
+  set_timeout(server, 50), set_timeout(netlink, 50);
+  start = now();
+  result = result * 10 + (failed(accept(server, NULL, NULL), EAGAIN) && is_late(start));
+  start = now();
+  result = result * 10 + (failed(recv(netlink, data, 10, 0), EAGAIN) && is_late(start));
+  close(server), close(netlink);
+  return result;
+}
+
 #ifdef MAIN
 int main() {
   setvbuf(stdout, NULL, _IOLBF, 0);
@@ -447,5 +490,6 @@ int main() {
   RUN(timeouts);
   RUN(names_of_netlink);
   RUN(list_of_library);
+  RUN(waits_in_vain);
 }
 #endif

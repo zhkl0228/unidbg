@@ -57,7 +57,6 @@ abstract class JniGuestCode {
         AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
         emulator = builder.addBackendFactory(factory).build();
         emulator.getMemory().setLibraryResolver(new AndroidResolver(sdk));
-        emulator.getSyscallHandler().setEnableThreadDispatcher(true);
         vm = emulator.createDalvikVM();
         dvmClass = vm.resolveClass("com/test/Refs");
         data = emulator.getMemory().mmap(0x4000, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);

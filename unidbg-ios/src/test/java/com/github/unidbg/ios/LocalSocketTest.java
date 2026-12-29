@@ -38,11 +38,4 @@ public class LocalSocketTest extends AbstractNativeTest {
         check("local_waits");
     }
 
-    @Test
-    public void withoutThreads() throws IOException {
-        threads = false;
-        check("local_unbound", "local_binds", "local_files", "local_connect_errors", "local_listener", "local_ends", "local_options",
-                "local_datagrams", "local_pairs");
-    }
-
 }

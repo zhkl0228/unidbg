@@ -88,14 +88,6 @@ public class SocketIoTest extends AbstractNativeTest {
         check("closed_pipes", "closed_sockets", "closed_selections");
     }
 
-    /** A call that waits does so in Java. */
-    @Test
-    public void withoutThreads() throws IOException {
-        threads = false;
-        check("pipes", "pipe_space", "pipe_ends", "poll_masks", "time_limits", "stream_pair", "datagram_pair", "tcp_unconnected",
-                "tcp_connect", "tcp_refused", "tcp_shutdown", "tcp_reset", "actions", "options", "descriptors", "ipv6");
-    }
-
     @Test
     public void ipv6() throws IOException {
         check("ipv6");

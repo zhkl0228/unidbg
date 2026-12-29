@@ -40,7 +40,6 @@ build local_sockets.mk sdk19.mk
 build network.mk sdk19.mk
 build seccomp.mk sdk19.mk
 build thread_stacks.mk sdk19.mk
-build without_threads.mk sdk19.mk
 build stream_io.mk sdk19.mk
 build preemption.mk sdk19.mk
 build cpu_features.mk sdk19.mk

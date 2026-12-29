@@ -55,6 +55,11 @@ public class SystemCallsTest extends AbstractNativeTest {
     }
 
     @Test
+    public void sentFiles() throws IOException {
+        check("sent_files");
+    }
+
+    @Test
     public void namedSemaphores() throws IOException {
         check("named_semaphores");
     }

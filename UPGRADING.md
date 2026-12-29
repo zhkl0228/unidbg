@@ -1,6 +1,6 @@
 # Upgrading from 0.9.9 to 1.0.0
 
-Most harnesses need no change, or that of a line: of the 59 source files with examples and tests that came with 0.9.9, 49 compile as they are. What a harness implements or overrides itself, such as files and system calls, has changed more. And some of what compiles as before behaves differently, mostly because it does now what a device does: read [that part](#what-behaves-differently) when a harness gives another result.
+Most harnesses need no change, or that of a line: of the 59 source files with examples and tests that came with 0.9.9, 41 compile as they are, and 8 more without the line that calls `setEnableThreadDispatcher`. What a harness implements or overrides itself, such as files and system calls, has changed more. And some of what compiles as before behaves differently, mostly because it does now what a device does: read [that part](#what-behaves-differently) when a harness gives another result.
 
 **Before you upgrade, put `@Override` on every method that you override.** Without it a method whose parameters have changed, such as `lseek(int, int)` of a file, still compiles, and nothing calls it any more.
 
@@ -11,7 +11,8 @@ Most harnesses need no change, or that of a line: of the 59 source files with ex
 | 0.9.9 | 1.0.0 |
 |---|---|
 | The dependencies `unidbg-unicorn2` and `com.github.zhkl0228:unicorn` | Remove them. unicorn2 is a part of `unidbg-api` and the default backend. `Unicorn2Factory`, `unicorn.ArmConst` and `unicorn.Arm64Const` are where they were. |
-| `backend.registerEmuCountHook(n)` | Remove it. With `setEnableThreadDispatcher(true)` threads take turns every 100 ms by themselves; `emulator.getThreadDispatcher().setTimeSlice(time, unit)` changes that. |
+| `emulator.getSyscallHandler().setEnableThreadDispatcher(true)`, `isThreadDispatcherEnabled()` | Remove the call. The threads that the target starts always run. To keep one from running, hook the function that starts it, or `pthread_create`. |
+| `backend.registerEmuCountHook(n)` | Remove it. Threads take turns every 100 ms by themselves; `emulator.getThreadDispatcher().setTimeSlice(time, unit)` changes that. |
 | `emulator.getPageAlign()`, `backend.getPageSize()`, `ARMEmulator.PAGE_ALIGN` | `emulator.getPageSize()` |
 | `DebuggerType.ANDROID_SERVER_V7` | `ANDROID_SERVER_V9_5` for IDA 9.5, `ANDROID_SERVER_V9_1` for IDA 9.1 to 9.4. Older versions are not served any more. |
 | `LinuxModule.virtualBase` | `getBaseHeader()` |
@@ -25,7 +26,7 @@ Most harnesses need no change, or that of a line: of the 59 source files with ex
 | `new DarwinResolver().setOverride()`, `loader.useOverrideResolver()` | Remove the calls. 64-bit programs always have the newer libraries. |
 | `chmod`, `chown`, `chflags`, `getxattr`, `setxattr`, `listxattr` and `removexattr` of `DarwinFileIO` | The file system keeps the attributes: `((DarwinFileSystem) emulator.getFileSystem()).getInode(path)` |
 | `getattrlist(AttrList, Pointer, int)` and `setattrlist` of `DarwinFileIO` | The emulator is a new first parameter. |
-| `HookLoader.hookDispatchAsync` | Remove it, and enable the thread dispatcher: blocks run as on a device. To drop one, hook the function that sends it. |
+| `HookLoader.hookDispatchAsync` | Remove it: blocks run as on a device. To drop one, hook the function that sends it. |
 
 ### Files and sockets of your own
 
@@ -69,7 +70,7 @@ A handler that calls `emulator.getMemory().setErrno(errno)` and returns -1 works
 
 - **The files of the guest are in `~/.unidbg/rootfs`**, not in `target/rootfs` of the project. What is there is not moved: copy it, or name the directory with `setRootDir`. `-Dunidbg.home=target/unidbg` moves everything for one project.
 - **A call from a second thread throws** while the first one still runs, as they would share the registers and the stack. Synchronize the calls, or give each thread an emulator.
-- **Threads take turns**, also while they only calculate, when the thread dispatcher is enabled. Without it a read that only another thread could satisfy throws instead of hanging.
+- **Threads run**, also in a harness that has never called `setEnableThreadDispatcher(true)`, where the ones that the target started did nothing before. They take turns, also while they only calculate. A target whose thread reports to a server or looks for a debugger does so now: hook the function that starts it if the result does not need it.
 - **`emulator.getFailure()`** has the exception when a call into the guest failed. The call still returns -1 or null.
 - **A fault goes to the handler of the guest** when it has set one for `SIGSEGV`, `SIGBUS`, `SIGILL` or `SIGTRAP`. Before, the call ended there.
 - **dynarmic checks the permissions of memory**: a write to a page that is read-only, and code in one that is not executable, throw as on unicorn2. An instruction that it does not know throws a `DynarmicException` instead of ending Java.

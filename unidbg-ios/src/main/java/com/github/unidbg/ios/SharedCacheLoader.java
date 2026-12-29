@@ -55,7 +55,6 @@ final class SharedCacheLoader extends MachOLoader {
         }
         cache.decodePointers(backend);
         cache.setFunctionVariants(backend);
-        syscallHandler.setEnableThreadDispatcher(true); // CoreFoundation waits for replies that another thread of the process sends
         ((DarwinSyscallHandler) syscallHandler).startServices(emulator);
     }
 

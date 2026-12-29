@@ -154,7 +154,10 @@ public class FirmwareTest extends AbstractNativeTest {
                 int ticks = app.call("ticks").intValue();
                 assertTrue(before + " and " + ticks, ticks >= before + 2);
                 app.call("work");
+                long start = System.nanoTime();
                 app.getEmulator().getThreadDispatcher().runThreads(100, TimeUnit.MILLISECONDS);
+                long took = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                assertTrue("The main thread is not done after " + took + " ms", took < 5000); // it gets 10 seconds to become idle
                 call(app, "after_work");
                 call(app, "launched");
             }

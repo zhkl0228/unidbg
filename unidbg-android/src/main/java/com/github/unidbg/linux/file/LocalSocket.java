@@ -537,7 +537,7 @@ public class LocalSocket extends SocketIO implements LimitedFileIO {
                 emulator.getMemory().setErrno(UnixEmulator.EINVAL);
                 return null;
             }
-            throw new IllegalStateException("No connection yet, and only another thread of the guest can make one: call setEnableThreadDispatcher(true)");
+            throw new IllegalStateException("No connection yet: " + this);
         }
         LocalSocket connection = connections.remove();
         connection.inheritCredentialsOption(this);
@@ -661,7 +661,7 @@ public class LocalSocket extends SocketIO implements LimitedFileIO {
         if (receiver.isFullFor(this)) {
             waitedFor = receiver;
             if (!dontWait) {
-                throw new IllegalStateException("The queue is full, and only another thread of the guest can read from it: call setEnableThreadDispatcher(true)");
+                throw new IllegalStateException("The queue is full: " + receiver);
             }
             return -UnixEmulator.EAGAIN;
         }
@@ -745,7 +745,7 @@ public class LocalSocket extends SocketIO implements LimitedFileIO {
             return messages ? -UnixEmulator.ENOTCONN : -UnixEmulator.EINVAL;
         }
         if (!canRead()) {
-            throw new IllegalStateException("Nothing to read yet, and only another thread of the guest can write: call setEnableThreadDispatcher(true)");
+            throw new IllegalStateException("Nothing to read yet: " + this);
         }
         if (incoming.count() == 0 || messages && error != 0) {
             writeNoAddress(addrlen);

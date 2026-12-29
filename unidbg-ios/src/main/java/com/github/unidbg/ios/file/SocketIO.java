@@ -292,13 +292,6 @@ public abstract class SocketIO extends StreamFileIO implements DarwinFileIO {
         return (isInputEnded() || getPendingError() != 0) && available() == 0; // in this order, as the last data may come in between
     }
 
-    /**
-     * Waits in Java until {@link #canRead(int)}, or the time for it is up.
-     */
-    protected void waitForInput(int count) {
-        checkInput(canRead(count));
-    }
-
     @Override
     public boolean raisesSignal(int count) {
         return options.get(SO_NOSIGPIPE) == 0;

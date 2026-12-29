@@ -1,9 +1,6 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.file.ios.DarwinFileIO;
-import com.github.unidbg.ios.ipa.SymbolResolver;
 import org.junit.Test;
 
 import java.io.File;
@@ -18,17 +15,10 @@ public class GCDTest {
 
     private DarwinApp app;
 
-    private boolean threads = true, symbolResolver;
-
     private void check(Runnable check) {
         for (BackendFactory factory : AbstractNativeTest.backendFactories()) {
             try (DarwinApp app = DarwinApp.builder(new File(AbstractNativeTest.BINARIES, "libgcd.dylib")).addBackendFactory(factory).open()) {
                 this.app = app;
-                Emulator<DarwinFileIO> emulator = app.getEmulator();
-                emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
-                if (symbolResolver) {
-                    emulator.getMemory().addHookListener(new SymbolResolver(emulator));
-                }
                 app.load();
                 check.run();
             }
@@ -53,16 +43,6 @@ public class GCDTest {
     @Test(timeout = 60000)
     public void group() {
         check(() -> assertEquals(1, call("group_waits")));
-        symbolResolver = true;
-        check(() -> assertEquals(1, call("group_waits")));
-    }
-
-    /** SymbolResolver has the blocks run at once then. */
-    @Test(timeout = 60000)
-    public void groupWithoutThreads() {
-        threads = false;
-        symbolResolver = true;
-        check(() -> assertEquals(5050, call("async_many", 100)));
     }
 
     @Test(timeout = 60000)

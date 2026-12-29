@@ -4,6 +4,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.ios.mach.Mach;
 import com.github.unidbg.ios.mach.MachPort;
 import com.github.unidbg.ios.mach.VoucherPort;
+import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.unix.syscall.Arguments;
 import com.github.unidbg.unix.syscall.Syscall;
 import com.sun.jna.Pointer;
@@ -46,8 +47,7 @@ final class MachTraps implements Mach {
         calls.put("task_name_for_pid", (emulator, arguments) -> getTask(emulator, arguments, taskName));
         calls.put("pid_for_task", this::getPid);
         calls.put("swtch", (emulator, arguments) -> {
-            handler.yieldThread(emulator, 0);
-            return 0;
+            throw new ThreadContextSwitchException().setReturnValue(0);
         });
         calls.put("clock_sleep_trap", this::sleep);
         calls.put("mach_wait_until_trap", this::waitUntil);

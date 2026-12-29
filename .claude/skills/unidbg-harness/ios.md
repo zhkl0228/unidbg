@@ -47,7 +47,7 @@ In what follows `emulator` is `app.getEmulator()`, `memory` is `emulator.getMemo
 
 **Hooks before its first code**: what the target does in its `+load` methods and initializers is over when `app.load()` returns. `app.load(executable -> { ... })` runs the code in the braces when the target is mapped and bound, and nothing of it has run yet: hook there what they call. `executable.setInitFunctionListener(...)` tells of each initializer, before it runs and after, and of any other module there or in `memory.addModuleListener(...)`, also when native code calls `dlopen`.
 
-**The defaults**: the root directory is `~/.unidbg/rootfs/<bundle identifier or file name>`, the environment that of an app, and the thread dispatcher is on. To have it otherwise: `DarwinApp.builder(new File("Foo.ipa")).addEnv("NAME=value").setRootDir(new File("target/rootfs/foo")).addBackendFactory(new HypervisorFactory(true)).open()`.
+**The defaults**: the root directory is `~/.unidbg/rootfs/<bundle identifier or file name>`, and the environment that of an app. To have it otherwise: `DarwinApp.builder(new File("Foo.ipa")).addEnv("NAME=value").setRootDir(new File("target/rootfs/foo")).addBackendFactory(new HypervisorFactory(true)).open()`.
 
 An IPA:
 
@@ -95,10 +95,10 @@ handler.getIdentifiers().setIdentifierForVendor(UUID.fromString("..."));   // an
 - A binary whose minimum version is newer than the firmware may not run: relative method lists, constant arrays and dictionaries, and functions added since are not there. A WARN tells of it when it is loaded. Take the libraries of 7.1.2 for it.
 - `app.run()` of an app launches it with the real `UIApplicationMain`, and returns 0 once the app is active and its main thread waits: the delegate got `application:didFinishLaunchingWithOptions:` and `applicationDidBecomeActive:`, and the window has its views. Nothing is shown. Calls run on the main thread, and what the app put off meanwhile, such as timers, blocks for the main queue and answers of the network, runs in `app.getEmulator().getThreadDispatcher().runThreads(2, TimeUnit.SECONDS)`. Launching takes some seconds, so skip `app.run()` when the target does not depend on it.
 - `os_log` and `Logger` show their messages only with `addEnv("OS_ACTIVITY_DT_MODE=enable")`, `NSLog` always.
-- The thread dispatcher has to stay on. An offset to hook inside a system library is that of the shared cache.
+- An offset to hook inside a system library is that of the shared cache.
 - Each emulator takes 0.1 GB of memory more with iOS 12, and 0.4 GB with iOS 18. The files of the system are mapped, so do not delete them while it runs. The values of the stubs, such as `app.getIpa().setModel`, are not for them: `app.run()` throws when one is set.
 
-`DarwinApp` only puts together what can be used by itself as well: `IpaLoader64` with an `EmulatorConfigurator`, `DarwinEmulatorBuilder` with `memory.setLibraryResolver(new DarwinResolver())`, `emulator.loadLibrary(file)`, `BundleLoader` for a `.framework` directory. An older harness that does it step by step needs no change. In one without the thread dispatcher `memory.addHookListener(new SymbolResolver(emulator))` runs the blocks of `dispatch_group_async` at once. With `DarwinApp` the `exit` of the target ends the call that is running, and its `abort` fails it; with the older ones `exit` ends the process of Java and `abort` opens the debugger.
+`DarwinApp` only puts together what can be used by itself as well: `IpaLoader64` with an `EmulatorConfigurator`, `DarwinEmulatorBuilder` with `memory.setLibraryResolver(new DarwinResolver())`, `emulator.loadLibrary(file)`, `BundleLoader` for a `.framework` directory. An older harness that does it step by step needs no change but to drop `setEnableThreadDispatcher(true)`, which is gone. With `DarwinApp` the `exit` of the target ends the call that is running, and its `abort` fails it; with the older ones `exit` ends the process of Java and `abort` opens the debugger.
 
 ## Call
 
@@ -266,7 +266,7 @@ DarwinApp app = DarwinApp.builder(new File("Foo.ipa")).setSyscallHandler(FooSysc
 
 ### The network
 
-TCP and UDP sockets of the target are real ones of the host: what it sends leaves the machine, and an answer has to come from the peer. That goes for `NSURLConnection` and `NSURLSession` as well, which make their requests as on iOS 7.1.2: HTTP/1.1, TLS up to 1.2, no App Transport Security. Their delegates and completion handlers need the thread dispatcher, and a run loop that runs for a connection of the main thread. To keep a connection from being made, answer `connect` (98, and 409 for `connect$NOCANCEL`) and `connectx` (447) with `-UnixEmulator.ECONNREFUSED`.
+TCP and UDP sockets of the target are real ones of the host: what it sends leaves the machine, and an answer has to come from the peer. That goes for `NSURLConnection` and `NSURLSession` as well, which make their requests as on iOS 7.1.2: HTTP/1.1, TLS up to 1.2, no App Transport Security. The delegate of a connection of the main thread needs a run loop that runs. To keep a connection from being made, answer `connect` (98, and 409 for `connect$NOCANCEL`) and `connectx` (447) with `-UnixEmulator.ECONNREFUSED`.
 
 The certificates that the system trusts are those that Java trusts by default. To have it trust another one, such as that of a proxy, put it into a copy of `lib/security/cacerts` of the JDK with `keytool -importcert`, and start Java with `-Djavax.net.ssl.trustStore=<file> -Djavax.net.ssl.trustStorePassword=changeit`. A target that pins its certificates refuses it all the same.
 
@@ -303,7 +303,7 @@ A Swift target that jumps to the address 0, or reads from a low one inside of `l
 
 ### Threads and dispatch queues
 
-Keep the thread dispatcher on, as `DarwinApp` has it (`emulator.getSyscallHandler().setEnableThreadDispatcher(true)` for an emulator made otherwise): without it neither a thread the target starts nor a block it sends to a global queue ever runs. With it both run while the function that is called waits, as for a semaphore, or in turns with it once it has run for 100 ms, and go on with the next call. `dispatch_sync` waits for what is on the queue before it, but runs its block at once when the queue is the main one, or without the dispatcher. To drop a block that the result does not need, a timer or analytics, hook the function of the target that sends it.
+The threads that the target starts and the blocks that it sends to a global queue run while the function that is called waits, as for a semaphore, or in turns with it once it has run for 100 ms, and go on with the next call. `dispatch_sync` waits for what is on the queue before it, but runs its block at once when the queue is the main one. To drop a block that the result does not need, a timer or analytics, hook the function of the target that sends it.
 
 Of the system daemons there are those for names (`mDNSResponder`), for the configuration of the network (`configd`), for notifications (`notifyd`, within the process) and for the keychain and certificates (`securityd`), and those that the libraries of a firmware ask besides, for telephony, the types of files, the location, Touch ID and the like. An XPC connection to another one becomes invalid, logged once as `No such service: <name>`, and the target gets the error. Hook the function that asks the daemon if the result needs its answer.
 

@@ -98,11 +98,4 @@ public class KQueueIoTest extends AbstractNativeTest {
         check("file_channels");
     }
 
-    /** A call that waits does so in Java. */
-    @Test
-    public void withoutThreads() throws IOException {
-        threads = false;
-        check("pipe_events", "pipe_end_events", "event_flags", "extended_events", "pipe_low_water", "socket_low_water", "tcp_events", "message_events", "user_events", "timer_events", "nested_kqueues", "semaphores");
-    }
-
 }

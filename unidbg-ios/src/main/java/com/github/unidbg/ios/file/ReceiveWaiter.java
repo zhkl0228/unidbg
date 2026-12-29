@@ -124,13 +124,6 @@ public final class ReceiveWaiter extends CallWaiter {
     }
 
     /**
-     * Waits where no other thread of the guest runs, until {@link #canDispatch()} has more to do.
-     */
-    public void waitInJava() {
-        socket.waitForInput(started ? 1 : firstLength);
-    }
-
-    /**
      * @return what the call returns, once this can be dispatched
      */
     @Override

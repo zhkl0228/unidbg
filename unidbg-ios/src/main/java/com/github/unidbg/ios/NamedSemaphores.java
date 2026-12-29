@@ -110,10 +110,6 @@ final class NamedSemaphores {
             if (semaphore.canTake()) {
                 return take(semaphore);
             }
-            if (!handler.canWait(emulator)) {
-                log.warn("sem_wait does not wait for {}: no other thread runs meanwhile, LR={}", semaphore, emulator.getContext().getLRPointer());
-                return 0;
-            }
             return DarwinSyscallHandler.waitFor(emulator, new PollWaiter(semaphore::canTake, () -> take(semaphore), -1));
         });
     }

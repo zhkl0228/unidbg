@@ -56,10 +56,4 @@ public class DarwinSignalsTest extends AbstractNativeTest {
         }
     }
 
-    @Test
-    public void withoutThreads() throws IOException {
-        threads = false;
-        check("blocked_signals", "ignored_signals", "handler_masks");
-    }
-
 }

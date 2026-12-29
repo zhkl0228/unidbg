@@ -506,13 +506,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (!waiter.isStarted() && isNonBlock(emulator, socket, flags)) {
             return failWithoutWaiting(emulator);
         }
-        if (canWait(emulator)) {
-            return waitFor(emulator, waiter);
-        }
-        do {
-            waiter.waitInJava();
-        } while (!waiter.canDispatch());
-        return waiter.getResult();
+        return waitFor(emulator, waiter);
     }
 
     @Override
@@ -565,7 +559,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * @return 0, or a negative errno
      */
     final int send(Emulator<?> emulator, SocketIO socket, byte[] data, IntConsumer onCount) {
-        WriteWaiter waiter = createWriteWaiter(emulator, socket, data, 0, socket::write);
+        WriteWaiter waiter = createWriteWaiter(emulator, socket, data, 0, rest -> socket.write(rest, true));
         waiter.setOnCount(onCount);
         return waitToWrite(emulator, waiter);
     }
@@ -650,15 +644,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
         // Without a word of a file that another thread closes meanwhile
         IntBinaryOperator result = (fd, events) -> fdMap.containsKey(fd) ? getPollResult(fd, events) : 0;
-        return waitForFiles(emulator, "poll", () -> pollFiles(fds, nfds, result) > 0, () -> pollFiles(fds, nfds, result), timeout);
-    }
-
-    private int waitForFiles(Emulator<?> emulator, String name, BooleanSupplier ready, IntSupplier call, long waitMillis) {
-        if (canWait(emulator)) {
-            return waitForFiles(emulator, ready, call, waitMillis);
-        }
-        waitInJava(name, ready, waitMillis);
-        return call.getAsInt();
+        return waitForFiles(emulator, () -> pollFiles(fds, nfds, result) > 0, () -> pollFiles(fds, nfds, result), timeout);
     }
 
     protected final int select(Emulator<?> emulator) {
@@ -706,10 +692,10 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
         BooleanSupplier ready = () -> !selection.isOpen() || selection.isReady();
         IntSupplier call = () -> selection.isOpen() ? selection.finish() : -UnixEmulator.EBADF;
-        if (mask != null && canWait(emulator)) {
+        if (mask != null) {
             return waitWithMask(emulator, new MaskedPollWaiter(getSignals(emulator), getCurrentThread(emulator), askInThread(emulator, ready), call, waitMillis), mask.getInt(0) & 0xffffffffL);
         }
-        return waitForFiles(emulator, "select", ready, call, waitMillis);
+        return waitForFiles(emulator, ready, call, waitMillis);
     }
 
     protected final int accept(Emulator<?> emulator) {
@@ -2155,14 +2141,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * @param port of a semaphore
      */
     final int waitForSemaphore(Emulator<?> emulator, int port) {
-        SemaphorePort semaphore = getSemaphore(port);
-        if (canWait(emulator)) {
-            return waitForSemaphore(emulator, semaphore, -1);
-        }
-        if (LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
-            createBreaker(emulator).debug("semaphore_wait port=" + port);
-        }
-        return semaphore.new Wait().finish(Mach.KERN_SUCCESS, Mach.KERN_TERMINATED); // goes on even if it was not signaled: nobody would do it meanwhile
+        return waitForSemaphore(emulator, getSemaphore(port), -1);
     }
 
     protected final int semaphore_timedwait_trap(Emulator<?> emulator) {
@@ -2240,11 +2219,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
     private int waitForSemaphore(Emulator<?> emulator, SemaphorePort semaphore, long waitMillis, int emptyResult, int goneResult, int interruptedResult) {
         SemaphorePort.Wait wait = semaphore.new Wait();
         IntSupplier call = () -> wait.finish(emptyResult, goneResult);
-        if (canWait(emulator)) {
-            return waitFor(emulator, new PollWaiter(wait::isOver, call, waitMillis, () -> interruptedResult));
-        }
-        waitInJava("semaphore", wait::isOver, waitMillis);
-        return call.getAsInt();
+        return waitFor(emulator, new PollWaiter(wait::isOver, call, waitMillis, () -> interruptedResult));
     }
 
     protected final int semwait_signal(Emulator<?> emulator, int cond_sem, int mutex_sem, int timeout, int relative, long tv_sec, int tv_nsec) {
@@ -2256,7 +2231,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
         long waitMillis = toMillis(tv_sec, tv_nsec);
         if (timeout == 0) {
-            waitMillis = canWait(emulator) ? -1 : 0; // nobody would signal it meanwhile
+            waitMillis = -1;
         } else if (relative == 0) {
             waitMillis = Math.max(waitMillis - currentTimeMillis(), 0);
         }
@@ -2307,7 +2282,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
                 return 0;
             }
         }
-        if (canWait(emulator) && emulator.getThreadDispatcher().getTaskCount() > 1) { // else none can come
+        if (emulator.getThreadDispatcher().getTaskCount() > 1) { // else none can come
             Task thread = getCurrentThread(emulator);
             int[] taken = new int[1];
             BooleanSupplier ready = () -> taken[0] != 0 || (taken[0] = signals.take(thread, mask)) != 0;
@@ -2548,7 +2523,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (ret != 0 || nevents == 0 || errorsOnly) {
             return ret;
         }
-        return waitForFiles(emulator, "kevent", () -> queue.isClosed() || queue.canRead(),
+        return waitForFiles(emulator, () -> queue.isClosed() || queue.canRead(),
                 () -> queue.isClosed() ? -UnixEmulator.EBADF : queue.getEvents(eventlist, nevents, area), waitMillis);
     }
 
@@ -2631,27 +2606,20 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         }
 
         String msg = "bsdthread_create start_routine=" + start_routine + ", arg=" + arg + ", stack=" + stack + ", thread=" + thread + ", flags=0x" + Integer.toHexString(flags);
-        if (threadDispatcherEnabled) {
-            log.debug("{}", msg);
-            if (verbose) {
-                System.out.printf("bsdthread_create start_routine=%s, stack=%s, thread=%s%n", start_routine, stack, thread);
-            }
-            if (log.isTraceEnabled()) {
-                createBreaker(emulator).debug("bsdthread_create start_routine=" + start_routine);
-            }
-
-            int port = getThreadPort(threadId);
-            UnidbgPointer tsd = thread.share(getTsdOffset(emulator), 0);
-            if (registration != null) { // else the new thread stores its port itself once it is set up: pthread_join waits for that
-                registration.setThreadPort(tsd, port);
-            }
-            emulator.getThreadDispatcher().addThread(new BsdThread(emulator, threadId, port, thread_start, thread, start_routine, arg, stack, stackSize, getKernelVersion(emulator) >= 13 ? flags | PTHREAD_START_TSD_BASE_SET : flags, tsd));
-        } else {
-            Pthread pThread = Pthread.create(emulator, thread);
-            pThread.setMachThreadSelf(getThreadPort(threadId));
-            pThread.pack();
-            log.info("{}", msg);
+        log.debug("{}", msg);
+        if (verbose) {
+            System.out.printf("bsdthread_create start_routine=%s, stack=%s, thread=%s%n", start_routine, stack, thread);
         }
+        if (log.isTraceEnabled()) {
+            createBreaker(emulator).debug("bsdthread_create start_routine=" + start_routine);
+        }
+
+        int port = getThreadPort(threadId);
+        UnidbgPointer tsd = thread.share(getTsdOffset(emulator), 0);
+        if (registration != null) { // else the new thread stores its port itself once it is set up: pthread_join waits for that
+            registration.setThreadPort(tsd, port);
+        }
+        emulator.getThreadDispatcher().addThread(new BsdThread(emulator, threadId, port, thread_start, thread, start_routine, arg, stack, stackSize, getKernelVersion(emulator) >= 13 ? flags | PTHREAD_START_TSD_BASE_SET : flags, tsd));
         return thread.peer;
     }
 
@@ -2661,20 +2629,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
         if (log.isDebugEnabled()) {
             log.debug("swtch_pri pri={}, LR={}", pri, context.getLRPointer());
         }
-        yieldThread(emulator, 0);
-        if (log.isDebugEnabled() || LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
-            createBreaker(emulator).debug("swtch_pri pri=" + pri);
-        }
-        return 0;
-    }
-
-    /**
-     * Lets the other threads run before the call returns.
-     */
-    final void yieldThread(Emulator<?> emulator, int result) {
-        if (canWait(emulator)) {
-            throw new ThreadContextSwitchException().setReturnValue(result);
-        }
+        throw new ThreadContextSwitchException().setReturnValue(0);
     }
 
     private static final int SWITCH_OPTION_NONE = 0;
@@ -2699,8 +2654,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
             case SWITCH_OPTION_NONE:
             case SWITCH_OPTION_DEPRESS:
             case SWITCH_OPTION_OSLOCK_DEPRESS:
-                yieldThread(emulator, 0);
-                return 0;
+                throw new ThreadContextSwitchException().setReturnValue(0);
             case SWITCH_OPTION_WAIT:
             case SWITCH_OPTION_OSLOCK_WAIT:
                 return sleepThread(emulator, option_time);
@@ -2723,11 +2677,7 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      * @param onEnd  gets whether a signal ended it, and gives what the call returns
      */
     final int sleepThread(Emulator<?> emulator, long millis, ToIntFunction<Boolean> onEnd) {
-        if (canWait(emulator)) {
-            return waitFor(emulator, new PollWaiter(() -> false, () -> onEnd.applyAsInt(false), millis, () -> onEnd.applyAsInt(true)));
-        }
-        waitInJava("sleep", () -> false, millis);
-        return onEnd.applyAsInt(false);
+        return waitFor(emulator, new PollWaiter(() -> false, () -> onEnd.applyAsInt(false), millis, () -> onEnd.applyAsInt(true)));
     }
 
     protected String getKernelOsType() {

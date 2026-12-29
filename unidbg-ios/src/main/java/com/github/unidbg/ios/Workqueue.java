@@ -75,10 +75,6 @@ final class Workqueue implements WorkqueueThread.WorkSource, StartFlags {
             }
             flags = StartFlags.forQos(qos, Priority.isOvercommit(priority)) | (cooperative ? WQ_FLAG_THREAD_COOPERATIVE : 0);
         }
-        if (!syscallHandler.isThreadDispatcherEnabled()) {
-            log.info("No thread runs the blocks of a global queue without the thread dispatcher: count={}, priority=0x{}, LR={}", count, Integer.toHexString(priority), emulator.getContext().getLRPointer());
-            return 0;
-        }
         for (int i = 0; i < count; i++) {
             requests.add(flags | WQ_FLAG_THREAD_NEWSPI);
         }
@@ -115,7 +111,7 @@ final class Workqueue implements WorkqueueThread.WorkSource, StartFlags {
         if (events != null || !loops.isEmpty() || count < requests.size()) {
             count++;
         }
-        while (idleThreads.size() < count && syscallHandler.isThreadDispatcherEnabled()) {
+        while (idleThreads.size() < count) {
             WorkqueueThread thread = syscallHandler.createWorkqueueThread(emulator, this, start);
             emulator.getThreadDispatcher().addThread(thread);
             thread.setSigMaskSet(new UnixSigSet(Signals.WORKER_MASK)); // not that of the thread that needs it

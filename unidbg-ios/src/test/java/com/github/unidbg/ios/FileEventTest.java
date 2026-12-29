@@ -56,11 +56,4 @@ public class FileEventTest extends AbstractNativeTest {
         }
     }
 
-    /** A call that waits does so in Java. */
-    @Test
-    public void withoutThreads() throws IOException {
-        threads = false;
-        check("file_input", "file_output", "file_changes", "directory_changes", "file_positions", "process_events");
-    }
-
 }

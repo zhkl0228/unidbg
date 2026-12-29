@@ -1119,18 +1119,6 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         files.forEach(FileIO::close);
     }
 
-    protected boolean threadDispatcherEnabled;
-
-    @Override
-    public void setEnableThreadDispatcher(boolean threadDispatcherEnabled) {
-        this.threadDispatcherEnabled = threadDispatcherEnabled;
-    }
-
-    @Override
-    public boolean isThreadDispatcherEnabled() {
-        return threadDispatcherEnabled;
-    }
-
     @Override
     public MainTask createSignalHandlerTask(Emulator<?> emulator, int sig) {
         return null;

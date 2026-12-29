@@ -78,4 +78,9 @@ public class NetworkTest extends NativeLibraryTest {
         checkAndroid16(111, "list_of_library");
     }
 
+    @Test
+    public void waitsInVain() throws IOException {
+        check(11111, "waits_in_vain");
+    }
+
 }

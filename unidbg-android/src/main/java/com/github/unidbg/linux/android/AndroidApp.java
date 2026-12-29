@@ -123,7 +123,6 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
             }
             AndroidEmulator emulator = is64Bit ? createEmulator64() : createEmulator32();
             emulator.getMemory().setLibraryResolver(new AndroidResolver(sdk));
-            emulator.getSyscallHandler().setEnableThreadDispatcher(true);
             if (uid == null) {
                 uid = isApk ? APP_UID : 0;
             }

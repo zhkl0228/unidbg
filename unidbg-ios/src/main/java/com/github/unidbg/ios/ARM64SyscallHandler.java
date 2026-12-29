@@ -1284,14 +1284,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     }
 
     /**
-     * Without threads that take turns none can give the lock away, so it is taken.
-     */
-    private static int takeWithoutWaiting(Emulator<?> emulator, String call, Pointer lock) {
-        log.warn("{} takes {} that another thread has: no other thread runs meanwhile, LR={}", call, lock, emulator.getContext().getLRPointer());
-        return 0;
-    }
-
-    /**
      * Waits for a contended mutex: its count of requests with the own one, and how many of them are done.
      */
     private int psynch_mutexwait(Emulator<?> emulator) {
@@ -1301,9 +1293,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         int flags = context.getIntArg(4);
         if (log.isDebugEnabled()) {
             log.debug("psynch_mutexwait mutex={}, mgen=0x{}, ugen=0x{}, tid={}, flags=0x{}, LR={}", mutex, Integer.toHexString(mgen), Integer.toHexString(context.getIntArg(2)), context.getLongArg(3), Integer.toHexString(flags), context.getLRPointer());
-        }
-        if (!canWait(emulator)) {
-            return takeWithoutWaiting(emulator, "psynch_mutexwait", mutex);
         }
         return waitForGrant(emulator, locks.waitForMutex(mutex.peer, mgen, flags, getLockOwner(emulator)));
     }
@@ -1319,9 +1308,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("psynch_mutexdrop mutex={}, mgen=0x{}, ugen=0x{}, tid={}, flags=0x{}, LR={}", mutex, Integer.toHexString(context.getIntArg(1)), Integer.toHexString(ugen), context.getLongArg(3), Integer.toHexString(flags), context.getLRPointer());
         }
-        if (canWait(emulator)) {
-            locks.dropMutex(mutex.peer, ugen, flags);
-        }
+        locks.dropMutex(mutex.peer, ugen, flags);
         return 0;
     }
 
@@ -1364,10 +1351,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             log.debug("psynch_cvwait cond={}, cvlsgen=0x{}, cvugen=0x{}, mutex={}, mugen=0x{}, flags=0x{}, sec={}, nsec={}, LR={}", cond, Long.toHexString(cvlsgen), Integer.toHexString(context.getIntArg(2)),
                     mutex, Long.toHexString(mugen), Integer.toHexString(flags), sec, nsec, context.getLRPointer());
         }
-        if (!canWait(emulator)) {
-            log.warn("psynch_cvwait does not wait for {}: no other thread runs meanwhile, LR={}", cond, context.getLRPointer());
-            return -UnixEmulator.EINTR;
-        }
         if (mutex != null) {
             locks.dropMutex(mutex.peer, (int) (mugen >>> 32), flags);
         }
@@ -1383,9 +1366,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("{} rwlock={}, lgen=0x{}, ugen=0x{}, sgen=0x{}, LR={}", call, rwlock, Integer.toHexString(lgen), Integer.toHexString(context.getIntArg(2)), Integer.toHexString(sgen), context.getLRPointer());
         }
-        if (!canWait(emulator)) {
-            return takeWithoutWaiting(emulator, call, rwlock);
-        }
         return waitForGrant(emulator, locks.waitForReadWriteLock(rwlock.peer, write, lgen, sgen, getLockOwner(emulator)));
     }
 
@@ -1398,9 +1378,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("psynch_rw_unlock rwlock={}, lgen=0x{}, ugen=0x{}, sgen=0x{}, LR={}", rwlock, Integer.toHexString(lgen), Integer.toHexString(ugen), Integer.toHexString(sgen), context.getLRPointer());
         }
-        if (canWait(emulator)) {
-            locks.unlockReadWriteLock(rwlock.peer, lgen, ugen, sgen);
-        }
+        locks.unlockReadWriteLock(rwlock.peer, lgen, ugen, sgen);
         return 0;
     }
 
@@ -1451,14 +1429,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
         if (!same) {
             return 0;
-        }
-        if (!canWait(emulator)) {
-            if (waited == UL_UNFAIR_LOCK) {
-                log.warn("os_unfair_lock {} is taken from the thread with port 0x{}: no other thread runs meanwhile, LR={}", address, Long.toHexString(value | 1), context.getLRPointer());
-                return -UnixEmulator.EOWNERDEAD;
-            }
-            log.warn("ulock_wait does not wait for {}: no other thread runs meanwhile, LR={}", address, context.getLRPointer());
-            return -UnixEmulator.EINTR;
         }
         return waitForGrant(emulator, locks.waitForWord(address.peer, waited, operation, getLockOwner(emulator), nanos));
     }
@@ -1794,7 +1764,20 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     private static final int SANDBOX_ISSUE_EXTENSION = 5;
     private static final int SANDBOX_CONTAINER_EXPECTED = 67;
     private static final int SANDBOX_FILTER_PATH = 1;
+    private static final int SANDBOX_FILTER_PREFERENCE_DOMAIN = 28;
     private static final int AMFI_CHECK_DYLD_POLICY = 90; // amfi_check_dyld_policy_self
+
+    /**
+     * What an app may do outside of its container.
+     *
+     * @param filter the path of a file, or the name of a domain of preferences
+     */
+    private static boolean isAllowed(String operation, int type, String filter, String homeDirectory) {
+        if (type == SANDBOX_FILTER_PREFERENCE_DOMAIN) { // UIKit reads this one in every app, for the key of the keyboard that starts dictation
+            return "user-preference-read".equals(operation) && "com.apple.assistant.support".equals(filter);
+        }
+        return operation.startsWith("file-") && DarwinFileSystem.isIn(filter, homeDirectory);
+    }
 
     private void sandbox_ms(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
@@ -1808,11 +1791,12 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         switch (call) {
             case SANDBOX_CHECK: { // the result, the process, the operation, the type of the filter, the filter
                 Pointer operation = args.getPointer(0x10); // null to ask whether there is a sandbox
-                Pointer path = args.getInt(0x18) == SANDBOX_FILTER_PATH ? args.getPointer(0x20) : null;
+                int type = args.getInt(0x18);
+                String filter = type == SANDBOX_FILTER_PATH || type == SANDBOX_FILTER_PREFERENCE_DOMAIN ? args.getPointer(0x20).getString(0) : null;
                 if (verbose) {
-                    System.out.printf("sandbox_check operation=%s, filter=%d, path=%s from %s%n", operation == null ? null : operation.getString(0), args.getInt(0x18), path == null ? null : path.getString(0), context.getLRPointer());
+                    System.out.printf("sandbox_check operation=%s, type=%d, filter=%s from %s%n", operation == null ? null : operation.getString(0), type, filter, context.getLRPointer());
                 }
-                boolean allowed = path != null && Objects.requireNonNull(operation).getString(0).startsWith("file-") && DarwinFileSystem.isIn(path.getString(0), homeDirectory);
+                boolean allowed = filter != null && isAllowed(Objects.requireNonNull(operation).getString(0), type, filter, homeDirectory);
                 args.getPointer(0).setLong(0, isSandboxed() && !allowed ? 1 : 0);
                 break;
             }
@@ -2406,7 +2390,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             WorkloopKnote waiting = loop.takeWaiting();
             if (waiting != null) {
                 Pointer lastChange = KEventFormat.KEVENT_QOS.getPointer(changelist, nchanges - 1); // the kernel lets no other one wait
-                if (!waiting.isFor(lastChange) || nevents == 0 || !errorsOnly || count != 0 || !canWait(emulator)) {
+                if (!waiting.isFor(lastChange) || nevents == 0 || !errorsOnly || count != 0) {
                     throw new UnsupportedOperationException(msg + ", count=" + count);
                 }
                 return waitFor(emulator, new PollWaiter(waiting::isWoken, () -> 0, -1, () -> interruptWait(lastChange, eventlist)));
@@ -2544,20 +2528,16 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (call.isReady()) {
             int result = call.finish();
             if (result == Mach.MACH_SEND_TIMED_OUT || result == Mach.MACH_RCV_TIMED_OUT) {
-                yieldThread(emulator, result); // it may try again and again until another thread has done its part
+                throw new ThreadContextSwitchException().setReturnValue(result); // it may try again and again until another thread has done its part
             }
             return result;
         }
-        if (canWait(emulator)) {
-            return waitFor(emulator, new PollWaiter(call::isReady, call::finish, -1, call::interrupt) {
-                @Override
-                public boolean isEventLoop() {
-                    return call.isFromSet();
-                }
-            });
-        }
-        waitInJava("mach_msg", call::isReady, call.getTimeout());
-        return call.finish();
+        return waitFor(emulator, new PollWaiter(call::isReady, call::finish, -1, call::interrupt) {
+            @Override
+            public boolean isEventLoop() {
+                return call.isFromSet();
+            }
+        });
     }
 
     @Override
@@ -3280,8 +3260,8 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         }
         SocketIO socket = (SocketIO) file;
         byte[][] message = {control.getByteArray(0, controllen)};
-        return waitToWrite(emulator, createWriteWaiter(emulator, socket, data, flags, (rest, dontWait) -> {
-            int written = socket.sendMessage(rest, message[0], dontWait ? flags | SocketIO.MSG_DONTWAIT : flags, name, namelen);
+        return waitToWrite(emulator, createWriteWaiter(emulator, socket, data, flags, rest -> {
+            int written = socket.sendMessage(rest, message[0], flags | SocketIO.MSG_DONTWAIT, name, namelen);
             if (written >= 0) {
                 message[0] = null; // it goes with the first part of the data
             }

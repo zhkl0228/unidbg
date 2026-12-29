@@ -29,18 +29,10 @@ public class MessagesWaiter extends CallWaiter {
         this.maxCount = maxCount;
     }
 
-    private boolean blocksInJava;
     private boolean dontWait;
     private boolean waitForOne;
     private TimeSpec timeout;
     private long timeoutNanos;
-
-    /**
-     * Has the call wait in Java where no other thread of the guest runs.
-     */
-    public void setBlocksInJava() {
-        this.blocksInJava = true;
-    }
 
     public void setDontWait() {
         this.dontWait = true;
@@ -77,7 +69,7 @@ public class MessagesWaiter extends CallWaiter {
                 done = true; // the next call gets the error
                 return;
             }
-            if ((dontWait || !blocksInJava) && !file.canRead()) {
+            if (!file.canRead()) {
                 if (dontWait) {
                     end(-UnixEmulator.EAGAIN);
                 }

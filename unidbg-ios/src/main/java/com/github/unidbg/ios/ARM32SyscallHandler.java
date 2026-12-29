@@ -415,7 +415,7 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, psynch_cvbroad(emulator));
                     return;
                 case 305:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, psynch_cvwait(emulator));
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, psynch_cvwait());
                     return;
                 case 327:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, issetugid());
@@ -903,21 +903,11 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("psynch_cvbroad ocond={}", ocond);
         }
-        if (threadDispatcherEnabled) {
-            throw new ThreadContextSwitchException().setReturnValue(0);
-        }
-        return 0;
+        throw new ThreadContextSwitchException().setReturnValue(0);
     }
 
-    private int psynch_cvwait(Emulator<?> emulator) {
-        if (threadDispatcherEnabled) {
-            throw new ThreadContextSwitchException();
-        }
-
-        log.info("psynch_cvwait LR={}", emulator.getContext().getLRPointer());
-        emulator.attach().debug("psynch_cvwait");
-        emulator.getMemory().setErrno(UnixEmulator.EINTR);
-        return -1;
+    private int psynch_cvwait() {
+        throw new ThreadContextSwitchException();
     }
 
     private int close(Emulator<?> emulator) {

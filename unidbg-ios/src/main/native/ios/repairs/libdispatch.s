@@ -12,9 +12,8 @@ Llibrary:
 .set dispatch_walltime, 0x5c64
 .set dispatch_source_set_timer, 0x5cdc
 
-// A synchronous block waits for those that are on the queue before it only if other threads can run them meanwhile, which
-// LibDispatchPatcher tells: a program without the thread dispatcher would wait for good. So would one that waits for the main queue
-// from another thread, since the main thread has no run loop while the host calls a function. The block runs at once then.
+// A synchronous block waits for those that are on the queue before it. One for the main queue from another thread would do so for
+// good, since the main thread has no run loop while the host calls a function: it runs at once.
 .set _dispatch_main_q, 0x1f4c0
 .set dq_running, 0x34
 
@@ -22,20 +21,10 @@ Llibrary:
   adr x8, Llibrary + _dispatch_main_q
   cmp x0, x8
   b.eq \go
-  stp x0, x1, [sp, #-0x20]!
-  stp x2, x30, [sp, #0x10]
-  ldr x8, Lcan_wait
-  blr x8
-  mov x8, x0
-  ldp x2, x30, [sp, #0x10]
-  ldp x0, x1, [sp], #0x20
-  cbnz w8, \wait
-  b \go
+  b \wait
 .endm
 
 .org 0x3000 // where nothing is, behind the header
-Lcan_wait:
-  .quad 0 // a function in Java
 Lsync:
   wait_or_go Llibrary + 0x72f4, Llibrary + 0x72e8
 Lbarrier_sync:

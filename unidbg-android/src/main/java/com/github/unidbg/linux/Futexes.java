@@ -48,11 +48,6 @@ final class Futexes {
 
     private final AndroidSyscallHandler handler;
 
-    /**
-     * Whether the log has it that the guest waits for a thread that never runs, which it does again and again.
-     */
-    private boolean waitWarned;
-
     Futexes(AndroidSyscallHandler handler) {
         this.handler = handler;
     }
@@ -118,20 +113,7 @@ final class Futexes {
         if (uaddr.getInt(0) != val) {
             return -UnixEmulator.EAGAIN;
         }
-        if (!handler.isThreadDispatcherEnabled() && nanos == null && !waitWarned) {
-            waitWarned = true;
-            log.warn("The guest waits for another thread, which never runs because the thread dispatcher is off, see SyscallHandler.setEnableThreadDispatcher: uaddr={}, val=0x{}, LR={}", uaddr, Integer.toHexString(val), emulator.getContext().getLRPointer());
-        }
-        if (!handler.isThreadDispatcherEnabled()) {
-            return 0;
-        }
-        if (emulator.getThreadDispatcher().getRunningTask() != null) {
-            return AndroidSyscallHandler.waitFor(emulator, new FutexWaiter(uaddr, val, bits, nanos));
-        }
-        if (emulator.getThreadDispatcher().getTaskCount() > 1) {
-            throw new ThreadContextSwitchException().setReturnValue(-UnixEmulator.ETIMEDOUT);
-        }
-        return 0;
+        return AndroidSyscallHandler.waitFor(emulator, new FutexWaiter(uaddr, val, bits, nanos));
     }
 
     /**
@@ -140,8 +122,7 @@ final class Futexes {
      * @param count what the call returns
      */
     private int finish(Emulator<?> emulator, int count) {
-        boolean switches = handler.isThreadDispatcherEnabled() && emulator.getThreadDispatcher().getTaskCount() > 1 && emulator.get(Task.TASK_KEY) != null;
-        if (count > 0 || switches) {
+        if (count > 0 || emulator.getThreadDispatcher().getTaskCount() > 1) {
             throw new ThreadContextSwitchException().setReturnValue(count);
         }
         return 0;

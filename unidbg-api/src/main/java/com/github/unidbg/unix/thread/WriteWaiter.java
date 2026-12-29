@@ -19,10 +19,11 @@ public class WriteWaiter extends CallWaiter {
 
     public interface Call {
         /**
-         * @param dontWait true to write only what there is space for
+         * Writes only what there is space for.
+         *
          * @return the number of bytes written, or a negative errno
          */
-        int write(byte[] data, boolean dontWait);
+        int write(byte[] data);
     }
 
     private final LimitedFileIO file;
@@ -37,19 +38,11 @@ public class WriteWaiter extends CallWaiter {
     }
 
     private boolean dontWait;
-    private boolean blocksInJava;
     private BooleanSupplier raiseSignal;
     private IntConsumer onEnd;
 
     public void setDontWait() {
         this.dontWait = true;
-    }
-
-    /**
-     * Has the call wait in Java where no other thread of the guest runs.
-     */
-    public void setBlocksInJava() {
-        this.blocksInJava = true;
     }
 
     private boolean errorFirst;
@@ -114,7 +107,7 @@ public class WriteWaiter extends CallWaiter {
             end(0); // without the error, which the next call gets when it is still there
             return;
         }
-        int written = call.write(data, !blocksInJava);
+        int written = call.write(data);
         int errorOfWait = written == -UnixEmulator.EPIPE && noSpace ? file.takeErrorOfWait() : 0;
         if (errorOfWait != 0) {
             end(-errorOfWait);
@@ -132,7 +125,7 @@ public class WriteWaiter extends CallWaiter {
                 return;
             }
         }
-        if (!noSpace || dontWait || blocksInJava) {
+        if (!noSpace || dontWait) {
             end(noSpace ? -UnixEmulator.EAGAIN : 0);
         }
     }

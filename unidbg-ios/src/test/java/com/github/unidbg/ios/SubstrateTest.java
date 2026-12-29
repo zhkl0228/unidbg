@@ -76,7 +76,6 @@ public class SubstrateTest extends EmulatorTest<ARMEmulator<DarwinFileIO>> {
         map.put("name", getClass().getName());
         emulator.getSyscallHandler().addIOResolver(new NSUserDefaultsResolver("unidbg", map));
 
-        emulator.getSyscallHandler().setEnableThreadDispatcher(true);
         emulator.getSyscallHandler().setVerbose(false);
         emulator.getMemory().addHookListener(new SymbolResolver(emulator));
     }

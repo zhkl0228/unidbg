@@ -68,10 +68,4 @@ public class MachPortTest extends AbstractNativeTest {
         check("memory_at_addresses", "memory_of_large_blocks");
     }
 
-    @Test
-    public void withoutThreads() throws IOException {
-        threads = false;
-        check("port_rights", "port_attributes", "port_sets", "port_notifications", "message_headers", "message_contents", "message_sizes", "timer_ports");
-    }
-
 }

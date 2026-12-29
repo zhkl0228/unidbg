@@ -191,27 +191,12 @@ public class TimersTest extends NativeLibraryTest {
     }
 
     /**
-     * The signals come without the thread dispatcher too, whose threads never run.
-     */
-    @Test
-    public void withoutThreadDispatcher() throws IOException {
-        for (BackendFactory factory : TestBackends.of(true)) {
-            try (AndroidApp app = openWithoutThreads(factory)) {
-                app.load();
-                assertEquals(1111101, app.call("real_timer").intValue());
-                assertEquals(11110, app.call("real_interval").intValue());
-                assertEquals(111, app.call("pauses").intValue());
-            }
-        }
-    }
-
-    /**
      * A timer goes on after the function that sets it has returned: its signal comes in the next one.
      */
     @Test
     public void betweenCalls() throws IOException, InterruptedException {
         for (BackendFactory factory : TestBackends.of(true)) {
-            try (AndroidApp app = openWithoutThreads(factory)) {
+            try (AndroidApp app = builder("timers", "arm64-v8a", factory).open()) {
                 app.getEmulator().getThreadDispatcher().setTimeSlice(0, TimeUnit.MILLISECONDS); // for no signal to interrupt the code
                 app.load();
                 app.call("set_alarm", 20);
@@ -221,12 +206,6 @@ public class TimersTest extends NativeLibraryTest {
                 assertEquals(1, app.call("count_handled_after_call").intValue());
             }
         }
-    }
-
-    private static AndroidApp openWithoutThreads(BackendFactory factory) {
-        AndroidApp app = builder("timers", "arm64-v8a", factory).open();
-        app.getEmulator().getSyscallHandler().setEnableThreadDispatcher(false);
-        return app;
     }
 
 }

@@ -151,7 +151,6 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
         super(emulator);
         this.file = file;
         this.ipaLoader = ipaLoader;
-        emulator.getSyscallHandler().setEnableThreadDispatcher(true);
         ((DarwinSyscallHandler) emulator.getSyscallHandler()).setExitEndsCall(true);
     }
 

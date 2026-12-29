@@ -713,6 +713,39 @@ int cancelled_threads(void) {
   return 0;
 }
 
+#define LARGE 100000
+
+static void *read_slowly(void *socket) {
+  long count = 0, got;
+  while (count < LARGE && (got = read(*(int *) socket, buffer + count, 1000)) > 0) {
+    count += got;
+  }
+  return (void *) count;
+}
+
+// A socket takes what it has room for. The call waits for more of it unless it must not.
+int sent_files(void) {
+  int fd = open(PATH, O_RDWR | O_CREAT | O_TRUNC, 0600), sockets[2], unread = 0;
+  for (int i = 0; i < LARGE; i++) {
+    data[i] = i % 251;
+  }
+  CHECK(write(fd, data, LARGE) == LARGE && socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
+  pthread_t thread;
+  void *count;
+  CHECK(pthread_create(&thread, NULL, read_slowly, &sockets[1]) == 0);
+  off_t length = 0;
+  CHECK(sendfile(fd, sockets[0], 0, &length, NULL, 0) == 0 && length == LARGE);
+  CHECK(pthread_join(thread, &count) == 0 && (long) count == LARGE && !memcmp(data, buffer, LARGE));
+  CHECK(fcntl(sockets[0], F_SETFL, O_NONBLOCK) == 0);
+  length = 0;
+  FAILS(EAGAIN, sendfile(fd, sockets[0], 0, &length, NULL, 0));
+  CHECK(length > 0 && length < LARGE && ioctl(sockets[1], FIONREAD, &unread) == 0 && unread == length);
+  close(sockets[0]);
+  close(sockets[1]);
+  close(fd);
+  return unlink(PATH);
+}
+
 #ifdef MAIN
 #define SHOW(function) printf("%s %d\n", #function, function())
 
@@ -731,6 +764,7 @@ int main(void) {
   SHOW(short_waits);
   SHOW(descriptors_without_files);
   SHOW(cancelled_threads);
+  SHOW(sent_files);
   return 0;
 }
 #endif

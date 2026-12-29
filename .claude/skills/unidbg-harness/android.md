@@ -50,7 +50,7 @@ In what follows `emulator` is `app.getEmulator()`, `memory` is `emulator.getMemo
 - **The SDK level.** 64-bit code gets the system libraries of 36, Android 16, and 32-bit code those of 23, Android 6.0: the latest that there are for each. Take 23 for 64-bit code too, with `setSdk(23)` of the builder, when the target was sampled on an older device, takes another way on a newer system, or patches or reads the insides of `libc.so`. A function that Android 6.0 does not have gives `UnsupportedOperationException: libfoo.so calls <name>, which no loaded library has` there. On a device the `malloc` of Android 16 gives pointers with `0xb4` in the top byte, here it does not, as for an app with `android:allowNativeHeapPointerTagging="false"`.
 - **Dependencies.** A missing dependency is only an INFO line and the library still loads: `libfoo.so load dependency libandroid.so failed`. It matters once the target calls into it: the call fails with `UnsupportedOperationException: libfoo.so calls AAssetManager_open, which no loaded library has`. Then register the virtual module (see "Virtual modules") or load the app's own library first with `app.loadLibrary`.
 
-`AndroidApp` only puts together what can be used by itself as well: `AndroidEmulatorBuilder`, `memory.setLibraryResolver(new AndroidResolver(23))`, `emulator.createDalvikVM(apk)`, `vm.loadLibrary`, `emulator.getSyscallHandler().setEnableThreadDispatcher(true)`. An older harness that does it step by step needs no change.
+`AndroidApp` only puts together what can be used by itself as well: `AndroidEmulatorBuilder`, `memory.setLibraryResolver(new AndroidResolver(23))`, `emulator.createDalvikVM(apk)`, `vm.loadLibrary`. An older harness that does it step by step needs no change but to drop `setEnableThreadDispatcher(true)`, which is gone.
 
 ## Find and call the entry
 
@@ -395,11 +395,11 @@ public List<NetworkIF> getNetworkIFs() throws IOException {    // com.github.uni
 
 ## Threads
 
-`AndroidApp` turns the thread dispatcher on, so that the threads the target starts (`pthread_create`) run, and a `read`, `recv`, `accept`, `poll`, `select` or `epoll_wait` that waits lets the others run. A harness that makes its emulator with `AndroidEmulatorBuilder` has to do it itself, `emulator.getSyscallHandler().setEnableThreadDispatcher(true)` before the target is loaded: a run that hangs after the warning `The guest waits for another thread, which never runs because the thread dispatcher is off` lacks it.
+The threads that the target starts (`pthread_create`) run, and a `read`, `recv`, `accept`, `poll`, `select` or `epoll_wait` that waits lets the others run. To keep a thread from running that the result does not need, hook the function that starts it.
 
 Threads run one at a time: until the one that runs waits, or has run for 100 ms while others want to. A target that spins until another thread has done something thus goes on, but slowly: `emulator.getThreadDispatcher().setTimeSlice(5, TimeUnit.MILLISECONDS)` makes the turns shorter. `setTimeSlice(0, TimeUnit.MILLISECONDS)` has threads and the signals of timers wait for a system call, for a run to be the same each time.
 
-A timer of the target (`setitimer`, `alarm`, `timer_create`) sends its signal while the target runs, spinning or not, as on a device. The function of a `SIGEV_THREAD` timer runs in a thread, which needs the thread dispatcher. When a timer only checks for a debugger or reports to a server, override `setitimer(emulator)` or `timer_settime(emulator)` in the handler to return 0: it then never expires.
+A timer of the target (`setitimer`, `alarm`, `timer_create`) sends its signal while the target runs, spinning or not, as on a device. The function of a `SIGEV_THREAD` timer runs in a thread. When a timer only checks for a debugger or reports to a server, override `setitimer(emulator)` or `timer_settime(emulator)` in the handler to return 0: it then never expires.
 
 ## Virtual modules
 

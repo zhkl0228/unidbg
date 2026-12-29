@@ -23,7 +23,6 @@ import org.slf4j.LoggerFactory;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.BitSet;
-import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntConsumer;
@@ -61,14 +60,6 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
      * @return whether a handler is to run
      */
     protected abstract boolean raisePipeSignal(Emulator<?> emulator, Task thread);
-
-    /**
-     * Whether a call may let the other threads of the guest run while it waits. They all share one Java thread, so none
-     * of them runs while the call waits in Java, the one it waits for among them.
-     */
-    public final boolean canWait(Emulator<?> emulator) {
-        return threadDispatcherEnabled && emulator.getThreadDispatcher().getRunningTask() != null;
-    }
 
     /**
      * Has the thread wait, and makes its call go on once that is over.
@@ -124,25 +115,6 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     }
 
     /**
-     * Waits in Java. What makes a file ready has to come from outside: no other thread of the guest runs meanwhile.
-     *
-     * @param timeout negative to wait without a limit
-     */
-    protected static void waitInJava(Object call, BooleanSupplier ready, long timeout) {
-        if (timeout < 0 && !ready.getAsBoolean()) {
-            log.warn("{} waits without a limit, and no other thread of the guest runs meanwhile: call setEnableThreadDispatcher(true)", call);
-        }
-        long startNanos = System.nanoTime();
-        while (!ready.getAsBoolean() && (timeout < 0 || TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos) < timeout)) {
-            try {
-                TimeUnit.MILLISECONDS.sleep(1);
-            } catch (InterruptedException e) {
-                throw new IllegalStateException(e);
-            }
-        }
-    }
-
-    /**
      * @param flags those of a send or a receive, 0 for another call
      * @return whether the call fails where it would have to wait
      */
@@ -154,11 +126,8 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
      * EAGAIN, after the other threads have run: the guest may try again and again until one of them has done its part.
      */
     protected final int failWithoutWaiting(Emulator<?> emulator) {
-        if (canWait(emulator)) {
-            returnResult(emulator, -UnixEmulator.EAGAIN);
-            throw new ThreadContextSwitchException();
-        }
-        return -UnixEmulator.EAGAIN;
+        returnResult(emulator, -UnixEmulator.EAGAIN);
+        throw new ThreadContextSwitchException();
     }
 
     /**
@@ -186,21 +155,7 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
         if (isNonBlock(emulator, file, flags)) {
             return failWithoutWaiting(emulator);
         }
-        if (!canWait(emulator)) {
-            if (timeoutMillis > 0) {
-                waitInJava(file, canRead, timeoutMillis);
-                return canRead.getAsBoolean() ? call.getAsInt() : -UnixEmulator.EAGAIN;
-            }
-            return call.getAsInt();
-        }
         return waitFor(emulator, new ReadWaiter(askInThread(emulator, canRead), call, timeoutMillis, UnixEmulator.EAGAIN));
-    }
-
-    /**
-     * @return whether a write waits in Java, where the other threads of the guest do not run meanwhile
-     */
-    protected boolean writesBlockInJava(Emulator<?> emulator) {
-        return !canWait(emulator);
     }
 
     /**
@@ -210,8 +165,6 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
         WriteWaiter waiter = new WriteWaiter(file, data, call);
         if (isNonBlock(emulator, file, flags)) {
             waiter.setDontWait();
-        } else if (writesBlockInJava(emulator)) {
-            waiter.setBlocksInJava();
         }
         if (raisesPipeSignal(flags)) {
             Task thread = emulator.get(Task.TASK_KEY);
@@ -222,14 +175,14 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
 
     protected final WriteWaiter createSendWaiter(Emulator<?> emulator, LimitedFileIO file, byte[] data, int flags, Pointer dest_addr, int addrlen) {
         return createWriteWaiter(emulator, file, data, flags,
-                (rest, dontWait) -> file.sendto(rest, dontWait ? flags | getDontWaitFlag() : flags, dest_addr, addrlen));
+                rest -> file.sendto(rest, flags | getDontWaitFlag(), dest_addr, addrlen));
     }
 
     /**
      * @param onEnd gets what the write returns
      */
     protected final int waitToWrite(Emulator<?> emulator, LimitedFileIO file, byte[] data, IntConsumer onEnd) {
-        WriteWaiter waiter = createWriteWaiter(emulator, file, data, 0, file::write);
+        WriteWaiter waiter = createWriteWaiter(emulator, file, data, 0, rest -> file.write(rest, true));
         waiter.setOnEnd(onEnd);
         return waitToWrite(emulator, waiter);
     }
@@ -260,9 +213,6 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
             return ret;
         }
         StreamSocket socket = (StreamSocket) file;
-        if (!canWait(emulator)) {
-            return socket.waitForConnection() ? socket.getConnectResult() : ret;
-        }
         return waitFor(emulator, new ReadWaiter(() -> !socket.isConnecting(), socket::getConnectResult, socket.getSendTimeout(), -ret));
     }
 
@@ -270,9 +220,6 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
      * Connects to a socket of the guest that has as many connections waiting as it takes, once it accepts one.
      */
     private int waitForPlace(Emulator<?> emulator, LimitedFileIO file, IntSupplier connect) {
-        if (!canWait(emulator)) {
-            throw new IllegalStateException("Only another thread of the guest can accept a connection: call setEnableThreadDispatcher(true)");
-        }
         int[] result = {-UnixEmulator.EAGAIN};
         BooleanSupplier ready = () -> {
             if (result[0] == -UnixEmulator.EAGAIN) {
@@ -292,10 +239,6 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     protected final int waitToOpen(Emulator<?> emulator, int fd, BooleanSupplier isOpen, IntSupplier onOpen) {
         if (isOpen.getAsBoolean()) {
             return onOpen.getAsInt();
-        }
-        if (!canWait(emulator)) {
-            removeFile(fd);
-            throw new IllegalStateException("Only another thread of the guest can open the other end of the pipe, or unlock the file: call setEnableThreadDispatcher(true)");
         }
         return waitFor(emulator, new ReadWaiter(isOpen, onOpen, 0, 0) {
             @Override

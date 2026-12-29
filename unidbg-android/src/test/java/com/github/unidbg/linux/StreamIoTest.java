@@ -1,6 +1,5 @@
 package com.github.unidbg.linux;
 
-import com.github.unidbg.AndroidEmulator;
 import com.sun.jna.Platform;
 import org.junit.Test;
 
@@ -11,15 +10,8 @@ import static org.junit.Assume.assumeTrue;
 /** Pipes and connections that are full, closed or not there yet. In src/test/native/android/stream_io.c. */
 public class StreamIoTest extends NativeLibraryTest {
 
-    private boolean threads = true;
-
     public StreamIoTest() {
         super("stream_io");
-    }
-
-    @Override
-    protected void configure(AndroidEmulator emulator) {
-        emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
     }
 
     @Test
@@ -117,15 +109,6 @@ public class StreamIoTest extends NativeLibraryTest {
     @Test
     public void edges() throws IOException {
         check(0, "edges");
-    }
-
-    @Test
-    public void withoutThreadDispatcher() throws IOException {
-        threads = false;
-        for (String function : new String[]{"nonblock", "pipe_size", "pipe_broken", "tcp_unconnected", "tcp_connect", "tcp_refused",
-                "tcp_ended", "tcp_reset", "tcp_shutdown", "datagrams", "edges"}) {
-            check(0, function);
-        }
     }
 
 }

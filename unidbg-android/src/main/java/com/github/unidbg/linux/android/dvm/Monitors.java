@@ -11,7 +11,7 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
- * The monitors of objects that native code has entered. Without the thread dispatcher there is only one thread.
+ * The monitors of objects that native code has entered.
  */
 final class Monitors {
 

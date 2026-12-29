@@ -175,7 +175,7 @@ public class TcpChannel {
     }
 
     /**
-     * Waits in Java, for a call that has not waited with the thread dispatcher.
+     * Waits in Java, for code there: a call of the guest has the other threads run meanwhile.
      *
      * @param timeoutMillis 0 to wait without a limit
      * @return whether the time is up
@@ -406,7 +406,7 @@ public class TcpChannel {
      * @param timeoutMillis 0 to wait without a limit
      * @return false when the time is up
      */
-    public final boolean waitForConnection(long timeoutMillis) {
+    private boolean waitForConnection(long timeoutMillis) {
         try {
             long startNanos = System.nanoTime();
             while (isConnecting()) {
@@ -539,15 +539,15 @@ public class TcpChannel {
     }
 
     /**
-     * Waits in Java until {@link #canRead(int)}.
+     * Waits in Java until {@link #canRead()}.
      *
      * @param timeoutMillis 0 for no limit
      * @return false when the time was up before
      */
-    public final boolean waitForInput(int count, long timeoutMillis) {
+    private boolean waitForInput(long timeoutMillis) {
         try {
             long startNanos = System.nanoTime();
-            while (!canRead(count)) {
+            while (!canRead()) {
                 int operation = state == State.CONNECTING ? SelectionKey.OP_CONNECT : SelectionKey.OP_READ;
                 if (waitTimesOut(operation, startNanos, timeoutMillis)) {
                     return false;
@@ -567,7 +567,7 @@ public class TcpChannel {
         if (state == State.LISTENING) {
             return -UnixEmulator.ENOTCONN;
         }
-        if (!canRead() && (dontWait || !waitForInput(1, timeoutMillis))) {
+        if (!canRead() && (dontWait || !waitForInput(timeoutMillis))) {
             return -UnixEmulator.EAGAIN;
         }
         if (input.available() == 0) {

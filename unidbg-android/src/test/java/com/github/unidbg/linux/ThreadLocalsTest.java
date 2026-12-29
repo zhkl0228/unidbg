@@ -75,7 +75,6 @@ public class ThreadLocalsTest extends NativeLibraryTest {
                 AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
                 try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
                     emulator.getMemory().setLibraryResolver(new AndroidResolver(23));
-                    emulator.getSyscallHandler().setEnableThreadDispatcher(true);
                     check.check(emulator, "src/test/native/android/libs/" + (is64Bit ? "arm64-v8a/" : "armeabi-v7a/"));
                 }
             }

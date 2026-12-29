@@ -67,15 +67,11 @@ abstract class StreamFileIO extends NamelessFileIO implements LimitedFileIO, KEv
     }
 
     /**
-     * For a read that did not wait, as it only does with the thread dispatcher.
+     * For a read, whose call has waited until there is something.
      */
     protected final void checkInput() {
-        checkInput(canRead());
-    }
-
-    protected static void checkInput(boolean canRead) {
-        if (!canRead) {
-            throw new IllegalStateException("Nothing to read yet, and only another thread of the guest can write: call setEnableThreadDispatcher(true)");
+        if (!canRead()) {
+            throw new IllegalStateException("Nothing to read yet: " + this);
         }
     }
 

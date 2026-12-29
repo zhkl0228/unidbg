@@ -65,11 +65,6 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     }
 
     @Override
-    public boolean waitForConnection() {
-        return channel.waitForConnection(getSendTimeout());
-    }
-
-    @Override
     public int getConnectResult() {
         return channel.getConnectResult();
     }
@@ -282,11 +277,6 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     @Override
     protected boolean canRead(int count) {
         return channel.canRead(count);
-    }
-
-    @Override
-    protected void waitForInput(int count) {
-        channel.waitForInput(count, getReceiveTimeout());
     }
 
     @Override

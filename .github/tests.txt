@@ -16,7 +16,7 @@ Android16Test BlockingIoTest CpuFeaturesTest DlfcnTest DnsTest DynamicLibrariesT
 FileCallsTest FileEventsTest FileLocksTest FileSystemTest FilesTest FutexTest LinksTest LocalSocketsTest MadviseTest MmapAddressTest
 NetworkInterfaceTest NetworkTest OverlappingSegmentsTest PreemptionTest ProcessCallsTest ProcessFilesTest ProcessMapsTest ProgramsTest
 RegisterSymbolTest RelocationsTest SeccompTest SharedMappingTest SignalsTest SocketsTest StreamIoTest SystemPropertyTest TcpResetTest
-ThreadLocalsTest ThreadStacksTest TimersTest UdpTest WithoutThreadsTest
+ThreadLocalsTest ThreadStacksTest TimersTest UdpTest
 
 # com.github.unidbg.linux.android
 AndroidAppTest

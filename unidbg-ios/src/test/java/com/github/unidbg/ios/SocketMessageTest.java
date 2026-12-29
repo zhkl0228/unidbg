@@ -33,11 +33,4 @@ public class SocketMessageTest extends AbstractNativeTest {
         check("tcp_waits_for_all", "tcp_waits_for_nothing");
     }
 
-    @Test
-    public void withoutThreads() throws IOException {
-        threads = false;
-        check("files_on_stream", "files_with_datagrams", "files_on_their_way", "files_refused", "files_without_room", "flags_of_messages",
-                "tcp_waits_for_nothing");
-    }
-
 }

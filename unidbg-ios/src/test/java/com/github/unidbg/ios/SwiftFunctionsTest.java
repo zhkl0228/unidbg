@@ -1,6 +1,5 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.ios.ipa.SymbolResolver;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -12,11 +11,6 @@ public class SwiftFunctionsTest extends AbstractNativeTest {
 
     public SwiftFunctionsTest() {
         super("libswift_functions.dylib");
-    }
-
-    @Override
-    void prepare(DarwinApp app) {
-        app.getEmulator().getMemory().addHookListener(new SymbolResolver(app.getEmulator()));
     }
 
     @Test

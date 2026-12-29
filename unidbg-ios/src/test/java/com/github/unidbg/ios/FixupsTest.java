@@ -7,7 +7,6 @@ import com.github.unidbg.arm.Arm64Hook;
 import com.github.unidbg.arm.HookStatus;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.file.ios.DarwinFileIO;
-import com.github.unidbg.hook.HookListener;
 import com.github.unidbg.memory.Memory;
 import org.junit.Test;
 
@@ -140,7 +139,6 @@ public class FixupsTest {
     @Test
     public void threadLocals() throws IOException {
         check(library -> {
-            emulator.getSyscallHandler().setEnableThreadDispatcher(true);
             Module module = load(library);
             assertEquals("the initial values, in each thread", 15020603, call(module, "_thread_locals"));
             assertEquals("a new thread starts with them again", 15020706, call(module, "_thread_locals"));

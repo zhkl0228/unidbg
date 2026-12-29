@@ -28,7 +28,6 @@ import com.github.unidbg.linux.file.DriverFileIO;
 import com.github.unidbg.linux.file.EpollFD;
 import com.github.unidbg.linux.file.EventFD;
 import com.github.unidbg.linux.file.FifoFileIO;
-import com.github.unidbg.linux.file.InetSocketIO;
 import com.github.unidbg.linux.file.LocalAndroidUdpSocket;
 import com.github.unidbg.linux.file.LinkFileIO;
 import com.github.unidbg.linux.file.LocalSocket;
@@ -86,7 +85,6 @@ import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
 import com.github.unidbg.spi.SyscallHandler;
 import com.github.unidbg.thread.MainTask;
-import com.github.unidbg.thread.RunnableTask;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.thread.ThreadDispatcher;
@@ -116,7 +114,6 @@ import unicorn.ArmConst;
 import unicorn.UnicornConst;
 
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.Inet4Address;
@@ -141,7 +138,6 @@ import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.IntUnaryOperator;
 import java.util.function.LongSupplier;
-import java.util.stream.IntStream;
 
 public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<AndroidFileIO> implements SyscallHandler<AndroidFileIO> {
 
@@ -757,7 +753,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (ready.getAsBoolean() || waitMillis == 0) {
             return take.getAsInt();
         }
-        if (canWait(emulator) && (waitMillis > 0 || emulator.getThreadDispatcher().getTaskCount() > 1 || signals.getTimers().isRunning())) { // else none can come
+        if (waitMillis > 0 || emulator.getThreadDispatcher().getTaskCount() > 1 || signals.getTimers().isRunning()) { // else none can come
             emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new SignalWaiter(sigSet, ready, take, waitMillis));
             throw new ThreadContextSwitchException();
         }
@@ -834,12 +830,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     /**
-     * Without the thread dispatcher the guest gets the ids of threads that never run.
-     *
      * @param tid 0 for the main thread
      */
     private boolean isThread(Emulator<?> emulator, int tid) {
-        return emulator.getThreadDispatcher().getTask(tid) != null || !threadDispatcherEnabled && tid > emulator.getPid() && tid <= threadId;
+        return emulator.getThreadDispatcher().getTask(tid) != null;
     }
 
     private static final int TIMER_ABSTIME = 1;
@@ -1649,7 +1643,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (!isThread(emulator, tid)) {
             return -UnixEmulator.ESRCH;
         }
-        if (sig == 0 || !threadDispatcherEnabled) { // 0 only checks that the thread is there
+        if (sig == 0) { // only checks that the thread is there
             return 0;
         }
         Signals signals = getSignals(emulator);
@@ -1713,22 +1707,11 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     /**
-     * Also without the thread dispatcher the signal of a timer ends the wait.
-     *
      * @param rem gets the time that is left when a signal comes, null for none
      */
     private int sleep(Emulator<?> emulator, long nanos, Pointer rem) {
-        RunnableTask runningTask = emulator.getThreadDispatcher().getRunningTask();
-        if (runningTask != null && (threadDispatcherEnabled || getSignals(emulator).getTimers().isRunning())) {
-            runningTask.setWaiter(emulator, new NanoSleepWaiter(emulator, rem, nanos));
-            throw new ThreadContextSwitchException().setReturnValue(0);
-        }
-        try {
-            TimeUnit.NANOSECONDS.sleep(nanos);
-        } catch (InterruptedException e) {
-            throw new IllegalStateException(e);
-        }
-        return 0;
+        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new NanoSleepWaiter(emulator, rem, nanos));
+        throw new ThreadContextSwitchException().setReturnValue(0);
     }
 
     /**
@@ -1804,11 +1787,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return (flags & SocketIO.MSG_NOSIGNAL) == 0;
     }
 
-    @Override
-    protected final boolean writesBlockInJava(Emulator<?> emulator) {
-        return super.writesBlockInJava(emulator) || childProcesses.isChild(emulator); // the parent of a child does not run
-    }
-
     static long toMillis(TimeSpec timeout) {
         return timeout == null ? -1 : timeout.toMillis();
     }
@@ -1826,22 +1804,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (!selection.isOpen()) {
             return -UnixEmulator.EBADF;
         }
-        if (canWait(emulator)) {
-            return waitForFiles(emulator, selection::isReady, selection::finish, waitMillis, sigmask);
-        }
-        // Nothing makes the other files ready while the call waits: a second is long enough for them
-        boolean mayChange = selection.files().anyMatch(this::mayStayUnready) || waitMillis >= 0 && waitMillis < 1000;
-        waitInJava(call, selection::isReady, mayChange ? waitMillis : 1000);
-        return selection.finish();
-    }
-
-    /**
-     * Such a file is not taken for ready where no other thread of the guest runs: what makes it ready comes from outside,
-     * and may never come.
-     */
-    private boolean mayStayUnready(int fd) {
-        AndroidFileIO file = fdMap.get(fd);
-        return file instanceof InetSocketIO || file instanceof TimerFD || file instanceof SignalFD;
+        return waitForFiles(emulator, selection::isReady, selection::finish, waitMillis, sigmask);
     }
 
     /**
@@ -1950,32 +1913,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      * @param waitMillis negative to wait without a limit
      */
     final int poll(Emulator<?> emulator, Pointer fds, int nfds, long waitMillis, Pointer sigmask) {
-        if (canWait(emulator)) {
-            return waitForFiles(emulator, () -> pollFiles(fds, nfds) > 0, () -> pollFiles(fds, nfds), waitMillis, sigmask);
-        }
-        if (IntStream.range(0, nfds).map(i -> fds.getInt(i * 8L)).anyMatch(this::mayStayUnready)) {
-            waitInJava("poll", () -> pollFiles(fds, nfds) > 0, waitMillis);
-            return pollFiles(fds, nfds);
-        }
-        return pollWithoutAsking(fds, nfds);
-    }
-
-    /**
-     * Takes each file for ready: nothing would change while the call waits.
-     */
-    private static int pollWithoutAsking(Pointer fds, int nfds) {
-        int count = 0;
-        for (int i = 0; i < nfds; i++) {
-            Pointer pollfd = fds.share(i * 8L);
-            boolean ignored = pollfd.getInt(0) < 0;
-            short events = pollfd.getShort(4); // requested events
-            int revents = (events & AndroidFileIO.POLLOUT) != 0 ? AndroidFileIO.POLLOUT : events & AndroidFileIO.POLLIN;
-            pollfd.setShort(6, (short) (ignored ? 0 : revents)); // returned events
-            if (!ignored) {
-                count++;
-            }
-        }
-        return count;
+        return waitForFiles(emulator, () -> pollFiles(fds, nfds) > 0, () -> pollFiles(fds, nfds), waitMillis, sigmask);
     }
 
     final int epoll_create1(Emulator<?> emulator, int flags) {
@@ -2032,10 +1970,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
         if (epoll == null) {
             return -UnixEmulator.EBADF;
-        }
-        if (!canWait(emulator)) {
-            waitInJava(epoll, epoll::canRead, timeout);
-            return epoll.getEvents(events, maxevents);
         }
         return waitForFiles(emulator, epoll::canRead, () -> epoll.getEvents(events, maxevents), timeout, sigmask);
     }
@@ -2879,12 +2813,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("clone child_stack={}, thread_id={}, pid={}, tls={}, ctid={}, flags={}, LR={}", child_stack, threadId, pid, tls, ctid, cloneFlags(flags), emulator.getContext().getLRPointer());
         }
-        if (threadDispatcherEnabled) {
-            scheduling.inherit(emulator, threadId);
-            processOptions.inherit(emulator, threadId);
-            emulator.getThreadDispatcher().addThread(new ClonedThread(emulator, threadId, child_stack,
-                    (flags & CLONE_SETTLS) == 0 ? null : tls, (flags & CLONE_CHILD_CLEARTID) == 0 ? null : ctid));
-        }
+        scheduling.inherit(emulator, threadId);
+        processOptions.inherit(emulator, threadId);
+        emulator.getThreadDispatcher().addThread(new ClonedThread(emulator, threadId, child_stack,
+                (flags & CLONE_SETTLS) == 0 ? null : tls, (flags & CLONE_CHILD_CLEARTID) == 0 ? null : ctid));
         setThreadId(flags, threadId, pid, ctid);
         return threadId;
     }
@@ -2914,7 +2846,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         RegisterContext context = emulator.getContext();
         int flags = context.getIntArg(0);
         UnidbgPointer child_stack = context.getPointerArg(1);
-        List<String> list = cloneFlags(flags);
         int threadId = createThreadId(emulator);
 
         UnidbgPointer fn = child_stack.getPointer(0);
@@ -2922,44 +2853,36 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         UnidbgPointer arg = child_stack.getPointer(0);
         child_stack = child_stack.share(emulator.getPointerSize(), 0);
 
-        if (threadDispatcherEnabled) {
-            if (emulator.is64Bit()) { // KitKatThread is of ARM32
-                throw new UnsupportedOperationException();
-            }
-            if (verbose) {
-                System.out.printf("pthread_clone fn=%s%n", fn);
-            }
-            scheduling.inherit(emulator, threadId);
-            processOptions.inherit(emulator, threadId);
-            emulator.getThreadDispatcher().addThread(new KitKatThread(threadId, emulator.getReturnAddress(), child_stack, fn, arg));
-            return threadId;
+        if (emulator.is64Bit()) { // KitKatThread is of ARM32
+            throw new UnsupportedOperationException();
         }
-
-        log.info("pthread_clone child_stack={}, thread_id={}, fn={}, arg={}, flags={}", child_stack, threadId, fn, arg, list);
-        if (LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
-            emulator.attach().debug("pthread_clone thread_id=" + threadId + ", fn=" + fn);
+        if (log.isDebugEnabled()) {
+            log.debug("pthread_clone child_stack={}, thread_id={}, fn={}, arg={}, flags={}", child_stack, threadId, fn, arg, cloneFlags(flags));
         }
+        if (verbose) {
+            System.out.printf("pthread_clone fn=%s%n", fn);
+        }
+        scheduling.inherit(emulator, threadId);
+        processOptions.inherit(emulator, threadId);
+        emulator.getThreadDispatcher().addThread(new KitKatThread(threadId, emulator.getReturnAddress(), child_stack, fn, arg));
         return threadId;
     }
 
     protected final int bionic_clone(Emulator<?> emulator, int flags, UnidbgPointer child_stack, Pointer pid, UnidbgPointer tls, Pointer ctid, UnidbgPointer fn, UnidbgPointer arg) {
-        List<String> list = cloneFlags(flags);
         int threadId = createThreadId(emulator);
         if (log.isDebugEnabled()) {
-            log.debug("bionic_clone child_stack={}, thread_id={}, pid={}, tls={}, ctid={}, fn={}, arg={}, flags={}", child_stack, threadId, pid, tls, ctid, fn, arg, list);
+            log.debug("bionic_clone child_stack={}, thread_id={}, pid={}, tls={}, ctid={}, fn={}, arg={}, flags={}", child_stack, threadId, pid, tls, ctid, fn, arg, cloneFlags(flags));
         }
-        if (threadDispatcherEnabled) {
-            if (verbose) {
-                System.out.printf("bionic_clone fn=%s, LR=%s%n", fn, emulator.getContext().getLRPointer());
-            }
-            scheduling.inherit(emulator, threadId);
-            processOptions.inherit(emulator, threadId);
-            UnidbgPointer stack = child_stack.share(2L * emulator.getPointerSize(), 0); // from which __bionic_clone takes fn and arg
-            Pointer cleared = (flags & CLONE_CHILD_CLEARTID) == 0 ? null : ctid;
-            emulator.getThreadDispatcher().addThread(getSdk() == BionicLinker.SDK ?
-                    new BaklavaThread(emulator, fn, arg, cleared, threadId, stack, tls) :
-                    new MarshmallowThread(emulator, fn, arg, cleared, threadId, stack));
+        if (verbose) {
+            System.out.printf("bionic_clone fn=%s, LR=%s%n", fn, emulator.getContext().getLRPointer());
         }
+        scheduling.inherit(emulator, threadId);
+        processOptions.inherit(emulator, threadId);
+        UnidbgPointer stack = child_stack.share(2L * emulator.getPointerSize(), 0); // from which __bionic_clone takes fn and arg
+        Pointer cleared = (flags & CLONE_CHILD_CLEARTID) == 0 ? null : ctid;
+        emulator.getThreadDispatcher().addThread(getSdk() == BionicLinker.SDK ?
+                new BaklavaThread(emulator, fn, arg, cleared, threadId, stack, tls) :
+                new MarshmallowThread(emulator, fn, arg, cleared, threadId, stack));
         setThreadId(flags, threadId, pid, ctid);
         return threadId;
     }
@@ -3213,7 +3136,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         Pointer name = message.getName();
         int nameLength = message.getNameLength();
         return createWriteWaiter(emulator, file, data, flags,
-                (rest, dontWait) -> error == 0 ? socket.sendMessage(rest, ancillary, dontWait ? flags | SocketIO.MSG_DONTWAIT : flags, name, nameLength) : error);
+                rest -> error == 0 ? socket.sendMessage(rest, ancillary, flags | SocketIO.MSG_DONTWAIT, name, nameLength) : error);
     }
 
     private static byte[] getMessageData(SocketIO socket, MessageHeader message) {
@@ -3268,14 +3191,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (waiter.canDispatch()) {
             return waiter.getResult();
         }
-        if (canWait(emulator)) {
-            return waitFor(emulator, waiter);
-        }
-        if (socket instanceof LocalSocket && socket.getReceiveTimeout() == 0) {
-            throw new IllegalStateException("Not all is there yet, and only another thread of the guest can write: call setEnableThreadDispatcher(true)");
-        }
-        waitInJava("A receive with MSG_WAITALL", waiter::canDispatch, -1);
-        return waiter.getResult();
+        return waitFor(emulator, waiter);
     }
 
     private static final int MAX_MESSAGES = 1024; // UIO_MAXIOV
@@ -3360,9 +3276,6 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
         if (timeout != null) {
             waiter.setTimeout(timeout);
-        }
-        if (!canWait(emulator)) {
-            waiter.setBlocksInJava();
         }
         if (!waiter.canDispatch()) {
             return waitFor(emulator, waiter);
@@ -3460,11 +3373,11 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     /**
-     * @return whether there is a clock of the number: that of the time of day, one that counts from the start, or one that goes
-     * while code of the guest runs
+     * @return whether there is no clock of the number: neither that of the time of day, nor one that counts from the start, nor
+     * one that goes while code of the guest runs
      */
-    private boolean isClock(Emulator<?> emulator, int clk_id) {
-        return clk_id < 0 ? getRunClock(emulator, clk_id) != null : clk_id <= CLOCK_TAI && clk_id != CLOCK_SGI_CYCLE;
+    private boolean isUnknownClock(Emulator<?> emulator, int clk_id) {
+        return clk_id < 0 ? getRunClock(emulator, clk_id) == null : clk_id > CLOCK_TAI || clk_id == CLOCK_SGI_CYCLE;
     }
 
     /**
@@ -3474,7 +3387,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     private int clock_getres(Emulator<?> emulator, Arguments arguments) {
         int clk_id = arguments.getInt(0);
-        if (!isClock(emulator, clk_id)) {
+        if (isUnknownClock(emulator, clk_id)) {
             return -UnixEmulator.EINVAL;
         }
         TimeSpec resolution = TimeSpec.createTimeSpec(emulator, arguments.getOptionalPointer(1));
@@ -3491,7 +3404,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     protected final int clock_gettime(Emulator<?> emulator, int clk_id, Pointer tp) {
-        if (!isClock(emulator, clk_id)) {
+        if (isUnknownClock(emulator, clk_id)) {
             return -UnixEmulator.EINVAL;
         }
         long offset = getClockNanos(emulator, clk_id);

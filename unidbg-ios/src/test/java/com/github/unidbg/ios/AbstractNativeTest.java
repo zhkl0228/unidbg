@@ -29,7 +29,6 @@ abstract class AbstractNativeTest {
     }
 
     String libraryName;
-    boolean threads = true;
     String loadedBefore; // another library
     String systemVersion = "7.1.2";
     DarwinResolver libraryResolver = new DarwinResolver();
@@ -73,7 +72,6 @@ abstract class AbstractNativeTest {
         configure(builder, factory);
         DarwinApp app = builder.open();
         app.getEmulator().getMemory().setLibraryResolver(libraryResolver);
-        app.getEmulator().getSyscallHandler().setEnableThreadDispatcher(threads);
         app.setSystemVersion(systemVersion);
         if (files != null) {
             app.addIOResolver(files);

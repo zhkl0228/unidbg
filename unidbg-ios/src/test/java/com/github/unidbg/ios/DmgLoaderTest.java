@@ -56,7 +56,6 @@ public class DmgLoaderTest implements EmulatorConfigurator, ModuleListener {
 
     @Override
     public void configure(Emulator<DarwinFileIO> emulator, String executableBundlePath, File rootDir, String bundleIdentifier) {
-        emulator.getSyscallHandler().setEnableThreadDispatcher(true);
         emulator.getSyscallHandler().setVerbose(false);
         emulator.getMemory().addModuleListener(this);
     }

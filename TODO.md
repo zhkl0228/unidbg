@@ -5,8 +5,11 @@ take out what gets done, and add what a change leaves open.
 
 ## unidbg-api
 
-- Without the thread dispatcher a thread of the guest never runs, so a call that waits for one waits for good. This
-  includes `pthread_join`. On Android the log warns of it.
+- Frida should run in the emulator, on Android and on iOS: its gadget loaded beside the target, with a script or as a server
+  that the tools on the host connect to. Nobody has tried it yet. It needs what is used here least: threads that wait for each
+  other with timers and polls, code that is written while it runs (`Interceptor` patches functions in place, `Stalker` copies
+  them), and what `/proc/self/maps`, the linker or dyld tell of the loaded libraries. `frida-server` attaches to other
+  processes with `ptrace` or Mach ports, which there are none of, so the gadget comes first.
 - A handler that `emulateSignal` runs gets no context and has a stack of its own.
 - A handler of a signal that goes on with a stack of its own above the one that it interrupted, and is preempted there, is
   taken for one that has left by `siglongjmp`.
@@ -23,7 +26,6 @@ take out what gets done, and add what a change leaves open.
 
 - `clock_gettime` fails with `EINVAL` for the clock of a file, and `clock_nanosleep` with `EOPNOTSUPP` for one that counts the
   time a thread runs, where Linux has both.
-- Without the thread dispatcher the signal mask of `ppoll`, `pselect6` and `epoll_pwait` has no effect.
 - `epoll_ctl` throws with events like `EPOLLEXCLUSIVE`, and with `EPOLLET` for a file that is not a pipe, a socket or one
   of `eventfd`, `timerfd` and `signalfd`. `EPOLLPRI` is accepted and never reported.
 - `select` and `pselect6` report nothing for `exceptfds`: there is no out-of-band data.
@@ -52,9 +54,6 @@ take out what gets done, and add what a change leaves open.
 - `/proc/self/maps` has neither the linker nor `[vdso]`, nor what ART maps, none of which is there.
 - The link in `/proc/self/fd` leads to one of the names of a file that has several, not always to that it was opened with.
 - On Windows a directory cannot be renamed while the guest has a file in it open, `rename` throws then.
-- Without the thread dispatcher `poll` and `ppoll` report every file as ready and `select` ignores its timeout, unless a
-  TCP or UDP socket, a `timerfd` or a `signalfd` is among the files.
-- Without the thread dispatcher a signal that `tgkill` sends, which is what `raise` does, is lost.
 - The stack of a signal handler has no frame record and no trampoline with `rt_sigreturn`, so an unwinder ends at the handler.
   `sigaltstack` fails with `EINVAL` for `SS_AUTODISARM`, and the log warns of it.
 - In 32-bit code the undefined instructions that Linux takes for breakpoints (`e7f001f0`, `de01`, `f7f0a000`) send `SIGILL`
@@ -223,10 +222,9 @@ the SDK. A symbol that is missing is 0, so its use jumps there or reads from it.
 
 ### Libdispatch and system services
 
-- Without the thread dispatcher no thread runs the blocks of a global queue. With it nothing limits how many threads there
-  are at a time: the kernel has a limit.
-- `dispatch_sync` waits for what is on the queue before it only with the thread dispatcher, and never on the main queue, whose
-  blocks nobody runs while the harness waits for a function. A workload loop is a serial queue.
+- Nothing limits how many threads run the blocks of the global queues at a time: the kernel has a limit.
+- `dispatch_sync` never waits for what is on the main queue before it, whose blocks nobody runs while the harness waits for a
+  function. A workload loop is a serial queue.
 - `EVFILT_VNODE` only tells of what the guest does to a file, not of what the host does. For messages, of UDP or `AF_UNIX`,
   the low water mark of `NOTE_LOWAT` is ignored. A kqueue never tells of the end of the standard input, and a poll always
   tells that there is some.

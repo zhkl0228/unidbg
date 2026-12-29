@@ -22,6 +22,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -186,6 +187,20 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         } catch (InterruptedException e) {
             throw new IllegalStateException("Interrupted while all tasks wait", e);
         }
+    }
+
+    private static final long LONG_WAIT_NANOS = TimeUnit.SECONDS.toNanos(10);
+
+    /**
+     * Threads that wait for each other look like a call that takes long.
+     */
+    private void warnOfLongWait() {
+        StringJoiner tasks = new StringJoiner(", ");
+        for (Task task : taskList) {
+            Waiter waiter = task.getWaiter();
+            tasks.add(task + (task.getSuspensions() > 0 ? " is suspended" : waiter == null ? " waits" : " waits with " + waiter.getClass().getName()));
+        }
+        log.warn("No thread has run for {} seconds. If they wait for each other, the function that Java has called never returns: {}", TimeUnit.NANOSECONDS.toSeconds(LONG_WAIT_NANOS), tasks);
     }
 
     /**
@@ -554,6 +569,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             long start = System.currentTimeMillis();
             long lastRuns = runs;
             long lastRunNanos = System.nanoTime();
+            boolean longWaitTold = main == null; // then the caller has set a limit, or wants all of the threads to end
             while (true) {
                 if (taskList.isEmpty()) {
                     return null; // the last thread ended in an earlier run
@@ -636,7 +652,12 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 }
 
                 if (runs == lastRuns) {
-                    idle(System.nanoTime() - lastRunNanos);
+                    long idleNanos = System.nanoTime() - lastRunNanos;
+                    if (!longWaitTold && idleNanos > LONG_WAIT_NANOS) {
+                        longWaitTold = true;
+                        warnOfLongWait();
+                    }
+                    idle(idleNanos);
                 } else {
                     lastRuns = runs;
                     lastRunNanos = System.nanoTime();

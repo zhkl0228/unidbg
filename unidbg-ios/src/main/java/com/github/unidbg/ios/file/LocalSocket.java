@@ -435,9 +435,6 @@ public final class LocalSocket extends SocketIO {
 
     @Override
     public SocketIO accept(Pointer addr, Pointer addrlen) {
-        if (!canAccept()) { // it did not wait, as it only does with the thread dispatcher
-            throw new IllegalStateException("No connection yet, and only another thread of the guest can make one: call setEnableThreadDispatcher(true)");
-        }
         LocalSocket connection = connections.poll();
         if (connection == null) {
             return null;
