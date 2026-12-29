@@ -19,6 +19,11 @@ public class ThreadStacksTest extends AbstractNativeTest {
     }
 
     @Test
+    public void frames() throws IOException {
+        check("frames");
+    }
+
+    @Test
     public void many() throws IOException {
         check("many", "one_after_another");
     }

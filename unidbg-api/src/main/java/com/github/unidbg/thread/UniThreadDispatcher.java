@@ -171,15 +171,18 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     private static final long SPIN_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
 
     /**
-     * Does not keep the processor busy while all tasks wait, once that takes longer than a moment.
+     * Does not keep the processor busy while all tasks wait, once that takes longer than a moment, and does not flood the log,
+     * which has a line for each task that waits.
      */
     private static void idle(long idleNanos) {
-        if (idleNanos < SPIN_NANOS) {
-            Thread.yield();
-            return;
-        }
         try {
-            TimeUnit.MILLISECONDS.sleep(1);
+            if (log.isDebugEnabled()) {
+                TimeUnit.SECONDS.sleep(1);
+            } else if (idleNanos < SPIN_NANOS) {
+                Thread.yield();
+            } else {
+                TimeUnit.MILLISECONDS.sleep(1);
+            }
         } catch (InterruptedException e) {
             throw new IllegalStateException("Interrupted while all tasks wait", e);
         }
@@ -637,13 +640,6 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 } else {
                     lastRuns = runs;
                     lastRunNanos = System.nanoTime();
-                }
-
-                if (log.isDebugEnabled()) {
-                    try {
-                        TimeUnit.SECONDS.sleep(1);
-                    } catch (InterruptedException ignored) {
-                    }
                 }
             }
         } finally {

@@ -66,6 +66,7 @@ public class BsdThread extends ThreadTask {
             backend.reg_write(Arm64Const.UC_ARM64_REG_X5, flags);
             backend.reg_write(Arm64Const.UC_ARM64_REG_TPIDRRO_EL0, tsd.peer);
 
+            backend.reg_write(Arm64Const.UC_ARM64_REG_X29, 0); // the first frame
             backend.reg_write(Arm64Const.UC_ARM64_REG_SP, stack.peer);
             backend.reg_write(Arm64Const.UC_ARM64_REG_LR, until);
         }

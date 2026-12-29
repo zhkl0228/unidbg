@@ -183,6 +183,11 @@ static void test_netlink() {
               return;
           }
 
+          if (nlmp->nlmsg_type == NLMSG_DONE) {
+              close(fd);
+              return;
+          }
+
           rtmp = (struct ifaddrmsg *)NLMSG_DATA(nlmp);
           rtatp = (struct rtattr *)IFA_RTA(rtmp);
 

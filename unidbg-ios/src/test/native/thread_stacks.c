@@ -60,6 +60,31 @@ API int own_stack(void) {
   return 0;
 }
 
+struct frame {
+  struct frame *next;
+  void *return_address;
+};
+
+// Gives whether the frames up to the first one are all on the stack of the thread
+static void *check_frames(void *arg) {
+  char *top = pthread_get_stackaddr_np(pthread_self());
+  char *below = (char *) &top;
+  for (struct frame *frame = __builtin_frame_address(0); frame != NULL; frame = frame->next) {
+    if ((char *) frame < below || (char *) frame >= top) {
+      return NULL;
+    }
+    below = (char *) frame;
+  }
+  return arg;
+}
+
+API int frames(void) {
+  for (int i = 1; i <= 3; i++) {
+    CHECK(run(NULL, check_frames, i) == i);
+  }
+  return 0;
+}
+
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t condition = PTHREAD_COND_INITIALIZER;
 static int waiting, ended;
