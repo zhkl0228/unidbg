@@ -47,6 +47,19 @@ public class MmapAddressTest {
     }
 
     @Test
+    public void loadAroundFixedMapping() throws Exception {
+        AndroidResolver resolver = new AndroidResolver(23);
+        try (AndroidEmulator emulator = create(resolver)) {
+            Memory memory = emulator.getMemory();
+            int page = emulator.getPageSize();
+            long base = memory.mmap(page, PROT).peer;
+            memory.mmap2(base + 4L * page, page, PROT, FIXED, -1, 0);
+            Module module = memory.load(resolver.resolveLibrary(emulator, "libm.so"), false);
+            assertTrue(module.base >= base + 5L * page);
+        }
+    }
+
+    @Test
     public void mmapAroundFixedMapping() throws Exception {
         try (AndroidEmulator emulator = create(new AndroidResolver(23))) {
             Memory memory = emulator.getMemory();

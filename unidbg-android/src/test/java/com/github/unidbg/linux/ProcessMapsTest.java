@@ -57,6 +57,17 @@ public class ProcessMapsTest extends NativeLibraryTest {
     }
 
     @Test
+    public void keptMapping() throws IOException {
+        checkBeforeAndroid16(2, "kept_mapping");
+        checkAndroid16(1111, "kept_mapping");
+    }
+
+    @Test
+    public void longerMapping() throws IOException {
+        check(1111, "longer_mapping");
+    }
+
+    @Test
     public void sharedMemory() throws IOException {
         check(11, "shared_memory");
     }
@@ -105,6 +116,12 @@ public class ProcessMapsTest extends NativeLibraryTest {
     @Test
     public void programBreak() throws IOException {
         check(1111111, "program_break");
+    }
+
+    @Test
+    public void wantedAddresses() throws IOException {
+        checkBeforeAndroid16(1121111, "wanted_addresses");
+        checkAndroid16(1111111, "wanted_addresses");
     }
 
     /**

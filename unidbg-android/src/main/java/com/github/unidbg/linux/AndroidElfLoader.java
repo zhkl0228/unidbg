@@ -494,7 +494,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             munmap(options.reservedAddress, size);
             return options.reservedAddress;
         }
-        long base = ((mmapBaseAddress - 1) / align + 1) * align;
+        long base = findMapAddress(mmapBaseAddress, align - 1, size);
         setMMapBaseAddress(base + size);
         return base;
     }
@@ -1227,6 +1227,9 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
     private static final int MAP_SHARED = 0x1;
     public static final int MAP_FIXED = 0x10;
     public static final int MAP_ANONYMOUS = 0x20;
+    private static final int MAP_FIXED_NOREPLACE = 0x100000; // which Linux 4.17 and later know
+
+    private static final long MMAP_MIN_ADDRESS = 0x8000;
 
     @Override
     public long mmap2(long start, long length, int prot, int flags, int fd, long offset) {
@@ -1249,18 +1252,22 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             return error;
         }
 
-        boolean isAligned = start % emulator.getPageSize() == 0;
+        final long wanted = start / emulator.getPageSize() * emulator.getPageSize();
+        final boolean keepsOthers = (flags & MAP_FIXED_NOREPLACE) != 0 && ((AndroidSyscallHandler) syscallHandler).getSdk() > 23;
         final long addr;
-        if ((flags & MAP_FIXED) != 0) {
-            if (!isAligned) {
+        if (keepsOthers || (flags & MAP_FIXED) != 0) {
+            if (wanted != start) {
                 return -UnixEmulator.EINVAL;
+            }
+            if (keepsOthers && !isFree(start, aligned)) {
+                return -UnixEmulator.EEXIST;
             }
             if (isMapped(start, aligned)) {
                 munmap(start, length);
             }
             addr = start;
-        } else if (file != null && start != 0 && isAligned && !isMapped(start, aligned)) {
-            addr = start; // the wanted address is free
+        } else if (wanted != 0 && isFree(Math.max(wanted, MMAP_MIN_ADDRESS), aligned)) {
+            addr = Math.max(wanted, MMAP_MIN_ADDRESS);
         } else {
             addr = allocateMapAddress(0, aligned);
             if (!hasAddresses(addr, aligned)) {

@@ -102,6 +102,20 @@ public class MadviseTest {
         });
     }
 
+    /** What the runtime of Android does with the part of the stack of the main thread that is not in use. */
+    @Test
+    public void stack() throws IOException {
+        check(true, () -> {
+            int page = emulator.getPageSize();
+            UnidbgPointer unused = UnidbgPointer.pointer(emulator, Memory.STACK_BASE - 64L * page);
+            unused.write(filled(3 * page, 0x33));
+            assertEquals(0, libc.callFunction(emulator, "madvise", unused.share(page), page, MADV_DONTNEED).intValue());
+            assertArrayEquals(filled(page, 0x33), unused.getByteArray(0, page));
+            assertArrayEquals(new byte[page], unused.getByteArray(page, page));
+            assertArrayEquals(filled(page, 0x33), unused.getByteArray(2L * page, page));
+        });
+    }
+
     /** The memory of a file has its content afterwards. */
     @Test
     public void file() throws IOException {

@@ -43,7 +43,8 @@ take out what gets done, and add what a change leaves open.
 - What `prctl` keeps, such as `PR_SET_PDEATHSIG` and `PR_SET_KEEPCAPS`, has no effect.
 - The filter for system calls that an app has since Android 8 lets all of them pass, where the one of a device ends the
   process with `SIGSYS` for those that the C library does not make.
-- `mremap` fails with `EINVAL` for the flag `MREMAP_DONTUNMAP`, and with `ENOMEM` when a mapping of a file is to grow where it is.
+- `mremap` fails with `EINVAL` for the flag `MREMAP_DONTUNMAP` when the memory is shared or that of a file, and with `ENOMEM`
+  when a mapping of a file is to grow where it is.
 - `inotify` tells of what the guest does with a file, but not of a library that is loaded, nor of what the host does.
 - When the guest deletes its working directory, `open(".")` fails, and a file that it makes there makes the directory again.
 - The permissions, the owner, the extended attributes and the number (`st_ino`) that a file has for the guest last as long as
@@ -171,6 +172,7 @@ The first four make it useful for classes that need no `Context`. 64-bit code on
 - `fstat` tells of standard output and standard error as regular files, where a device has a terminal or `/dev/null`, and
   `F_GETPATH` gives `/stdin`, `/stdout` and `/stderr` for the three.
 - `mknod` only makes named pipes and fails with `EPERM` for anything else. On the host they are empty files.
+- `mmap` does not take an address into account that it is given without `MAP_FIXED`. xnu maps there, or at the next free addresses.
 - A symbolic link without a target fails, as Linux as the host does not make one.
 - When the guest deletes its working directory, `open(".")` fails, and a file that it makes there makes the directory again.
 - `getattrlist` and `setattrlist` fail with `EINVAL` for what is not known: the text encoding, the generation and the time when a

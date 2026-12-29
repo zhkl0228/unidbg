@@ -13,6 +13,7 @@ import com.github.unidbg.hook.HookListener;
 import com.github.unidbg.memory.MMapListener;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.MemoryMap;
+import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.BaseTask;
 import com.github.unidbg.unix.SharedMappings;
@@ -230,17 +231,33 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
      */
     protected final boolean isMapped(long start, long size) {
         for (MemoryMap map : memoryMap.values()) {
-            if (start < map.base + map.size && start + size > map.base) {
+            if (overlaps(start, size, map.base, map.size)) {
                 return true;
             }
         }
         return false;
     }
 
-    private long findMapAddress(long base, long mask, long length) {
+    /**
+     * @return whether the guest can have the range: it has nothing there yet, nor has Java
+     */
+    protected final boolean isFree(long start, long size) {
+        SvcMemory svcMemory = emulator.getSvcMemory();
+        return hasAddresses(start, size) && !overlaps(start, size, svcMemory.getBase(), svcMemory.getSize()) && !overlaps(start, size, emulator.getReturnAddress(), emulator.getPageSize()) &&
+                getLayout().stream().noneMatch(map -> overlaps(start, size, map.base, map.size));
+    }
+
+    private static boolean overlaps(long start, long size, long otherStart, long otherSize) {
+        return start < otherStart + otherSize && start + size > otherStart;
+    }
+
+    /**
+     * @return the first address from the base on where so much is free
+     */
+    protected final long findMapAddress(long base, long mask, long length) {
         long addr = alignMapAddress(base, mask);
         for (MemoryMap map : memoryMap.values()) {
-            if (addr < map.base + map.size && addr + length > map.base) {
+            if (overlaps(addr, length, map.base, map.size)) {
                 addr = alignMapAddress(map.base + map.size, mask);
             }
         }

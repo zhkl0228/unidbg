@@ -140,6 +140,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
@@ -209,6 +210,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     private static final int MREMAP_MAYMOVE = 1;
     private static final int MREMAP_FIXED = 2;
+    private static final int MREMAP_DONTUNMAP = 4; // the memory moves, and the range is mapped as before, without it
 
     /**
      * AT_HWCAP, the features of the CPU that the kernel tells programs of: HWCAP_* in asm/hwcap.h of Linux. A library
@@ -232,61 +234,96 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         final int oldSize = (int) ARM.alignSize(old_size, pageSize), newSize = (int) ARM.alignSize(new_size, pageSize);
         boolean fixed = (flags & MREMAP_FIXED) != 0;
         boolean mayMove = (flags & MREMAP_MAYMOVE) != 0;
-        if ((flags & ~(MREMAP_FIXED | MREMAP_MAYMOVE)) != 0 || fixed && (!mayMove || new_address.peer % pageSize != 0) || old_address.peer % pageSize != 0 || old_size == 0 || new_size == 0) {
+        boolean keep = (flags & MREMAP_DONTUNMAP) != 0;
+        int knownFlags = MREMAP_FIXED | MREMAP_MAYMOVE | (isKernelBefore((AndroidEmulator) emulator, 5, 7) ? 0 : MREMAP_DONTUNMAP);
+        if ((flags & ~knownFlags) != 0 || (fixed || keep) && !mayMove || keep && old_size != new_size || old_address.peer % pageSize != 0 || old_size == 0 || new_size == 0) {
             return -UnixEmulator.EINVAL;
+        }
+        if (fixed && (new_address.peer % pageSize != 0 || new_address.peer < old_address.peer + oldSize && old_address.peer < new_address.peer + newSize)) {
+            return -UnixEmulator.EINVAL;
+        }
+        MemoryMap map = MappedMemory.find(emulator, old_address.peer);
+        if (map == null) {
+            log.warn("mremap of memory that is not mapped, or of the stack or the heap of brk, fails with EFAULT: old_address={}, old_size=0x{}, LR={}",
+                    old_address, Integer.toHexString(old_size), emulator.getContext().getLRPointer());
+            return -UnixEmulator.EFAULT;
         }
         if (mremapSpansProtections(emulator, old_address.peer, oldSize)) {
             return -UnixEmulator.EFAULT;
         }
+        if (keep && !map.anonymous) {
+            log.warn("mremap MREMAP_DONTUNMAP of memory that is not private and anonymous fails with EINVAL, as on Linux before 5.13: old_address={}, old_size=0x{}, LR={}, mapping: {}",
+                    old_address, Integer.toHexString(old_size), emulator.getContext().getLRPointer(), map);
+            return -UnixEmulator.EINVAL;
+        }
         Memory memory = emulator.getMemory();
-        if (!fixed && newSize <= oldSize) {
-            if (newSize < oldSize) {
-                memory.munmap(old_address.peer + newSize, oldSize - newSize);
+        if (!fixed && !keep) {
+            if (newSize <= oldSize) {
+                if (newSize < oldSize) {
+                    memory.munmap(old_address.peer + newSize, oldSize - newSize);
+                }
+                return old_address.peer;
             }
-            return old_address.peer;
+            if (growMapping(emulator, map, old_address.peer, oldSize, newSize)) {
+                return old_address.peer;
+            }
+            if (!mayMove) {
+                return -UnixEmulator.ENOMEM;
+            }
         }
-        if (!mayMove) {
-            return growMapping(emulator, old_address.peer, oldSize, newSize);
-        }
-        byte[] data = old_address.getByteArray(0, Math.min(oldSize, newSize));
-        MemoryMap map = MappedMemory.find(emulator, old_address.peer);
+        long address = memory.mmap2(fixed ? new_address.peer : 0, newSize, map.prot, AndroidElfLoader.MAP_ANONYMOUS | (fixed ? AndroidElfLoader.MAP_FIXED : 0), 0, 0);
+        UnidbgPointer moved = Objects.requireNonNull(UnidbgPointer.pointer(emulator, address));
+        forEachUsed(old_address, Math.min(oldSize, newSize), (offset, data) -> {
+            moved.write(offset, data, 0, data.length);
+            if (keep) {
+                old_address.write(offset, UNUSED, 0, data.length);
+            }
+        });
         SharedMappings.Moved shared = getSharedMappings().move(old_address.peer, old_address.peer + oldSize);
-        int prot = memory.munmap(old_address.peer, oldSize);
-        final long address;
-        if (fixed) {
-            address = memory.mmap2(new_address.peer, newSize, prot, AndroidElfLoader.MAP_ANONYMOUS | AndroidElfLoader.MAP_FIXED, 0, 0);
-        } else {
-            address = memory.mmap2(0, newSize, prot, AndroidElfLoader.MAP_ANONYMOUS, 0, 0);
+        if (!keep) {
+            memory.munmap(old_address.peer, oldSize);
         }
-        UnidbgPointer pointer = UnidbgPointer.pointer(emulator, address);
-        assert pointer != null;
-        pointer.write(0, data, 0, data.length);
-        if (map != null) {
-            ((AndroidElfLoader) memory).moveMap(map.part(old_address.peer, newSize, map.prot), address);
-        }
+        ((AndroidElfLoader) memory).moveMap(map.part(old_address.peer, newSize, map.prot), address);
         if (shared != null) {
-            shared.to(pointer.peer, newSize);
+            shared.to(address, newSize);
         }
-        return pointer.peer;
+        return address;
+    }
+
+    private static final byte[] UNUSED = new byte[0x10000];
+
+    /**
+     * Goes over the pieces of memory that have more than zeros. The guest has never used most of a large mapping, which takes no
+     * memory of the host until something writes to it, zeros as well.
+     *
+     * @param piece gets the offset and the content
+     */
+    private static void forEachUsed(UnidbgPointer memory, long size, BiConsumer<Long, byte[]> piece) {
+        for (long offset = 0; offset < size; offset += UNUSED.length) {
+            byte[] data = memory.getByteArray(offset, (int) Math.min(size - offset, UNUSED.length));
+            if (!Arrays.equals(data, data.length == UNUSED.length ? UNUSED : new byte[data.length])) {
+                piece.accept(offset, data);
+            }
+        }
     }
 
     /**
      * Makes a mapping longer where it is, when nothing is behind it. Of a file the rest would have to be read, which only a mapping
      * that moves does.
      */
-    private long growMapping(Emulator<?> emulator, long address, int oldSize, int newSize) {
-        MemoryMap map = MappedMemory.find(emulator, address);
-        boolean free = true;
+    private boolean growMapping(Emulator<?> emulator, MemoryMap map, long address, int oldSize, int newSize) {
         for (long page = address + oldSize; page < address + newSize; page += emulator.getPageSize()) {
-            free &= !MappedMemory.isMapped(emulator, page, 1);
+            if (MappedMemory.isMapped(emulator, page, 1)) {
+                return false;
+            }
         }
-        if (map == null || !free || map.file != null) {
-            return -UnixEmulator.ENOMEM;
+        if (map.file != null) {
+            return false;
         }
         AndroidElfLoader loader = (AndroidElfLoader) emulator.getMemory();
         loader.mmap2(address + oldSize, newSize - oldSize, map.prot, AndroidElfLoader.MAP_ANONYMOUS | AndroidElfLoader.MAP_FIXED, 0, 0);
         loader.moveMap(map.part(address + oldSize, newSize - oldSize, map.prot), address + oldSize);
-        return address;
+        return true;
     }
 
     /**
@@ -2284,7 +2321,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     private void discard(Emulator<?> emulator, UnidbgPointer address, long size) {
         long discarded = 0;
         StringBuilder kept = new StringBuilder();
-        for (MemoryMap map : emulator.getMemory().getMemoryMap()) {
+        for (MemoryMap map : ((AndroidElfLoader) emulator.getMemory()).getLayout()) {
             long begin = Math.max(address.peer, map.base);
             long end = Math.min(address.peer + size, map.base + map.size);
             if (begin >= end) {
@@ -2292,7 +2329,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             }
             if (map.anonymous) {
                 if (!map.reserved) {
-                    address.setMemory(begin - address.peer, end - begin, (byte) 0);
+                    UnidbgPointer memory = Objects.requireNonNull(UnidbgPointer.pointer(emulator, begin));
+                    forEachUsed(memory, end - begin, (offset, data) -> memory.write(offset, UNUSED, 0, data.length));
                 }
                 discarded += end - begin;
             } else {

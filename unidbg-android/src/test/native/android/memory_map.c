@@ -219,18 +219,74 @@ int joined_mappings() {
   return result;
 }
 
+// The function mremap of Android 4.4 takes no address.
+static char *remap(void *memory, long old_pages, long new_pages, int flags, void *address) {
+  return (char *) syscall(__NR_mremap, memory, old_pages * PAGE, new_pages * PAGE, flags, address);
+}
+
 int moved_mappings() {
   int result = 0;
   int fd = put(TMP, 4 * PAGE);
   char *memory = mmap(NULL, 2 * PAGE, PROT_READ, MAP_SHARED, fd, PAGE);
   close(fd);
   char *space = mmap(NULL, 8 * PAGE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  char *moved = mremap(memory, 2 * PAGE, 3 * PAGE, MREMAP_MAYMOVE | MREMAP_FIXED, space + PAGE);
+  char *moved = remap(memory, 2, 3, MREMAP_MAYMOVE | MREMAP_FIXED, space + PAGE);
   struct line *line = look_up(moved);
   result = result * 10 + (moved == space + PAGE && is(line, moved, 3 * PAGE, "r--s", TMP) && line->offset == PAGE);
   result = result * 10 + (find(memory) == NULL && moved[2 * PAGE] == 'd');
   munmap(space, 8 * PAGE);
   unlink(TMP);
+  return result;
+}
+
+#ifndef MREMAP_DONTUNMAP
+#define MREMAP_DONTUNMAP 4
+#endif
+
+static int fails(void *memory, long old_pages, long new_pages, int flags, void *address) {
+  errno = 0;
+  return remap(memory, old_pages, new_pages, flags, address) == MAP_FAILED ? errno : 0;
+}
+
+// Memory that moves out of a range that stays mapped. 2 for a kernel that does not know the flag.
+int kept_mapping() {
+  int result = 0;
+  char *space = mmap(NULL, 16 * PAGE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *memory = space + PAGE;
+  mprotect(memory, 4 * PAGE, PROT_READ | PROT_WRITE);
+  memory[0] = 'a';
+  memory[3 * PAGE - 1] = 'c';
+  char *moved = remap(memory, 4, 4, MREMAP_MAYMOVE | MREMAP_FIXED | MREMAP_DONTUNMAP, space + 8 * PAGE);
+  if (moved == MAP_FAILED && errno == EINVAL) {
+    munmap(space, 16 * PAGE);
+    return 2;
+  }
+  struct line *line = look_up(moved);
+  result = result * 10 + (moved == space + 8 * PAGE && is(line, moved, 4 * PAGE, "rw-p", "") && is(find(memory), memory, 4 * PAGE, "rw-p", ""));
+  result = result * 10 + (moved[0] == 'a' && moved[3 * PAGE - 1] == 'c' && memory[0] == 0 && memory[3 * PAGE - 1] == 0);
+  memory[0] = 'b';
+  char *page = remap(memory, 1, 1, MREMAP_MAYMOVE | MREMAP_DONTUNMAP, NULL); // anywhere
+  result = result * 10 + (page != MAP_FAILED && page[0] == 'b' && memory[0] == 0 && moved[0] == 'a');
+  munmap(page, PAGE);
+  result = result * 10 + (fails(memory, 1, 2, MREMAP_MAYMOVE | MREMAP_DONTUNMAP, NULL) == EINVAL && fails(memory, 1, 1, MREMAP_DONTUNMAP, NULL) == EINVAL);
+  munmap(space, 16 * PAGE);
+  return result;
+}
+
+// Where memory goes that gets longer, and what does not work.
+int longer_mapping() {
+  int result = 0;
+  char *space = mmap(NULL, 16 * PAGE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0), *memory = space + PAGE;
+  mprotect(memory, 2 * PAGE, PROT_READ | PROT_WRITE);
+  munmap(memory + 2 * PAGE, 2 * PAGE);
+  memory[0] = 'a';
+  char *longer = remap(memory, 2, 4, MREMAP_MAYMOVE, NULL);
+  result = result * 10 + (longer == memory && memory[0] == 'a' && memory[4 * PAGE - 1] == 0 && is(look_up(memory), memory, 4 * PAGE, "rw-p", ""));
+  result = result * 10 + (fails(memory, 4, 5, 0, NULL) == ENOMEM);
+  longer = remap(memory, 4, 5, MREMAP_MAYMOVE, NULL);
+  result = result * 10 + (longer != MAP_FAILED && longer != memory && longer[0] == 'a' && look_up(longer) && find(memory) == NULL);
+  result = result * 10 + (fails(longer, 2, 2, MREMAP_MAYMOVE | MREMAP_FIXED, longer + PAGE) == EINVAL && fails(memory, 1, 1, MREMAP_MAYMOVE, NULL) == EFAULT);
+  munmap(longer, 5 * PAGE);
+  munmap(space, 16 * PAGE);
   return result;
 }
 
@@ -316,6 +372,42 @@ int program_break() {
   return result * 10 + (move_break(before) == before);
 }
 
+#ifndef MAP_FIXED_NOREPLACE
+#define MAP_FIXED_NOREPLACE 0x100000
+#endif
+
+static char *map_at(void *address, long pages, int flags) {
+  return mmap(address, pages * sysconf(_SC_PAGESIZE), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | flags, -1, 0);
+}
+
+// Where memory goes that is wanted at an address
+int wanted_addresses() {
+  long page = sysconf(_SC_PAGESIZE);
+  char *space = map_at(NULL, 8, 0);
+  munmap(space, 8 * page);
+  char *wanted = map_at(space + 2 * page, 2, 0);
+  int result = wanted == space + 2 * page;
+  *wanted = 5;
+  char *other = map_at(space + page, 2, 0); // the second page of it is taken
+  result += 10 * (other != MAP_FAILED && other != space + page && *wanted == 5);
+  munmap(other, 2 * page); // which may be right behind
+  char *unaligned = map_at(space + 5 * page + 1, 1, 0);
+  result += 100 * (unaligned == space + 5 * page);
+  char variable = 7;
+  char *stack = map_at(&variable, 1, 0);
+  result += 1000 * (stack != MAP_FAILED && variable == 7 && *stack == 0);
+  munmap(stack, page);
+  errno = 0;
+  char *kept = map_at(space + page, 2, MAP_FIXED_NOREPLACE);
+  result += 10000 * (kept == MAP_FAILED && errno == EEXIST ? 1 : kept != space + page ? 2 : 0);
+  if (kept != MAP_FAILED) munmap(kept, 2 * page);
+  kept = map_at(space + 6 * page, 1, MAP_FIXED_NOREPLACE);
+  result += 100000 * (kept == space + 6 * page && *wanted == 5);
+  char *lowest = map_at((void *) 0x1000, 1, 0);
+  result += 1000000 * (lowest != MAP_FAILED && lowest != (char *) 0x1000);
+  return result;
+}
+
 // The column of all names.
 int name_column() {
   line_count = read_lines("/proc/self/maps");
@@ -398,11 +490,14 @@ int main() {
   SHOW(mapped_files);
   SHOW(joined_mappings);
   SHOW(moved_mappings);
+  SHOW(kept_mapping);
+  SHOW(longer_mapping);
   SHOW(shared_memory);
   SHOW(named_memory);
   SHOW(name_of_file_memory);
   SHOW(heap);
   SHOW(name_column);
+  SHOW(wanted_addresses);
   return 0;
 }
 #endif
