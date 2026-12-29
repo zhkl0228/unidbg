@@ -4,6 +4,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.file.BaseFileSystem;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.FileSystem;
+import com.github.unidbg.ios.file.ByteArrayFileIO;
 import com.github.unidbg.ios.file.DirectoryFileIO;
 import com.github.unidbg.ios.file.FifoFileIO;
 import com.github.unidbg.ios.file.LinkFileIO;
@@ -77,6 +78,11 @@ public class DarwinFileSystem extends BaseFileSystem<DarwinFileIO, DarwinInode> 
     @Override
     public DarwinFileIO createDirectoryFileIO(File file, int oflags, String path) {
         return new DirectoryFileIO(oflags, path, file);
+    }
+
+    @Override
+    public DarwinFileIO createByteArrayFileIO(byte[] data, int oflags, String path) {
+        return new ByteArrayFileIO(oflags, path, data);
     }
 
     @Override

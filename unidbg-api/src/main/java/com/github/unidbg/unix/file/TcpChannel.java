@@ -86,7 +86,17 @@ public class TcpChannel {
         this.connect = Connect.DONE;
         this.options.putAll(listener.options);
         this.channel = channel;
+        this.acceptedPort = ((InetSocketAddress) channel.getLocalAddress()).getPort();
         configure(channel);
+    }
+
+    private int acceptedPort;
+
+    /**
+     * @return the port that the connection came in on, 0 for one that the guest has made
+     */
+    public final int getAcceptedPort() {
+        return acceptedPort;
     }
 
     /**

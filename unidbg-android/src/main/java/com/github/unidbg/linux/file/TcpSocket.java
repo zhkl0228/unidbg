@@ -245,6 +245,11 @@ public class TcpSocket extends InetSocketIO implements StreamSocket {
     }
 
     @Override
+    public int getAcceptedPort() {
+        return channel.getAcceptedPort();
+    }
+
+    @Override
     protected InetSocketAddress getLocalSocketAddress() throws IOException {
         return channel.getLocalAddress();
     }

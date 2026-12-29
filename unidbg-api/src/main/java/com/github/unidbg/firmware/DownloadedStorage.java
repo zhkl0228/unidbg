@@ -8,7 +8,7 @@ import java.nio.file.StandardOpenOption;
 /**
  * What is read from the start to the end, and goes to a file on the way: with that a download goes on after an interruption.
  */
-final class DownloadedStorage implements Storage {
+public final class DownloadedStorage implements Storage {
 
     private static final int BLOCK_SIZE = 1 << 20;
 
@@ -18,7 +18,7 @@ final class DownloadedStorage implements Storage {
     /**
      * @param remote which is not closed with this
      */
-    DownloadedStorage(Storage remote, File file) throws IOException {
+    public DownloadedStorage(Storage remote, File file) throws IOException {
         this.remote = remote;
         this.local = new FileStorage(file, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
     }

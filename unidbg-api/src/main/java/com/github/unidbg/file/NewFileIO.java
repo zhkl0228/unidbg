@@ -31,6 +31,13 @@ public interface NewFileIO extends FileIO {
     }
 
     /**
+     * @return the port of the guest that a TCP connection came in on, 0 for any other file
+     */
+    default int getAcceptedPort() {
+        return 0;
+    }
+
+    /**
      * The guest opened the file and has a descriptor of it from now on, which it does not get for a stat or an access.
      */
     default void onOpen(Emulator<?> emulator) {

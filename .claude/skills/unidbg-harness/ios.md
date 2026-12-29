@@ -323,6 +323,28 @@ The threads that the target starts and the blocks that it sends to a global queu
 
 Of the system daemons there are those for names (`mDNSResponder`), for the configuration of the network (`configd`), for notifications (`notifyd`, within the process) and for the keychain and certificates (`securityd`), and those that the libraries of a firmware ask besides, for telephony, the types of files, the location, Touch ID and the like. An XPC connection to another one becomes invalid, logged once as `No such service: <name>`, and the target gets the error. Hook the function that asks the daemon if the result needs its answer.
 
+## The same script of Frida on the device and here
+
+What a script of Frida prints on the device can be compared with what it prints here, method by method. It runs in the emulated process, and has `ObjC` as with the `frida` tool:
+
+```java
+app.loadFrida(new File("trace.js"));   // before load(), so that hooks in Process.attachModuleObserver come before the initializers
+app.load();
+```
+
+```js
+Process.attachModuleObserver({
+  onAdded(module) {
+    if (module.name === "Foo") {
+      Interceptor.attach(ObjC.classes.FooSigner["- signWithString:"].implementation, { onEnter(args) { console.log(new ObjC.Object(args[2])); } });
+      Interceptor.attach(module.base.add(0x1234), { onLeave(ret) { console.log(ret); } });
+    }
+  }
+});
+```
+
+Log arguments and results on both sides, and follow the first difference. `app.listenFrida(27042)` waits for a tool instead, as `frida -H 127.0.0.1:27042 -f re.frida.Gadget -l trace.js` or `frida-trace`: call it after `app.load()` when the script uses the classes of the target at once. `app.serveFrida()` has the process answer the tool between the calls. The latest Frida is downloaded; `app.setFridaVersion("16.7.19")` takes the one that the device runs, for a script that depends on it. A program of macOS takes a script the same way. For a trace of the instructions `emulator.traceCode` and `traceKtr` are faster than `Stalker`.
+
 ## Capturing values with Frida
 
 Every value a patch returns should come from the device. Ask the device the same question, in the same app:

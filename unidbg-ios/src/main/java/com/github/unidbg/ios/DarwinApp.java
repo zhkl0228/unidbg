@@ -6,6 +6,7 @@ import com.github.unidbg.AppBuilder;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.frida.FridaGadget;
 import com.github.unidbg.ios.firmware.AppImage;
 import com.github.unidbg.ios.firmware.Firmware;
 import com.github.unidbg.ios.ipa.IpaLoader;
@@ -283,6 +284,11 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
             throw new IllegalArgumentException("An app gets no arguments: " + String.join(" ", args));
         }
         return ipa.callEntry();
+    }
+
+    @Override
+    protected FridaGadget getFridaGadget() {
+        return ((MachOLoader) emulator.getMemory()).isHostSystem() ? FridaGadget.MACOS : FridaGadget.IOS;
     }
 
     @Override

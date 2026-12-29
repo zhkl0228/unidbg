@@ -112,7 +112,7 @@ public final class UnpackedDirectory {
         }
         File image = new File(directory.getPath() + ".image");
         try (Storage storage = source.open()) {
-            Progress.print("Read the list of files of " + storage);
+            Progress.print("Read " + storage);
             unpacker.unpack(storage, part, image, action);
         }
         Files.move(part, directory.toPath());

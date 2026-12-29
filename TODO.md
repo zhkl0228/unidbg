@@ -5,11 +5,11 @@ take out what gets done, and add what a change leaves open.
 
 ## unidbg-api
 
-- Frida should run in the emulator, on Android and on iOS: its gadget loaded beside the target, with a script or as a server
-  that the tools on the host connect to. Nobody has tried it yet. It needs what is used here least: threads that wait for each
-  other with timers and polls, code that is written while it runs (`Interceptor` patches functions in place, `Stalker` copies
-  them), and what `/proc/self/maps`, the linker or dyld tell of the loaded libraries. `frida-server` attaches to other
-  processes with `ptrace` or Mach ports, which there are none of, so the gadget comes first.
+- Frida (`AbstractApp.loadFrida` and `listenFrida`) works with 64-bit code of Android and the libraries of Android 16, on iOS and on
+  macOS, and with the classes of an `ArtApp`. For the libraries of Android 6.0, 32-bit code among them, the linker of that version
+  would have to be there: the gadget reads its list of libraries. `setHardwareBreakpoint` and `setHardwareWatchpoint` fail, since
+  `ptrace` has no `NT_ARM_HW_BREAK` and `NT_ARM_HW_WATCH`, and `thread_set_state` no debug registers. `frida-server` attaches to
+  other processes, which there are none of.
 - A handler that `emulateSignal` runs gets no context and has a stack of its own.
 - A handler of a signal that goes on with a stack of its own above the one that it interrupted, and is preempted there, is
   taken for one that has left by `siglongjmp`.
@@ -56,7 +56,8 @@ take out what gets done, and add what a change leaves open.
 - `fallocate` only makes a file longer. The other modes, such as `FALLOC_FL_PUNCH_HOLE`, fail with `EOPNOTSUPP`.
 - In `/proc/self/stat`, `statm` and `status` all memory that the guest can access counts as resident, `VmPeak` and `VmHWM` are
   what there is now, and the counters of page faults and of switches between threads are 0.
-- `/proc/self/maps` has neither the linker nor `[vdso]`, nor what ART maps, none of which is there.
+- `/proc/self/maps` has no `[vdso]`, nor what ART maps, and with the libraries before Android 16 no linker, as they are not
+  there.
 - The link in `/proc/self/fd` leads to one of the names of a file that has several, not always to that it was opened with.
 - On Windows a directory cannot be renamed while the guest has a file in it open, `rename` throws then.
 - The stack of a signal handler has no frame record and no trampoline with `rt_sigreturn`, so an unwinder ends at the handler.
@@ -114,8 +115,10 @@ take out what gets done, and add what a change leaves open.
 - The namespaces of the linker since Android 7 are not there: every library sees every other, and the namespace that
   `android_dlopen_ext` gets does not count. Its flags about the memory of the relocations (`ANDROID_DLEXT_WRITE_RELRO`,
   `ANDROID_DLEXT_USE_RELRO`) have no effect, and the log warns of it.
-- The auxiliary vector does not tell where the linker is (`AT_BASE`), and for an app not where its program is (`AT_PHDR`,
-  `AT_ENTRY`): neither of them is in memory.
+- The linker of Android 16 is in memory with its list of libraries, for those who read it, but the libraries are loaded in Java:
+  a hook of its functions that load one, such as `do_dlopen` or `call_constructors`, is never called.
+- With the libraries before Android 16 the auxiliary vector does not tell where the linker is (`AT_BASE`), and for an app not
+  where its program is (`AT_PHDR`, `AT_ENTRY`): neither of them is in memory.
 - With the libraries of Android 16 (`AndroidResolver(36)`), which are for 64-bit code only: their properties are those of
   the emulator of the Android SDK, and there are no system libraries of the versions between 6.0 and 16.
 
@@ -175,6 +178,9 @@ What it takes, about in this order:
   fonts take 0.3 s more when the app uses them for the first time.
 - Compiled code of the system finds no method for a frame when ART dumps the threads before it aborts (`Didn't find oat method
   index for virtual method`), which hides the reason for the abort in the log.
+- A garbage collection fails with a fault in `ReferenceMapVisitor` of `libart.so` when it finds a method that Frida has replaced on
+  the stack of a thread, since Frida hooks a function of the collector that this runtime does not call. `ArtApp.loadFrida` hooks
+  another one for that. With a tool that connects after `listenFrida` the script would have to, as `ArtApp.prepareFrida` does.
 
 ## unidbg-ios
 
@@ -204,7 +210,10 @@ What it takes, about in this order:
 - A signal without a handler does not end or stop the first process, `SIGPIPE` neither: the log warns of it. Only `SIGABRT` ends the
   call.
 - A fault goes to the handler of the signal only: `task_set_exception_ports` succeeds without an effect, so a crash reporter
-  that waits for Mach exceptions hears of none.
+  that waits for Mach exceptions hears of none, and `thread_swap_exception_ports` fails.
+- `Process.enumerateThreads` of Frida gives a name and an entry only for the main thread with the bundled libraries: it reads them
+  where the pthread library has them since iOS 8. An own pthread library with that layout would change it.
+- `dlsym` gives the stub of an export with a resolver, where the dyld of iOS 7 gives what the resolver returns.
 - Of the system calls since iOS 8 there are those with a path that is relative to a directory (`openat` to `setattrlistat`),
   `ulock_wait`, `ulock_wake`, `thread_selfusage`, `preadv`, `pwritev`, `getentropy`, `renameatx_np`, `sysctlbyname`,
   `kevent_qos`, `kevent_id` and `persona`. What else a program calls without a function of the library fails with `ENOSYS`, such as

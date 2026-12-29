@@ -30,6 +30,11 @@ public interface FileSystem<T extends NewFileIO> {
     T createDirectoryFileIO(File file, int oflags, String path);
 
     /**
+     * @param data what the file has, which is only in memory
+     */
+    T createByteArrayFileIO(byte[] data, int oflags, String path);
+
+    /**
      * @return 0 or the negative errno
      */
     int rename(String oldPath, String newPath);

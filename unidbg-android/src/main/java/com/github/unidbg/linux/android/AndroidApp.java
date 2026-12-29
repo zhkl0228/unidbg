@@ -4,6 +4,8 @@ import com.github.unidbg.AbstractApp;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.linux.AndroidFileIO;
+import com.github.unidbg.frida.FridaGadget;
+import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.linux.android.dvm.AbstractJni;
 import com.github.unidbg.linux.android.dvm.DalvikModule;
 import com.github.unidbg.linux.android.dvm.DvmObject;
@@ -210,6 +212,15 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
     @Override
     protected String toSymbolName(String function) {
         return function;
+    }
+
+    @Override
+    protected FridaGadget getFridaGadget() {
+        int sdk = ((AndroidSyscallHandler) emulator.getSyscallHandler()).getSdk();
+        if (sdk != 36) {
+            throw new UnsupportedOperationException("Frida needs the linker of Android 16, which only 64-bit code with the libraries of SDK 36 has here, not of " + sdk);
+        }
+        return FridaGadget.ANDROID_ARM64;
     }
 
     /**

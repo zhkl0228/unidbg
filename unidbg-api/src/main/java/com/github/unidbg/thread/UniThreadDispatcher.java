@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -305,7 +306,52 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 remove(task);
             }
         }
+        if (caller == null && processes.getCurrent().exit == null) {
+            runBackgroundThreads();
+        }
         return ret;
+    }
+
+    private static final long BACKGROUND_NANOS = TimeUnit.SECONDS.toNanos(1); // for those that never wait
+
+    private final Set<Task> backgroundThreads = new HashSet<>();
+
+    @Override
+    public void setBackgroundThreads(Collection<Task> threads) {
+        backgroundThreads.clear();
+        backgroundThreads.addAll(threads);
+        runBackgroundThreads();
+    }
+
+    private boolean isBackgroundReady() {
+        return backgroundThreads.stream().anyMatch(task -> taskList.contains(task) && task.getSuspensions() == 0 && task.canDispatch());
+    }
+
+    /**
+     * To call when nothing runs.
+     */
+    private void runBackgroundThreads() {
+        if (!isBackgroundReady()) {
+            return;
+        }
+        Set<Task> others = new HashSet<>(taskList);
+        others.removeAll(backgroundThreads);
+        others.removeAll(waitingTasks);
+        waitingTasks.addAll(others);
+        Backend backend = emulator.getBackend();
+        long context = backend.context_alloc();
+        backend.context_save(context);
+        try {
+            long start = System.nanoTime();
+            do {
+                runTasks(null);
+            } while (isBackgroundReady() && System.nanoTime() - start < BACKGROUND_NANOS);
+        } finally {
+            setRunning(null, null);
+            backend.context_restore(context); // with the result of the call
+            backend.context_free(context);
+            waitingTasks.removeAll(others);
+        }
     }
 
     /**

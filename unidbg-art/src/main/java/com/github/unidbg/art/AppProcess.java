@@ -123,7 +123,9 @@ final class AppProcess {
         endReached = false;
         handler.call("postDelayed(Ljava/lang/Runnable;J)Z", end, millis);
         try {
-            long identity = runtime.findClass("android/os/Binder").callStatic("clearCallingIdentity()J");
+            ArtClass binder = runtime.findClass("android/os/Binder");
+            binder.callStatic("clearCallingIdentity()J"); // the second call tells that the first one has set it
+            long identity = binder.callStatic("clearCallingIdentity()J");
             while (!endReached) {
                 mainLooper.getType().callStatic("loopOnce(Landroid/os/Looper;JI)Z", mainLooper, identity, NO_THRESHOLD);
             }

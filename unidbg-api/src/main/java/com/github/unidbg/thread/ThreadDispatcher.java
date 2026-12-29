@@ -2,6 +2,7 @@ package com.github.unidbg.thread;
 
 import com.github.unidbg.signal.SignalOps;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -57,6 +58,12 @@ public interface ThreadDispatcher extends SignalOps {
      *                     registers are those of the thread after the call: the child has from the start what this makes of them
      */
     void fork(int pid, boolean sharesMemory, boolean waits, Consumer<GuestProcess> onForked);
+
+    /**
+     * Has threads run until each of them waits, now and whenever a call of Java has returned: those of a tool in the process, which
+     * shows what it has seen during the call.
+     */
+    void setBackgroundThreads(Collection<Task> threads);
 
     /**
      * @return how many there are in all processes

@@ -52,3 +52,5 @@ build installed_app.mk sdk19.mk
 build thread_locals.mk sdk29.mk
 build android16.mk sdk33.mk
 build namespaces.mk sdk33.mk
+build linker.mk sdk33.mk
+build frida_target.mk sdk33.mk

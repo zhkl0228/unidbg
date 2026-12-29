@@ -279,6 +279,11 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
     }
 
     @Override
+    public AndroidFileIO createByteArrayFileIO(byte[] data, int oflags, String path) {
+        return new ByteArrayFileIO(oflags, path, data);
+    }
+
+    @Override
     protected AndroidFileIO createStdin(int oflags) {
         return new Stdin(oflags);
     }

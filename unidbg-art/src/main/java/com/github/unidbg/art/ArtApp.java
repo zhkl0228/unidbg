@@ -5,6 +5,7 @@ import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.linux.AndroidFileIO;
+import com.github.unidbg.frida.FridaGadget;
 import com.github.unidbg.linux.android.AndroidAppBuilder;
 import com.github.unidbg.linux.android.SystemPropertyHook;
 import com.github.unidbg.linux.android.SystemPropertyProvider;
@@ -293,6 +294,39 @@ public final class ArtApp extends AbstractApp<AndroidFileIO, AndroidEmulator> {
     protected int runMain(String... args) {
         callStatic(args[0], "main([Ljava/lang/String;)V", (Object) Arrays.copyOfRange(args, 1, args.length));
         return 0;
+    }
+
+    @Override
+    protected FridaGadget getFridaGadget() {
+        return FridaGadget.ANDROID_ARM64;
+    }
+
+    /**
+     * <code>Java.perform</code> waits for the application of the process, so that is there before a script: without the class of the
+     * app, whose methods a script can still replace before {@link #getApplication()}. Without an APK there is none, and the script
+     * gets the class loader here.
+     * <p>
+     * In place of a method Frida has a copy of its structure. It is told where that has the class of the method when the garbage
+     * collector moves classes, by a hook of <code>Thread::RunFlipFunction</code>, which the compiler has put into its callers in this
+     * runtime. So the collector would fail once it finds a copy on the stack of a thread. What it runs for each thread is hooked instead.
+     */
+    @Override
+    protected String prepareFrida() {
+        String loader;
+        if (app.name == null) {
+            load();
+            loader = "java.performNow(() => { java.classFactory.loader = java.cast(java.use(\"android.app.ApplicationLoaders\").getDefault().mLoaders.value.valueAt(0), " +
+                    "java.use(\"java.lang.ClassLoader\")); }); ";
+        } else {
+            getContext();
+            loader = "";
+        }
+        return "{ const { get } = Object.getOwnPropertyDescriptor(globalThis, \"Java\"); " + // which loads what Frida has for Java
+                "Object.defineProperty(globalThis, \"Java\", { get() { const java = get(), { find } = java.api; " +
+                "java.api.find = function (name) { return find.call(this, name === \"_ZN3art6Thread15RunFlipFunctionEPS0_\" ? " +
+                "\"_ZN3art2gc9collector11MarkCompact17ThreadFlipVisitor3RunEPNS_6ThreadE\" : name); }; " +
+                loader +
+                "Object.defineProperty(globalThis, \"Java\", { value: java }); return java; } }); } ";
     }
 
     @Override

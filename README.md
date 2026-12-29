@@ -11,6 +11,7 @@ Use it at your own risk !
 - Support [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) for [AI-assisted debugging](#mcp-debugger-ai-integration) with Cursor and other AI tools.
 - An [agent skill](#harness-skill-ai-integration) that scaffolds a harness and patches the emulated environment.
 - [The Java code of an APK](#android-with-the-java-code-of-the-app) with the real ART and classes of Android 16, and a `Context` for it.
+- [Scripts and tools of Frida](#frida) work on what is emulated.
 - Emulation of the JNI Invocation API so JNI_OnLoad can be called.
 - Support JavaVM, JNIEnv.
 - Emulation of syscalls instruction.
@@ -172,6 +173,69 @@ No system files have to be downloaded or copied, and what the program writes sta
 - `callJni`, `callObjc` and `invoke` return what the method declares: a number, a `boolean`, a `String`, a `byte[]`, or an object of unidbg. A C function declares nothing here, so `call` returns a `CallResult`, to be asked for `intValue()`, `longValue()`, `doubleValue()`, `getString()`, `getBytes(length)` or `getPointer()`.
 - A call that fails throws, with the reason as the cause. An exception of Java that the native code throws is a `JniException`.
 - C functions with a variable number of arguments, such as `printf`, and structures that are passed by value are not supported.
+
+### Frida
+
+A script of [Frida](https://frida.re) runs in the emulated process, for 64-bit Android code with the default libraries of Android 16, for iOS, and for macOS with the libraries of the Mac:
+
+```java
+try (AndroidApp app = AndroidApp.open("app.apk")) {
+    app.loadFrida(new File("hook.js"));     // before the library, so that its initializers can be hooked
+    app.load();
+    app.callJni("com/example/Native", "sign(Ljava/lang/String;)Ljava/lang/String;", "input");
+}
+```
+
+```js
+Process.attachModuleObserver({
+  onAdded(module) {
+    if (module.name === "libfoo.so") {
+      Interceptor.attach(module.base.add(0x1234), { onEnter(args) { console.log(args[0].readUtf8String()); } });
+    }
+  }
+});
+```
+
+Methods of Objective-C are hooked in a `DarwinApp` as on a device, with `ObjC.classes.Foo["- bar:"].implementation` and `ObjC.implement`. Methods of Java are hooked in an [`ArtApp`](#android-with-the-java-code-of-the-app), whose classes are real. An `AndroidApp` emulates JNI without them, so `Java.available` is `false` there. `console.log` goes to the console.
+
+```java
+ArtApp app = ArtApp.open("app.apk");     // or a JAR or a DEX file
+app.loadFrida(new File("java.js"));      // before the code of the app, its application and its content providers
+app.callStatic("com/example/Sign", "sign(Ljava/lang/String;)Ljava/lang/String;", "hello");
+```
+
+```js
+Java.perform(() => {
+  Java.use("com.example.Sign").sign.implementation = function (text) {
+    const result = this.sign(text);
+    console.log(text, result);
+    return result;
+  };
+});
+```
+
+What `Java.scheduleOnMainThread` is given runs with `app.runMessages`. `Java` needs Frida 17 here, as version 16 does not know the runtime of Android 16.
+
+Nothing of Frida has to be installed: its gadget, and the bridges for `ObjC`, `Java` and `Swift` when a script uses them, are downloaded to `~/.unidbg/frida`. That is the latest version, which is looked for once a day. Another one is set before:
+
+```java
+app.setFridaVersion(FridaVersion.V17_32_3);     // one that was tested; V16_7_19 is for scripts with functions that Frida 17 took away
+app.setFridaVersion("17.0.7");                  // or any other
+app.setFridaGadget(new File("libgadget.so"));   // or a gadget that is there already
+```
+
+The tools of Frida connect to the process with `app.listenFrida(27042)` in place of `loadFrida`, which waits for one of them:
+
+```bash
+frida -H 127.0.0.1:27042 -f re.frida.Gadget -l hook.js  # Java goes on once the script has run, so with its hooks in place
+frida -H 127.0.0.1:27042 Gadget                         # Java goes on at once
+```
+
+The emulated process only runs during a call of Java, so a tool gets no answer in between. `app.serveFrida()` lets the process answer until the tool disconnects, for a session at the prompt or the `rpc.exports` of a script.
+
+The tools need the same major version as the gadget. They have no way to wait for a library whose classes a script uses at once: call `app.load()` before `listenFrida` for that. A DEX or JAR file has no application, for which `Java.perform` waits: with a tool begin with `Java.performNow` there, and set `Java.classFactory.loader`. `loadFrida` does that itself.
+
+With the libraries of a firmware, everything works from iOS 14.8 on. With those of iOS 9.3.5 to 13.7 hooks work, but `Process.enumerateThreads` and what else lists the threads ends the process or hangs: Frida does not know those systems completely.
 
 ### Options
 

@@ -189,7 +189,7 @@ vm.setDvmClassFactory(factory);
 
 With a factory, `vm.setJni` is not asked for the classes it creates, so pass your JNI as the fallback. For the classes of Java it asks the **PC**, also for what a phone has values of its own for: `System.getProperty`, `Locale`, `TimeZone`. Without one of your classes in it, the built-in answers are the better ones.
 
-**The real classes of the app.** When the target calls so many methods of the app that writing each one is hopeless, or when the algorithm is in Java, `ArtApp` of the module `unidbg-art` runs the dex files of the APK with the real runtime of Android 16. 64-bit libraries only, not with KVM, and the first use downloads 444 MB after the user agreed to that. The README has its API under "Android, with the Java code of the app". Patches are other ones there: `Nobody answers for the system, see ArtApp.answer: <interface>-><method> with [...]` in the log names what `app.answer` has to give, from a sample of the device like any other patch, and `app.replace` takes the place of a method. When the user has a module for Xposed that does it already, `app.loadXposedModule(file)` before `app.getApplication()` runs that.
+**The real classes of the app.** When the target calls so many methods of the app that writing each one is hopeless, or when the algorithm is in Java, `ArtApp` of the module `unidbg-art` runs the dex files of the APK with the real runtime of Android 16. 64-bit libraries only, not with KVM, and the first use downloads 444 MB after the user agreed to that. The README has its API under "Android, with the Java code of the app". Patches are other ones there: `Nobody answers for the system, see ArtApp.answer: <interface>-><method> with [...]` in the log names what `app.answer` has to give, from a sample of the device like any other patch, and `app.replace` takes the place of a method, as a script of Frida does with `Java.use` ([below](#the-same-script-of-frida-on-the-device-and-here)). When the user has a module for Xposed that does it already, `app.loadXposedModule(file)` before `app.getApplication()` runs that.
 
 ### Structures of the Java runtime
 
@@ -410,6 +410,17 @@ Some system libraries are provided in Java rather than loaded: `libandroid.so` (
 ```java
 new MediaNdkModule(emulator, vm).register(emulator.getMemory());
 ```
+
+## The same script of Frida on the device and here
+
+What a script of Frida prints on the device can be compared with what it prints here, function by function. It runs in the emulated process, with 64-bit code and the libraries of Android 16:
+
+```java
+app.loadFrida(new File("trace.js"));   // before load(), so that hooks in Process.attachModuleObserver come before the initializers
+app.load();
+```
+
+Hook the native functions of the target by their offsets, log their arguments and results on both sides, and follow the first difference. An `AndroidApp` has no classes of Java, so `Java.available` is `false` in the script: keep the hooks of Java in a script of their own, or use `ArtApp` of `unidbg-art`, where `Java.perform` and `Java.use` work on the real classes, with Frida 17. Call `loadFrida` there before `getApplication()` and the first method of the app. The latest Frida is downloaded; `app.setFridaVersion("16.7.19")` takes the one that the device runs, for a script that depends on it. `app.listenFrida(27042)` waits for a tool instead, `frida -H 127.0.0.1:27042 -f re.frida.Gadget -l trace.js`, and `app.serveFrida()` has the process answer it between the calls. For a trace of the instructions `emulator.traceCode` and `traceKtr` are faster than `Stalker`.
 
 ## Capturing values with Frida
 
