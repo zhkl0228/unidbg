@@ -110,6 +110,14 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_unicorn_Unicorn_nativ
     throwException(env, err);
     return 0;
   }
+  // That of the CPU: with the default of 1 KB, code is translated and linked in smaller pieces, and fewer addresses are in the TLB
+  err = uc_ctl_set_page_size(eng, 0x1000);
+  if (err != UC_ERR_OK) {
+    fprintf(stderr, "uc_ctl_set_page_size failed: err=%d\n", err);
+    uc_close(eng);
+    throwException(env, err);
+    return 0;
+  }
   t_unicorn unicorn = malloc(sizeof(struct unicorn));
   memset(unicorn, 0, sizeof(struct unicorn));
   unicorn->bps_map = kh_init(64);

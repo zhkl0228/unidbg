@@ -338,3 +338,28 @@ but observed JNA startup approximately 5 ms higher on average, and cold whole-pr
 intervals still allow small regressions. This is not a universal startup improvement or a
 strict nonregression guarantee. See [full results and limits](../../../../../docs/performance/GUARDED_WIDE_STORE_RESULTS.md).
 Only Linux x86_64 was runtime-tested. Overall 20x remains unachieved.
+
+## Many regions, splits and exit checks
+
+Three commits that programs with a large runtime of their own, such as ART, gain the most from. The engine
+now uses pages of 4 KB (`uc_ctl_set_page_size`) instead of the 1 KB that QEMU has for old ARM CPUs.
+
+- *Allow more regions than a page has bytes*: the TLB kept the number of a region in the low bits of an address, so
+  with more than 1024 of them an access had the permissions and callbacks of another one. The searches for a place in
+  the RAM list were quadratic: 4000 mappings took about a minute and take 0.4 s now.
+- *Split a region without copying it*: `mem_protect` and `mem_unmap` of a part copied the whole region twice, which
+  also made all of its pages resident, and built the view of the memory up to five times. The parts now keep the host
+  memory they have, and the view is built once. The host memory of a split region is freed with the last of its
+  parts; the pages of a part that goes away before are given back to the host.
+- *Check for an exit only where one can be asked for*: each load and store called a helper that looks whether the run is
+  to end. The slow path of the access does that now, which is where faults and callbacks come from, and the start of a
+  block looks at the request without a call. With memory hooks the check is as before.
+
+Measured on Linux arm64 (Apple M5 Max), best of two runs, against the library before the three commits:
+
+| Workload | Before | After |
+| --- | --- | --- |
+| Sorting 16384 numbers, 40 times | 977 ms | 499 ms |
+| Binary trees of 8192 nodes, 40 times | 81 ms | 45 ms |
+| SHA-256 of 2.5 MB | 59 ms | 34 ms |
+| ART: from the start of the VM to the end of `ArtAppTest`, 8 tests | fails, 9.6 s with the first commit alone | 4.3 s |
