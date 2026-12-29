@@ -28,7 +28,7 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
         return super.fcntl(emulator, cmd, arg);
     }
 
-    private static final int FIONREAD = 0x541b;
+    protected static final int FIONREAD = 0x541b;
     private static final int FIONBIO = 0x5421;
 
     @Override
@@ -40,13 +40,17 @@ public abstract class BaseAndroidFileIO extends BaseFileIO implements AndroidFil
         }
         if (request == FIONREAD) {
             int available = available();
-            if (available < 0) {
-                return available;
-            }
-            Objects.requireNonNull(UnidbgPointer.pointer(emulator, argp)).setInt(0, available);
-            return 0;
+            return available < 0 ? available : setAvailable(emulator, argp, available);
         }
         return super.ioctl(emulator, request, argp);
+    }
+
+    /**
+     * @param available for a regular file what follows its position, which is negative for a position after the end
+     */
+    protected static int setAvailable(Emulator<?> emulator, long argp, long available) {
+        Objects.requireNonNull(UnidbgPointer.pointer(emulator, argp)).setInt(0, (int) available);
+        return 0;
     }
 
     /**

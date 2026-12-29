@@ -182,6 +182,11 @@ public class FilesTest extends NativeLibraryTest {
         check(11, "random_numbers");
     }
 
+    @Test
+    public void bytesToRead() throws IOException {
+        check(11111, "bytes_to_read");
+    }
+
     @Override
     protected FileResult<AndroidFileIO> resolve(String path, int oflags) {
         return "/data/local/tmp/memory".equals(path) ? FileResult.success(new ByteArrayFileIO(oflags, path, "bytes".getBytes())) : null;

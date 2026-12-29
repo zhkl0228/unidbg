@@ -203,10 +203,19 @@ public class SimpleFileIO extends BaseAndroidFileIO implements SharedFile {
         return path;
     }
 
+    @SuppressWarnings("resource")
     @Override
     public int ioctl(Emulator<?> emulator, long request, long argp) {
         if (IO.STDOUT.equals(path) || IO.STDERR.equals(path)) {
             return 0;
+        }
+        if (request == FIONREAD) {
+            OpenFile openFile = checkOpenFile();
+            try {
+                return setAvailable(emulator, argp, openFile.length() - openFile.getFilePointer());
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
         }
         if (request != TCGETS) {
             log.warn("ioctl request=0x{}, argp=0x{} is not for a regular file: {}, LR={}", Long.toHexString(request), Long.toHexString(argp), path, emulator.getContext().getLRPointer());

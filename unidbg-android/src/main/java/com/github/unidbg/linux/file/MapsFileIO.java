@@ -155,9 +155,4 @@ public class MapsFileIO extends ByteArrayFileIO implements FileIO {
         }
         builder.append('\n');
     }
-
-    @Override
-    public int ioctl(Emulator<?> emulator, long request, long argp) {
-        return 0;
-    }
 }

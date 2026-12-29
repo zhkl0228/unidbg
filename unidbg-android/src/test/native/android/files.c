@@ -474,6 +474,28 @@ int random_numbers() {
   return result * 10 + (arc4random() != arc4random()); // which asks for the count in Android 6.0
 }
 
+// What follows the position, of a file on disk, of one in memory and of one in /proc, which has no size.
+int bytes_to_read() {
+  int fd = create(TMP "bytes_to_read");
+  int count = 0;
+  int result = ioctl(fd, FIONREAD, &count) == 0 && count == 0;
+  lseek(fd, PAGE, SEEK_SET);
+  result = result * 10 + (ioctl(fd, FIONREAD, &count) == 0 && count == 2 * PAGE);
+  lseek(fd, 4 * PAGE, SEEK_SET);
+  result = result * 10 + (ioctl(fd, FIONREAD, &count) == 0 && count == -PAGE);
+  close(fd);
+  fd = open(TMP "memory", O_RDONLY);
+  char buffer[2];
+  read(fd, buffer, sizeof(buffer));
+  result = result * 10 + (ioctl(fd, FIONREAD, &count) == 0 && count == 3);
+  close(fd);
+  fd = open("/proc/self/maps", O_RDONLY);
+  read(fd, buffer, sizeof(buffer));
+  result = result * 10 + (ioctl(fd, FIONREAD, &count) == 0 && count == -2);
+  close(fd);
+  return result;
+}
+
 #ifdef MAIN
 #define RUN(name) printf("%s %d\n", #name, name())
 static void create_memory() {
@@ -518,6 +540,8 @@ int main() {
   RUN(change_umask);
   RUN(map_file_offset);
   RUN(random_numbers);
+  create_memory();
+  RUN(bytes_to_read);
   return 0;
 }
 #endif
