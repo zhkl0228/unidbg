@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.IntPredicate;
 
 /**
  * What the guest knows of a file besides its content: the host does not have the mode and the owner that the guest gives
@@ -242,6 +243,21 @@ public abstract class BaseInode {
     public final boolean isNotExecutable() {
         load();
         return mode != null && (mode & 0111) == 0;
+    }
+
+    /**
+     * @param uid    of a user other than root
+     * @param groups tells whether the user is in a group
+     * @param access the bits of R_OK, W_OK and X_OK
+     * @return whether the permission bits that the guest has set keep the user from that
+     */
+    public final boolean isRefused(int uid, IntPredicate groups, int access) {
+        load();
+        if (mode == null) {
+            return false;
+        }
+        int granted = uid == this.uid ? mode >> 6 : groups.test(gid) ? mode >> 3 : mode;
+        return (granted & access) != access;
     }
 
     /**

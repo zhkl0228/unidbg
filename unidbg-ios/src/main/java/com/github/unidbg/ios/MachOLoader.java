@@ -140,10 +140,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         this.firmware = firmware;
         this.imageStates = new ImageStateHandlers(emulator);
 
-        stackSize = STACK_SIZE_OF_PAGE * emulator.getPageSize();
-        backend.mem_map(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
-
-        setStackPoint(STACK_BASE);
+        mapStack();
         initializeTSD(envs);
         homeDirectory = Arrays.stream(envs).filter(env -> env.startsWith(FIXED_HOME)).map(env -> env.substring(FIXED_HOME.length())).findFirst().orElse(DarwinFileSystem.HOME_DIR);
         try {

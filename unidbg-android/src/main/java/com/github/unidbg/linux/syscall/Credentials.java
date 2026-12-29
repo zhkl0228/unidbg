@@ -2,6 +2,7 @@ package com.github.unidbg.linux.syscall;
 
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
+import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.syscall.Arguments;
@@ -196,6 +197,14 @@ public final class Credentials {
     public boolean canChangeOwner(int uid, int gid, int newUid, int newGid) {
         boolean isOwner = user.file == uid;
         return isRoot() || (newUid == KEEP || isOwner && newUid == uid) && (newGid == KEEP || isOwner && (newGid == gid || hasGroup(newGid)));
+    }
+
+    /**
+     * @param access the bits of R_OK, W_OK and X_OK
+     * @return whether the permissions that the guest gave the file keep the process from that. Root may do anything here.
+     */
+    public boolean isRefused(Inode inode, int access) {
+        return !isRoot() && inode.isRefused(user.file, this::hasGroup, access);
     }
 
     private boolean hasGroup(int gid) {

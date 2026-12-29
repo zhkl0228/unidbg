@@ -168,6 +168,21 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
         return super.rmdir(path.length() > 1 && path.endsWith("/") ? path.substring(0, path.length() - 1) : path);
     }
 
+    private static final int R_OK = 4, W_OK = 2;
+
+    /**
+     * @return whether the permissions that the guest gave the file keep the process from opening it
+     */
+    public boolean isRefused(String path, int oflags) {
+        if ((oflags & O_PATH) != 0 || hasCreat(oflags) && hasExcl(oflags) || getCredentials().isRoot()) {
+            return false;
+        }
+        int mode = oflags & IOConstants.O_ACCMODE;
+        int access = (mode == IOConstants.O_WRONLY ? 0 : R_OK) | (mode == IOConstants.O_RDONLY && (oflags & IOConstants.O_TRUNC) == 0 ? 0 : W_OK);
+        Inode inode = findInode(path, isFollowing(oflags));
+        return inode != null && getCredentials().isRefused(inode, access);
+    }
+
     @Override
     public FileResult<AndroidFileIO> open(String pathname, int oflags) {
         if (hasCreat(oflags) && !hasDirectory(oflags) && pathname.endsWith("/")) {

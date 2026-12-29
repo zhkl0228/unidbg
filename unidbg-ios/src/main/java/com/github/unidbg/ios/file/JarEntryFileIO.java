@@ -106,11 +106,6 @@ public class JarEntryFileIO extends BaseDarwinFileIO implements RegularFileIO {
     }
 
     @Override
-    public int ioctl(Emulator<?> emulator, long request, long argp) {
-        return 0;
-    }
-
-    @Override
     public int fstat(Emulator<?> emulator, StatStructure stat) {
         getInode(emulator).stat(stat, path, IO.S_IFREG, 1, entry.getSize());
         FileTime ct = entry.getCreationTime();

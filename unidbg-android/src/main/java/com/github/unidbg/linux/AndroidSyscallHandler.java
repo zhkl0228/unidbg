@@ -19,6 +19,7 @@ import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.FileEvents;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.file.linux.Inode;
+import com.github.unidbg.file.linux.LinuxFileSystem;
 import com.github.unidbg.file.linux.StatStructure;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.file.Ancillary;
@@ -2618,17 +2619,15 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     /**
-     * The guest is root, who may read and write any file, but execute only one that somebody may. What cannot be opened for writing, as
-     * the files of an app that the system has installed, is no different here.
+     * Root may read and write any file, but execute only one that somebody may. What cannot be opened for writing, as the files of an
+     * app that the system has installed, is no different here.
      */
     protected final int faccessat(Emulator<AndroidFileIO> emulator, String path, int mode) {
         FileResult<AndroidFileIO> result = lookup(emulator, path);
         int ret = result.isSuccess() ? 0 : -result.errno;
-        if (ret == 0 && (mode & X_OK) != 0 && !(result.io instanceof DirectoryFileIO)) {
-            Inode inode = result.io.getInode(emulator);
-            if (inode != null && inode.isNotExecutable()) {
-                ret = -UnixEmulator.EACCES;
-            }
+        Inode inode = ret == 0 ? result.io.getInode(emulator) : null;
+        if (inode != null && ((mode & X_OK) != 0 && !(result.io instanceof DirectoryFileIO) && inode.isNotExecutable() || credentials.isRefused(inode, mode & 07))) {
+            ret = -UnixEmulator.EACCES;
         }
         if (ret == 0 && (mode & W_OK) != 0 && !(result.io instanceof FifoFileIO)) {
             FileResult<AndroidFileIO> writable = resolve(emulator, path, IOConstants.O_WRONLY);
@@ -2713,6 +2712,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     final int open(Emulator<AndroidFileIO> emulator, String path, int oflags, int mode) {
         if ("/data/misc/zoneinfo/current/tzdata".equals(path) || "/dev/pmsg0".equals(path)) {
             return -UnixEmulator.ENOENT;
+        }
+        if (((LinuxFileSystem) emulator.getFileSystem()).isRefused(path, oflags)) {
+            log("open is refused by the permissions of the file: path=" + path + ", oflags=0x" + Integer.toHexString(oflags), emulator, true);
+            return -UnixEmulator.EACCES;
         }
         int fd = open(emulator, path, oflags);
         log("open path=" + path + ", oflags=0x" + Integer.toHexString(oflags) + ", mode=0" + Integer.toOctalString(mode) + ", fd=" + fd + ", from=" + emulator.getContext().getLRPointer(), emulator, fd == -1);

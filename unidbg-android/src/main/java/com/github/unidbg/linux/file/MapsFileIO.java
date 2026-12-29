@@ -11,6 +11,7 @@ import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.BaseTask;
 import com.github.unidbg.thread.Task;
+import com.github.unidbg.unix.UnixEmulator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import unicorn.UnicornConst;
@@ -51,6 +52,20 @@ public class MapsFileIO extends ByteArrayFileIO implements FileIO {
 
     protected MapsFileIO(int oflags, String path, byte[] bytes) {
         super(oflags, path, bytes);
+    }
+
+    private static final int PROCMAP_QUERY = 0xc0686611;
+
+    /**
+     * With PROCMAP_QUERY of Linux 6.11, programs look one mapping up without reading all of them, and read when it fails.
+     */
+    @Override
+    public int ioctl(Emulator<?> emulator, long request, long argp) {
+        AndroidSyscallHandler handler = (AndroidSyscallHandler) emulator.getSyscallHandler();
+        if ((int) request == PROCMAP_QUERY && handler.isKernelBefore((AndroidEmulator) emulator, 6, 11)) {
+            return -UnixEmulator.ENOTTY;
+        }
+        return super.ioctl(emulator, request, argp);
     }
 
     /**

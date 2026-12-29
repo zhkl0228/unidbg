@@ -55,6 +55,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     protected long sp;
     protected long mmapBaseAddress;
     protected final Map<Long, MemoryMap> memoryMap = new TreeMap<>();
+    private final Map<Long, MemoryMap> stackMaps = new TreeMap<>();
 
     protected Boolean[] threadStackMap = new Boolean[Memory.MAX_THREADS];
 
@@ -128,7 +129,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
      */
     public List<MemoryMap> getLayout() {
         List<MemoryMap> layout = new ArrayList<>(memoryMap.values());
-        layout.add(new MemoryMap(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE));
+        layout.addAll(getStackMaps());
         layout.sort(Comparator.comparingLong(map -> map.base));
         return layout;
     }
@@ -139,13 +140,15 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
      * @return gives the loader back what it knows of the memory of the current process
      */
     public Runnable saveMemory() {
-        Map<Long, MemoryMap> maps = new TreeMap<>(memoryMap);
+        Map<Long, MemoryMap> maps = new TreeMap<>(memoryMap), stack = new TreeMap<>(stackMaps);
         Boolean[] threadStacks = threadStackMap.clone();
         long mmapBaseAddress = this.mmapBaseAddress, sp = this.sp;
         Runnable files = syscallHandler.getSharedMappings().save();
         return () -> {
             memoryMap.clear();
             memoryMap.putAll(maps);
+            stackMaps.clear();
+            stackMaps.putAll(stack);
             threadStackMap = threadStacks.clone();
             this.mmapBaseAddress = mmapBaseAddress;
             this.sp = sp;
@@ -370,7 +373,9 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
         }
         protectMemory(address, protEnd, prot, affected);
         final int protection = prot;
-        changeMaps(address, protEnd, map -> map.part(map.base, map.size, protection));
+        UnaryOperator<MemoryMap> change = map -> map.part(map.base, map.size, protection);
+        changeMaps(address, protEnd, change);
+        changeMaps(stackMaps, address, protEnd, change);
         return 0;
     }
 
@@ -381,19 +386,23 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
      * @return how much of the range is mapped
      */
     protected final long changeMaps(long begin, long end, UnaryOperator<MemoryMap> change) {
+        return changeMaps(memoryMap, begin, end, change);
+    }
+
+    private static long changeMaps(Map<Long, MemoryMap> maps, long begin, long end, UnaryOperator<MemoryMap> change) {
         long size = 0;
-        for (MemoryMap map : new ArrayList<>(memoryMap.values())) {
+        for (MemoryMap map : new ArrayList<>(maps.values())) {
             long mapEnd = map.base + map.size;
             long from = Math.max(begin, map.base), to = Math.min(end, mapEnd);
             if (from >= to) {
                 continue;
             }
             if (map.base < from) {
-                memoryMap.put(map.base, map.part(map.base, from - map.base, map.prot));
+                maps.put(map.base, map.part(map.base, from - map.base, map.prot));
             }
-            memoryMap.put(from, change.apply(map.part(from, to - from, map.prot)));
+            maps.put(from, change.apply(map.part(from, to - from, map.prot)));
             if (to < mapEnd) {
-                memoryMap.put(to, map.part(to, mapEnd - to, map.prot));
+                maps.put(to, map.part(to, mapEnd - to, map.prot));
             }
             size += to - from;
         }
@@ -509,7 +518,22 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     }
 
     private long stackBase;
-    protected int stackSize;
+    private int stackSize;
+
+    protected final void mapStack() {
+        stackSize = STACK_SIZE_OF_PAGE * emulator.getPageSize();
+        MemoryMap map = new MemoryMap(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
+        backend.mem_map(map.base, map.size, map.prot);
+        stackMaps.put(map.base, map);
+        setStackPoint(STACK_BASE);
+    }
+
+    /**
+     * @return the stack of the main thread, in several parts when the guest has changed the protection of some
+     */
+    protected final Collection<MemoryMap> getStackMaps() {
+        return stackMaps.values();
+    }
 
     @Override
     public long getStackBase() {

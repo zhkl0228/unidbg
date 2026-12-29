@@ -444,6 +444,21 @@ public abstract class BaseFileSystem<T extends NewFileIO, I extends BaseInode> i
         }
     }
 
+    /**
+     * @param path   of the guest
+     * @param follow whether a link at the end is followed
+     * @return null when the host does not have the file
+     */
+    protected final I findInode(String path, boolean follow) {
+        try {
+            File file = locate(path, follow).file;
+            return exists(file) ? getLinkInode(file) : null;
+        } catch (FileSystemException e) {
+            log.debug("findInode path={}", path, e);
+            return null; // open has the errno
+        }
+    }
+
     @Override
     public FileResult<T> open(String pathname, int oflags) {
         if (IO.STDIN.equals(pathname)) {

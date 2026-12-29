@@ -187,6 +187,16 @@ public class FilesTest extends NativeLibraryTest {
         check(11111, "bytes_to_read");
     }
 
+    @Test
+    public void unknownRequests() throws IOException {
+        check(111111, "unknown_requests");
+    }
+
+    @Test
+    public void queryMapping() throws IOException {
+        check(1, "query_mapping");
+    }
+
     @Override
     protected FileResult<AndroidFileIO> resolve(String path, int oflags) {
         return "/data/local/tmp/memory".equals(path) ? FileResult.success(new ByteArrayFileIO(oflags, path, "bytes".getBytes())) : null;

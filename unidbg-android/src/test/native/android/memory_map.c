@@ -484,6 +484,28 @@ int thread_stack() {
   return result;
 }
 
+static int is_line(const struct line *line, const char *prot, const char *name) {
+  return line != NULL && strcmp(line->prot, prot) == 0 && strcmp(line->name, name) == 0;
+}
+
+// The runtime for Java protects a page of the stack of the main thread, to find out when that overflows
+int protected_stack() {
+  volatile char variable = 1;
+  size_t page = getpagesize();
+  char *guard = (char *) ((uintptr_t) &variable & -page) - 64 * page;
+  *(volatile char *) (guard - page) = 1; // makes the stack as large
+  int result = mprotect(guard, page, PROT_NONE) == 0;
+  struct line *line = look_up((const void *) &variable);
+  result += 10 * (is_line(line, "rw-p", "[stack]") && line->start == (uintptr_t) guard + page);
+  line = look_up(guard);
+  result += 100 * (is_line(line, "---p", "") && line->start == (uintptr_t) guard && line->end == (uintptr_t) guard + page);
+  result += 1000 * is_line(look_up(guard - 1), "rw-p", "");
+  mprotect(guard, page, PROT_READ | PROT_WRITE);
+  line = look_up((const void *) &variable);
+  result += 10000 * (is_line(line, "rw-p", "[stack]") && line->start < (uintptr_t) guard);
+  return result;
+}
+
 #ifdef MAIN
 #define SHOW(function) printf(#function " %d\n", function())
 int main() {
@@ -498,6 +520,7 @@ int main() {
   SHOW(heap);
   SHOW(name_column);
   SHOW(wanted_addresses);
+  SHOW(protected_stack);
   return 0;
 }
 #endif

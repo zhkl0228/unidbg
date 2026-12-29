@@ -138,7 +138,7 @@ public class ByteArrayFileIO extends BaseAndroidFileIO {
         if (request == FIONREAD) {
             return setAvailable(emulator, argp, (path.startsWith("/proc/") ? 0 : bytes.length) - pos); // the files there have no size
         }
-        return request == TCGETS ? -UnixEmulator.ENOTTY : 0;
+        return request == TCGETS ? -UnixEmulator.ENOTTY : super.ioctl(emulator, request, argp);
     }
 
     @Override

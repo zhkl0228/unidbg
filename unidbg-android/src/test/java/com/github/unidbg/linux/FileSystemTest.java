@@ -20,6 +20,7 @@ import static org.junit.Assume.assumeFalse;
 public class FileSystemTest extends NativeLibraryTest {
 
     private boolean link;
+    private Integer uid;
 
     public FileSystemTest() {
         super("filesystem");
@@ -27,6 +28,9 @@ public class FileSystemTest extends NativeLibraryTest {
 
     @Override
     protected void configure(AndroidEmulator emulator) {
+        if (uid != null) {
+            ((AndroidSyscallHandler) emulator.getSyscallHandler()).setUser(emulator, uid);
+        }
         if (link) {
             File file = new File(emulator.getFileSystem().getRootDir(), "data/local/tmp/link");
             try {
@@ -92,6 +96,12 @@ public class FileSystemTest extends NativeLibraryTest {
     @Test
     public void accessMode() throws IOException {
         check(1111, "access_mode");
+    }
+
+    @Test
+    public void refusedByMode() throws IOException {
+        uid = 10123;
+        check(111111, "refused_by_mode");
     }
 
     @Test

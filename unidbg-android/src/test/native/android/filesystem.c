@@ -235,6 +235,30 @@ int access_mode() {
   return result * 10 + (chmod(TMP "access_mode", 0755) == 0 && access(TMP "access_mode", X_OK) == 0);
 }
 
+// For a process that is not root
+int refused_by_mode() {
+  const char *path = TMP "refused_by_mode";
+  char buffer[4];
+  struct stat st;
+  unlink(path);
+  int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0400); // the mode is for the next one that opens it
+  int result = write(fd, "text", 4) == 4;
+  close(fd);
+  result = result * 10 + (access(path, R_OK) == 0 && failed(access(path, W_OK), EACCES) && failed(access(path, R_OK | W_OK), EACCES));
+  fd = open(path, O_RDONLY);
+  result = result * 10 + (read(fd, buffer, 4) == 4 && failed(open(path, O_WRONLY), EACCES) && failed(open(path, O_RDWR), EACCES)
+      && failed(open(path, O_RDONLY | O_TRUNC), EACCES) && failed(open(path, O_WRONLY | O_CREAT, 0600), EACCES));
+  close(fd);
+  result = result * 10 + failed(open(path, O_RDWR | O_CREAT | O_EXCL, 0600), EEXIST);
+  chmod(path, 0200);
+  fd = open(path, O_WRONLY);
+  result = result * 10 + (fd != -1 && failed(open(path, O_RDONLY), EACCES) && failed(access(path, R_OK), EACCES) && stat(path, &st) == 0 && st.st_size == 4);
+  close(fd);
+  chmod(path, 0077); // that the others may does not help the owner
+  result = result * 10 + (failed(access(path, R_OK), EACCES) && chmod(path, 0600) == 0 && access(path, R_OK | W_OK) == 0);
+  return result;
+}
+
 int status_flags() {
   int fd = open(TMP "status_flags", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
   int result = (fcntl(fd, F_GETFL) & (O_ACCMODE | O_CREAT | O_TRUNC | O_CLOEXEC)) == O_WRONLY;
@@ -533,6 +557,7 @@ int main() {
   RUN(cpu_affinity);
   RUN(rename_no_replace);
   RUN(device_file);
+  RUN(refused_by_mode);
   return 0;
 }
 #endif

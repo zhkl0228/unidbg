@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -496,6 +497,31 @@ int bytes_to_read() {
   return result;
 }
 
+// Of a file in memory, of one in /proc and of a device
+int unknown_requests() {
+  const char *paths[] = {TMP "memory", "/proc/self/maps", "/dev/null"};
+  int result = 0;
+  for (int i = 0; i < 3; i++) {
+    int fd = open(paths[i], O_RDONLY);
+    char buffer[128] = {0};
+    result = result * 10 + (ioctl(fd, 0x1234, buffer) == -1 && errno == ENOTTY);
+    errno = 0;
+    result = result * 10 + (!isatty(fd) && errno == ENOTTY);
+    close(fd);
+  }
+  return result;
+}
+
+// The kernel here is older than Linux 6.11, whose PROCMAP_QUERY tells of the first mapping without this
+int query_mapping() {
+  uint64_t query[13] = {sizeof(query), 0x10, 0x1000};
+  int fd = open("/proc/self/maps", O_RDONLY);
+  int result = ioctl(fd, 0xc0686611, query);
+  int error = errno;
+  close(fd);
+  return result == -1 && error == ENOTTY ? 1 : result == 0 && query[4] > query[3] ? 2 : 0;
+}
+
 #ifdef MAIN
 #define RUN(name) printf("%s %d\n", #name, name())
 static void create_memory() {
@@ -542,6 +568,8 @@ int main() {
   RUN(random_numbers);
   create_memory();
   RUN(bytes_to_read);
+  RUN(unknown_requests);
+  RUN(query_mapping);
   return 0;
 }
 #endif

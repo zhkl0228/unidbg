@@ -119,6 +119,11 @@ public class ProcessMapsTest extends NativeLibraryTest {
     }
 
     @Test
+    public void protectedStack() throws IOException {
+        check(11111, "protected_stack");
+    }
+
+    @Test
     public void wantedAddresses() throws IOException {
         checkBeforeAndroid16(1121111, "wanted_addresses");
         checkAndroid16(1111111, "wanted_addresses");

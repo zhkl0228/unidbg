@@ -83,11 +83,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         super(emulator, syscallHandler);
         this.threadLocals = new ThreadLocals(emulator);
 
-        // init stack
-        stackSize = STACK_SIZE_OF_PAGE * emulator.getPageSize();
-        backend.mem_map(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
-
-        setStackPoint(STACK_BASE);
+        mapStack();
         this.environ = initializeTLS(new String[] {
                 "ANDROID_DATA=/data",
                 "ANDROID_ROOT=/system",
@@ -1226,7 +1222,13 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
      */
     public List<MemoryMap> getMappings() {
         List<MemoryMap> maps = new ArrayList<>(getMemoryMap());
-        maps.add(new MemoryMap(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE).named(STACK));
+        List<MemoryMap> stack = new ArrayList<>(getStackMaps());
+        int prot = stack.get(stack.size() - 1).prot;
+        boolean isTop = true; // of the kernel's mapping where the stack begins, the only one that has the name
+        for (int i = stack.size() - 1; i >= 0; i--) {
+            isTop &= stack.get(i).prot == prot;
+            maps.add(isTop ? stack.get(i).named(STACK) : stack.get(i));
+        }
         MemoryMap heap = getHeap();
         if (heap != null) {
             maps.add(heap);

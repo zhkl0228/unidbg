@@ -7,6 +7,7 @@ import com.github.unidbg.file.linux.BaseAndroidFileIO;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.file.linux.StatStructure;
 import com.github.unidbg.unix.IO;
+import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 
 import java.io.IOException;
@@ -77,7 +78,7 @@ public class NullFileIO extends BaseAndroidFileIO implements FileIO {
 
     @Override
     public int ioctl(Emulator<?> emulator, long request, long argp) {
-        return 0;
+        return isTTY() ? 0 : -UnixEmulator.ENOTTY;
     }
 
     @Override
