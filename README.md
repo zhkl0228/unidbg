@@ -92,9 +92,29 @@ app.replace("com/example/Sign", "digest([B)[B", call -> {
 app.close();
 ```
 
-What the code throws, the guest gets, and the other way round an exception of the guest is an `ArtException` here. Methods can be replaced with all backends but kvm.
+What the code throws, the guest gets, and the other way round an exception of the guest is an `ArtException` here.
 
-The first use downloads 444 MB of the system image of the Android SDK from Google, whose license terms apply to it, and keeps 741 MB in `~/.unidbg/firmware`. Only 64-bit code runs. There is no `Context` yet and no system service, so this is for classes that need neither; [TODO.md](TODO.md) has what is missing.
+`getContext()` starts the process of the app as Android does. Files, preferences, resources, assets, what the package manager tells of the app and the features of a phone are there. The rest that an app asks the system, which is other processes on a device, is for the harness to answer. A call that nobody answers is in the log, with the names to use here:
+
+```java
+app.setSetting("secure", "android_id", "3f1c0a5e7b2d4968");
+app.answer("com/android/internal/telephony/ITelephony", "getNetworkCountryIsoForPhone(I)Ljava/lang/String;", call -> "de");
+
+ArtObject context = app.getContext(); // or getApplication(), with the class that the manifest names
+app.callStatic("com/example/Sdk", "init(Landroid/content/Context;)V", context);
+
+// code of the host for an interface of the app
+ArtObject listener = app.implement("com/example/Listener", call -> {
+    System.out.println(call.getMethod() + Arrays.toString(call.getArgs()));
+    return null;
+});
+
+app.runMessages(1, TimeUnit.SECONDS); // what the app posts to its main thread, with a Handler for example
+```
+
+The guest cannot call code of the host with the backend kvm, so replaced methods, interfaces and a `Context` need another one.
+
+The first use downloads 444 MB of the system image of the Android SDK from Google, whose license terms apply to it, and keeps 741 MB in `~/.unidbg/firmware`. Only 64-bit code runs, and there are no activities; [TODO.md](TODO.md) has what is missing.
 
 ### iOS
 

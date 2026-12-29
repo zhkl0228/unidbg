@@ -1,8 +1,6 @@
 package com.github.unidbg.art;
 
 import com.github.unidbg.CallResult;
-import com.github.unidbg.Emulator;
-import com.github.unidbg.GuestCall;
 import com.github.unidbg.pointer.UnidbgPointer;
 
 import java.nio.ByteBuffer;
@@ -34,12 +32,15 @@ final class JniEnv {
      */
     private static final String TYPES = "LZBCSIJFDV";
 
-    private final Emulator<?> emulator;
+    private final ArtRuntime runtime;
     private final UnidbgPointer env;
     private final UnidbgPointer functions;
 
-    JniEnv(Emulator<?> emulator, UnidbgPointer env) {
-        this.emulator = emulator;
+    /**
+     * @param env of a thread
+     */
+    JniEnv(ArtRuntime runtime, UnidbgPointer env) {
+        this.runtime = runtime;
         this.env = env;
         this.functions = env.getPointer(0);
     }
@@ -52,7 +53,7 @@ final class JniEnv {
         Object[] arguments = new Object[args.length + 1];
         arguments[0] = env;
         System.arraycopy(args, 0, arguments, 1, args.length);
-        return GuestCall.call(emulator, "The function " + function + " of JNI", functions.getPointer((long) function * emulator.getPointerSize()).peer, arguments);
+        return runtime.callFunction("The function " + function + " of JNI", functions.getPointer((long) function * ArtRuntime.POINTER_SIZE).peer, arguments);
     }
 
     /**

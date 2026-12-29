@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The features that the files in /vendor/etc/permissions name, in the partition vendor of the system image that SystemImage.ANDROID_16 has the rest of the system from. -->
+<permissions>
+    <feature name="android.hardware.audio.output" />
+    <feature name="android.hardware.bluetooth" />
+    <feature name="android.hardware.bluetooth_le" />
+    <feature name="android.hardware.camera" />
+    <feature name="android.hardware.camera.any" />
+    <feature name="android.hardware.camera.autofocus" />
+    <feature name="android.hardware.camera.capability.manual_post_processing" />
+    <feature name="android.hardware.camera.capability.manual_sensor" />
+    <feature name="android.hardware.camera.capability.raw" />
+    <feature name="android.hardware.camera.concurrent" />
+    <feature name="android.hardware.camera.flash" />
+    <feature name="android.hardware.camera.front" />
+    <feature name="android.hardware.camera.level.full" />
+    <feature name="android.hardware.faketouch" />
+    <feature name="android.hardware.fingerprint" />
+    <feature name="android.hardware.hardware_keystore" version="400" />
+    <feature name="android.hardware.identity_credential" version="202301" />
+    <feature name="android.hardware.keystore.app_attest_key" />
+    <feature name="android.hardware.location" />
+    <feature name="android.hardware.location.gps" />
+    <feature name="android.hardware.location.network" />
+    <feature name="android.hardware.microphone" />
+    <feature name="android.hardware.screen.landscape" />
+    <feature name="android.hardware.screen.portrait" />
+    <feature name="android.hardware.security.model.compatible" />
+    <feature name="android.hardware.sensor.accelerometer" />
+    <feature name="android.hardware.sensor.ambient_temperature" />
+    <feature name="android.hardware.sensor.barometer" />
+    <feature name="android.hardware.sensor.compass" />
+    <feature name="android.hardware.sensor.gyroscope" />
+    <feature name="android.hardware.sensor.light" />
+    <feature name="android.hardware.sensor.proximity" />
+    <feature name="android.hardware.sensor.relative_humidity" />
+    <feature name="android.hardware.telephony" />
+    <feature name="android.hardware.telephony.calling" />
+    <feature name="android.hardware.telephony.data" />
+    <feature name="android.hardware.telephony.gsm" />
+    <feature name="android.hardware.telephony.ims" />
+    <feature name="android.hardware.telephony.messaging" />
+    <feature name="android.hardware.telephony.radio.access" />
+    <feature name="android.hardware.telephony.subscription" />
+    <feature name="android.hardware.touchscreen" />
+    <feature name="android.hardware.touchscreen.multitouch" />
+    <feature name="android.hardware.touchscreen.multitouch.distinct" />
+    <feature name="android.hardware.touchscreen.multitouch.jazzhand" />
+    <feature name="android.hardware.uwb" />
+    <feature name="android.hardware.vulkan.compute" version="0" />
+    <feature name="android.hardware.vulkan.level" version="1" />
+    <feature name="android.hardware.vulkan.version" version="4206592" />
+    <feature name="android.hardware.wifi" />
+    <feature name="android.hardware.wifi.direct" />
+    <feature name="android.hardware.wifi.passpoint" />
+    <feature name="android.software.activities_on_secondary_displays" />
+    <feature name="android.software.app_widgets" />
+    <feature name="android.software.autofill" />
+    <feature name="android.software.backup" />
+    <feature name="android.software.cant_save_state" />
+    <feature name="android.software.companion_device_setup" />
+    <feature name="android.software.controls" />
+    <feature name="android.software.credentials" />
+    <feature name="android.software.cts" />
+    <feature name="android.software.device_admin" />
+    <feature name="android.software.home_screen" />
+    <feature name="android.software.input_methods" />
+    <feature name="android.software.managed_users" />
+    <feature name="android.software.midi" />
+    <feature name="android.software.opengles.deqp.level" version="132711169" />
+    <feature name="android.software.picture_in_picture" />
+    <feature name="android.software.print" />
+    <feature name="android.software.secure_lock_screen" />
+    <feature name="android.software.telecom" />
+    <feature name="android.software.voice_recognizers" notLowRam="true" />
+    <feature name="android.software.vulkan.deqp.level" version="132711169" />
+</permissions>

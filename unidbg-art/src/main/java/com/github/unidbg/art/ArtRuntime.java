@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -29,18 +30,18 @@ final class ArtRuntime {
     private static final String LIBRARY = "/apex/com.android.art/lib64/libart.so";
     private static final String BOOT_IMAGE = "/system/framework/boot.art:/system/framework/boot-framework-adservices.art"; // with the classes of the system as they are once initialized
     private static final int JNI_VERSION_1_6 = 0x10006;
-    private static final int POINTER_SIZE = 8;
+    static final int POINTER_SIZE = 8;
 
     private final AndroidEmulator emulator;
     private final Module library;
     private JniEnv env; // of the thread that runs
+    private final ArtObject classLoader; // of the app
+    private final HostObjects hostObjects;
 
     /**
-     * @param classPath the APKs, JARs or DEX files with the classes of the app
-     * @param libraries the directory with the libraries of the app
-     * @param targetSdk the version of Android that the app is made for
+     * @param services answers what the guest asks a service of the system
      */
-    ArtRuntime(AndroidEmulator emulator, SystemResolver system, String classPath, String libraries, int targetSdk) {
+    ArtRuntime(AndroidEmulator emulator, SystemResolver system, InstalledPackage app, Function<ArtCall, Object> services) {
         this.emulator = emulator;
         this.library = system.loadRuntime(emulator.getMemory(), LIBRARY);
 
@@ -50,10 +51,23 @@ final class ArtRuntime {
         setEnvironment("ANDROID_TZDATA_ROOT", "/apex/com.android.tzdata");
         setEnvironment("BOOTCLASSPATH", bootClassPath);
 
-        this.env = createVirtualMachine("-Xbootclasspath:" + bootClassPath, "-Ximage:" + BOOT_IMAGE, "-Djava.class.path=" + classPath, "-Djava.library.path=" + libraries,
+        this.env = createVirtualMachine("-Xbootclasspath:" + bootClassPath, "-Ximage:" + BOOT_IMAGE,
                 "-Xusejit:false"); // it needs two mappings of one memfd that have the same memory at once
-        ArtObject runtime = findClass("dalvik/system/VMRuntime").callStatic("getRuntime()Ldalvik/system/VMRuntime;");
-        runtime.call("setTargetSdkVersion(I)V", targetSdk);
+        ArtClass runtime = findClass("dalvik/system/VMRuntime");
+        runtime.<ArtObject>callStatic("getRuntime()Ldalvik/system/VMRuntime;").call("setTargetSdkVersion(I)V", app.targetSdk);
+        if (app.name != null) { // without it, all classes of the app are verified in the background, and the result is stored
+            runtime.callStatic("setProcessDataDirectory(Ljava/lang/String;)V", app.getDataDirectory());
+        }
+        findClass("com/android/internal/os/RuntimeInit").callStatic("commonInit()V"); // the time zone, the name for web servers, and the log of what nobody catches
+        findClass("java/lang/Thread").callStatic("setDefaultUncaughtExceptionHandler(Ljava/lang/Thread$UncaughtExceptionHandler;)V", (Object) null); // that ends only its thread
+        this.hostObjects = new HostObjects(this, services);
+
+        // As the system does it, which has the same one then for a Context of the app
+        ArtObject loaders = findClass("android/app/ApplicationLoaders").callStatic("getDefault()Landroid/app/ApplicationLoaders;");
+        this.classLoader = loaders.call("getClassLoader(Ljava/lang/String;IZLjava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/ClassLoader;",
+                app.getClassPath(), app.targetSdk, false, app.libraries, null, null, null);
+        ArtObject thread = findClass("java/lang/Thread").callStatic("currentThread()Ljava/lang/Thread;");
+        thread.call("setContextClassLoader(Ljava/lang/ClassLoader;)V", classLoader);
     }
 
     private void setEnvironment(String name, String value) {
@@ -64,7 +78,26 @@ final class ArtRuntime {
      * @param library that has the function, or needs one that has it
      */
     private CallResult call(Module library, String function, Object... args) {
-        return GuestCall.call(emulator, function, library.findSymbolByName(function).getAddress(), args);
+        return callFunction(function, library.findSymbolByName(function).getAddress(), args);
+    }
+
+    private IllegalStateException fatal;
+
+    /**
+     * @param name of the function, for the exception
+     * @throws IllegalStateException when the function does not return, which ends the process on a device. Here it leaves the runtime
+     *                               in the middle of something, so nothing runs any more
+     */
+    CallResult callFunction(String name, long address, Object... args) {
+        if (fatal != null) {
+            throw new IllegalStateException("The runtime has ended, as an earlier call did not return", fatal);
+        }
+        try {
+            return GuestCall.call(emulator, name, address, args);
+        } catch (IllegalStateException e) {
+            fatal = e;
+            throw e;
+        }
     }
 
     private JniEnv createVirtualMachine(String... options) {
@@ -88,13 +121,29 @@ final class ArtRuntime {
                 throw new IllegalStateException("The runtime does not start: " + error + ", its log tells why");
             }
             UnidbgPointer jniEnv = result.getPointer(POINTER_SIZE);
-            Module framework = emulator.getMemory().findModule("libandroid_runtime.so"); // one of the libraries that a start loads for all apps needs it
-            if (call(framework, "registerFrameworkNatives", jniEnv).intValue() != 0) {
-                throw new IllegalStateException("The native methods of the system are not registered, the log tells why");
-            }
-            return new JniEnv(emulator, jniEnv);
+            createSystemRuntime(result.getPointer(0), jniEnv);
+            return new JniEnv(this, jniEnv);
         } finally {
             blocks.forEach(MemoryBlock::free);
+        }
+    }
+
+    // Those of android::AndroidRuntime, see core/jni/include/android_runtime/AndroidRuntime.h of the framework
+    private static final String CONSTRUCTOR = "_ZN7android14AndroidRuntimeC2EPcm", REGISTER_NATIVES = "_ZN7android14AndroidRuntime8startRegEP7_JNIEnv";
+    private static final String JAVA_VM = "_ZN7android14AndroidRuntime7mJavaVME";
+    private static final int SYSTEM_RUNTIME_SIZE = 0x48;
+    private static final int NAME_SIZE = 0x100; // of the memory for the name of the process, where main() has its arguments
+
+    /**
+     * Makes the object that the native code of the system finds the virtual machine by, and registers its methods.
+     */
+    private void createSystemRuntime(UnidbgPointer javaVM, UnidbgPointer jniEnv) {
+        Module framework = emulator.getMemory().findModule("libandroid_runtime.so"); // one of the libraries that a start loads for all apps needs it
+        List<MemoryBlock> kept = new ArrayList<>();
+        call(framework, CONSTRUCTOR, allocate(SYSTEM_RUNTIME_SIZE, kept), allocate(NAME_SIZE, kept), NAME_SIZE);
+        Objects.requireNonNull(UnidbgPointer.pointer(emulator, framework.findSymbolByName(JAVA_VM).getAddress())).setPointer(0, javaVM);
+        if (call(framework, REGISTER_NATIVES, jniEnv).intValue() != 0) {
+            throw new IllegalStateException("The native methods of the system are not registered, the log tells why");
         }
     }
 
@@ -112,7 +161,6 @@ final class ArtRuntime {
      * @param name without lib and .so
      */
     Module loadLibrary(String name) {
-        ArtObject classLoader = findClass("java/lang/ClassLoader").callStatic("getSystemClassLoader()Ljava/lang/ClassLoader;");
         ArtObject runtime = findClass("java/lang/Runtime").callStatic("getRuntime()Ljava/lang/Runtime;");
         runtime.call("loadLibrary0(Ljava/lang/ClassLoader;Ljava/lang/Class;Ljava/lang/String;)V", classLoader, null, name);
         String path = classLoader.call("findLibrary(Ljava/lang/String;)Ljava/lang/String;", name);
@@ -143,11 +191,17 @@ final class ArtRuntime {
             env.deleteGlobalRef(((ObjectReference) object).reference);
         }
         env.pushLocalFrame();
+        V result;
         try {
-            return calls.get();
-        } finally {
-            env.popLocalFrame();
+            result = calls.get();
+        } catch (RuntimeException | Error e) {
+            if (fatal == null) {
+                env.popLocalFrame();
+            }
+            throw e;
         }
+        env.popLocalFrame();
+        return result;
     }
 
     private <V extends ArtObject> V keep(V object) {
@@ -209,10 +263,23 @@ final class ArtRuntime {
     ArtClass findClass(String name) {
         ArtClass found = classes.get(name.replace('/', '.'));
         return found != null ? found : run(() -> {
-            long clazz = env.findClass(name.replace('.', '/'));
+            long clazz = findLocalClass(name);
             checkException("Finding the class " + name);
             return toClass(clazz);
         });
+    }
+
+    /**
+     * @param name with slashes or dots, of a class of the app or of the system
+     * @return a local reference
+     */
+    private long findLocalClass(String name) {
+        if (classLoader == null) { // that of the app does not exist yet
+            return env.findClass(name.replace('.', '/'));
+        }
+        long type = env.findClass("java/lang/Class");
+        long forName = env.getMethodId(type, true, "forName", "(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;");
+        return env.callMethod(type, true, forName, 'L', new long[]{env.newString(name.replace('/', '.')), 0, classLoader.reference}).longValue();
     }
 
     /**
@@ -307,7 +374,7 @@ final class ArtRuntime {
      */
     long runInThread(UnidbgPointer jniEnv, Supplier<Long> code) {
         JniEnv caller = env;
-        env = new JniEnv(emulator, jniEnv);
+        env = new JniEnv(this, jniEnv);
         try {
             return code.get();
         } catch (RuntimeException | Error e) {
@@ -333,10 +400,23 @@ final class ArtRuntime {
 
     void writeArrays(Object[] args, long[] values) {
         for (int i = 0; i < args.length; i++) {
-            char primitive = args[i] == null ? 0 : Primitives.getArrayType(args[i]);
-            if (primitive != 0) {
-                env.setArrayRegion(values[i], primitive, Array.getLength(args[i]), Primitives.getElements(args[i]));
+            writeArray(args[i], values[i]);
+        }
+    }
+
+    private void writeArray(Object value, long array) {
+        if (value instanceof Object[]) { // such as the arguments of a method of an interface
+            Object[] elements = (Object[]) value;
+            for (int i = 0; i < elements.length; i++) {
+                if (elements[i] != null && elements[i].getClass().isArray()) {
+                    writeArray(elements[i], env.getObjectArrayElement(array, i));
+                }
             }
+            return;
+        }
+        char primitive = value == null ? 0 : Primitives.getArrayType(value);
+        if (primitive != 0) {
+            env.setArrayRegion(array, primitive, Array.getLength(value), Primitives.getElements(value));
         }
     }
 
@@ -352,6 +432,22 @@ final class ArtRuntime {
             throw new ClassCastException("The result has to be a " + type.getName() + ": " + result);
         }
         return object;
+    }
+
+    /**
+     * @param type that a method declares for its result
+     * @return what a caller of the method gets that is not compiled for it: a primitive value is boxed
+     */
+    ArtObject toGuestObject(String type, Object result) {
+        if (result == null || type.equals("V")) {
+            return null;
+        }
+        long object = Primitives.isPrimitive(type) ? box(Primitives.toType(type.charAt(0), result)) : toGuest(type, result);
+        return keep(new ArtObject(this, env.newGlobalRef(object), toClass(env.getObjectClass(object))));
+    }
+
+    HostObjects getHostObjects() {
+        return hostObjects;
     }
 
     private long getFieldId(ArtClass type, boolean isStatic, String field) {
@@ -425,7 +521,7 @@ final class ArtRuntime {
 
     private long toGuestArray(String type, Object[] elements) {
         String elementType = type.charAt(0) == '[' ? type.substring(1) : elements instanceof String[] ? "Ljava/lang/String;" : "Ljava/lang/Object;";
-        long elementClass = env.findClass(elementType.charAt(0) == 'L' ? elementType.substring(1, elementType.length() - 1) : elementType);
+        long elementClass = findLocalClass(elementType.charAt(0) == 'L' ? elementType.substring(1, elementType.length() - 1) : elementType);
         checkException("Finding the class of the elements of " + type);
         long array = env.newObjectArray(elements.length, elementClass);
         for (int i = 0; i < elements.length; i++) {

@@ -92,6 +92,20 @@ public final class ArtClass extends ArtObject {
         runtime.replaceMethod(this, method, code);
     }
 
+    /**
+     * Makes an object whose methods run code of the host, for an interface of the app or of the system:
+     * <pre>
+     * ArtObject reversed = app.findClass("java/util/Comparator").implement(call -&gt; call.&lt;String&gt;getArg(1).compareTo(call.getArg(0)));
+     * </pre>
+     * For an interface with several methods, {@link ArtCall#getMethod()} tells which is called. The backend of KVM cannot do this, see
+     * {@link #replace}.
+     *
+     * @param code returns a value as for an argument of {@link #call}, null for a method without a result
+     */
+    public ArtObject implement(Function<ArtCall, Object> code) {
+        return runtime.getHostObjects().create(this, code);
+    }
+
     @Override
     public String toString() {
         return "class " + name;

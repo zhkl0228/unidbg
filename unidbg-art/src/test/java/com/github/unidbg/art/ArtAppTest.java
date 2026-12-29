@@ -55,7 +55,7 @@ public class ArtAppTest {
         Module library = app.loadLibrary("crypto");
         assertEquals(42, app.call(library, library.findSymbolByName("answer").getAddress() - library.base).intValue());
         assertNotEquals(library, app.getEmulator().getMemory().findModule("libcrypto.so"));
-        assertEquals(0b0011, (int) app.callStatic(GUEST, "accessible(Ljava/lang/String;)I", "/data/app/com.github.unidbg.noresources-1/lib/arm64"));
+        assertEquals(0b0011, (int) app.callStatic(GUEST, "accessible(Ljava/lang/String;)I", "/data/app/com.example.guest-1/lib/arm64"));
         assertEquals(0b011, (int) app.callStatic(GUEST, "defaults()I"));
         ArtException e = assertThrows(ArtException.class, () -> app.loadLibrary("missing"));
         assertEquals("java.lang.UnsatisfiedLinkError", e.getThrowable().getType().getName());

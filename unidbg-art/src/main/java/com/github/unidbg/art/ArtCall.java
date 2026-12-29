@@ -1,18 +1,41 @@
 package com.github.unidbg.art;
 
+import java.util.function.Function;
+
 /**
- * The call of a method that code of the host runs, see {@link ArtClass#replace}.
+ * The call of a method that code of the host runs, see {@link ArtClass#replace}, {@link ArtClass#implement} and {@link ArtApp#answer}.
  */
 public final class ArtCall {
 
-    private final ReplacedMethod method;
+    private final ArtClass declaringClass;
+    private final String method;
     private final ArtObject target;
     private final Object[] args;
+    private final Function<Object[], Object> original;
 
-    ArtCall(ReplacedMethod method, ArtObject target, Object[] args) {
+    /**
+     * @param original runs the code that the method had, null when it had none
+     */
+    ArtCall(ArtClass declaringClass, String method, ArtObject target, Object[] args, Function<Object[], Object> original) {
+        this.declaringClass = declaringClass;
         this.method = method;
         this.target = target;
         this.args = args;
+        this.original = original;
+    }
+
+    /**
+     * @return the class or the interface that has the method
+     */
+    public ArtClass getDeclaringClass() {
+        return declaringClass;
+    }
+
+    /**
+     * @return such as <code>sign([B)[B</code>
+     */
+    public String getMethod() {
+        return method;
     }
 
     /**
@@ -36,13 +59,16 @@ public final class ArtCall {
     }
 
     /**
-     * Runs the code that the method had before, for the same object.
+     * Runs the code that a replaced method had before, for the same object.
      *
      * @param args see {@link ArtObject#call}, {@link #getArgs()} for those of this call
      */
     @SuppressWarnings("unchecked")
     public <V> V callOriginal(Object... args) {
-        return (V) method.callOriginal(target, args == null ? new Object[1] : args);
+        if (original == null) {
+            throw new UnsupportedOperationException(declaringClass.getName() + "->" + method + " has no code in the guest");
+        }
+        return (V) original.apply(args == null ? new Object[1] : args);
     }
 
 }

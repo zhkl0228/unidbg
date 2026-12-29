@@ -6,6 +6,8 @@ import com.github.unidbg.Module;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.linux.android.AndroidAppBuilder;
+import com.github.unidbg.linux.android.SystemPropertyHook;
+import com.github.unidbg.linux.android.SystemPropertyProvider;
 import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.linux.android.dvm.apk.Apk;
 import com.github.unidbg.linux.android.dvm.apk.ApkFactory;
@@ -13,6 +15,8 @@ import com.github.unidbg.linux.file.SimpleFileIO;
 
 import java.io.File;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
@@ -73,29 +77,43 @@ public final class ArtApp extends AbstractApp<AndroidFileIO, AndroidEmulator> {
         private ArtApp createForClasses(AndroidEmulator emulator, SystemResolver resolver) {
             String path = "/data/local/tmp/" + file.getName();
             emulator.getSyscallHandler().addIOResolver((_emulator, pathname, oflags) -> pathname.equals(path) ? FileResult.fallback(new SimpleFileIO(oflags, file, path)) : null);
-            return new ArtApp(emulator, resolver, path, "", SDK);
+            return new ArtApp(emulator, resolver, new InstalledPackage(null, Collections.singletonList(path), "", SDK));
         }
 
         private static ArtApp createForPackage(AndroidEmulator emulator, SystemResolver resolver, Apk apk) {
             VM vm = emulator.createDalvikVM(apk.getFile()); // only for the files of the app, where the guest has them
-            return new ArtApp(emulator, resolver, String.join(":", vm.getApkPaths()), vm.getLibraryDirectory(), apk.getTargetSdkVersion());
+            emulator.getFileSystem().mkdir(InstalledPackage.STORAGE + "/Android/data", 0771);
+            return new ArtApp(emulator, resolver, new InstalledPackage(apk.getPackageName(), vm.getApkPaths(), vm.getLibraryDirectory(), apk.getTargetSdkVersion()));
         }
 
     }
 
     private final SystemResolver system;
-    private final String classPath;
-    private final String libraries;
-    private final int targetSdk;
+    private final InstalledPackage app;
 
-    private ArtApp(AndroidEmulator emulator, SystemResolver system, String classPath, String libraries, int targetSdk) {
+    private ArtApp(AndroidEmulator emulator, SystemResolver system, InstalledPackage app) {
         super(emulator);
         this.system = system;
-        this.classPath = classPath;
-        this.libraries = libraries;
-        this.targetSdk = targetSdk;
+        this.app = app;
+        SystemPropertyHook hook = new SystemPropertyHook(emulator);
+        hook.setPropertyProvider(name -> {
+            String value = propertyProvider == null ? null : propertyProvider.getProperty(name);
+            return value == null && name.equals("servicemanager.ready") ? "true" : value; // native code waits for that before it asks for a service
+        });
+        emulator.getMemory().addHookListener(hook);
     }
 
+    private SystemPropertyProvider propertyProvider;
+
+    /**
+     * For system properties that the app reads: one that the provider gives null for keeps the value that the system comes with. To be
+     * set before the runtime starts, whose classes read some of them once.
+     */
+    public void setPropertyProvider(SystemPropertyProvider provider) {
+        this.propertyProvider = provider;
+    }
+
+    private final SystemServices services = new SystemServices();
     private ArtRuntime runtime;
     private boolean started;
 
@@ -105,7 +123,7 @@ public final class ArtApp extends AbstractApp<AndroidFileIO, AndroidEmulator> {
                 throw new IllegalStateException("The runtime has not started, the first failure tells why");
             }
             started = true;
-            runtime = new ArtRuntime(emulator, system, classPath, libraries, targetSdk);
+            runtime = new ArtRuntime(emulator, system, app, services::call);
             setModule(runtime.getLibrary());
         }
         return runtime;
@@ -145,6 +163,83 @@ public final class ArtApp extends AbstractApp<AndroidFileIO, AndroidEmulator> {
      */
     public void replace(String className, String method, Function<ArtCall, Object> code) {
         findClass(className).replace(method, code);
+    }
+
+    private AppProcess process;
+
+    private AppProcess getProcess() {
+        if (process == null) {
+            if (app.name == null) {
+                throw new UnsupportedOperationException("Only an APK has a Context");
+            }
+            process = new AppProcess(getRuntime(), services, app);
+        }
+        return process;
+    }
+
+    /**
+     * Starts the process of the app as the system does, but runs none of its code for that. The backend of KVM cannot do this, see
+     * {@link ArtClass#replace}.
+     *
+     * @return an <code>android.app.Application</code> without the class that the manifest names, or what {@link #getApplication()} has
+     * given already
+     */
+    public ArtObject getContext() {
+        return getProcess().getContext();
+    }
+
+    /**
+     * As {@link #getContext()}, but with the class that the manifest names: its constructor and <code>attachBaseContext</code> run. Call
+     * <code>onCreate()V</code> of it for the rest. The content providers of the app are not started.
+     */
+    public ArtObject getApplication() {
+        return getProcess().getApplication();
+    }
+
+    /**
+     * Runs what the app posted to its main thread, such as with a <code>Handler</code> or as the result of an <code>AsyncTask</code>.
+     * Other threads run meanwhile. An exception that a message throws ends this, the messages after it are for the next call.
+     *
+     * @param timeout how long to wait for more of them, 0 for only those that are due
+     */
+    public void runMessages(long timeout, TimeUnit unit) {
+        getProcess().runMessages(unit.toMillis(timeout));
+    }
+
+    /**
+     * Answers what the app asks a service of the system, which is another process on a device. A call that nobody answers is logged and
+     * throws in the guest, with an {@link UnsupportedOperationException} that has the interface and the method as the cause:
+     * <pre>
+     * app.answer("android/content/pm/IPackageManager", "getInstallerPackageName(Ljava/lang/String;)Ljava/lang/String;", call -&gt; "com.android.vending");
+     * </pre>
+     *
+     * @param interfaceName by which the classes of Android ask the service
+     * @param code          returns a value as for an argument of {@link ArtObject#call}
+     */
+    public void answer(String interfaceName, String method, Function<ArtCall, Object> code) {
+        services.answer(interfaceName, method, code);
+    }
+
+    /**
+     * Sets what <code>android.provider.Settings</code> tells. Without this no setting has a value, so an app gets null, or the value
+     * that it gives for that:
+     * <pre>
+     * app.setSetting("secure", "android_id", "3f1c0a5e7b2d4968");
+     * </pre>
+     *
+     * @param table <code>secure</code>, <code>system</code> or <code>global</code>, as the class within Settings
+     */
+    public void setSetting(String table, String name, String value) {
+        services.setSetting(table, name, value);
+    }
+
+    /**
+     * See {@link ArtClass#implement}.
+     *
+     * @param interfaceName such as <code>com/example/Callback</code>
+     */
+    public ArtObject implement(String interfaceName, Function<ArtCall, Object> code) {
+        return findClass(interfaceName).implement(code);
     }
 
     /**

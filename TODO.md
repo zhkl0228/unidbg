@@ -121,8 +121,8 @@ take out what gets done, and add what a change leaves open.
 ### A module that runs the Java code of an app
 
 Looked into in December 2026: the real ART of Android 16 runs in the emulator, so a module that loads an APK and runs its
-dex files with the libraries of `sdk36` is possible. `unidbg-art` has the first four steps of it but for the JIT:
-`ArtApp` runs classes that need no `Context`. It would take the place of `DalvikVM` with its `Jni`: the classes of the app
+dex files with the libraries of `sdk36` is possible. `unidbg-art` has the steps below but for the JIT: `ArtApp` runs
+classes of an app with a `Context`. It would take the place of `DalvikVM` with its `Jni`: the classes of the app
 and those of Java are real, and so are references, exceptions and the garbage collector. An interpreter for dex in Java, or
 a translation to classes of the host, would need another model of each of these, and packers and hook frameworks look into
 the structures of ART itself.
@@ -151,12 +151,23 @@ What it takes, about in this order:
 4. Done: an API as short as that of `AndroidApp`. Methods and fields by their names, objects of the host as arguments and
    results, and code of the host in place of a method. The last one writes to the `ArtMethod` of Android 16. Compiled code of the
    system that has a method of it inlined does not see that one replaced.
-5. An `Application` with a `Context`, a `LoadedApk` and the class loader of the APK, made without `ActivityThread.main`.
-6. What an app asks the system for: package manager, settings, telephony and so on are services behind Binder, which there is
-   none of. A proxy for each interface in `ServiceManager.sCache`, made by a small dex file of the project, that asks the harness
-   for the answer is shorter than a driver for Binder. This is what one has to fill in for an app then, and it has no end.
+5. Done: a `Context` and the `Application` of the manifest, by `ActivityThread.handleBindApplication`, which `AppProcess` calls
+   in place of the activity manager.
+6. Done: the services of the system are proxies for their interfaces in `ServiceManager.sCache`. `DefaultServices` answers what
+   the start and the usual methods of a `Context` need, `ArtApp.answer` is for the rest.
 
-The first four make it useful for classes that need no `Context`. 64-bit code only.
+64-bit code only. What is missing, besides the JIT:
+
+- There are no activities, windows or views on a display.
+- The content providers of the app are not started, many libraries initialize themselves in one.
+- `/dev/binder` answers nothing but the ping of the service manager. Native code of the system that asks a service ends the
+  runtime with an exception that names it. `SystemSensorManager` has its native methods replaced for that reason.
+- `disabledCompatChanges` is empty, so an app for an older Android gets the changes for newer ones too. The system has them in
+  `/system/etc/compatconfig`.
+- The start of the `Context` takes 1.6 s with dynarmic: 0.7 s for the fonts, 0.4 s for the package information of the APK and
+  0.4 s for `SystemConfig`, which only features and permissions need.
+- Compiled code of the system finds no method for a frame when ART dumps the threads before it aborts (`Didn't find oat method
+  index for virtual method`), which hides the reason for the abort in the log.
 
 ## unidbg-ios
 

@@ -189,6 +189,8 @@ vm.setDvmClassFactory(factory);
 
 With a factory, `vm.setJni` is not asked for the classes it creates, so pass your JNI as the fallback. For the classes of Java it asks the **PC**, also for what a phone has values of its own for: `System.getProperty`, `Locale`, `TimeZone`. Without one of your classes in it, the built-in answers are the better ones.
 
+**The real classes of the app.** When the target calls so many methods of the app that writing each one is hopeless, or when the algorithm is in Java, `ArtApp` of the module `unidbg-art` runs the dex files of the APK with the real runtime of Android 16. 64-bit libraries only, not with KVM, and the first use downloads 444 MB after the user agreed to that. The README has its API under "Android, with the Java code of the app". Patches are other ones there: `Nobody answers for the system, see ArtApp.answer: <interface>-><method> with [...]` in the log names what `app.answer` has to give, from a sample of the device like any other patch, and `app.replace` takes the place of a method.
+
 ### Structures of the Java runtime
 
 A `jmethodID` or `jfieldID` is the address of a structure native code can read, as on the device: an `ArtMethod` or `ArtField` with `AndroidResolver(23)` and `AndroidResolver(36)`, a Dalvik `Method` or `Field` with `AndroidResolver(19)`. The Javadoc of `ArtMembers`, `ArtMembers36` and `DalvikMembers` lists their fields and which of them are real: the native function of a registered method is, and of the access flags static, native and constructor.

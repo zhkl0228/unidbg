@@ -29,7 +29,7 @@ ApkManifestTest ApkResourcesTest AppFilesTest BuiltInJniTest DirectByteBufferTes
 JniIdTest JniLocalRefTest JniNestedCallTest JniStringTest JniThreadsTest ReleasedCopiesTest SplitApkTest
 
 # com.github.unidbg.art
-ArtAppTest SystemConfigurationTest SystemImageTest
+ArtAppTest ContextTest SystemConfigurationTest SystemImageTest
 
 # com.github.unidbg.ios
 BinaryPlist16Test BinaryPropertiesTest CommonCryptoTest ConfigurationTest ConnectionTest CoreMediaTest CppLibraryOlderTest

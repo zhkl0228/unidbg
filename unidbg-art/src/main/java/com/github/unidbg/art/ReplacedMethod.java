@@ -87,7 +87,7 @@ final class ReplacedMethod extends Arm64Svc {
         return header.peer + header.getInt(GENERIC_JNI_TRAMPOLINE);
     }
 
-    Object callOriginal(ArtObject target, Object[] args) {
+    private Object callOriginal(ArtObject target, Object[] args) {
         original.setInt(DECLARING_CLASS, method.getInt(DECLARING_CLASS)); // the garbage collector moves the class
         return runtime.callOriginal(target, type, isStatic, original.peer, signature, args);
     }
@@ -128,7 +128,8 @@ final class ReplacedMethod extends Arm64Svc {
     private long run(long target, List<String> parameters, long[] values) {
         Object[] args = runtime.toHost(parameters, values);
         Object[] arrays = args.clone(); // the code can put other values into the arguments
-        Object result = code.apply(new ArtCall(this, runtime.toHostTarget(target, isStatic), args));
+        ArtObject object = runtime.toHostTarget(target, isStatic);
+        Object result = code.apply(new ArtCall(type, signature.toString(), object, args, originalArgs -> callOriginal(object, originalArgs)));
         runtime.writeArrays(arrays, values);
         return runtime.toGuestResult(signature.result, resultType, result);
     }
