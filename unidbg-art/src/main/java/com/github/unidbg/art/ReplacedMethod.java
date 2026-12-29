@@ -24,7 +24,7 @@ import java.util.function.Function;
 final class ReplacedMethod extends Arm64Svc {
 
     // Where ArtMethod has what
-    private static final int DECLARING_CLASS = 0, ACCESS_FLAGS = 4, DATA = 16, ENTRY_POINT = 24, SIZE = 32;
+    private static final int ACCESS_FLAGS = 4, DATA = 16, ENTRY_POINT = 24;
 
     private static final int JAVA_FLAGS = 0xffff, CONSTRUCTOR = 0x10000, DECLARED_SYNCHRONIZED = 0x20000;
     private static final int NATIVE = 0x100, ABSTRACT = 0x400;
@@ -61,8 +61,11 @@ final class ReplacedMethod extends Arm64Svc {
         if ((flags & ABSTRACT) != 0) {
             throw new IllegalArgumentException(getName() + " has no code, replace the method of a class that implements it");
         }
-        this.original = emulator.getMemory().malloc(SIZE, true).getPointer(); // for good: stack traces and calls that run have it
-        this.original.write(0, method.getByteArray(0, SIZE), 0, SIZE);
+        this.original = runtime.copyMethod(method); // stack traces and calls that run have it
+        UnidbgPointer entryPoint = method.getPointer(ENTRY_POINT);
+        if (runtime.contains(entryPoint)) { // the fast interpreter, where the copy has the slow one
+            this.original.setPointer(ENTRY_POINT, entryPoint);
+        }
 
         int kept = JAVA_FLAGS | CONSTRUCTOR | DECLARED_SYNCHRONIZED | ((flags & INTRINSIC) == 0 ? DEFAULT | COPIED | HIDDEN_API : 0);
         method.setInt(ACCESS_FLAGS, flags & kept | NATIVE | COMPILE_DO_NOT_BOTHER);
@@ -102,7 +105,6 @@ final class ReplacedMethod extends Arm64Svc {
     }
 
     private Object callOriginal(ArtObject target, Object[] args) {
-        original.setInt(DECLARING_CLASS, method.getInt(DECLARING_CLASS)); // the garbage collector moves the class
         return runtime.callOriginal(target, type, isStatic, original.peer, signature, args);
     }
 

@@ -45,6 +45,13 @@ final class JniEnv {
         this.functions = env.getPointer(0);
     }
 
+    /**
+     * @return the art::Thread that has the environment, see JNIEnvExt in runtime/jni/jni_env_ext.h
+     */
+    UnidbgPointer getThread() {
+        return env.getPointer(ArtRuntime.POINTER_SIZE);
+    }
+
     private static int typeIndex(char type) {
         return TYPES.indexOf(type == '[' ? 'L' : type);
     }

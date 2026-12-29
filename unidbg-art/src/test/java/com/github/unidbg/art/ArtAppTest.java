@@ -2,6 +2,7 @@ package com.github.unidbg.art;
 
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.DynarmicFactory;
+import com.github.unidbg.pointer.UnidbgPointer;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -10,6 +11,7 @@ import java.io.File;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -115,6 +117,64 @@ public class ArtAppTest {
         assertEquals("5.0 [3, 2]", object.call("callMix()Ljava/lang/String;"));
         assertThrows(IllegalArgumentException.class, () -> app.replace("java/lang/Runnable", "run()V", call -> null));
         assertThrows(ArtException.class, () -> type.replace("missing()V", call -> null));
+    }
+
+    /** The method that is replaced is in the way of the compiler, which must not have put it into the one that calls it. */
+    @Test
+    public void compiledMethods() {
+        String hash = "hash(I)I";
+        UnidbgPointer artMethod = getArtMethod(GUEST, "hash", app.findClass("java/lang/Integer").<ArtObject>getStaticField("TYPE:Ljava/lang/Class;"));
+        assertFalse(isCompiled(artMethod));
+        for (int i = 0; i < 1000 && !isCompiled(artMethod); i++) {
+            assertEquals(hash(100000), (int) app.callStatic(GUEST, hash, 100000));
+        }
+        assertTrue(isCompiled(artMethod));
+
+        int[] replaced = new int[1];
+        app.replace(GUEST, "add(II)I", call -> {
+            replaced[0]++;
+            return call.<Integer>callOriginal(call.getArgs()) + 1;
+        });
+        assertEquals((1 * 31 + 1 + 1) * 31 + 2 + 1, (int) app.callStatic(GUEST, hash, 3));
+        assertEquals(3, replaced[0]);
+        app.replace(GUEST, hash, call -> call.<Integer>callOriginal(call.getArgs()) * 2);
+        assertEquals(2 * ((1 * 31 + 1 + 1) * 31 + 2 + 1), (int) app.callStatic(GUEST, hash, 3));
+        assertEquals(6, replaced[0]);
+    }
+
+    private static UnidbgPointer getArtMethod(String className, String name, ArtObject... parameterTypes) {
+        ArtObject method = app.findClass(className).call("getDeclaredMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", name, parameterTypes);
+        return UnidbgPointer.pointer(app.getEmulator(), method.<Long>getField("artMethod:J"));
+    }
+
+    /** Otherwise its code is that of the interpreter, which is in a library. */
+    private static boolean isCompiled(UnidbgPointer method) {
+        return app.getEmulator().getMemory().findModuleByAddress(method.getLong(24)) == null;
+    }
+
+    private static int hash(int count) {
+        int hash = 0;
+        for (int i = 0; i < count; i++) {
+            hash = hash * 31 + i;
+        }
+        return hash;
+    }
+
+    /** The garbage collector moves the class while the code runs that a method had before. */
+    @Test
+    public void collectedDuringOriginal() {
+        for (int i = 0; i < 1000; i++) {
+            app.callStatic("java/util/Arrays", "copyOf([BI)[B", new byte[1], 5000);
+        }
+        String late = "com/example/Guest$Late";
+        app.replace(late, "collect(Ljava/lang/String;)Ljava/lang/String;", call -> "original " + call.callOriginal(call.getArgs()));
+        UnidbgPointer method = getArtMethod(late, "collect", app.findClass("java/lang/String"));
+        int declaringClass = method.getInt(0);
+        for (int i = 0; i < 3; i++) {
+            String result = app.callStatic(late, "collect(Ljava/lang/String;)Ljava/lang/String;", "text" + i);
+            assertTrue(result, result.startsWith("original String text" + i + " com.example.Guest$Late.collect(Guest.java:"));
+        }
+        assertNotEquals(declaringClass, method.getInt(0));
     }
 
     @Test

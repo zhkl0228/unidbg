@@ -71,6 +71,14 @@ public class ContextTest {
         assertEquals("/storage/emulated/0/Android/data/" + PACKAGE + "/cache", getPath(context.call("getExternalCacheDir()Ljava/io/File;")));
     }
 
+    /** The parser of packages asks for them, which reads them then. */
+    @Test
+    public void featureFlags() {
+        ArtObject flags = app.callStatic("com/android/internal/pm/pkg/parsing/ParsingPackageUtils", "getAconfigFlags()Lcom/android/internal/pm/pkg/component/AconfigFlags;");
+        assertEquals(true, flags.call("getFlagValue(Ljava/lang/String;)Ljava/lang/Boolean;", "android.content.res.manifest_flagging"));
+        assertNull(flags.call("getFlagValue(Ljava/lang/String;)Ljava/lang/Boolean;", "android.content.res.missing"));
+    }
+
     @Test
     public void preferences() {
         ArtObject preferences = context.call("getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;", "test", 0);

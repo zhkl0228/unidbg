@@ -122,9 +122,9 @@ take out what gets done, and add what a change leaves open.
 ### A module that runs the Java code of an app
 
 Looked into in December 2026: the real ART of Android 16 runs in the emulator, so a module that loads an APK and runs its
-dex files with the libraries of `sdk36` is possible. `unidbg-art` has the steps below but for the JIT: `ArtApp` runs
-classes of an app with a `Context`. It would take the place of `DalvikVM` with its `Jni`: the classes of the app
-and those of Java are real, and so are references, exceptions and the garbage collector. An interpreter for dex in Java, or
+dex files with the libraries of `sdk36` is possible. `unidbg-art` has the steps below: `ArtApp` runs classes of an app with a
+`Context`. It takes the place of `DalvikVM` with its `Jni`: the classes of the app and those of Java are real, and so are
+references, exceptions and the garbage collector. An interpreter for dex in Java, or
 a translation to classes of the host, would need another model of each of these, and packers and hook frameworks look into
 the structures of ART itself.
 
@@ -146,9 +146,9 @@ What it takes, about in this order:
    libraries of apps. Those of the system are all in one namespace, where a device has one for each module, so of two libraries
    with the same name in two modules only the first one is there.
 3. Done: the boot image, the classes of the system with their compiled code. It is for the garbage collector CMC, which wants
-   `userfaultfd` to work while the threads run. Without that all of them wait, which is as well here. Missing is the JIT for the code
-   of the app, which is interpreted: it needs two mappings of one `memfd` that have the same memory at once, see the last entry of
-   `unidbg-api`, and aborts without, which `-Xusejit:false` avoids.
+   `userfaultfd` to work while the threads run. Without that all of them wait, which is as well here. The JIT compiles the methods
+   of the app that run often. It puts none into those that call it, or a replaced method would still run there: a loop with
+   1,000,000 calls takes 5.5 ms like that with dynarmic, 3.6 ms otherwise, and 53 ms in the interpreter.
 4. Done: an API as short as that of `AndroidApp`. Methods and fields by their names, objects of the host as arguments and
    results, and code of the host in place of a method. The last one writes to the `ArtMethod` of Android 16. Compiled code of the
    system that has a method of it inlined does not see that one replaced.
@@ -157,15 +157,24 @@ What it takes, about in this order:
 6. Done: the services of the system are proxies for their interfaces in `ServiceManager.sCache`. `DefaultServices` answers what
    the start and the usual methods of a `Context` need, `ArtApp.answer` is for the rest.
 
-64-bit code only. What is missing, besides the JIT:
+64-bit code only. What is missing:
 
 - There are no activities, windows or views on a display.
 - The app has one process. A content provider that the manifest puts into another one cannot be used.
+- `ArtApp` should load Xposed modules beside the app: `handleLoadPackage` of the classes that `assets/xposed_init` of the module
+  names, before the `Application` of the app is made. The module has none of the classes it is compiled against
+  (`XposedBridge`, `XposedHelpers`, `XC_MethodHook`, `XC_LoadPackage` of `de.robv.android.xposed`), so a dex with them has to come
+  with `unidbg-art`, for the class loader of the module. What is there already is `ArtClass.replace`, which `XposedBridge.hookMethod`
+  can use: the hooks before and after, by priority, with `param.setResult`, `setThrowable` and `invokeOriginalMethod`. It is given
+  a method of reflection, also an inherited or an abstract one, and has to take the hook away again (`unhook`), which `replace` cannot.
+  A hook of a method that compiled code of the system has inlined needs that code to go back to the interpreter, as the
+  `deoptimizeMethod` of LSPosed does. After that `initZygote`, `XSharedPreferences`, and the newer interface of LSPosed
+  (`io.github.libxposed.api`, with `META-INF/xposed/java_init.list`); hooks of resources last, if at all.
 - `/dev/binder` answers nothing but the ping of the service manager. Native code of the system that asks a service ends the
   runtime with an exception that names it. `SystemSensorManager` has its native methods replaced for that reason.
 - `disabledCompatChanges` is empty, so an app for an older Android gets the changes for newer ones too. The system has them in
   `/system/etc/compatconfig`.
-- The start takes 1.7 s with dynarmic and the `Context` another 0.6 s, most of which dynarmic needs to translate the code. The
+- The start takes 1.7 s with dynarmic and the `Context` another 0.5 s, most of which dynarmic needs to translate the code. The
   fonts take 0.3 s more when the app uses them for the first time.
 - Compiled code of the system finds no method for a frame when ART dumps the threads before it aborts (`Didn't find oat method
   index for virtual method`), which hides the reason for the abort in the log.

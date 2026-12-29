@@ -99,6 +99,31 @@ public class Guest {
         return result[0];
     }
 
+    /** Small enough for the compiler to put it into the method that calls it. */
+    static int add(int hash, int number) {
+        return hash * 31 + number;
+    }
+
+    /** @return the hash of the numbers below the count, which takes so many calls that the runtime compiles it */
+    public static int hash(int count) {
+        int hash = 0;
+        for (int i = 0; i < count; i++) {
+            hash = add(hash, i);
+        }
+        return hash;
+    }
+
+    /** Comes behind what is garbage by the time it is loaded. */
+    public static class Late {
+
+        /** @return the name of the class of the text, once the garbage collector has moved this class, and where that is from */
+        public static String collect(String text) {
+            Runtime.getRuntime().gc(); // System.gc() alone does nothing
+            return text.getClass().getSimpleName() + " " + text + " " + new Throwable().getStackTrace()[0];
+        }
+
+    }
+
     public static void main(String... args) {
         System.out.println(String.join(" ", args));
         count = args.length;

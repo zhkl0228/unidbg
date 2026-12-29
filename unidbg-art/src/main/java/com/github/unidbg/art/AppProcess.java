@@ -1,5 +1,6 @@
 package com.github.unidbg.art;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -35,6 +36,7 @@ final class AppProcess {
         thread.call("attach(ZJ)V", false, 0);
 
         deferFonts();
+        deferFeatureFlags();
 
         // What the activity manager sends then
         ArtObject data = runtime.findClass("android/app/ActivityThread$AppBindData").newObject("()V");
@@ -77,6 +79,24 @@ final class AppProcess {
                 typeface.getStaticField("DEFAULT:Landroid/graphics/Typeface;");
             }
             return call.callOriginal();
+        });
+    }
+
+    /**
+     * The feature flags of the whole system take a while to read. The parser of packages does that for an element of the manifest that
+     * asks for one, which that of an app hardly has.
+     */
+    private void deferFeatureFlags() {
+        ArtClass flags = runtime.findClass("com/android/internal/pm/pkg/component/AconfigFlags");
+        List<ArtCall> files = new ArrayList<>();
+        flags.replace("loadAconfigDefaultValues([B)V", call -> {
+            files.add(call);
+            return null;
+        });
+        flags.replace("getFlagValue(Ljava/lang/String;)Ljava/lang/Boolean;", call -> {
+            files.forEach(file -> file.callOriginal(file.getArgs()));
+            files.clear();
+            return call.callOriginal(call.getArgs());
         });
     }
 

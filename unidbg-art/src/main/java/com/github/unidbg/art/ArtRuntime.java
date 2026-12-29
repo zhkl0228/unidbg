@@ -52,7 +52,7 @@ final class ArtRuntime {
         setEnvironment("BOOTCLASSPATH", bootClassPath);
 
         this.env = createVirtualMachine("-Xbootclasspath:" + bootClassPath, "-Ximage:" + BOOT_IMAGE,
-                "-Xusejit:false"); // it needs two mappings of one memfd that have the same memory at once
+                "-Xcompiler-option", "--inline-max-code-units=0"); // or a method that is replaced goes on in those the JIT put it into
         ArtClass runtime = findClass("dalvik/system/VMRuntime");
         runtime.<ArtObject>callStatic("getRuntime()Ldalvik/system/VMRuntime;").call("setTargetSdkVersion(I)V", app.targetSdk);
         if (app.name != null) { // without it, all classes of the app are verified in the background, and the result is stored
@@ -358,9 +358,48 @@ final class ArtRuntime {
                 id = getMethodId(type, false, signature);
             }
             ArtClass resultType = Primitives.isPrimitive(signature.result) ? null : getResultType(type, id, isStatic);
-            new ReplacedMethod(this, emulator, type, signature, isStatic, UnidbgPointer.pointer(emulator, id), resultType, code);
+            replaceMethod(type, signature, isStatic, UnidbgPointer.pointer(emulator, id), resultType, code);
             return null;
         });
+    }
+
+    private void replaceMethod(ArtClass type, Signature signature, boolean isStatic, UnidbgPointer method, ArtClass resultType, Function<ArtCall, Object> code) {
+        List<MemoryBlock> blocks = new ArrayList<>();
+        UnidbgPointer jitSuspend = allocate(POINTER_SIZE, blocks), collectorSuspend = allocate(3 * POINTER_SIZE, blocks);
+        call(library, "_ZN3art3jit16ScopedJitSuspendC1Ev", jitSuspend); // It may compile the method just now
+        try {
+            call(library, "_ZN3art2gc23ScopedGCCriticalSectionC1EPNS_6ThreadENS0_7GcCauseENS0_13CollectorTypeE",
+                    collectorSuspend, env.getThread(), CAUSE_INSTRUMENTATION, COLLECTOR_INSTRUMENTATION); // It moves the class of the method
+            try {
+                new ReplacedMethod(this, emulator, type, signature, isStatic, method, resultType, code);
+            } finally {
+                call(library, "_ZN3art2gc23ScopedGCCriticalSectionD1Ev", collectorSuspend);
+            }
+        } finally {
+            call(library, "_ZN3art3jit16ScopedJitSuspendD1Ev", jitSuspend);
+            blocks.forEach(MemoryBlock::free);
+        }
+    }
+
+    // GcCause and CollectorType of who keeps the garbage collector out to change methods
+    private static final int CAUSE_INSTRUMENTATION = 8, COLLECTOR_INSTRUMENTATION = 9;
+
+    /**
+     * @return an ArtMethod with the content of another one, for good. It is where the garbage collector looks for those whose class it
+     * has moved. The only function to call that allocates one there makes them for something else
+     */
+    UnidbgPointer copyMethod(UnidbgPointer method) {
+        UnidbgPointer runtime = UnidbgPointer.pointer(emulator, library.findSymbolByName("_ZN3art7Runtime9instance_E").getAddress());
+        UnidbgPointer copy = call(library, "_ZN3art7Runtime22CreateCalleeSaveMethodEv", Objects.requireNonNull(runtime).getPointer(0)).getPointer();
+        call(library, "_ZN3art9ArtMethod8CopyFromEPS0_NS_11PointerSizeE", copy, method, POINTER_SIZE);
+        return copy;
+    }
+
+    /**
+     * @return whether that is code of the runtime, and not that of a method
+     */
+    boolean contains(UnidbgPointer code) {
+        return emulator.getMemory().findModuleByAddress(code.peer) == library;
     }
 
     /**
@@ -375,7 +414,7 @@ final class ArtRuntime {
      * Replaces a static method without parameters and result that the initializer of a class calls.
      */
     void replaceInitializer(ArtClass type, String name, Function<ArtCall, Object> code) {
-        new ReplacedMethod(this, emulator, type, new Signature(name + "()V"), true, findMethodWithoutInitialization(type, name), null, code);
+        replaceMethod(type, new Signature(name + "()V"), true, findMethodWithoutInitialization(type, name), null, code);
     }
 
     /**
