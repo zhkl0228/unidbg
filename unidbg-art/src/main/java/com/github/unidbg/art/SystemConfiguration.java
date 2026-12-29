@@ -1,5 +1,13 @@
 package com.github.unidbg.art;
 
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
+import org.xml.sax.SAXException;
+
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -11,6 +19,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
  * What a device works out from the files of its modules when it starts.
@@ -92,6 +102,36 @@ final class SystemConfiguration {
             append(jniLibraries, "jni", module, manifest.getStrings(9));
         }
         return libraries.append(jniLibraries).toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * What the system gives an app too that asks for a permission, as it was one permission with that in older versions.
+     */
+    static final class SplitPermission {
+
+        final String name;
+        final String newPermission;
+        final int targetSdk; // for the apps of versions before it
+
+        private SplitPermission(Element element) {
+            this.name = element.getAttribute("name");
+            this.newPermission = ((Element) element.getElementsByTagName("new-permission").item(0)).getAttribute("name");
+            this.targetSdk = element.hasAttribute("targetSdk") ? Integer.parseInt(element.getAttribute("targetSdk")) : ALL_VERSIONS;
+        }
+
+        private static final int ALL_VERSIONS = 10001;
+
+    }
+
+    List<SplitPermission> getSplitPermissions() {
+        String path = "system/etc/permissions/platform.xml";
+        try {
+            Document document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(new ByteArrayInputStream(read(path)));
+            NodeList elements = document.getElementsByTagName("split-permission");
+            return IntStream.range(0, elements.getLength()).mapToObj(i -> new SplitPermission((Element) elements.item(i))).collect(Collectors.toList());
+        } catch (ParserConfigurationException | SAXException | IOException e) {
+            throw new IllegalStateException("Read " + path + " of " + directory, e);
+        }
     }
 
     private static void append(StringBuilder lines, String type, String module, List<String> libraries) {

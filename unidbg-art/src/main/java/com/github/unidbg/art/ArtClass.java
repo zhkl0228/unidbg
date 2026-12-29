@@ -36,7 +36,13 @@ public final class ArtClass extends ArtObject {
      * @param member a method or a field with its type, by which the guest has its number for good
      */
     long getId(boolean isStatic, String member, Function<String, Long> find) {
-        return ids.computeIfAbsent(isStatic + member, _member -> find.apply(member));
+        String key = isStatic + member;
+        Long id = ids.get(key);
+        if (id == null) {
+            id = find.apply(member); // can initialize the class, whose code can call the host, which looks for others then
+            ids.put(key, id);
+        }
+        return id;
     }
 
     /**

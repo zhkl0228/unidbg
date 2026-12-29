@@ -6,7 +6,7 @@ import android.content.Context;
 /** The class that the manifest names. */
 public class App extends Application {
 
-    private String state = "new";
+    String state = "new";
 
     @Override
     protected void attachBaseContext(Context base) {

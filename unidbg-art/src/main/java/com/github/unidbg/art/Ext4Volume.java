@@ -9,6 +9,7 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 
 /**
@@ -100,16 +101,12 @@ final class Ext4Volume {
     }
 
     /**
-     * @param path without a / at its start. A link is not followed.
-     * @return null when there is none
+     * @param path of something that is there, without a / at its start. A link is not followed.
      */
     Inode find(String path) throws IOException {
         Inode inode = getRoot();
         for (String name : path.split("/")) {
-            inode = list(inode).get(name);
-            if (inode == null) {
-                return null;
-            }
+            inode = Objects.requireNonNull(list(inode).get(name), path);
         }
         return inode;
     }

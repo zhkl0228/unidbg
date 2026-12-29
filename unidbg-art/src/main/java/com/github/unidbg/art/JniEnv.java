@@ -14,7 +14,7 @@ final class JniEnv {
 
     // Where the functions are in the table of jni.h
     private static final int FIND_CLASS = 6;
-    private static final int TO_REFLECTED_METHOD = 9;
+    private static final int FROM_REFLECTED_METHOD = 7, TO_REFLECTED_METHOD = 9;
     private static final int THROW = 13, THROW_NEW = 14, EXCEPTION_OCCURRED = 15, EXCEPTION_CLEAR = 17;
     private static final int PUSH_LOCAL_FRAME = 19, POP_LOCAL_FRAME = 20;
     private static final int NEW_GLOBAL_REF = 21, DELETE_GLOBAL_REF = 22, IS_SAME_OBJECT = 24;
@@ -119,6 +119,10 @@ final class JniEnv {
 
     long getFieldId(long clazz, boolean isStatic, String name, String type) {
         return call(isStatic ? GET_STATIC_FIELD_ID : GET_FIELD_ID, clazz, name, type).longValue();
+    }
+
+    long fromReflectedMethod(long method) {
+        return call(FROM_REFLECTED_METHOD, method).longValue();
     }
 
     long toReflectedMethod(long clazz, long method, boolean isStatic) {

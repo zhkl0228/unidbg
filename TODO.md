@@ -159,13 +159,14 @@ What it takes, about in this order:
 64-bit code only. What is missing, besides the JIT:
 
 - There are no activities, windows or views on a display.
-- The content providers of the app are not started, many libraries initialize themselves in one.
+- The app has one process. A content provider that the manifest puts into another one cannot be used.
 - `/dev/binder` answers nothing but the ping of the service manager. Native code of the system that asks a service ends the
   runtime with an exception that names it. `SystemSensorManager` has its native methods replaced for that reason.
 - `disabledCompatChanges` is empty, so an app for an older Android gets the changes for newer ones too. The system has them in
   `/system/etc/compatconfig`.
-- The start of the `Context` takes 1.6 s with dynarmic: 0.7 s for the fonts, 0.4 s for the package information of the APK and
-  0.4 s for `SystemConfig`, which only features and permissions need.
+- The start takes 1.7 s with dynarmic and the `Context` another 0.8 s, most of which dynarmic needs to translate the code. What
+  the package manager of the system finds in the APK is 0.3 s of that: 5 ms each time, but the code for it is translated three
+  times, see [dynarmic](#dynarmic). The fonts take 0.4 s more when the app uses them for the first time.
 - Compiled code of the system finds no method for a frame when ART dumps the threads before it aborts (`Didn't find oat method
   index for virtual method`), which hides the reason for the abort in the log.
 
@@ -465,6 +466,8 @@ newer system, or expect what iOS 7.1 has.
   and the like, `USDOT`, memory tags, `UMIN` and `UMAX` of general registers, SVE and SME. A conversion of a fixed-point number
   of 64 bits to half precision is missing too.
 - An exclusive load or store that is not aligned raises no fault.
+- Each level of runs inside of runs, such as a call of the guest by code of the host that the guest has called, has a JIT with
+  translated code of its own. The same code is translated again for each level.
 - A `DC ZVA` with an address in the middle of a block that is not mapped faults at the start of the block, on unicorn2
   at the address given.
 

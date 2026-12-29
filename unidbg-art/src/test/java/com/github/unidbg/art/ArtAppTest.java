@@ -35,7 +35,7 @@ public class ArtAppTest {
     }
 
     @AfterClass
-    public static void close() throws Exception {
+    public static void close() {
         if (app != null) {
             app.close();
         }
@@ -76,7 +76,7 @@ public class ArtAppTest {
     @Test
     public void arrays() {
         int[] numbers = {3, 1, 2};
-        assertArrayEquals(new int[]{1, 2, 3}, (int[]) app.callStatic(GUEST, "sort([I)[I", (Object) numbers));
+        assertArrayEquals(new int[]{1, 2, 3}, app.callStatic(GUEST, "sort([I)[I", (Object) numbers));
         assertArrayEquals(new int[]{1, 2, 3}, numbers);
     }
 
@@ -106,7 +106,7 @@ public class ArtAppTest {
             int[] numbers = call.getArg(7);
             assertArrayEquals(new int[]{1, 2}, numbers);
             Object[] args = call.getArgs();
-            assertArrayEquals(new Object[]{true, (byte) -2, '\u1234', (short) -4, -5, Long.MIN_VALUE + 6, "seven", numbers, 1.5f, -2.5, 3f, 4f, 5f, 6f, 7f, 8f, 9.25, 'z'}, args);
+            assertArrayEquals(new Object[]{true, (byte) -2, 'ሴ', (short) -4, -5, Long.MIN_VALUE + 6, "seven", numbers, 1.5f, -2.5, 3f, 4f, 5f, 6f, 7f, 8f, 9.25, 'z'}, args);
             args[16] = 0.5;
             double result = call.callOriginal(args);
             numbers[0] = 3;
@@ -179,7 +179,7 @@ public class ArtAppTest {
     }
 
     @Test
-    public void main() {
+    public void runMain() {
         assertEquals(0, app.run(GUEST, "a", "b", "c"));
         assertEquals(3, (int) app.findClass(GUEST).getStaticField("count:I"));
     }

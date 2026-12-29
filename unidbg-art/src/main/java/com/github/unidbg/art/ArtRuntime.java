@@ -45,7 +45,7 @@ final class ArtRuntime {
         this.emulator = emulator;
         this.library = system.loadRuntime(emulator.getMemory(), LIBRARY);
 
-        String bootClassPath = system.getBootClassPath();
+        String bootClassPath = system.getConfiguration().getBootClassPath();
         setEnvironment("ANDROID_ART_ROOT", "/apex/com.android.art");
         setEnvironment("ANDROID_I18N_ROOT", "/apex/com.android.i18n");
         setEnvironment("ANDROID_TZDATA_ROOT", "/apex/com.android.tzdata");
@@ -361,6 +361,28 @@ final class ArtRuntime {
             new ReplacedMethod(this, emulator, type, signature, isStatic, UnidbgPointer.pointer(emulator, id), resultType, code);
             return null;
         });
+    }
+
+    /**
+     * @return its ArtMethod. The function of JNI for a static one initializes the class.
+     */
+    private UnidbgPointer findMethodWithoutInitialization(ArtClass type, String name, ArtClass... parameters) {
+        ArtObject method = type.call("getDeclaredMethod(Ljava/lang/String;[Ljava/lang/Class;)Ljava/lang/reflect/Method;", name, parameters);
+        return run(() -> UnidbgPointer.pointer(emulator, env.fromReflectedMethod(method.reference)));
+    }
+
+    /**
+     * Replaces a static method without parameters and result that the initializer of a class calls.
+     */
+    void replaceInitializer(ArtClass type, String name, Function<ArtCall, Object> code) {
+        new ReplacedMethod(this, emulator, type, new Signature(name + "()V"), true, findMethodWithoutInitialization(type, name), null, code);
+    }
+
+    /**
+     * Lets the first call of a static method without a result do nothing, not even initialize the class.
+     */
+    void skipFirstCall(ArtClass type, String name, ArtClass... parameters) {
+        ReplacedMethod.skipFirstCall(emulator, findMethodWithoutInitialization(type, name, parameters));
     }
 
     private ArtClass getResultType(ArtClass type, long method, boolean isStatic) {

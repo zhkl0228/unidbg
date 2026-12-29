@@ -70,6 +70,20 @@ final class ReplacedMethod extends Arm64Svc {
         method.setLong(ENTRY_POINT, getNativeStub(emulator));
     }
 
+    /**
+     * @param method the ArtMethod of one without a result
+     */
+    static void skipFirstCall(AndroidEmulator emulator, UnidbgPointer method) {
+        UnidbgPointer code = method.getPointer(ENTRY_POINT);
+        method.setPointer(ENTRY_POINT, emulator.getSvcMemory().registerSvc(new Arm64Svc("skipFirstCall") {
+            @Override
+            public long handle(Emulator<?> emulator) {
+                method.setPointer(ENTRY_POINT, code);
+                return 0;
+            }
+        }));
+    }
+
     private static final String OAT_VERSION = "oat\n259\0";
     private static final int GENERIC_JNI_TRAMPOLINE = 48; // where the header has it, which begins with the version
 

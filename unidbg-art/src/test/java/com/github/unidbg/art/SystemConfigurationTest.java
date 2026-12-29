@@ -10,7 +10,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -86,6 +89,17 @@ public class SystemConfigurationTest {
         SystemConfiguration configuration = new SystemConfiguration(folder.getRoot());
         assertArrayEquals(new String[]{"com.android.adbd", "com.android.art", "com.android.i18n", "com.android.wifi"}, configuration.getModules());
         assertEquals("public com_android_i18n libicu.so\njni com_android_art libicu_jni.so:libjavacore.so\n", new String(configuration.getModuleLibraries(), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void splitPermissions() throws IOException {
+        write("system/etc/permissions/platform.xml", ("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<permissions>\n    <permission name=\"android.permission.INTERNET\" >\n        <group gid=\"inet\" />\n    </permission>\n"
+                + "    <split-permission name=\"android.permission.ACCESS_FINE_LOCATION\">\n        <new-permission name=\"android.permission.ACCESS_COARSE_LOCATION\" />\n    </split-permission>\n"
+                + "    <split-permission name=\"android.permission.READ_CONTACTS\"\n                      targetSdk=\"16\">\n        <new-permission name=\"android.permission.READ_CALL_LOG\" />\n    </split-permission>\n</permissions>\n")
+                .getBytes(StandardCharsets.UTF_8));
+        List<String> permissions = new SystemConfiguration(folder.getRoot()).getSplitPermissions().stream()
+                .map(permission -> permission.name + " " + permission.newPermission + " " + permission.targetSdk).collect(Collectors.toList());
+        assertEquals(Arrays.asList("android.permission.ACCESS_FINE_LOCATION android.permission.ACCESS_COARSE_LOCATION 10001", "android.permission.READ_CONTACTS android.permission.READ_CALL_LOG 16"), permissions);
     }
 
     @Test

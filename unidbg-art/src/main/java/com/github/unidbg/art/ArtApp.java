@@ -172,7 +172,7 @@ public final class ArtApp extends AbstractApp<AndroidFileIO, AndroidEmulator> {
             if (app.name == null) {
                 throw new UnsupportedOperationException("Only an APK has a Context");
             }
-            process = new AppProcess(getRuntime(), services, app);
+            process = new AppProcess(getRuntime(), services, system.getConfiguration(), app);
         }
         return process;
     }
@@ -189,11 +189,22 @@ public final class ArtApp extends AbstractApp<AndroidFileIO, AndroidEmulator> {
     }
 
     /**
-     * As {@link #getContext()}, but with the class that the manifest names: its constructor and <code>attachBaseContext</code> run. Call
-     * <code>onCreate()V</code> of it for the rest. The content providers of the app are not started.
+     * As {@link #getContext()}, but with the class that the manifest names: its constructor and <code>attachBaseContext</code> run.
+     * Android starts the content providers then, see {@link #startProviders}, and calls <code>onCreate()V</code> of it.
      */
     public ArtObject getApplication() {
         return getProcess().getApplication();
+    }
+
+    /**
+     * Starts content providers of the app, whose <code>onCreate</code> is where many libraries initialize themselves. One that has
+     * started already does not start again, so after an exception this goes on with the rest. A provider that is not started here
+     * starts when the app uses it.
+     *
+     * @param classNames which ones, in this order; without any all of the main process, in the order of Android
+     */
+    public void startProviders(String... classNames) {
+        getProcess().startProviders(classNames);
     }
 
     /**

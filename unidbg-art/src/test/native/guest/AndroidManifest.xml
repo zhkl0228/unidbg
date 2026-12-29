@@ -11,5 +11,33 @@
 
     <application
         android:name="com.example.App"
-        android:label="@string/label" />
+        android:label="@string/label">
+
+        <service android:name="com.example.Service">
+            <meta-data
+                android:name="key"
+                android:value="of the service" />
+        </service>
+
+        <!-- They do not start in this order, and the last two not at all -->
+        <provider
+            android:name="com.example.Provider$Second"
+            android:authorities="com.example.guest.second"
+            android:exported="false" />
+        <provider
+            android:name="com.example.Provider$First"
+            android:authorities="com.example.guest.first;com.example.guest.other"
+            android:exported="false"
+            android:initOrder="5" />
+        <provider
+            android:name="com.example.Provider$Remote"
+            android:authorities="com.example.guest.remote"
+            android:exported="false"
+            android:process=":remote" />
+        <provider
+            android:name="com.example.Provider$Disabled"
+            android:authorities="com.example.guest.disabled"
+            android:enabled="false"
+            android:exported="false" />
+    </application>
 </manifest>

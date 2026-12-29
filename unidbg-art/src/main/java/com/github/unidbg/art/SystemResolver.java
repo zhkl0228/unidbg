@@ -12,16 +12,11 @@ import com.github.unidbg.linux.file.SimpleFileIO;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.spi.LibraryFile;
 import com.github.unidbg.unix.UnixEmulator;
-import org.apache.commons.io.IOUtils;
 
 import java.io.File;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
-import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -57,8 +52,8 @@ final class SystemResolver extends AndroidResolver {
         }
     }
 
-    String getBootClassPath() {
-        return configuration.getBootClassPath();
+    SystemConfiguration getConfiguration() {
+        return configuration;
     }
 
     private File getFile(String path) {
@@ -67,16 +62,6 @@ final class SystemResolver extends AndroidResolver {
 
     LibraryFile getLibrary(String path) {
         return new SystemLibraryFile(getFile(path), path);
-    }
-
-    private static final String PHONE_DIRECTORY = "/vendor/etc/permissions", PHONE = "phone.xml"; // tells what the phone has
-
-    static byte[] readResource(String name) {
-        try (InputStream resource = SystemResolver.class.getResourceAsStream(name)) {
-            return IOUtils.toByteArray(Objects.requireNonNull(resource));
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 
     private static final String COMMAND_LINE = "/proc/self/cmdline";
@@ -126,12 +111,6 @@ final class SystemResolver extends AndroidResolver {
         }
         if (path.equals(COMPILED_CLASSES)) {
             return FileResult.fallback(new DirectoryFileIO(oflags, path));
-        }
-        if (path.equals(PHONE_DIRECTORY)) {
-            return FileResult.fallback(new DirectoryFileIO(oflags, path, new DirectoryFileIO.DirectoryEntry(true, PHONE)));
-        }
-        if (path.equals(PHONE_DIRECTORY + "/" + PHONE)) {
-            return FileResult.fallback(new ByteArrayFileIO(oflags, path, readResource(PHONE)));
         }
         if (path.equals(BinderDriver.PATH)) {
             return FileResult.success(new BinderDriver(oflags));

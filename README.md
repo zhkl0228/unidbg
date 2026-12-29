@@ -10,7 +10,7 @@ Use it at your own risk !
 - [One line](#quick-start) to open an APK, an IPA, a library or a program, and one to call a JNI method, a C function or an Objective-C method.
 - Support [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) for [AI-assisted debugging](#mcp-debugger-ai-integration) with Cursor and other AI tools.
 - An [agent skill](#harness-skill-ai-integration) that scaffolds a harness and patches the emulated environment.
-- [The Java code of an APK](#android-with-the-java-code-of-the-app) with the real ART and classes of Android 16, as far as it needs no `Context`.
+- [The Java code of an APK](#android-with-the-java-code-of-the-app) with the real ART and classes of Android 16, and a `Context` for it.
 - Emulation of the JNI Invocation API so JNI_OnLoad can be called.
 - Support JavaVM, JNIEnv.
 - Emulation of syscalls instruction.
@@ -100,8 +100,13 @@ What the code throws, the guest gets, and the other way round an exception of th
 app.setSetting("secure", "android_id", "3f1c0a5e7b2d4968");
 app.answer("com/android/internal/telephony/ITelephony", "getNetworkCountryIsoForPhone(I)Ljava/lang/String;", call -> "de");
 
-ArtObject context = app.getContext(); // or getApplication(), with the class that the manifest names
+ArtObject context = app.getContext();
 app.callStatic("com/example/Sdk", "init(Landroid/content/Context;)V", context);
+
+// or the start of the app itself: the class that the manifest names, its content providers, where many libraries initialize themselves
+ArtObject application = app.getApplication();
+app.startProviders(); // or only some of them, by their class names
+application.call("onCreate()V");
 
 // code of the host for an interface of the app
 ArtObject listener = app.implement("com/example/Listener", call -> {

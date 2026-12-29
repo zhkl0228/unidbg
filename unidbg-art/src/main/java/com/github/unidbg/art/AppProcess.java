@@ -1,5 +1,12 @@
 package com.github.unidbg.art;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
 /**
  * What android.app.ActivityThread has of an app, which starts here as on a device: only that this has the part of the activity manager,
  * and that {@link #runMessages} has the part of the loop that waits for messages.
@@ -7,6 +14,7 @@ package com.github.unidbg.art;
 final class AppProcess {
 
     private final ArtRuntime runtime;
+    private final PackageServices packages;
     private final ArtObject thread;
     private final ArtObject loadedApk;
     private final ArtObject mainLooper;
@@ -14,9 +22,10 @@ final class AppProcess {
     private final ArtObject end; // comes after the messages that are to run
     private boolean endReached;
 
-    AppProcess(ArtRuntime runtime, SystemServices services, InstalledPackage app) {
+    AppProcess(ArtRuntime runtime, SystemServices services, SystemConfiguration configuration, InstalledPackage app) {
         this.runtime = runtime;
-        DefaultServices system = new DefaultServices(runtime, services, app);
+        this.packages = new PackageServices(runtime, services, configuration, app);
+        new DefaultServices(runtime, services, packages, this::startProvider);
 
         // As main() of ActivityThread
         ArtClass activityThread = runtime.findClass("android/app/ActivityThread");
@@ -25,10 +34,12 @@ final class AppProcess {
         this.thread = activityThread.newObject("()V");
         thread.call("attach(ZJ)V", false, 0);
 
+        deferFonts();
+
         // What the activity manager sends then
         ArtObject data = runtime.findClass("android/app/ActivityThread$AppBindData").newObject("()V");
         data.setField("processName:Ljava/lang/String;", app.name);
-        data.setField("appInfo:Landroid/content/pm/ApplicationInfo;", DefaultServices.getApplicationInfo(system.getPackageInfo(0)));
+        data.setField("appInfo:Landroid/content/pm/ApplicationInfo;", PackageServices.getApplicationInfo(packages.getPackageInfo(0)));
         data.setField("restrictedBackupMode:Z", true); // without the code of the app
         data.setField("config:Landroid/content/res/Configuration;", getConfiguration());
         data.setField("compatInfo:Landroid/content/res/CompatibilityInfo;",
@@ -44,6 +55,28 @@ final class AppProcess {
         this.end = runtime.getHostObjects().create(runtime.findClass("java/lang/Runnable"), _call -> {
             endReached = true;
             return null;
+        });
+    }
+
+    private boolean fontsLoaded;
+
+    /**
+     * The fonts of the system take half a second and 87 MB, which the processes of a device share. Here they are loaded when something
+     * uses their class for the first time: by its initializer, as Android has it for a start without a process that has them already.
+     */
+    private void deferFonts() {
+        ArtClass typeface = runtime.findClass("android/graphics/Typeface");
+        runtime.skipFirstCall(typeface, "setSystemFontMap", runtime.findClass("android/os/SharedMemory")); // by handleBindApplication
+        runtime.replaceInitializer(typeface, "init", _call -> { // instead of warming up a cache for other processes
+            typeface.callStatic("loadPreinstalledSystemFontMap()V");
+            fontsLoaded = true;
+            return null;
+        });
+        runtime.findClass("android/graphics/Paint").replace("nInit()J", call -> { // its native code takes the default font without that class
+            if (!fontsLoaded) {
+                typeface.getStaticField("DEFAULT:Landroid/graphics/Typeface;");
+            }
+            return call.callOriginal();
         });
     }
 
@@ -94,6 +127,50 @@ final class AppProcess {
             hasApplication = true;
         }
         return getContext();
+    }
+
+    void startProviders(String... classNames) {
+        ArtObject application = getApplication();
+        List<ArtObject> providers = packages.getProviders();
+        if (classNames.length > 0) {
+            Map<String, ArtObject> byName = providers.stream().collect(Collectors.toMap(PackageServices::getName, Function.identity()));
+            providers = Arrays.stream(classNames).map(className -> {
+                ArtObject provider = byName.get(className.replace('/', '.'));
+                if (provider == null) {
+                    throw new IllegalArgumentException("The app has no content provider " + className + ", but " + byName.keySet());
+                }
+                return provider;
+            }).collect(Collectors.toList());
+        }
+        startProviders(application, providers);
+    }
+
+    private void startProviders(ArtObject context, List<ArtObject> providers) {
+        Object[] others = providers.stream().filter(provider -> getProviderRecord(provider) == null).toArray();
+        thread.call("installContentProviders(Landroid/content/Context;Ljava/util/List;)V", context,
+                runtime.findClass("java/util/Arrays").callStatic("asList([Ljava/lang/Object;)Ljava/util/List;", (Object) others));
+    }
+
+    /**
+     * @return null for one that has not started
+     */
+    private ArtObject getProviderRecord(ArtObject provider) {
+        ArtObject name = provider.call("getComponentName()Landroid/content/ComponentName;");
+        return thread.<ArtObject>getField("mLocalProvidersByName:Landroid/util/ArrayMap;").call("get(Ljava/lang/Object;)Ljava/lang/Object;", name);
+    }
+
+    /**
+     * For a provider that the app uses before it starts, which cannot happen on a device.
+     *
+     * @return null when the app has none with that authority
+     */
+    private ArtObject startProvider(String authority) {
+        ArtObject provider = packages.findProvider(authority);
+        if (provider == null) {
+            return null;
+        }
+        startProviders(getContext(), Collections.singletonList(provider));
+        return getProviderRecord(provider).getField("mHolder:Landroid/app/ContentProviderHolder;");
     }
 
 }

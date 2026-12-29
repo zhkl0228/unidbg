@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -50,7 +51,7 @@ public class ContextTest {
     }
 
     @AfterClass
-    public static void close() throws Exception {
+    public static void close() {
         if (app != null) {
             app.close();
         }
@@ -94,9 +95,36 @@ public class ContextTest {
         assertEquals("Gast", german.call("getString(I)Ljava/lang/String;", label));
 
         ArtObject asset = context.<ArtObject>call("getAssets()Landroid/content/res/AssetManager;").call("open(Ljava/lang/String;)Ljava/io/InputStream;", "text.txt");
-        assertEquals("an asset", new String(asset.<byte[]>call("readAllBytes()[B"), StandardCharsets.UTF_8));
+        assertEquals("an asset", new String(asset.call("readAllBytes()[B"), StandardCharsets.UTF_8));
         ArtObject metrics = resources.call("getDisplayMetrics()Landroid/util/DisplayMetrics;");
         assertEquals(1080, (int) metrics.getField("widthPixels:I"));
+    }
+
+    private static boolean isInitialized(ArtObject type) {
+        return type.<Integer>getField("status:I") >>> 28 >= 14; // ClassStatus::kInitialized of ART
+    }
+
+    /**
+     * They are there for native code that measures text, before anything has used the class for them.
+     */
+    @Test
+    public void fonts() throws Exception {
+        try (ArtApp other = openApp()) {
+            other.getContext();
+            ArtObject type = other.callStatic("java/lang/Class", "forName(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;", "android.graphics.Typeface", false, null);
+            assertFalse("The start has loaded the fonts", isInitialized(type));
+            ArtObject paint = other.findClass("android/graphics/Paint").newObject("()V");
+            float width = paint.call("measureText(Ljava/lang/String;)F", "text");
+            assertTrue(String.valueOf(width), width > 0);
+            assertTrue(isInitialized(type));
+
+            ArtClass typeface = other.findClass("android/graphics/Typeface");
+            ArtObject usual = typeface.getStaticField("DEFAULT:Landroid/graphics/Typeface;");
+            ArtObject monospace = typeface.callStatic("create(Ljava/lang/String;I)Landroid/graphics/Typeface;", "monospace", 0);
+            assertFalse(usual.call("equals(Ljava/lang/Object;)Z", monospace));
+            paint.call("setTypeface(Landroid/graphics/Typeface;)Landroid/graphics/Typeface;", monospace);
+            assertNotEquals(width, paint.call("measureText(Ljava/lang/String;)F", "text"), 0.1f);
+        }
     }
 
     @Test
@@ -112,6 +140,15 @@ public class ContextTest {
         assertEquals("CN=unidbg", parsed.getSubjectX500Principal().getName());
         ArtException e = assertThrows(ArtException.class, () -> manager.call(getPackageInfo, "com.example.other", 0));
         assertEquals("android.content.pm.PackageManager$NameNotFoundException", e.getThrowable().getType().getName());
+
+        String name = "(Ljava/lang/String;Ljava/lang/String;)V";
+        ArtObject service = app.findClass("android/content/ComponentName").newObject(name, PACKAGE, "com.example.Service");
+        ArtObject serviceInfo = manager.call("getServiceInfo(Landroid/content/ComponentName;I)Landroid/content/pm/ServiceInfo;", service, 0x80); // GET_META_DATA
+        assertEquals("of the service", serviceInfo.<ArtObject>getField("metaData:Landroid/os/Bundle;").call("getString(Ljava/lang/String;)Ljava/lang/String;", "key"));
+        ArtObject disabled = app.findClass("android/content/ComponentName").newObject(name, PACKAGE, "com.example.Provider$Disabled");
+        String getProviderInfo = "getProviderInfo(Landroid/content/ComponentName;I)Landroid/content/pm/ProviderInfo;";
+        assertThrows(ArtException.class, () -> manager.call(getProviderInfo, disabled, 0));
+        assertFalse(manager.<ArtObject>call(getProviderInfo, disabled, 0x200).getField("enabled:Z")); // MATCH_DISABLED_COMPONENTS
 
         assertEquals(0, (int) context.call("checkSelfPermission(Ljava/lang/String;)I", "android.permission.INTERNET"));
         assertEquals(-1, (int) context.call("checkSelfPermission(Ljava/lang/String;)I", "android.permission.CAMERA"));
@@ -150,6 +187,38 @@ public class ContextTest {
         ArtObject same = application.call("getApplicationContext()Landroid/content/Context;");
         assertEquals("new, attached, created", same.getField("state:Ljava/lang/String;"));
         assertEquals("new, attached, created", app.getContext().getField("state:Ljava/lang/String;"));
+    }
+
+    private static int delete(ArtApp app, String authority) {
+        ArtObject resolver = app.getContext().call("getContentResolver()Landroid/content/ContentResolver;");
+        ArtObject uri = app.callStatic("android/net/Uri", "parse(Ljava/lang/String;)Landroid/net/Uri;", "content://" + authority);
+        return resolver.call("delete(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I", uri, null, null);
+    }
+
+    @Test
+    public void providers() throws Exception {
+        try (ArtApp other = openApp()) {
+            ArtObject application = other.getApplication();
+            String state = "state:Ljava/lang/String;";
+            ArtClass second = other.findClass("com/example/Provider$Second");
+            second.setStaticField("fails:Z", true);
+            ArtException e = assertThrows(ArtException.class, other::startProviders);
+            assertTrue(e.getMessage(), e.getMessage().contains("Unable to get provider com.example.Provider$Second: java.lang.IllegalStateException: as the test wants"));
+            assertEquals("new, attached, First", application.getField(state));
+            assertEquals("First".length(), delete(other, PACKAGE + ".other"));
+
+            second.setStaticField("fails:Z", false);
+            assertEquals("Second".length(), delete(other, PACKAGE + ".second")); // which starts it
+            other.startProviders();
+            other.startProviders("com/example/Provider$First");
+            assertEquals("new, attached, First, Second", application.getField(state));
+
+            assertThrows(IllegalArgumentException.class, () -> other.startProviders("com/example/Provider$Disabled"));
+            e = assertThrows(ArtException.class, () -> delete(other, PACKAGE + ".remote"));
+            assertTrue(e.getMessage(), e.getMessage().contains("The content provider com.example.Provider$Remote runs in another process of the app: " + PACKAGE + ":remote"));
+            e = assertThrows(ArtException.class, () -> delete(other, PACKAGE + ".missing"));
+            assertEquals("Unknown URL content://" + PACKAGE + ".missing", e.getThrowable().call("getMessage()Ljava/lang/String;"));
+        }
     }
 
     @Test

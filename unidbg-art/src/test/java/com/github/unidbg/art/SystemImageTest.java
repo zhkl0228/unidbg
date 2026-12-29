@@ -117,7 +117,7 @@ public class SystemImageTest {
 
     @Test
     public void otherFormats() {
-        IOException disk = assertThrows(IOException.class, () -> new EmulatorDisk(new MemoryStorage(new byte[4096])).openPartition("system"));
+        IOException disk = assertThrows(IOException.class, () -> new Ext4Volume(new EmulatorDisk(new MemoryStorage(new byte[4096])).openPartition("system")));
         assertEquals("No table of partitions: 0x0 in 4096 bytes", disk.getMessage());
         IOException volume = assertThrows(IOException.class, () -> new Ext4Volume(new MemoryStorage(new byte[4096])));
         assertEquals("Not the ext4 of a system image: signature 0x0, features 0x0 in 4096 bytes", volume.getMessage());
@@ -129,11 +129,12 @@ public class SystemImageTest {
             ZipArchive archive = new ZipArchive(storage);
             Storage disk = new MemoryStorage(archive.read(SystemImage.DIRECTORY + "system.img"));
             Ext4Volume volume = new Ext4Volume(new EmulatorDisk(disk).openPartition("system"));
-            Storage content = volume.open(volume.find("system/lib64/libholes.so"));
             byte[] expected = getFiles().get("system/lib64/libholes.so").getBytes(StandardCharsets.UTF_8);
-            assertEquals(expected.length, content.getLength());
-            for (int position = 0; position + 5000 < expected.length; position += 1111) {
-                assertArrayEquals(Arrays.copyOfRange(expected, position, position + 5000), content.read(position, 5000).array());
+            try (Storage content = volume.open(volume.find("system/lib64/libholes.so"))) {
+                assertEquals(expected.length, content.getLength());
+                for (int position = 0; position + 5000 < expected.length; position += 1111) {
+                    assertArrayEquals(Arrays.copyOfRange(expected, position, position + 5000), content.read(position, 5000).array());
+                }
             }
         }
     }
