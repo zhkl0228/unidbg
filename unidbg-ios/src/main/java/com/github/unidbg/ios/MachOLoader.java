@@ -9,6 +9,7 @@ import com.github.unidbg.arm.Arm64Svc;
 import com.github.unidbg.arm.ArmHook;
 import com.github.unidbg.arm.ArmSvc;
 import com.github.unidbg.arm.HookStatus;
+import com.github.unidbg.arm.backend.FileChanges;
 import com.github.unidbg.arm.context.Arm32RegisterContext;
 import com.github.unidbg.arm.context.Arm64RegisterContext;
 import com.github.unidbg.file.FileIO;
@@ -2681,8 +2682,8 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Maps memory with the content of a file, that never gets what is written there.
      */
-    final void mapFile(long address, long size, int prot, File file, long offset) {
-        backend.mem_map_file(address, size, prot, file, offset);
+    final void mapFile(long address, long size, int prot, File file, long offset, FileChanges changes) {
+        backend.mem_map_file(address, size, prot, file, offset, changes);
         addMapping(new MemoryMap(address, size, prot));
     }
 

@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.UnicornConst;
 
+import java.io.File;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.*;
@@ -31,6 +32,12 @@ public class HypervisorBackend64 extends HypervisorBackend {
     @Override
     public void mem_map(long address, long size, int perms) throws BackendException {
         super.mem_map(address, size, perms);
+        onMemoryChanged(address, size);
+    }
+
+    @Override
+    public void mem_map_file(long address, long size, int perms, File file, long offset, FileChanges changes) throws BackendException {
+        super.mem_map_file(address, size, perms, file, offset, changes);
         onMemoryChanged(address, size);
     }
 

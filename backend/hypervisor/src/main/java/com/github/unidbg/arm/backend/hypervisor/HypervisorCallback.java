@@ -67,6 +67,15 @@ public interface HypervisorCallback {
      * @return true to go on
      */
     boolean onUnknownAccess(long pc, int insn);
+
+    /**
+     * Somebody uses memory of {@link Hypervisor#mem_map_late(long, long, int)}, which gets its content by
+     * {@link Hypervisor#mem_fill(long, byte[], int)} now.
+     *
+     * @param address in that memory
+     */
+    void onFirstUse(int file, long address);
+
     void handleUnknownException(int ec, long esr, long far, long virtualAddress);
 
 }

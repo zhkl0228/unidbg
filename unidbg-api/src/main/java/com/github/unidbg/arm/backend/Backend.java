@@ -151,6 +151,12 @@ public interface Backend {
     void mem_map_file(long address, long size, int perms, File file, long offset) throws BackendException;
 
     /**
+     * Like {@link #mem_map_file(long, long, int, File, long)}, with changes to the content. The size is a multiple of
+     * {@link FileChanges#PAGE_SIZE} if there are any.
+     */
+    void mem_map_file(long address, long size, int perms, File file, long offset, FileChanges changes) throws BackendException;
+
+    /**
      * Like {@link #mem_map(long, long, int)}, with memory of the host, which the guest may have at several addresses. It has to be
      * there until the guest has it at none of them, or the backend is destroyed.
      *
@@ -422,7 +428,7 @@ public interface Backend {
 
     /**
      * Returns the total virtual memory size allocated via {@link #mem_map(long, long, int)},
-     * {@link #mem_map_file(long, long, int, File, long)} and {@link #mem_map_ptr(long, long, int, Pointer)}.
+     * {@link #mem_map_file(long, long, int, File, long, FileChanges)} and {@link #mem_map_ptr(long, long, int, Pointer)}.
      * <p>
      * This is the sum of all mapped pages tracked by the backend's native memory hash table.
      * For unicorn2, this is computed from {@code uc_mem_regions()}.

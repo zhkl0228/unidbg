@@ -27,6 +27,9 @@ typedef struct hypervisor {
   // By the number of a page of the host: its memory, null when the guest has none there
   size_t num_page_table_entries = 0;
   void **page_table = nullptr;
+  // By the number of a page of the host: the file whose content it waits for, 0 when it has its content. The guest has no
+  // such page in stage 2
+  uint32_t *page_files = nullptr;
   // Which parts of page_table have had an entry, see next_page
   bool table_used[1ULL << (PAGE_TABLE_ADDRESS_SPACE_BITS - PAGE_BITS - TABLE_PART_BITS)] = {};
   uint64_t mapped_pages = 0;
@@ -51,6 +54,7 @@ typedef struct hypervisor {
   jmethodID onUnknownAccess = nullptr;
   jmethodID onStepRing = nullptr;
   jmethodID onRingAccess = nullptr;
+  jmethodID onFirstUse = nullptr;
   // The read / write hooks, by watchpoint slot: each takes the accesses that begin in [begin, end], like unicorn
   struct {
     bool used;
@@ -121,8 +125,24 @@ extern "C" const uint32_t step_ring_handler_end[];
 // The page map's byte offset in the control block
 #define STEP_RING_MAP 0x100
 
+static JavaVM *java_vm = nullptr;
 static jclass cHypervisorException = nullptr;
 static std::atomic<int> vcpu_count{0};
+
+/*
+ * Has Java fill the page of the host at the physical address, if it still waits for its content. False when there is no
+ * such page, or with an exception thrown.
+ */
+static bool fill_page(t_hypervisor hypervisor, uint64_t address) {
+  uint64_t idx = address >> PAGE_BITS;
+  if(idx >= hypervisor->num_page_table_entries || hypervisor->page_files[idx] == 0) {
+    return false;
+  }
+  JNIEnv *env;
+  java_vm->GetEnv((void **)&env, JNI_VERSION_1_6);
+  env->CallVoidMethod(hypervisor->callback, hypervisor->onFirstUse, (jint) hypervisor->page_files[idx], (jlong) address);
+  return !env->ExceptionCheck();
+}
 
 /*
  * The memory at the physical address, whatever the pages of the guest, null when it has none there.
@@ -130,6 +150,9 @@ static std::atomic<int> vcpu_count{0};
 static char *get_host_memory(t_hypervisor hypervisor, uint64_t address) {
   uint64_t idx = address >> PAGE_BITS;
   char *page = idx < hypervisor->num_page_table_entries ? (char *) hypervisor->page_table[idx] : nullptr;
+  if(page && hypervisor->page_files[idx] && !fill_page(hypervisor, address)) {
+    return nullptr;
+  }
   return page ? &page[address & HVF_PAGE_MASK] : nullptr;
 }
 
@@ -186,6 +209,27 @@ static bool pages_mapped(t_hypervisor hypervisor, uint64_t first, uint64_t count
     }
   }
   return true;
+}
+
+/*
+ * Takes the pages of the host [first, first + count) from the guest, of which those that wait for their content are not
+ * there yet.
+ */
+static void unmap_guest_pages(t_hypervisor hypervisor, uint64_t first, uint64_t count) {
+  uint64_t end = first + count;
+  for(uint64_t idx = first; idx < end;) {
+    uint64_t run = idx + 1;
+    bool late = hypervisor->page_files[idx] != 0;
+    while(run < end && (hypervisor->page_files[run] != 0) == late) {
+      run++;
+    }
+    if(late) {
+      memset(&hypervisor->page_files[idx], 0, (run - idx) * sizeof(uint32_t));
+    } else {
+      HYP_ASSERT_SUCCESS(hv_vm_unmap(idx << PAGE_BITS, (run - idx) << PAGE_BITS));
+    }
+    idx = run;
+  }
 }
 
 /*
@@ -1122,6 +1166,14 @@ static bool handle_exception(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_
   }
 }
 
+/*
+ * Whether the guest left for memory that stage 2 does not have. An abort of its own stage 1 is one that its EL1 takes.
+ */
+static bool is_stage2_abort(t_hypervisor_cpu cpu) {
+  uint32_t ec = syn_get_ec(cpu->vcpu_exit->exception.syndrome);
+  return ec == EC_DATAABORT || ec == EC_INSNABORT;
+}
+
 static void sync_sys_reg(t_hypervisor_cpu cpu, hv_sys_reg_t reg, uint64_t value, uint64_t *held) {
   if(!cpu->sys_regs_known || *held != value) {
     HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu->vcpu, reg, value));
@@ -1208,6 +1260,14 @@ static int cpu_loop(JNIEnv *env, t_hypervisor hypervisor, t_hypervisor_cpu cpu) 
     HYP_ASSERT_SUCCESS(hv_vcpu_run(cpu->vcpu));
     if(cpu->vcpu_exit->reason == HV_EXIT_REASON_CANCELED && !(hypervisor->interrupt_request && can_leave(hypervisor, cpu))) {
       continue; // The next exit, or the next emu_interrupt, may find it where it can leave
+    }
+    if(cpu->vcpu_exit->reason == HV_EXIT_REASON_EXCEPTION && is_stage2_abort(cpu)) {
+      if(fill_page(hypervisor, cpu->vcpu_exit->exception.physical_address)) {
+        continue; // The instruction runs again, with the state that it had
+      }
+      if(env->ExceptionCheck()) {
+        return 1;
+      }
     }
     cpu->ring_stepped_over = ring && ring[STEP_RING_IN_STEP_OVER];
     if(cpu->ring_stepped_over) {
@@ -1658,6 +1718,7 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   hypervisor->onUnknownAccess = env->GetMethodID(cls, "onUnknownAccess", "(JI)Z");
   hypervisor->onStepRing = env->GetMethodID(cls, "onStepRing", "(II)Z");
   hypervisor->onRingAccess = env->GetMethodID(cls, "onRingAccess", "(IIJIJZ)Z");
+  hypervisor->onFirstUse = env->GetMethodID(cls, "onFirstUse", "(IJ)V");
   env->DeleteLocalRef(cls);
   return 0;
 }
@@ -1682,6 +1743,12 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
   hypervisor->page_table = (void **)mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
   if(hypervisor->page_table == MAP_FAILED) {
     fprintf(stderr, "createVM mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, size, errno, strerror(errno));
+    abort();
+    return 0;
+  }
+  hypervisor->page_files = (uint32_t *) mmap(nullptr, hypervisor->num_page_table_entries * sizeof(uint32_t), PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+  if(hypervisor->page_files == MAP_FAILED) {
+    fprintf(stderr, "createVM mmap failed[%s->%s:%d] size=0x%zx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, hypervisor->num_page_table_entries * sizeof(uint32_t), errno, strerror(errno));
     abort();
     return 0;
   }
@@ -1715,7 +1782,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     while(run < hypervisor->num_page_table_entries && hypervisor->page_table[run] != nullptr) {
       run++;
     }
-    HYP_ASSERT_SUCCESS(hv_vm_unmap(idx << PAGE_BITS, (run - idx) << PAGE_BITS));
+    unmap_guest_pages(hypervisor, idx, run - idx);
     unmap_host_pages(hypervisor, idx, run - idx);
     idx = run;
   }
@@ -1724,6 +1791,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   }
   if(munmap(hypervisor->page_table, hypervisor->num_page_table_entries * sizeof(void*)) != 0) {
     fprintf(stderr, "munmap failed[%s->%s:%d]: page_table=%p, errno=%d\n", __FILE__, __func__, __LINE__, hypervisor->page_table, errno);
+  }
+  if(munmap(hypervisor->page_files, hypervisor->num_page_table_entries * sizeof(uint32_t)) != 0) {
+    fprintf(stderr, "munmap failed[%s->%s:%d]: page_files=%p, errno=%d\n", __FILE__, __func__, __LINE__, hypervisor->page_files, errno);
   }
   if(munmap(hypervisor->page_perms, NUM_GUEST_PAGES) != 0) {
     fprintf(stderr, "munmap failed[%s->%s:%d]: page_perms=%p, errno=%d\n", __FILE__, __func__, __LINE__, hypervisor->page_perms, errno);
@@ -1761,9 +1831,45 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     fprintf(stderr, "mem_unmap failed[%s->%s:%d]: address=%p, size=0x%llx, a page is not mapped\n", __FILE__, __func__, __LINE__, (void*)address, (unsigned long long) size);
     return 3;
   }
-  HYP_ASSERT_SUCCESS(hv_vm_unmap(address, size));
+  unmap_guest_pages(hypervisor, first, count);
   unmap_host_pages(hypervisor, first, count);
   return 0;
+}
+
+/*
+ * 0 when these are whole pages of the host where the guest has no memory.
+ */
+static int check_new_pages(t_hypervisor hypervisor, uint64_t address, uint64_t size) {
+  if(address & HVF_PAGE_MASK) {
+    return 1;
+  }
+  if(size == 0 || (size & HVF_PAGE_MASK)) {
+    return 2;
+  }
+  if(!pages_mapped(hypervisor, address >> PAGE_BITS, size >> PAGE_BITS, false)) {
+    fprintf(stderr, "mem_map failed[%s->%s:%d]: address=%p, size=0x%llx, a page is mapped or past the IPA space\n", __FILE__, __func__, __LINE__, (void*)address, size);
+    return 3;
+  }
+  return 0;
+}
+
+static char *allocate_host_pages(uint64_t size) {
+  void *pages = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if(pages == MAP_FAILED) {
+    fprintf(stderr, "mmap failed[%s->%s:%d]: size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, size, errno);
+    return nullptr;
+  }
+  return (char *) pages;
+}
+
+static void set_host_pages(t_hypervisor hypervisor, uint64_t address, uint64_t size, char *start_addr) {
+  uint64_t first = address >> PAGE_BITS;
+  uint64_t count = size >> PAGE_BITS;
+  for(uint64_t i = 0; i < count; i++) {
+    hypervisor->page_table[first + i] = &start_addr[i << PAGE_BITS];
+    hypervisor->table_used[(first + i) >> TABLE_PART_BITS] = true;
+  }
+  hypervisor->mapped_pages += count;
 }
 
 /*
@@ -1776,27 +1882,15 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
  */
 JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1map
   (JNIEnv *env, jclass clazz, jlong handle, jlong address, jlong size, jlong host_address) {
-  if((address | host_address) & HVF_PAGE_MASK) {
-    return 1;
-  }
-  if(size == 0 || (size & HVF_PAGE_MASK)) {
-    return 2;
-  }
   auto hypervisor = (t_hypervisor) handle;
-  uint64_t first = (uint64_t) address >> PAGE_BITS;
-  uint64_t count = (uint64_t) size >> PAGE_BITS;
-  if(!pages_mapped(hypervisor, first, count, false)) {
-    fprintf(stderr, "mem_map failed[%s->%s:%d]: address=%p, size=0x%llx, a page is mapped or past the IPA space\n", __FILE__, __func__, __LINE__, (void*)address, (unsigned long long) size);
-    return 3;
+  int ret = host_address & HVF_PAGE_MASK ? 1 : check_new_pages(hypervisor, address, size);
+  if(ret != 0) {
+    return ret;
   }
 
-  char *start_addr = (char *) host_address;
+  char *start_addr = host_address == 0 ? allocate_host_pages(size) : (char *) host_address;
   if(start_addr == nullptr) {
-    start_addr = (char *) mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if(start_addr == MAP_FAILED) {
-      fprintf(stderr, "mmap failed[%s->%s:%d]: size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, (unsigned long long) size, errno);
-      return 4;
-    }
+    return 4;
   }
   if(hv_vm_map(start_addr, address, size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC) != HV_SUCCESS) {
     fprintf(stderr, "hv_vm_map failed[%s->%s:%d]: start_addr=%p, ipa=0x%lx, size=0x%lx\n", __FILE__, __func__, __LINE__, start_addr, address, size);
@@ -1809,12 +1903,60 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
     hypervisor->borrowed = (t_host_range) realloc(hypervisor->borrowed, (hypervisor->num_borrowed + 1) * sizeof(struct host_range));
     hypervisor->borrowed[hypervisor->num_borrowed++] = {start_addr, start_addr + size};
   }
-  for(uint64_t i = 0; i < count; i++) {
-    hypervisor->page_table[first + i] = &start_addr[i << PAGE_BITS];
-    hypervisor->table_used[(first + i) >> TABLE_PART_BITS] = true;
-  }
-  hypervisor->mapped_pages += count;
+  set_host_pages(hypervisor, address, size, start_addr);
   return 0;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    mem_map_late
+ * Signature: (JJJI)I
+ */
+JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1map_1late
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jlong size, jint file) {
+  int ret = check_new_pages((t_hypervisor) handle, address, size);
+  if(ret != 0) {
+    return ret;
+  }
+  auto hypervisor = (t_hypervisor) handle;
+  char *start_addr = allocate_host_pages(size);
+  if(start_addr == nullptr) {
+    return 4;
+  }
+  set_host_pages(hypervisor, address, size, start_addr);
+  uint64_t first = (uint64_t) address >> PAGE_BITS;
+  for(uint64_t i = 0; i < (uint64_t) size >> PAGE_BITS; i++) {
+    hypervisor->page_files[first + i] = file;
+  }
+  return 0;
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    mem_fill
+ * Signature: (JJ[BI)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_mem_1fill
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jbyteArray bytes, jint file) {
+  auto hypervisor = (t_hypervisor) handle;
+  uint64_t first = (uint64_t) address >> PAGE_BITS;
+  uint64_t end = first + (env->GetArrayLength(bytes) >> PAGE_BITS);
+  for(uint64_t idx = first; idx < end;) {
+    uint64_t run = idx;
+    while(run < end && hypervisor->page_files[run] == (uint32_t) file) { // so of one memory, as each file is mapped once
+      hypervisor->page_files[run++] = 0;
+    }
+    if(run == idx) {
+      idx++;
+      continue;
+    }
+    auto memory = (char *) hypervisor->page_table[idx];
+    uint64_t size = (run - idx) << PAGE_BITS;
+    env->GetByteArrayRegion(bytes, (jsize) ((idx - first) << PAGE_BITS), (jsize) size, (jbyte *) memory);
+    sys_icache_invalidate(memory, size); // it may be code
+    HYP_ASSERT_SUCCESS(hv_vm_map(memory, idx << PAGE_BITS, size, HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC));
+    idx = run;
+  }
 }
 
 /*
@@ -2630,6 +2772,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
   if (env->ExceptionCheck()) {
     return JNI_ERR;
   }
+  java_vm = vm;
   cHypervisorException = (jclass) env->NewGlobalRef(localHypervisorException);
   env->DeleteLocalRef(localHypervisorException);
 

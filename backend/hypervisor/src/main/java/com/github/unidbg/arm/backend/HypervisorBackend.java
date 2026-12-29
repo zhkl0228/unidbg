@@ -11,8 +11,11 @@ import org.slf4j.LoggerFactory;
 import unicorn.Arm64Const;
 import unicorn.UnicornConst;
 
+import java.io.File;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
 
 public abstract class HypervisorBackend extends FastBackend implements Backend, HypervisorCallback {
 
@@ -24,6 +27,7 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
      */
     protected final Stage1PageTables tables;
     private KernelPages kernelPages = KernelPages.NONE;
+    private final List<LateFile> files = new ArrayList<>();
 
     protected HypervisorBackend(Emulator<?> emulator, Hypervisor hypervisor) throws BackendException {
         super(emulator);
@@ -38,6 +42,10 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
             @Override
             public void map(long address, long size, long hostAddress) {
                 hypervisor.mem_map(address, size, hostAddress);
+            }
+            @Override
+            public void mapLate(long address, long size) {
+                hypervisor.mem_map_late(address, size, files.size());
             }
             @Override
             public void unmap(long address, long size) {
@@ -196,6 +204,36 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
         }
     }
 
+    /**
+     * The guest never gets the pages of the file themselves: macOS panics when one of them is of a file whose code the host runs, such
+     * as the dyld shared cache of its own system (VIOLATION_ILLEGAL_MAPPING_TYPE of the SPTM, macOS 27.2).
+     */
+    @Override
+    public void mem_map_file(long address, long size, int perms, File file, long offset, FileChanges changes) throws BackendException {
+        LateFile late = new LateFile(file, offset, address, size, changes);
+        files.add(late);
+        try {
+            long[] hostPages = tables.mapLate(address, size, perms);
+            hypervisor.set_page_perms(address, size, perms);
+            long end = address + size;
+            if (address < hostPages[0]) {
+                mem_write(address, late.read(address, Math.min(hostPages[0], end)));
+            }
+            if (hostPages[1] < end) {
+                mem_write(hostPages[1], late.read(hostPages[1], end));
+            }
+        } catch (HypervisorException e) {
+            throw new BackendException(e);
+        }
+    }
+
+    @Override
+    public void onFirstUse(int file, long address) {
+        LateFile late = files.get(file - 1);
+        long begin = address & -LateFile.BLOCK_SIZE;
+        hypervisor.mem_fill(begin, late.read(begin, begin + LateFile.BLOCK_SIZE), file);
+    }
+
     @Override
     protected void mapHostMemory(long address, long size, int perms, long hostAddress, boolean shared) {
         try {
@@ -347,6 +385,7 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
     @Override
     public void destroy() throws BackendException {
         IOUtils.close(hypervisor);
+        files.forEach(IOUtils::close);
         super.destroy();
     }
 

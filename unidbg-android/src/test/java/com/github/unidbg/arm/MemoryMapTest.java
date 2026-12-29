@@ -5,6 +5,7 @@ import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.BackendFactory;
+import com.github.unidbg.arm.backend.FileChanges;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.pointer.UnidbgPointer;
 import keystone.Keystone;
@@ -208,6 +209,49 @@ public class MemoryMapTest {
             unmap(backend, 0, PAGES);
             assertTrue(backend.getMemAllocatedSize() - allocated < PAGES * PAGE);
         });
+        Files.delete(file.toPath());
+    }
+
+    /**
+     * A file that the memory differs from in some pages.
+     */
+    @Test
+    public void changesOfFile() throws IOException {
+        File file = createFile(0x4000, 100);
+        byte[] content = Files.readAllBytes(file.toPath());
+        FileChanges changes = new FileChanges() {
+            @Override
+            public boolean isChanged(long offset) {
+                return offset % (3 * PAGE_SIZE) == 0;
+            }
+            @Override
+            public void apply(long offset, ByteBuffer pages) {
+                for (int page = 0; page < pages.capacity(); page += PAGE) {
+                    if (isChanged((offset + page) & -PAGE_SIZE)) {
+                        pages.putInt(page, pages.getInt(page) + 1000);
+                    }
+                }
+            }
+        };
+        check((backend, guest) -> {
+            backend.mem_map_file(ADDRESS, PAGES * PAGE, READ_WRITE, file, 0x4000, changes);
+            unmap(backend, 40, 4); // before somebody has used it
+            map(backend, 40, 4);
+            backend.mem_protect(ADDRESS, 4 * PAGE, UnicornConst.UC_PROT_READ);
+            assertEquals(1100 + 1101 + 1102 + 1103 + 104, guest.sum(0, 5)); // the guest is first
+            guest.add(5, 1, 1);
+            assertPages(backend, guest, 4, 1, 100);
+            assertPages(backend, guest, 5, 1, 101);
+            assertPages(backend, guest, 6, 6, 100);
+            assertPages(backend, guest, 12, 4, 1100);
+            assertEquals(1136, read(backend, 36)); // the host is first
+            fill(backend, 51, 1, 0);
+            assertPages(backend, guest, 48, 3, 1100);
+            assertPages(backend, guest, 51, 1, 0);
+            assertPages(backend, guest, 52, PAGES - 52 - 4, 100);
+            assertZero(backend, guest, 40, 4);
+        });
+        assertArrayEquals(content, Files.readAllBytes(file.toPath()));
         Files.delete(file.toPath());
     }
 

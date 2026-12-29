@@ -11,6 +11,7 @@ import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
 import java.io.File;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -48,9 +49,23 @@ public abstract class AbstractBackend implements Backend {
 
     @Override
     public final void mem_map_file(long address, long size, int perms, File file, long offset) throws BackendException {
+        mem_map_file(address, size, perms, file, offset, FileChanges.NONE);
+    }
+
+    /**
+     * The pages with changes are no longer those of the file, and take memory.
+     */
+    @Override
+    public void mem_map_file(long address, long size, int perms, File file, long offset, FileChanges changes) throws BackendException {
         HostPages mapped = HostPages.map(file, offset, size);
         files.add(mapped);
-        mapHostMemory(address, size, perms, Pointer.nativeValue(mapped.getMemory()), false);
+        Pointer memory = mapped.getMemory();
+        for (long page = 0; page < size; page += FileChanges.PAGE_SIZE) {
+            if (changes.isChanged(page)) {
+                changes.apply(page, memory.getByteBuffer(page, FileChanges.PAGE_SIZE).order(ByteOrder.LITTLE_ENDIAN));
+            }
+        }
+        mapHostMemory(address, size, perms, Pointer.nativeValue(memory), false);
     }
 
     @Override

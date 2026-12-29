@@ -37,6 +37,8 @@ public class Hypervisor implements Closeable {
 
     private static native int mem_unmap(long handle, long address, long size);
     private static native int mem_map(long handle, long address, long size, long hostAddress);
+    private static native int mem_map_late(long handle, long address, long size, int file);
+    private static native void mem_fill(long handle, long address, byte[] bytes, int file);
     private static native void set_page_perms(long handle, long address, long size, int perms);
     private static native void set_physical_address(long handle, long address, long size, long physicalAddress);
     private static native void host_write(long handle, long address, byte[] bytes);
@@ -216,6 +218,23 @@ public class Hypervisor implements Closeable {
             log.trace("mem_map address=0x{}, size=0x{}, offset={}ms", Long.toHexString(address), Long.toHexString(size), System.currentTimeMillis() - start);
         }
         checkReturnCode(ret);
+    }
+
+    /**
+     * Like {@link #mem_map(long, long, long)} with new memory, which {@link HypervisorCallback#onFirstUse(int, long)} is asked to fill
+     * when the guest or the host first uses a page of it.
+     *
+     * @param file from 1 on, what the callback tells the memory by
+     */
+    public void mem_map_late(long address, long size, int file) {
+        checkReturnCode(mem_map_late(nativeHandle, address, size, file));
+    }
+
+    /**
+     * Fills the pages of the host at these addresses that wait for the content of the file. The others stay as they are.
+     */
+    public void mem_fill(long address, byte[] bytes, int file) {
+        mem_fill(nativeHandle, address, bytes, file);
     }
 
     /**

@@ -47,6 +47,12 @@ public class Stage1PageTables {
          * @param hostAddress where the host has them already, or 0 for new memory, all zero
          */
         void map(long address, long size, long hostAddress);
+        /**
+         * Gives the guest size bytes at address, whose content the host adds when somebody first uses it.
+         */
+        default void mapLate(long address, long size) {
+            throw new UnsupportedOperationException();
+        }
         void unmap(long address, long size);
         /**
          * Tells that pages of the guest map to the physical addresses from this one on, or to themselves again.
@@ -204,6 +210,24 @@ public class Stage1PageTables {
             memory.map(hostPages[0], hostPages[1] - hostPages[0], 0);
         }
         mapPages(address, size, page -> closed(page, el0Page(page, perms)));
+    }
+
+    /**
+     * Maps pages of mem_map, whose content the host adds when somebody first uses them.
+     *
+     * @return where the pages of the host begin and end that this is so for. The others hold pages beside these too, and are there
+     */
+    public long[] mapLate(long address, long size, int perms) {
+        checkNotMapped(address, size);
+        if (address + size > ALIASES) {
+            throw new BackendException("No physical memory at these addresses: address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size));
+        }
+        long[] hostPages = freeHostPages(address, size);
+        if (hostPages[0] < hostPages[1]) {
+            memory.mapLate(hostPages[0], hostPages[1] - hostPages[0]);
+        }
+        mapPages(address, size, page -> closed(page, el0Page(page, perms)));
+        return hostPages;
     }
 
     /**

@@ -59,24 +59,24 @@ abstract class SlideInfo {
     }
 
     /**
-     * @param data   whole pages that have pointers, which are then as they are used
-     * @param offset of them in the mapping
+     * Has the pointers of a page, which has some, as they are used.
+     *
+     * @param page   where it begins in data
+     * @param offset of the page in the mapping
      */
-    final void decodePointers(ByteBuffer data, long offset) {
-        for (int page = 0; page < data.capacity(); page += pageSize) {
-            int start = getPageStart(offset + page);
-            if (start * startUnit >= pageSize) {
-                throw new UnsupportedOperationException("the page at offset 0x" + Long.toHexString(offset + page) + " has more than one chain: 0x" + Integer.toHexString(start));
-            }
-            int position = page + start * startUnit;
-            int distance;
-            do {
-                long raw = data.getLong(position);
-                distance = getDistance(raw);
-                data.putLong(position, decodePointer(raw));
-                position += distance;
-            } while (distance != 0);
+    final void decodePointers(ByteBuffer data, int page, long offset) {
+        int start = getPageStart(offset);
+        if (start * startUnit >= pageSize) {
+            throw new UnsupportedOperationException("the page at offset 0x" + Long.toHexString(offset) + " has more than one chain: 0x" + Integer.toHexString(start));
         }
+        int position = page + start * startUnit;
+        int distance;
+        do {
+            long raw = data.getLong(position);
+            distance = getDistance(raw);
+            data.putLong(position, decodePointer(raw));
+            position += distance;
+        } while (distance != 0);
     }
 
     /**

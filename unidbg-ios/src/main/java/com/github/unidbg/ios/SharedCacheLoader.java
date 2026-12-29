@@ -51,10 +51,8 @@ final class SharedCacheLoader extends MachOLoader {
         setSystemVersion(systemVersion);
 
         for (DyldSharedCache.Mapping mapping : cache.mappings) {
-            mapFile(mapping.address, mapping.size, mapping.prot, mapping.file, mapping.offset);
+            mapFile(mapping.address, mapping.size, mapping.prot, mapping.file, mapping.offset, mapping);
         }
-        cache.decodePointers(backend);
-        cache.setFunctionVariants(backend);
         ((DarwinSyscallHandler) syscallHandler).startServices(emulator);
     }
 

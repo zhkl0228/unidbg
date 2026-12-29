@@ -76,7 +76,7 @@ public class SlideInfoTest {
         for (int i = 0; i < packed.length; i++) {
             page.putLong(position + i * 8, packed[i]);
         }
-        slideInfo.decodePointers(page, pageSize);
+        slideInfo.decodePointers(page, 0, pageSize);
         long[] pointers = new long[expected.length];
         for (int i = 0; i < pointers.length; i++) {
             pointers[i] = page.getLong(position + i * 8);

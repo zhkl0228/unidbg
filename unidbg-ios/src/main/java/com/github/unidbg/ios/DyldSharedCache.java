@@ -1,6 +1,6 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.arm.backend.FileChanges;
 import unicorn.UnicornConst;
 
 import java.io.File;
@@ -15,6 +15,8 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 
 /**
  * The dyld shared cache of a device: the libraries of its system, each at its own address and bound to the others already. This
@@ -41,7 +43,10 @@ final class DyldSharedCache {
         throw new FileNotFoundException(PATH + String.join(" or ", ARCHITECTURES) + " in " + firmware);
     }
 
-    static final class Mapping {
+    /**
+     * The memory of a mapping has its pointers as they are used, and those to the function variants.
+     */
+    static final class Mapping implements FileChanges {
         final long address;
         final long size;
         final int prot;
@@ -52,6 +57,7 @@ final class DyldSharedCache {
         final int offset;
         /** Null when it has no pointers, or such that are as they are used. */
         private final SlideInfo slideInfo;
+        private final NavigableMap<Long, Long> variants = new TreeMap<>(); // by the offsets of the pointers to them
 
         /**
          * @param position of its dyld_cache_mapping_info
@@ -85,6 +91,29 @@ final class DyldSharedCache {
          */
         boolean isProtectedData() {
             return (flags & CONST_TPRO_DATA) != 0;
+        }
+
+        @Override
+        public boolean isChanged(long offset) {
+            if (!variants.subMap(offset, offset + PAGE_SIZE).isEmpty()) {
+                return true;
+            }
+            for (long page = offset; slideInfo != null && page < offset + PAGE_SIZE; page += slideInfo.pageSize) {
+                if (slideInfo.hasPointers(page)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public void apply(long offset, ByteBuffer content) {
+            for (int page = 0; slideInfo != null && page < content.capacity(); page += slideInfo.pageSize) {
+                if (slideInfo.hasPointers(offset + page)) {
+                    slideInfo.decodePointers(content, page, offset + page);
+                }
+            }
+            variants.subMap(offset, offset + content.capacity()).forEach((pointer, function) -> content.putLong((int) (pointer - offset), function));
         }
 
         private ByteBuffer getBuffer(long address) {
@@ -125,6 +154,7 @@ final class DyldSharedCache {
             String image = readString(buffer, pathOffset);
             images.put(image, new SharedCacheImage(this, image, mappings.get(0).address + pathOffset, address));
         }
+        readFunctionVariants();
     }
 
     private static final int SUB_CACHE_ARRAY_OFFSET = 0x188;
@@ -298,40 +328,11 @@ final class DyldSharedCache {
     }
 
     /**
-     * Has the pointers of the mappings, which have to be mapped to their files already, as they are used. The pages that have some no
-     * longer are those of the file then, and take memory.
-     */
-    void decodePointers(Backend backend) {
-        for (Mapping mapping : mappings) {
-            if (mapping.slideInfo == null) {
-                continue;
-            }
-            int pageSize = mapping.slideInfo.pageSize;
-            long end;
-            for (long offset = 0; offset < mapping.size; offset = end) {
-                end = offset + pageSize;
-                if (!mapping.slideInfo.hasPointers(offset)) {
-                    continue;
-                }
-                while (end < mapping.size && end - offset < MAX_DECODED && mapping.slideInfo.hasPointers(end)) {
-                    end += pageSize;
-                }
-                byte[] content = new byte[(int) (end - offset)];
-                mapping.getBuffer(mapping.address + offset).get(content);
-                mapping.slideInfo.decodePointers(ByteBuffer.wrap(content).order(ByteOrder.LITTLE_ENDIAN), offset);
-                backend.mem_write(mapping.address + offset, content);
-            }
-        }
-    }
-
-    private static final int MAX_DECODED = 1 << 24; // at once
-
-    /**
      * Since iOS 26 a function can have implementations for some processes only. The pointers to such a one are null in the file, and
      * dyld sets them at the start of a process. Here they get the default one, which comes last: the others are for a process that is
      * translated or not to read behind the end of what it copies, and for one with a feature that dyld does not name.
      */
-    void setFunctionVariants(Backend backend) {
+    private void readFunctionVariants() {
         long address = getHeaderSize(buffer) > FUNCTION_VARIANTS_OFFSET ? buffer.getLong(FUNCTION_VARIANTS_OFFSET) : 0;
         if (address == 0) {
             return;
@@ -346,9 +347,8 @@ final class DyldSharedCache {
             long pointer = info.getLong(), tables = info.getLong(), image = info.getLong();
             int table = info.getInt() & 0xfff;
             info.getInt(); // the number of the image and the size of its tables
-            ByteBuffer function = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
-            function.putLong(0, image + getDefaultVariant(getBuffer(tables), table));
-            backend.mem_write(pointer, function.array());
+            Mapping mapping = findMapping(pointer);
+            mapping.variants.put(pointer - mapping.address, image + getDefaultVariant(getBuffer(tables), table));
         }
     }
 
