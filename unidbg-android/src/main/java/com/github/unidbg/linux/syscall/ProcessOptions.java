@@ -21,6 +21,7 @@ public final class ProcessOptions {
 
     private static final Logger log = LoggerFactory.getLogger(ProcessOptions.class);
 
+    private static final int FRIDA = 0x46524944; // "FRID", which only its gadget asks for and no kernel has
     private static final int PR_SET_PDEATHSIG = 1;
     private static final int PR_GET_PDEATHSIG = 2;
     private static final int PR_GET_DUMPABLE = 3;
@@ -179,6 +180,8 @@ public final class ProcessOptions {
                 return argument == 1 ? set(option, 1, 1) : -UnixEmulator.EINVAL; // for good
             case PR_GET_NO_NEW_PRIVS:
                 return get(PR_SET_NO_NEW_PRIVS);
+            case FRIDA:
+                return -UnixEmulator.EINVAL;
             default:
                 log.warn("prctl fails with EINVAL for an option that is not implemented: option={}, argument=0x{}", option, Long.toHexString(argument));
                 return -UnixEmulator.EINVAL;

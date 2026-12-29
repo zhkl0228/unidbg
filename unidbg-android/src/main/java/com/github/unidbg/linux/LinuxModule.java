@@ -347,7 +347,23 @@ public class LinuxModule extends Module {
      */
     String getLinkerPath(Emulator<?> emulator) {
         LibraryFile file = getLibraryFile();
-        return file instanceof GuestLibraryFile ? file.getPath() : file != null ? file.getMapRegionName() : "/system/" + (emulator.is64Bit() ? "lib64/" : "lib/") + name;
+        return file instanceof GuestLibraryFile || file instanceof SystemProgram ? file.getPath() : file != null ? file.getMapRegionName() : "/system/" + (emulator.is64Bit() ? "lib64/" : "lib/") + name;
+    }
+
+    private long sharedObject;
+
+    /**
+     * @param sharedObject the address of what the linker of Android 16 has of the library, see {@link SharedObjects}
+     */
+    void setSharedObject(long sharedObject) {
+        this.sharedObject = sharedObject;
+    }
+
+    /**
+     * @return 0 without one
+     */
+    long getSharedObject() {
+        return sharedObject;
     }
 
     private UnidbgPointer pathMemory;

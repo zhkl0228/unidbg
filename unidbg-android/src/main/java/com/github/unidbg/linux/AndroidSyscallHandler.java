@@ -1350,10 +1350,13 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     /**
-     * Of the process, but for those of its descriptors.
+     * Of the process, but for those of its descriptors, and the one to the linker of Android 16.
      */
     @Override
     protected final String readSystemLink(Emulator<AndroidFileIO> emulator, String path) {
+        if (SystemProgram.LINKER_LINK.equals(path) && getSdk() == BionicLinker.SDK) {
+            return SystemProgram.LINKER_FILE;
+        }
         String process = "/proc/" + emulator.getPid() + "/";
         String name = path.startsWith("/proc/self/") ? path.substring("/proc/self/".length()) : path.startsWith(process) ? path.substring(process.length()) : "";
         switch (name) {
@@ -1763,8 +1766,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      * @param rem gets the time that is left when a signal comes, null for none
      */
     private int sleep(Emulator<?> emulator, long nanos, Pointer rem) {
-        emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, new NanoSleepWaiter(emulator, rem, nanos));
-        throw new ThreadContextSwitchException().setReturnValue(0);
+        return waitFor(emulator, new NanoSleepWaiter(emulator, rem, nanos));
     }
 
     /**
@@ -3134,6 +3136,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     public final void onProcessEnd(Emulator<?> emulator, GuestProcess child) {
         super.onProcessEnd(emulator, child);
         child.setUser(credentials.getUid());
+        getTracing(emulator).onProcessEnd(child);
     }
 
     /**
@@ -3149,6 +3152,26 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         signals.sendToProcess(new SignalInfo(signals.createChildInfo(child)));
     }
 
+    private ThreadTracing tracing;
+
+    private ThreadTracing getTracing(Emulator<?> emulator) {
+        if (tracing == null) {
+            tracing = new ThreadTracing(emulator);
+        }
+        return tracing;
+    }
+
+    final int ptrace(Emulator<?> emulator, int request, int tid, Pointer addr, Pointer data) {
+        return getTracing(emulator).call(request, tid, addr, data);
+    }
+
+    /**
+     * @return the process that traces a thread, 0 without one
+     */
+    final int getTracer(int tid) {
+        return tracing == null ? 0 : tracing.getTracer(tid);
+    }
+
     private static final int WAIT_OPTIONS = 0xe000000b; // WNOHANG, WUNTRACED, WCONTINUED, __WNOTHREAD, __WALL and __WCLONE
 
     protected int wait4(Emulator<?> emulator) {
@@ -3162,6 +3185,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
         if ((options & ~WAIT_OPTIONS) != 0) {
             return -UnixEmulator.EINVAL;
+        }
+        if (getTracing(emulator).isTracee(pid)) {
+            clearUsage(emulator, rusage);
+            return getTracing(emulator).waitFor(pid, wstatus, (options & WNOHANG) == 0);
         }
         return waitForChild(emulator, processIds.select(emulator, pid), true, (options & WNOHANG) == 0, child -> {
             getProcesses(emulator).remove(child);

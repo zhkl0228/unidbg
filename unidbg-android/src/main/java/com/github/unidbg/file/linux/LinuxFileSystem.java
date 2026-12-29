@@ -10,6 +10,7 @@ import com.github.unidbg.linux.AndroidSyscallHandler;
 import com.github.unidbg.linux.android.LogCatHandler;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
 import com.github.unidbg.linux.file.DirectoryFileIO;
+import com.github.unidbg.linux.file.DirectoryFileIO.DirectoryEntry;
 import com.github.unidbg.linux.file.FifoFileIO;
 import com.github.unidbg.linux.file.LinkFileIO;
 import com.github.unidbg.linux.file.MapsFileIO;
@@ -25,6 +26,7 @@ import org.apache.commons.io.FileUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -218,6 +220,7 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
     }
 
     private static final String PROCESS = "/proc/self/", TASKS = PROCESS + "task/";
+    private static final String[] THREAD_FILES = {"comm", "maps", "stat", "statm", "status"};
 
     /**
      * @return the thread in whose directory in /proc/self/task the file is, -1 for none
@@ -237,6 +240,9 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
      * @return null when it is none of the files of the process that are known here
      */
     private AndroidFileIO openProcess(String name, int oflags, String pathname) {
+        if (getThread(name + "/") != -1) {
+            return new DirectoryFileIO(oflags, pathname, Arrays.stream(THREAD_FILES).map(entry -> new DirectoryEntry(true, entry)).toArray(DirectoryEntry[]::new));
+        }
         int tid = getThread(name);
         if (!name.startsWith(PROCESS) || tid == -1 && name.indexOf('/', PROCESS.length()) != -1) {
             return null;

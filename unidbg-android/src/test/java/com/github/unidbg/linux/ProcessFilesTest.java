@@ -34,6 +34,11 @@ public class ProcessFilesTest extends NativeLibraryTest {
     }
 
     @Test
+    public void threadDirectory() throws IOException {
+        check(1111, "thread_directory");
+    }
+
+    @Test
     public void limitsAndVariables() throws IOException {
         check(11111, "limits_and_variables");
     }

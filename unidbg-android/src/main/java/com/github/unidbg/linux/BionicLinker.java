@@ -4,10 +4,10 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.Arm64Svc;
+import com.github.unidbg.memory.MemRegion;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.github.unidbg.virtualmodule.VirtualModule;
 import com.sun.jna.Pointer;
 import net.fornwall.jelf.ElfSymbol;
 import unicorn.Arm64Const;
@@ -15,18 +15,22 @@ import unicorn.UnicornConst;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 /**
  * The part of the linker of Android 16 that libc.so depends on since Android 10, as the ld-android.so of a 64-bit process:
  * the globals that the two of them share, and the main thread, which the linker starts before it loads libc.so. libc.so
  * makes the other threads itself, by the layout it finds in the globals. The structures are those of bionic in
- * android-16.0.0_r1.
+ * android-16.0.0_r1. The linker of a device is mapped too, for native code that looks for something in it.
  */
-public class BionicLinker extends VirtualModule<Void> {
+public class BionicLinker {
 
     public static final int SDK = 36;
+
+    /**
+     * What the libraries call it that need it.
+     */
+    public static final String NAME = "ld-android.so";
 
     private static final int PROT = UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE;
 
@@ -79,43 +83,144 @@ public class BionicLinker extends VirtualModule<Void> {
     private static final int TLS_MODULE_SIZE = 0x40;
     private static final int TLS_DTV_GENERATION = 0x10;
 
+    /**
+     * Where the linker and app_process64 are, and between them what the linker allocates: below the libraries.
+     */
+    private static final long ADDRESS = 0x11000000L;
+    private static final long SHARED_OBJECTS = ADDRESS + 0x400000;
+    private static final long APP_PROCESS = ADDRESS + 0x800000;
+
     private final Emulator<?> emulator;
+    private final AndroidElfLoader loader;
     private UnidbgPointer globals;
 
-    BionicLinker(Emulator<?> emulator) {
-        super(emulator, "ld-android.so");
+    BionicLinker(Emulator<?> emulator, AndroidElfLoader loader) {
         this.emulator = emulator;
+        this.loader = loader;
+    }
+
+    private LinuxModule module;
+    private SharedObjects sharedObjects;
+
+    /**
+     * The functions that it has for libdl.so and libc.so, each with the prefix.
+     */
+    private static final String PREFIX = "__loader_";
+    private static final String[] FUNCTIONS = {
+            "dlopen", "android_dlopen_ext", "dlsym", "dlvsym", "dlclose", "dlerror", "dladdr", "dl_iterate_phdr", "cfi_fail",
+            "shared_globals", "add_thread_local_dtor", "remove_thread_local_dtor",
+            "android_get_application_target_sdk_version", "android_set_application_target_sdk_version",
+            "android_get_LD_LIBRARY_PATH", "android_update_LD_LIBRARY_PATH", "android_dlwarning", "android_handle_signal",
+            "android_init_anonymous_namespace", "android_create_namespace", "android_link_namespaces",
+            "android_link_namespaces_all_libs", "android_get_exported_namespace", "android_set_16kb_appcompat_mode"
+    };
+
+    /**
+     * Maps the linker of a device. Its functions jump to those of unidbg, as nothing starts it: only native code that looks
+     * for something in it runs the rest.
+     *
+     * @return the address that the kernel tells of it
+     */
+    long load() throws IOException {
+        module = loader.mapProgram(SystemProgram.LINKER, ADDRESS);
+        MemRegion code = module.getRegions().stream().filter(region -> (region.perms & UnicornConst.UC_PROT_EXEC) != 0).findFirst().orElseThrow(IllegalStateException::new);
+        UnidbgPointer jump = pointer(code.end - FUNCTIONS.length * JUMP_SIZE); // behind the code there is nothing on its last page
+        for (String function : FUNCTIONS) {
+            jump.setInt(0, 0x58000051); // ldr x17, #8
+            jump.setInt(4, 0xd61f0220); // br x17
+            jump.setPointer(8, createFunction(function));
+            UnidbgPointer entry = pointer(module.findSymbolByName(PREFIX + function, false).getAddress());
+            entry.setInt(0, 0x14000000 | (int) (jump.peer - entry.peer) / 4); // b jump
+            jump = jump.share(JUMP_SIZE, 0);
+        }
+        sharedObjects = new SharedObjects(emulator, loader, module, SHARED_OBJECTS, APP_PROCESS);
+        sharedObjects.add(module, false);
+        return module.base;
+    }
+
+    private static final int JUMP_SIZE = 16;
+
+    private UnidbgPointer pointer(long address) {
+        return Objects.requireNonNull(UnidbgPointer.pointer(emulator, address));
+    }
+
+    private UnidbgPointer createFunction(String name) {
+        SvcMemory svcMemory = emulator.getSvcMemory();
+        switch (name) {
+            case "shared_globals":
+                return svcMemory.registerSvc(new Arm64Svc(PREFIX + name) {
+                    @Override
+                    public long handle(Emulator<?> emulator) {
+                        return globals.peer;
+                    }
+                });
+            case "add_thread_local_dtor": // A library stays as long as a thread has a destructor of it to call when it exits
+                return svcMemory.registerSvc(new Arm64Svc(PREFIX + name) {
+                    @Override
+                    public long handle(Emulator<?> emulator) {
+                        findModule(emulator).addReferenceCount();
+                        return 0;
+                    }
+                });
+            default:
+                long function = emulator.getDlfcn().hook(svcMemory, NAME, name, 0);
+                return function != 0 ? pointer(function) : svcMemory.registerSvc(new Arm64Svc(PREFIX + name) {
+                    @Override
+                    public long handle(Emulator<?> emulator) {
+                        throw new UnsupportedOperationException(PREFIX + name + ", LR=" + emulator.getContext().getLRPointer());
+                    }
+                });
+        }
+    }
+
+    private boolean started;
+    private LinuxModule appProcess;
+
+    /**
+     * Called for the first library, or for a program.
+     *
+     * @param standalone whether the program is linked statically, and has no linker
+     * @return app_process64, when the process runs it and it was not there yet, else null
+     */
+    LinuxModule start(boolean program, boolean standalone) throws IOException {
+        if (program) {
+            if (appProcess != null) {
+                loader.unload(appProcess);
+                appProcess = null;
+            }
+            if (standalone) {
+                loader.unload(module);
+                module = null;
+            }
+        } else if (!started) {
+            appProcess = loader.mapProgram(SystemProgram.APP_PROCESS, APP_PROCESS);
+            sharedObjects.add(appProcess, true);
+        }
+        boolean first = !started;
+        started = true;
+        return first ? appProcess : null;
     }
 
     /**
-     * What libdl.so calls when it is not from another library: that finds the functions of unidbg in place of it.
+     * Called for a library that is relocated.
      */
-    private static final String[] FUNCTIONS = {
-            "dlopen", "android_dlopen_ext", "dlsym", "dlvsym", "dlclose", "dlerror", "dladdr", "dl_iterate_phdr", "android_get_application_target_sdk_version"
-    };
-
-    @Override
-    protected void onInitialize(Emulator<?> emulator, Void extra, Map<String, UnidbgPointer> symbols) {
-        SvcMemory svcMemory = emulator.getSvcMemory();
-        for (String function : FUNCTIONS) {
-            symbols.put("__loader_" + function, UnidbgPointer.pointer(emulator, emulator.getDlfcn().hook(svcMemory, "libdl.so", function, 0)));
+    void add(LinuxModule module, boolean program) throws IOException {
+        if (this.module != null) {
+            sharedObjects.add(module, program);
         }
-        symbols.put("__loader_shared_globals", svcMemory.registerSvc(new Arm64Svc("__loader_shared_globals") {
-            @Override
-            public long handle(Emulator<?> emulator) {
-                return globals.peer;
-            }
-        }));
-        // A library stays as long as a thread has a destructor of it to call when it exits
-        symbols.put("__loader_add_thread_local_dtor", svcMemory.registerSvc(new Arm64Svc("__loader_add_thread_local_dtor") {
-            @Override
-            public long handle(Emulator<?> emulator) {
-                findModule(emulator).addReferenceCount();
-                return 0;
-            }
-        }));
-        String removeDestructor = "__loader_remove_thread_local_dtor";
-        symbols.put(removeDestructor, UnidbgPointer.pointer(emulator, emulator.getDlfcn().hook(svcMemory, "libdl.so", removeDestructor, 0)));
+    }
+
+    void remove(LinuxModule module) {
+        if (module.getSharedObject() != 0 && module != this.module) {
+            sharedObjects.remove(module);
+        }
+    }
+
+    /**
+     * @return the function to call once libraries are loaded, before their init functions, and once they are gone. 0 for none
+     */
+    long getNotifier() {
+        return module == null ? 0 : sharedObjects.getNotifier();
     }
 
     private static Module findModule(Emulator<?> emulator) {
@@ -221,7 +326,7 @@ public class BionicLinker extends VirtualModule<Void> {
         }
         try {
             ElfSymbol mutex = libc.elfFile.getSymbolTableSection().getELFSymbolByName("_ZL12g_exit_mutex");
-            Pointer pointer = UnidbgPointer.pointer(emulator, new LinuxSymbol(libc, mutex).getAddress());
+            Pointer pointer = UnidbgPointer.pointer(emulator, new LinuxSymbol(libc, Objects.requireNonNull(mutex)).getAddress());
             Objects.requireNonNull(pointer).setLong(0, PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP); // its state and owner
         } catch (IOException e) {
             throw new IllegalStateException(e);

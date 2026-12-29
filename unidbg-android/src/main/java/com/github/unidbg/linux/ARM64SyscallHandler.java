@@ -664,8 +664,8 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         int pid = context.getIntArg(1);
         Pointer addr = context.getPointerArg(2);
         Pointer data = context.getPointerArg(3);
-        log.info("ptrace request=0x{}, pid={}, addr={}, data={}", Integer.toHexString(request), pid, addr, data);
-        return 0;
+        log.debug("ptrace request=0x{}, pid={}, addr={}, data={}", Integer.toHexString(request), pid, addr, data);
+        return ptrace(emulator, request, pid, addr, data);
     }
 
     private int fcntl(Emulator<?> emulator) {

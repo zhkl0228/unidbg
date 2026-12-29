@@ -91,6 +91,20 @@ public abstract class BaseTask implements RunnableTask {
         backend.context_restore(this.context);
     }
 
+    @Override
+    public final void withContext(Emulator<?> emulator, Runnable action) {
+        Backend backend = emulator.getBackend();
+        long running = backend.context_alloc();
+        backend.context_save(running);
+        restoreContext(emulator);
+        try {
+            action.run();
+        } finally {
+            backend.context_restore(running);
+            backend.context_free(running);
+        }
+    }
+
     protected final Number continueRun(AbstractEmulator<?> emulator, long until) {
         Backend backend = emulator.getBackend();
         backend.context_restore(this.context);

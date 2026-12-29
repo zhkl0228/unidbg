@@ -676,8 +676,8 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         int pid = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue();
         Pointer addr = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R2);
         Pointer data = UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_R3);
-        log.info("ptrace request=0x{}, pid={}, addr={}, data={}", Integer.toHexString(request), pid, addr, data);
-        return 0;
+        log.debug("ptrace request=0x{}, pid={}, addr={}, data={}", Integer.toHexString(request), pid, addr, data);
+        return ptrace(emulator, request, pid, addr, data);
     }
 
     private int pipe(Emulator<?> emulator) {

@@ -118,8 +118,17 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
         BooleanSupplier ready = () -> children.get().allMatch(child -> false) || children.get().anyMatch(GuestProcess::isEnded);
         IntSupplier call = () -> {
             Optional<GuestProcess> child = children.get().filter(GuestProcess::isEnded).findFirst();
-            return child.isPresent() ? onEnded.applyAsInt(child.get()) : -UnixEmulator.ECHILD;
+            return child.map(onEnded::applyAsInt).orElse(-UnixEmulator.ECHILD);
         };
+        return waitFor(emulator, ready, call, waits);
+    }
+
+    /**
+     * Makes a call once it is ready.
+     *
+     * @param waits whether the thread waits for that, the call returns 0 otherwise
+     */
+    public static int waitFor(Emulator<?> emulator, BooleanSupplier ready, IntSupplier call, boolean waits) {
         if (ready.getAsBoolean()) {
             return call.getAsInt();
         }

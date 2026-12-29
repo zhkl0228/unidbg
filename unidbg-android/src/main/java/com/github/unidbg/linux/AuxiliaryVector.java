@@ -13,8 +13,8 @@ import java.util.Map;
 
 /**
  * With this the kernel tells a program of the CPU and of itself, on the stack and in /proc/self/auxv. An app has that of the
- * process that it was forked from, which root started. The program of that is not there, so nothing tells where it is, and
- * neither is the linker (AT_BASE).
+ * process that it was forked from, which root started. Only since Android 16 that and the linker are there, before it
+ * nothing tells where they are.
  */
 final class AuxiliaryVector {
 
@@ -23,6 +23,7 @@ final class AuxiliaryVector {
     private static final int AT_PHENT = 4;
     private static final int AT_PHNUM = 5;
     private static final int AT_PAGESZ = 6;
+    private static final int AT_BASE = 7; // the linker
     private static final int AT_FLAGS = 8;
     private static final int AT_ENTRY = 9;
     private static final int AT_UID = 11;
@@ -37,7 +38,7 @@ final class AuxiliaryVector {
     private static final int AT_HWCAP2 = 26;
     private static final int AT_EXECFN = 31; // a pointer to the path of the program
 
-    private static final int MAX_ENTRIES = 18; // all of the above
+    private static final int MAX_ENTRIES = 19; // all of the above
     private static final int USER_HZ = 100;
 
     private final Emulator<?> emulator;
@@ -87,6 +88,14 @@ final class AuxiliaryVector {
 
     String getExecutable() {
         return executable;
+    }
+
+    /**
+     * @param base where it is, 0 for a program that is linked statically
+     */
+    void setLinker(long base) {
+        values.put(AT_BASE, base);
+        write();
     }
 
     /**

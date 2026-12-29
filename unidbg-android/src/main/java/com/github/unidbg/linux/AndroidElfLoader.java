@@ -54,11 +54,13 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements Memory, Loader {
@@ -109,8 +111,12 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             new PThreadInternal19(mainThread, emulator.getPid(), STACK_BASE, emulator.getPageSize()).pack();
         }
         if (sdk == BionicLinker.SDK) {
-            linker = new BionicLinker(emulator);
-            linker.register(this);
+            linker = new BionicLinker(emulator, this);
+            try {
+                auxv.setLinker(linker.load());
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
             if (libraryResolver.resolveLibrary(emulator, NetdClient.NAME) == null) {
                 new NetdClient(emulator).register(this);
             }
@@ -294,6 +300,10 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
 
     private void callInitFunctions(LinuxModule module, boolean forceCallInit) throws IOException {
         resolveSymbols(!forceCallInit);
+        long notifier = getNotifier();
+        if (notifier != 0) {
+            emulator.eFunc(notifier);
+        }
         if (callInitFunction || forceCallInit) {
             for (LinuxModule m : modules.values().toArray(new LinuxModule[0])) {
                 boolean forceCall = (forceCallInit && m == module) || m.isForceCallInit();
@@ -456,7 +466,19 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             }
         }
         unused.forEach(this::unload);
+        long notifier = getNotifier();
+        if (notifier != 0) {
+            emulator.eFunc(notifier);
+        }
         return true;
+    }
+
+    /**
+     * @return the function of the linker to call once libraries are loaded, before their init functions, and once they are
+     * gone: with it Frida learns of them. 0 when nobody has hooked it
+     */
+    public long getNotifier() {
+        return linker == null ? 0 : linker.getNotifier();
     }
 
     private int loads, unloads;
@@ -479,6 +501,9 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
      * Takes a library away, whose destructors have run.
      */
     void unload(LinuxModule module) {
+        if (linker != null) {
+            linker.remove(module);
+        }
         unmap(module.getRegions(), module.threadLocalSegment);
         modules.values().remove(module);
         unloads++;
@@ -534,9 +559,9 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         boolean interpreted = false;
 
         final long baseAlign = Math.max(emulator.getPageSize(), align);
-        long size = ARM.align(0, bound_high, baseAlign).size;
+        final long size = ARM.align(0, bound_high, emulator.getPageSize()).size;
         final boolean fixed = elfFile.file_type == ElfFile.FT_EXEC; // a program that only runs at the addresses in the file
-        final long load_base = fixed ? 0 : findLoadBase(libraryFile, size, baseAlign, options);
+        final long load_base = fixed ? 0 : findLoadBase(libraryFile, ARM.align(0, bound_high, baseAlign).size, baseAlign, options);
         long load_virtual_address = 0;
 
         final List<MemRegion> regions = new ArrayList<>(5);
@@ -600,6 +625,14 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         boolean executable = fixed || standalone || dynamicStructure.getPreInitArraySize() > 0 || dynamicStructure.isProgram();
         ThreadLocals.Segment threadLocalSegment = threadLocalHeader == null ? null : threadLocals.addSegment(executable, pointer(load_base + threadLocalHeader.virtual_address),
                 (int) threadLocalHeader.file_size, (int) threadLocalHeader.mem_size, threadLocalHeader.alignment);
+        if (linker != null) {
+            LinuxModule appProcess = linker.start(executable, standalone);
+            if (appProcess != null) {
+                auxv.setProgram(appProcess.elfFile, appProcess.base, appProcess.getLibraryFile().getPath());
+            } else if (standalone) {
+                auxv.setLinker(0);
+            }
+        }
         if (executable) {
             threadLocals.loadProgram(threadLocalSegment);
             auxv.setProgram(elfFile, load_base, libraryFile.getPath());
@@ -668,6 +701,9 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
             free = module.findSymbolByName("free", false);
         }
 
+        if (linker != null) {
+            linker.add(module, executable);
+        }
         module.setNamespace(options.namespace);
         modules.put(options.namespace == null ? getKey(soName, libraryFile) : getKey(options.namespace + "/" + soName, libraryFile), module);
         loads++;
@@ -680,6 +716,80 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         module.setEntryPoint(elfFile.entry_point);
         log.debug("Load library {} offset={}ms, entry_point=0x{}", soName, System.currentTimeMillis() - start, Long.toHexString(elfFile.entry_point));
         notifyModuleLoaded(module);
+        return module;
+    }
+
+    private static final String LINKER_MEMORY = "linker_alloc";
+
+    /**
+     * Maps memory that the linker allocates: between two addresses, or anywhere else once native code has something of its own there.
+     */
+    long mapLinkerMemory(long begin, long end, int size) {
+        long address = begin;
+        while (address < end && !isFree(address, size)) {
+            address += size;
+        }
+        if (address < end) {
+            mmap2(address, size, UnicornConst.UC_PROT_READ, MAP_FIXED | MAP_ANONYMOUS, -1, 0);
+        } else {
+            address = mmap2(0, size, UnicornConst.UC_PROT_READ, MAP_ANONYMOUS, -1, 0);
+        }
+        nameMemory(address, size, LINKER_MEMORY, false);
+        return address;
+    }
+
+    /**
+     * @return whether the current process has what {@link #mapLinkerMemory} mapped at the address
+     */
+    boolean isLinkerMemory(long address) {
+        MemoryMap map = memoryMap.get(address);
+        return map != null && LINKER_MEMORY.equals(map.name);
+    }
+
+    /**
+     * Maps a program that a process of the system has, but does not need here: neither does it run, nor are the libraries
+     * loaded that it is for.
+     */
+    LinuxModule mapProgram(SystemProgram program, long address) throws IOException {
+        ByteBuffer content = program.mapBuffer();
+        ElfFile elfFile = ElfFile.fromBuffer(content.duplicate());
+        MappedFile file = new LibraryMapping(emulator, program);
+        List<MemRegion> regions = new ArrayList<>();
+        ElfDynamicStructure dynamicStructure = null;
+        MemoizedObject<GnuEhFrameHeader> ehFrameHeader = null;
+        ElfSegment relocatedHeader = null;
+        for (int i = 0; i < elfFile.num_ph; i++) {
+            ElfSegment ph = elfFile.getProgramHeader(i);
+            switch (ph.type) {
+                case ElfSegment.PT_LOAD:
+                    mapSegment(ph, address, program, file, content, regions);
+                    break;
+                case ElfSegment.PT_DYNAMIC:
+                    dynamicStructure = ph.getDynamicStructure();
+                    break;
+                case ElfSegment.PT_GNU_RELRO:
+                    relocatedHeader = ph;
+                    break;
+                case ElfSegment.PT_GNU_EH_FRAME:
+                    ehFrameHeader = ph.getEhFrameHeader();
+                    break;
+                default:
+                    break;
+            }
+        }
+        String name = Objects.requireNonNull(dynamicStructure).getSOName(program.getName());
+        relocate(address, dynamicStructure.getRelativeRelocations());
+        Relocations relocations = new Relocations(address, name, Collections.emptyList(), null);
+        for (MemoizedObject<ElfRelocation> relocation : dynamicStructure.getRelocations()) {
+            relocations.add(relocation.getValue());
+        }
+        LinuxModule module = new LinuxModule(address + elfFile.getHeadersAddress(), address, address, regions.get(regions.size() - 1).end - address, name, dynamicStructure.getSymbolStructure(),
+                Collections.emptyList(), new ArrayList<>(), Collections.emptyMap(), regions,
+                null, ehFrameHeader, elfFile.getSymbolTableSection(), elfFile, dynamicStructure, program, null, null, this);
+        module.setPermanent();
+        relocations.apply(module);
+        protectRelocated(Objects.requireNonNull(relocatedHeader), address);
+        modules.put(name, module);
         return module;
     }
 

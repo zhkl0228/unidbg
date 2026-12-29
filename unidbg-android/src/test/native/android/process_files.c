@@ -2,6 +2,7 @@
 // gives a number whose digits tell what was right; ProcessFilesTest expects what Linux gives, for which this file is compiled
 // with -DMAIN. The functions with app in their names are for an app.
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -228,6 +229,32 @@ int thread_status() {
   return results * 10 + failed(open("/proc/self/nothing", O_RDONLY), ENOENT);
 }
 
+static int count_files(const char *path, const char *names) {
+  int count = 0;
+  DIR *directory = opendir(path);
+  for (struct dirent *entry; directory != NULL && (entry = readdir(directory)) != NULL;) {
+    char name[80];
+    snprintf(name, sizeof(name), " %.70s ", entry->d_name);
+    count += strstr(names, name) != NULL;
+  }
+  if (directory != NULL) {
+    closedir(directory);
+  }
+  return count;
+}
+
+// Each thread has a directory, also by the id of the process.
+int thread_directory() {
+  char path[80];
+  struct stat status;
+  sprintf(path, "/proc/self/task/%d", (int) syscall(__NR_gettid));
+  int result = stat(path, &status) == 0 && S_ISDIR(status.st_mode) && access(path, F_OK) == 0;
+  result = result * 10 + (count_files(path, " . .. comm maps stat statm status ") == 7);
+  sprintf(path, "/proc/%d/task/%d", getpid(), (int) syscall(__NR_gettid));
+  result = result * 10 + (count_files(path, " stat status ") == 2);
+  return result * 10 + (stat("/proc/self/task/999999", &status) == -1 && errno == ENOENT);
+}
+
 int limits_and_variables() {
   static char text[100000];
   char line[200], name[1000];
@@ -333,7 +360,7 @@ int app_filter() {
 #define RUN(name) printf(#name " %d\n", name())
 int main() {
   setvbuf(stdout, NULL, _IOLBF, 0);
-  RUN(process_status); RUN(signal_status); RUN(memory_status); RUN(thread_status); RUN(limits_and_variables);
+  RUN(process_status); RUN(signal_status); RUN(memory_status); RUN(thread_status); RUN(thread_directory); RUN(limits_and_variables);
   return 0;
 }
 #endif

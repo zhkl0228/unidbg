@@ -255,7 +255,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     public long getRunNanos(Task task) {
         countRunTime(timedTask);
         Task thread = getThread(task);
-        return thread.isMainThread() ? mainThreadRunNanos : ((ThreadTask) thread).getRunNanos();
+        return thread == null || thread.isMainThread() ? mainThreadRunNanos : ((ThreadTask) thread).getRunNanos();
     }
 
     private void setRunning(Task task, RunnableTask running) {

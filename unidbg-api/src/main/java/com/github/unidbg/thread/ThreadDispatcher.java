@@ -105,7 +105,8 @@ public interface ThreadDispatcher extends SignalOps {
     long getRunNanos();
 
     /**
-     * @return how long the thread that a task runs on has run so far
+     * @param task null for the main thread while Java calls nothing
+     * @return how long the thread that the task runs on has run so far
      */
     long getRunNanos(Task task);
 

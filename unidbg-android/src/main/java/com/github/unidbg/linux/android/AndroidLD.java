@@ -145,17 +145,18 @@ abstract class AndroidLD extends Dlfcn {
 
     @Override
     public final long hook(SvcMemory svcMemory, String libraryName, String symbolName, long old) {
-        if (!"libdl.so".equals(libraryName) && !"libdl_android.so".equals(libraryName)) {
+        boolean linker = BionicLinker.NAME.equals(libraryName); // whose functions get the caller of those in libdl.so
+        if (!linker && !"libdl.so".equals(libraryName) && !"libdl_android.so".equals(libraryName)) {
             return 0;
         }
         if (log.isDebugEnabled()) {
             log.debug("link {}, old=0x{}", symbolName, Long.toHexString(old));
         }
-        Svc svc = createSvc(symbolName);
+        Svc svc = createSvc(symbolName, linker);
         return svc == null ? 0 : svcMemory.registerSvc(svc).peer;
     }
 
-    private Svc createSvc(String symbolName) {
+    private Svc createSvc(String symbolName, boolean linker) {
         switch (symbolName) {
             case "dl_iterate_phdr":
                 return createCallingSvc(symbolName, this::dl_iterate_phdr, true);
@@ -163,18 +164,18 @@ abstract class AndroidLD extends Dlfcn {
                 return createSvc(emulator -> takeError());
             case "dlclose":
                 return createCallingSvc(symbolName, this::dlclose, false);
-            case "__loader_remove_thread_local_dtor":
+            case "remove_thread_local_dtor":
                 return createCallingSvc(symbolName, this::removeThreadLocalDestructor, false);
             case "dlopen":
-                return createCallingSvc(symbolName, (emulator, calls) -> dlopen(emulator, calls, null, 2), false);
+                return createCallingSvc(symbolName, (emulator, calls) -> dlopen(emulator, calls, null, getCaller(emulator, linker, 2)), false);
             case "android_dlopen_ext":
-                return createCallingSvc(symbolName, (emulator, calls) -> dlopen(emulator, calls, emulator.getContext().getPointerArg(2), 3), false);
+                return createCallingSvc(symbolName, (emulator, calls) -> dlopen(emulator, calls, emulator.getContext().getPointerArg(2), getCaller(emulator, linker, 3)), false);
             case "dladdr":
                 return createSvc(AndroidLD::dladdr);
             case "dlsym":
-                return createSvc(emulator -> dlsym(emulator, null, 2));
+                return createSvc(emulator -> dlsym(emulator, null, getCaller(emulator, linker, 2)));
             case "dlvsym":
-                return createSvc(emulator -> dlsym(emulator, emulator.getContext().getPointerArg(2).getString(0), 3));
+                return createSvc(emulator -> dlsym(emulator, getString(emulator.getContext(), 2), getCaller(emulator, linker, 3)));
             case "dl_unwind_find_exidx":
                 return createSvc(AndroidLD::dl_unwind_find_exidx);
             case "__tls_get_addr": // of libc.so, since Android 10
@@ -256,23 +257,21 @@ abstract class AndroidLD extends Dlfcn {
     }
 
     /**
-     * @param index of the argument in which libdl.so of Android 8 and later has it, which calls the function for others
+     * @param linker whether it is the function of the linker, which gets the caller as an argument
+     * @param index  of that argument
      */
-    private static long getCaller(Emulator<?> emulator, int index) {
+    private static long getCaller(Emulator<?> emulator, boolean linker, int index) {
         RegisterContext context = emulator.getContext();
-        Module module = emulator.getMemory().findModuleByAddress(context.getLR());
-        return module != null && "libdl.so".equals(module.name) ? context.getLongArg(index) : context.getLR();
+        return linker ? context.getLongArg(index) : context.getLR();
     }
 
     /**
-     * @param info        android_dlextinfo, null for none
-     * @param callerIndex see {@link #getCaller}
+     * @param info android_dlextinfo, null for none
      */
-    private long dlopen(Emulator<?> emulator, Calls calls, Pointer info, int callerIndex) {
+    private long dlopen(Emulator<?> emulator, Calls calls, Pointer info, long caller) {
         RegisterContext context = emulator.getContext();
         Pointer path = context.getPointerArg(0);
         int flags = context.getIntArg(1);
-        long caller = getCaller(emulator, callerIndex);
 
         String filename;
         if (path == null) {
@@ -300,8 +299,16 @@ abstract class AndroidLD extends Dlfcn {
         }
 
         clearError();
+        addNotifier(emulator, calls);
         addNext(emulator, module.takeInitCalls(emulator), calls);
         return module.base;
+    }
+
+    private static void addNotifier(Emulator<?> emulator, Calls calls) {
+        long notifier = ((AndroidElfLoader) emulator.getMemory()).getNotifier();
+        if (notifier != 0) {
+            calls.add(notifier);
+        }
     }
 
     private void addNext(Emulator<?> emulator, InitCalls functions, Calls calls) {
@@ -334,7 +341,10 @@ abstract class AndroidLD extends Dlfcn {
                 calls.add(address);
             }
         }
-        addAction(calls, next -> unused.forEach(getLinker(emulator)::unload)); // once all their destructors have run
+        addAction(calls, next -> { // once all their destructors have run
+            unused.forEach(getLinker(emulator)::unload);
+            addNotifier(emulator, next);
+        });
         return true;
     }
 
@@ -347,9 +357,9 @@ abstract class AndroidLD extends Dlfcn {
     }
 
     /**
-     * @param callerIndex see {@link #getCaller}
+     * @param version null for the default one
      */
-    private long dlsym(Emulator<?> emulator, String version, int callerIndex) {
+    private long dlsym(Emulator<?> emulator, String version, long caller) {
         RegisterContext context = emulator.getContext();
         long handle = UnidbgPointer.nativeValue(context.getPointerArg(0));
         if (handle == 0 && emulator.is32Bit()) { // RTLD_DEFAULT is -1 there
@@ -358,9 +368,9 @@ abstract class AndroidLD extends Dlfcn {
         }
         String symbolName = context.getPointerArg(1).getString(0);
         log.debug("dlsym handle=0x{}, symbol={}, LR={}", Long.toHexString(handle), symbolName, context.getLRPointer());
-        Symbol symbol = getLinker(emulator).findSymbol(handle, symbolName, version, getCaller(emulator, callerIndex));
+        Symbol symbol = getLinker(emulator).findSymbol(handle, symbolName, version, caller);
         if (symbol == null) {
-            log.info("Find symbol \"{}\" failed: handle=0x{}, LR={}", symbolName, Long.toHexString(handle), context.getLRPointer());
+            log.info("Find symbol \"{}\" failed: version={}, handle=0x{}, LR={}", symbolName, version, Long.toHexString(handle), context.getLRPointer());
             setError("undefined symbol: " + symbolName + (version == null ? "" : ", version " + version));
             return 0;
         }

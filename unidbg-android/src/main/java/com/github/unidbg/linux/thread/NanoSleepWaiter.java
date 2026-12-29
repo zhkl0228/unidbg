@@ -47,10 +47,7 @@ public class NanoSleepWaiter extends AndroidWaiter {
     @Override
     public void onContinueRun(Emulator<?> emulator) {
         super.onContinueRun(emulator);
-
-        if (onSignal) {
-            emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, -UnixEmulator.EINTR);
-        }
+        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, onSignal ? -UnixEmulator.EINTR : 0);
     }
 
     @Override

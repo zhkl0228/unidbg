@@ -13,6 +13,11 @@ public interface RunnableTask {
 
     void restoreContext(Emulator<?> emulator);
 
+    /**
+     * Runs an action while the registers are those of the saved context, and then those of the running thread again.
+     */
+    void withContext(Emulator<?> emulator, Runnable action);
+
     void destroy(Emulator<?> emulator);
 
     void setWaiter(Emulator<?> emulator, Waiter waiter);

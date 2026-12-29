@@ -222,7 +222,7 @@ public final class ProcessFiles {
         }
         append(status, "Pid", id);
         append(status, "PPid", handler.getProcessIds().getParent(emulator));
-        append(status, "TracerPid", 0);
+        append(status, "TracerPid", handler.getTracer(id));
         append(status, "Uid", credentials.getUserIds());
         append(status, "Gid", credentials.getGroupIds());
         append(status, "FDSize", handler.getDescriptorTableSize(emulator));
