@@ -31,7 +31,7 @@ import java.util.function.Supplier;
  */
 final class ArtRuntime {
 
-    private static final String LIBRARY = "/apex/com.android.art/lib64/libart.so";
+    static final String LIBRARY = "/apex/com.android.art/lib64/libart.so";
     private static final String BOOT_IMAGE = "/system/framework/boot.art:/system/framework/boot-framework-adservices.art"; // with the classes of the system as they are once initialized
     private static final int JNI_VERSION_1_6 = 0x10006;
     static final int POINTER_SIZE = 8;

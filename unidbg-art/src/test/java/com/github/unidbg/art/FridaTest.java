@@ -55,9 +55,18 @@ public class FridaTest {
         assertEquals(1065, (int) app.callStatic(GUEST, "add(II)I", 2, 3));
         assertEquals("checked text by checker", app.callStatic(GUEST, "checkInThread(Ljava/lang/String;)Ljava/lang/String;", "text"));
         assertEquals("caught hooked", app.callStatic(GUEST, "callCheck(Ljava/lang/String;)Ljava/lang/String;", "secret"));
-        assertEquals("String text com.example.Guest$Late.collect(Guest.java:122)",
-                app.callStatic("com/example/Guest$Late", "collect(Ljava/lang/String;)Ljava/lang/String;", "text")); // which moves objects
+        checkCollector(app, "text");
         assertEquals(1065, (int) app.callStatic(GUEST, "add(II)I", 2, 3));
+    }
+
+    /**
+     * Moves objects while the hook is on the stack.
+     */
+    private static void checkCollector(ArtApp app, String text) {
+        for (int i = 0; i < 3; i++) {
+            String result = app.callStatic("com/example/Guest$Late", "collect(Ljava/lang/String;)Ljava/lang/String;", "text");
+            assertTrue(result, result.startsWith("hooked ") && result.endsWith("String " + text + " com.example.Guest$Late.collect(Guest.java:122)"));
+        }
     }
 
     @Test
@@ -103,10 +112,7 @@ public class FridaTest {
             app.loadFrida(new File(SCRIPTS, "classes.js"));
             ArtObject provider = app.findClass("com/example/Provider$First").newObject("()V");
             assertEquals("First".length() + 1000, (int) provider.call("delete(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I", null, null, null));
-            for (int i = 0; i < 3; i++) {
-                String result = app.callStatic("com/example/Guest$Late", "collect(Ljava/lang/String;)Ljava/lang/String;", "text"); // moves objects while the hook is on the stack
-                assertTrue(result, result.startsWith("hooked ") && result.endsWith("String text! com.example.Guest$Late.collect(Guest.java:122)"));
-            }
+            checkCollector(app, "text!");
         }
     }
 

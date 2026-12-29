@@ -10,6 +10,9 @@ Java.perform(() => {
     }
     return this.check(text + " by " + Java.use("java.lang.Thread").currentThread().getName());
   };
+  Java.use("com.example.Guest$Late").collect.implementation = function (text) {
+    return "hooked " + this.collect(text);
+  };
 
   const App = Java.use("com.example.App");
   App.attachBaseContext.implementation = function (context) {

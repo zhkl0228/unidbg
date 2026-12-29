@@ -178,9 +178,6 @@ What it takes, about in this order:
   fonts take 0.3 s more when the app uses them for the first time.
 - Compiled code of the system finds no method for a frame when ART dumps the threads before it aborts (`Didn't find oat method
   index for virtual method`), which hides the reason for the abort in the log.
-- A garbage collection fails with a fault in `ReferenceMapVisitor` of `libart.so` when it finds a method that Frida has replaced on
-  the stack of a thread, since Frida hooks a function of the collector that this runtime does not call. `ArtApp.loadFrida` hooks
-  another one for that. With a tool that connects after `listenFrida` the script would have to, as `ArtApp.prepareFrida` does.
 
 ## unidbg-ios
 
