@@ -1,0 +1,3 @@
+# What the guest or a test reads is the same on every host: git would give the text files CRLF on Windows
+**/src/main/resources/** -text
+**/src/test/resources/** -text

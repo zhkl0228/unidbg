@@ -36,4 +36,5 @@ jobs:
             </mirrors>
           </settings>
           XML
-          MVN=mvn ./test.sh -B -ntp -s "$RUNNER_TEMP/settings.xml"
+          # The tests of iOS also when one of Android fails
+          MVN=mvn ./test.sh -B -ntp -fae -s "$RUNNER_TEMP/settings.xml"
