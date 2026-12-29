@@ -78,9 +78,9 @@ public interface ThreadDispatcher extends SignalOps {
 
     /**
      * Sets how long the code of a thread runs before the other threads get their turn: 100 milliseconds unless set, as
-     * with SCHED_RR on Linux. The signal of a timer interrupts it before. Code that is alone, without such a timer, is not
-     * interrupted. A store-exclusive fails when its load-exclusive ran in an earlier slice, so that the two, with the hooks
-     * they call, have to take less than one.
+     * with SCHED_RR on Linux. The calls of Java are in one such time together, however short each is. The signal of a timer
+     * interrupts it before. Code that is alone, without such a timer, is not interrupted. A store-exclusive fails when its
+     * load-exclusive ran in an earlier slice, so that the two, with the hooks they call, have to take less than one.
      *
      * @param time 0 for code to be left only where it waits, or makes a system call once a signal has come
      */

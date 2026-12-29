@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -659,6 +660,78 @@ int call(int (*function)()) {
   return function() + 1;
 }
 
+// A thread that runs between calls of Java, none of which takes long or waits
+static pthread_t counting;
+static volatile int counts;
+
+static void *count_between_calls(void *arg) {
+  while (!flag) {
+    counts++;
+  }
+  return arg;
+}
+
+int start_counting() {
+  flag = 0;
+  counts = 0;
+  counting = start(count_between_calls, &counting);
+  return 1;
+}
+
+int add_slowly(int a, int b) {
+  for (volatile int i = 0; i < 1000; i++) {
+  }
+  return a + b;
+}
+
+int has_counted() {
+  return counts > 0;
+}
+
+int stop_counting() {
+  flag = 1;
+  return join(counting) == &counting;
+}
+
+// The same with a child
+static volatile int *shared;
+static pid_t child;
+
+int start_child() {
+  shared = (int *) mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  child = fork();
+  if (child == 0) {
+    while (!shared[1]) {
+      shared[0]++;
+    }
+    _exit(5);
+  }
+  return child > 0;
+}
+
+int child_has_counted() {
+  return shared[0] > 0;
+}
+
+int stop_child() {
+  int status;
+  shared[1] = 1;
+  return waitpid(child, &status, 0) == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+// A thread that ends the process between two of the calls
+static void *exit_in_thread(void *arg) {
+  for (volatile int i = 0; i < rounds; i++) {
+  }
+  _exit(9);
+  return arg;
+}
+
+int start_exiting() {
+  start(exit_in_thread, NULL);
+  return 1;
+}
+
 #ifdef MAIN
 #define RUN(function) printf("%s %d\n", #function, function())
 int main() {
@@ -681,6 +754,19 @@ int main() {
   RUN(it_blocks);
 #endif
   RUN(hooked_threads);
+  RUN(start_counting);
+  while (!has_counted()) {
+    add_slowly(1, 2);
+  }
+  RUN(stop_counting);
+  RUN(start_child);
+  while (!child_has_counted()) {
+    add_slowly(1, 2);
+  }
+  RUN(stop_child);
+  RUN(start_exiting);
+  while (add_slowly(1, 2) == 3) { // the program ends with 9
+  }
   return 0;
 }
 #endif

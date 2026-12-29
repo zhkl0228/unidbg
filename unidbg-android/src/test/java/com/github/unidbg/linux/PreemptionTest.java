@@ -28,6 +28,7 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -370,6 +371,52 @@ public class PreemptionTest extends NativeLibraryTest {
                 }
             };
             check(1, "exclusive_counter");
+        }
+    }
+
+    /**
+     * The calls of Java are in one time slice together, although each ends long before that does.
+     */
+    @Test
+    public void shortCalls() throws IOException {
+        for (String abi : new String[]{"armeabi-v7a", "arm64-v8a"}) {
+            for (BackendFactory factory : TestBackends.of(abi.equals("arm64-v8a"))) {
+                try (AndroidApp app = builder("preemption", abi, factory).open()) {
+                    app.load();
+                    String name = factory.getClass().getSimpleName() + ", " + abi;
+                    app.getEmulator().getThreadDispatcher().setTimeSlice(0, TimeUnit.MILLISECONDS);
+                    assertEquals(name, 1, app.call("start_counting").intValue());
+                    for (int i = 0; i < 200; i++) {
+                        assertEquals(name, i + 7, app.call("add_slowly", i, 7).intValue());
+                    }
+                    assertEquals(name, 0, app.call("has_counted").intValue()); // none of them has a turn
+
+                    app.getEmulator().getThreadDispatcher().setTimeSlice(20, TimeUnit.MILLISECONDS);
+                    callUntil(name, app, "has_counted");
+                    assertEquals(name, 1, app.call("stop_counting").intValue());
+
+                    assertEquals(name, 1, app.call("start_child").intValue());
+                    callUntil(name, app, "child_has_counted");
+                    assertEquals(name, 5, app.call("stop_child").intValue());
+
+                    assertEquals(name, 1, app.call("start_exiting").intValue());
+                    String message = assertThrows(IllegalStateException.class, () -> {
+                        for (int i = 0; i < 100000; i++) {
+                            app.call("add_slowly", i, 7);
+                        }
+                    }).getMessage();
+                    assertEquals(name, "add_slowly ended the process with status 9", message); // as when that happens while a call runs
+                    assertEquals(name, 17, app.call("add_slowly", 10, 7).intValue());
+                }
+            }
+        }
+    }
+
+    private static void callUntil(String name, AndroidApp app, String function) throws IOException {
+        int calls = 0;
+        while (app.call(function).intValue() == 0) {
+            assertEquals(name, calls + 7, app.call("add_slowly", calls, 7).intValue());
+            calls++;
         }
     }
 

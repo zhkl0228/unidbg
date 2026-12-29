@@ -90,7 +90,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             return Math.min(nextSignal, timeSliceNanos);
         }
         int others = getTaskCount() - waitingTasks.size() - 1;
-        return others > 0 ? timeSliceNanos : RunLimiter.UNLIMITED;
+        return others > 0 || callWaits ? timeSliceNanos : RunLimiter.UNLIMITED;
     }
 
     private final List<ThreadTask> threadTaskList = new ArrayList<>();
@@ -221,6 +221,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     private long timedSince;
     private long runNanos;
     private long mainThreadRunNanos;
+    private long mainThreadTurnNanos; // since the other threads had their turn
 
     /**
      * Adds the time since the last call to that of the task that has run.
@@ -235,6 +236,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             Task thread = getThread(timedTask);
             if (thread.isMainThread()) {
                 mainThreadRunNanos += nanos;
+                mainThreadTurnNanos += nanos;
             } else {
                 ((ThreadTask) thread).addRunNanos(nanos);
             }
@@ -270,7 +272,6 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         if (caller != null) {
             threads.put(main, caller);
         }
-        taskList.add(0, main);
 
         log.debug("runMainForResult main={}", main);
 
@@ -770,6 +771,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 }
             }
         }
+        mainThreadTurnNanos = 0;
         return null;
     }
 
@@ -809,6 +811,46 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     }
 
     /**
+     * Whether a call of Java waits for the other threads to have their turn.
+     */
+    private boolean callWaits;
+
+    /**
+     * Gives the other threads their turn when the time slice of the main thread is up, before it runs what Java calls next. All
+     * calls are in the same slice: each can end long before that is up, and the threads would never run.
+     *
+     * @return what ends the call, when one of them has ended the process, or null
+     */
+    private Number runOtherThreads() {
+        countRunTime(timedTask);
+        if (timeSliceNanos == 0 || mainThreadTurnNanos < timeSliceNanos) {
+            return null;
+        }
+        GuestProcess process = processes.getCurrent();
+        Backend backend = emulator.getBackend();
+        long context = backend.context_alloc();
+        backend.context_save(context);
+        callWaits = true;
+        try {
+            addNewThreads();
+            Number ret = runTasks(null);
+            if (ret == null && !processes.isAlone()) {
+                leaveProcess();
+                runOtherProcesses();
+                if (process.exit != null) { // in a run that Java code of another process started
+                    removeTasks(null);
+                    ret = process.exit;
+                }
+            }
+            return ret;
+        } finally {
+            callWaits = false;
+            backend.context_restore(context);
+            backend.context_free(context);
+        }
+    }
+
+    /**
      * @param main the task to return the result of, null to run until the timeout.
      */
     private Number run(MainTask main, long timeout, TimeUnit unit) {
@@ -825,6 +867,13 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             long lastRuns = runs;
             long lastRunNanos = System.nanoTime();
             boolean longWaitTold = main == null; // then the caller has set a limit, or wants all of the threads to end
+            if (main != null) {
+                Number ret = runOtherThreads();
+                if (ret != null) {
+                    return ret;
+                }
+                taskList.add(0, main);
+            }
             while (true) {
                 if (taskList.isEmpty() && (main != null || processes.isAlone())) {
                     return null; // the last thread ended in an earlier run

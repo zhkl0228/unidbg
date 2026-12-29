@@ -399,7 +399,7 @@ public List<NetworkIF> getNetworkIFs() throws IOException {    // com.github.uni
 
 The threads that the target starts (`pthread_create`) run, and a `read`, `recv`, `accept`, `poll`, `select` or `epoll_wait` that waits lets the others run. To keep a thread from running that the result does not need, hook the function that starts it.
 
-Threads run one at a time: until the one that runs waits, or has run for 100 ms while others want to. A target that spins until another thread has done something thus goes on, but slowly: `emulator.getThreadDispatcher().setTimeSlice(5, TimeUnit.MILLISECONDS)` makes the turns shorter. `setTimeSlice(0, TimeUnit.MILLISECONDS)` has threads and the signals of timers wait for a system call, for a run to be the same each time.
+Threads run one at a time: until the one that runs waits, or has run for 100 ms, in one call of Java or in many, while others want to. A target that spins until another thread has done something thus goes on, but slowly: `emulator.getThreadDispatcher().setTimeSlice(5, TimeUnit.MILLISECONDS)` makes the turns shorter. `setTimeSlice(0, TimeUnit.MILLISECONDS)` has threads and the signals of timers wait for a system call, for a run to be the same each time.
 
 A timer of the target (`setitimer`, `alarm`, `timer_create`) sends its signal while the target runs, spinning or not, as on a device. The function of a `SIGEV_THREAD` timer runs in a thread. When a timer only checks for a debugger or reports to a server, override `setitimer(emulator)` or `timer_settime(emulator)` in the handler to return 0: it then never expires.
 
