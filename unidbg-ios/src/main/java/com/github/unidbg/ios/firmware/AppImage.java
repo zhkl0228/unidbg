@@ -1,0 +1,90 @@
+package com.github.unidbg.ios.firmware;
+
+import com.github.unidbg.firmware.FileStorage;
+import com.github.unidbg.firmware.Storage;
+import com.github.unidbg.firmware.UnpackedDirectory;
+import org.apache.commons.codec.digest.DigestUtils;
+import org.apache.commons.io.FilenameUtils;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.List;
+import java.util.stream.Collectors;
+
+/**
+ * The disk image that an app of macOS comes in.
+ */
+public final class AppImage {
+
+    private static final String APP = ".app";
+
+    private AppImage() {
+    }
+
+    /**
+     * @return whether the file is a disk image
+     */
+    public static boolean isImage(File file) {
+        try (Storage storage = new FileStorage(file)) {
+            return DiskImage.isPacked(storage);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Read the end of " + file, e);
+        }
+    }
+
+    /**
+     * @return the directory of the app, which is unpacked when it is not there yet
+     */
+    public static File getApp(File file) {
+        String name;
+        String checksum;
+        try (Storage storage = new FileStorage(file)) {
+            name = findApp(Volume.open(new DiskImage(storage)).getRoot());
+            checksum = DigestUtils.sha1Hex(DiskImage.readTable(storage));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Look for the app in " + file, e);
+        }
+        String directory = "apps/" + FilenameUtils.getBaseName(file.getName()) + "_" + checksum.substring(0, 16);
+        return new File(new UnpackedDirectory(directory, name, name, (storage, target, image, action) -> copy(new DiskImage(storage), name, target, action)).unpack(file), name);
+    }
+
+    private static String findApp(VolumeFile root) throws IOException {
+        List<String> apps = root.list().stream().filter(name -> name.endsWith(APP)).collect(Collectors.toList());
+        if (apps.size() != 1) {
+            throw new IOException("Not one app, but these files: " + root.list());
+        }
+        return apps.get(0);
+    }
+
+    private static void copy(DiskImage image, String name, Path directory, String action) throws IOException {
+        FileCopies copies = new FileCopies(image);
+        addFiles(Volume.open(image).getRoot().getEntry(name), directory.resolve(name), copies);
+        copies.run(action);
+    }
+
+    private static void addFiles(VolumeFile file, Path target, FileCopies copies) throws IOException {
+        if (file.isLink()) {
+            if (!Files.isSymbolicLink(target)) {
+                Files.createSymbolicLink(target, Paths.get(file.readLink()));
+            }
+            return;
+        }
+        if (!file.isDirectory()) {
+            copies.add(file, target);
+            return;
+        }
+        Files.createDirectories(target);
+        for (String name : file.list()) {
+            Path entry = target.resolve(name).normalize();
+            if (!target.equals(entry.getParent())) { // nothing goes outside of the app
+                throw new IOException("A file with the name " + name + " in " + target);
+            }
+            addFiles(file.getEntry(name), entry, copies);
+        }
+    }
+
+}

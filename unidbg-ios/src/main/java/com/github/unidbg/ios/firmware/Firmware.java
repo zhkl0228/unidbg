@@ -2,7 +2,7 @@ package com.github.unidbg.ios.firmware;
 
 import com.dd.plist.NSDictionary;
 import com.github.unidbg.firmware.FileStorage;
-import com.github.unidbg.firmware.FirmwareDirectory;
+import com.github.unidbg.firmware.UnpackedDirectory;
 import com.github.unidbg.firmware.Storage;
 
 import java.io.File;
@@ -112,13 +112,13 @@ public enum Firmware {
     private final String version;
     private final String build;
     private final String url;
-    private final FirmwareDirectory directory;
+    private final UnpackedDirectory directory;
 
     Firmware(String version, String build, String device, String url) {
         this.version = version;
         this.build = build;
         this.url = url;
-        this.directory = new FirmwareDirectory(device + "_" + version + "_" + build, toString(), Selection.describe(),
+        this.directory = new UnpackedDirectory("firmware/" + device + "_" + version + "_" + build, toString(), Selection.describe(),
                 (storage, directory, image, action) -> SystemPackage.open(storage).copy(directory, image, action));
     }
 

@@ -1,7 +1,7 @@
 package com.github.unidbg.art;
 
 import com.github.unidbg.firmware.FileStorage;
-import com.github.unidbg.firmware.FirmwareDirectory;
+import com.github.unidbg.firmware.UnpackedDirectory;
 import com.github.unidbg.firmware.Storage;
 import com.github.unidbg.firmware.ZipArchive;
 
@@ -31,13 +31,13 @@ public enum SystemImage {
     private final String version;
     private final String build;
     private final String url;
-    private final FirmwareDirectory directory;
+    private final UnpackedDirectory directory;
 
     SystemImage(String version, String build, String url) {
         this.version = version;
         this.build = build;
         this.url = url;
-        this.directory = new FirmwareDirectory("Android_" + version + "_" + build, toString(), SystemFiles.describe(),
+        this.directory = new UnpackedDirectory("firmware/Android_" + version + "_" + build, toString(), SystemFiles.describe(),
                 (storage, directory, image, action) -> SystemFiles.unpack(new ZipArchive(storage), directory, image));
     }
 

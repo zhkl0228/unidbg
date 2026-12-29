@@ -17,6 +17,7 @@ import java.io.PrintStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -234,6 +235,20 @@ public class HostSystemTest {
                 "a note",
                 "changed");
         assertArrayEquals(before, FileUtils.readFileToByteArray(note));
+    }
+
+    /**
+     * The image is unpacked, with the links in the framework and the mode of the program.
+     */
+    @Test
+    public void diskImage() throws IOException {
+        try (DarwinApp app = builder(new File(BINARIES, "images/hfs_lzfse.dmg")).open()) {
+            File program = new File(app.load().getPath());
+            assertTrue(program.canExecute());
+            File framework = new File(program.getParentFile().getParentFile(), "Frameworks/Greeter.framework");
+            assertEquals("Versions/Current/Greeter", Files.readSymbolicLink(new File(framework, "Greeter").toPath()).toString());
+            assertEquals("Hello, disk!", app.callObjc("Greeter", "greet:", "disk"));
+        }
     }
 
     /**

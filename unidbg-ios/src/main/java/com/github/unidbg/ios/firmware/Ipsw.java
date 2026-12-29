@@ -2,20 +2,12 @@ package com.github.unidbg.ios.firmware;
 
 import com.dd.plist.NSArray;
 import com.dd.plist.NSDictionary;
-import com.github.unidbg.firmware.Progress;
 import com.github.unidbg.firmware.Storage;
 import com.github.unidbg.firmware.ZipArchive;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.channels.Channels;
-import java.nio.channels.FileChannel;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -73,61 +65,34 @@ final class Ipsw implements SystemPackage {
 
     private void copy(String name, Selection selection, Path directory, File image, String action) throws IOException {
         try (Storage storage = openImage(name, image)) {
-            copy(new ApfsVolume(new DiskImage(storage)), selection, directory, image.exists() ? "Unpacking" : action);
+            copy(new DiskImage(storage), selection, directory, image.exists() ? "Unpacking" : action);
         }
     }
 
-    private static final class FileCopy {
-        private final ApfsVolume.Inode file;
-        private final Path target;
-        private final long size;
-        private final long start; // what an attempt before has written
-        private final long position;
-        private FileCopy(ApfsVolume volume, ApfsVolume.Inode file, Path target) throws IOException {
-            this.file = file;
-            this.target = target;
-            this.size = volume.getSize(file);
-            this.start = Files.exists(target) && !file.isCompressed() ? Files.size(target) : 0;
-            this.position = volume.plan(file, start);
-        }
-    }
-
-    private static void copy(ApfsVolume volume, Selection selection, Path directory, String action) throws IOException {
-        List<FileCopy> files = new ArrayList<>();
+    private static void copy(DiskImage image, Selection selection, Path directory, String action) throws IOException {
+        ApfsVolume volume = new ApfsVolume(image);
         ApfsVolume.Inode caches = volume.find(Selection.CACHE_DIRECTORY);
         if (caches != null) { // else it is in the cryptex
-            selection.addCacheFiles(volume.list(caches));
+            selection.addCacheFiles(caches.list());
         }
+        FileCopies copies = new FileCopies(image);
         for (Map.Entry<String, String> source : selection.getSources().entrySet()) {
-            addFiles(volume, source.getValue(), directory.resolve(source.getKey()), files);
+            addFiles(volume, source.getValue(), directory.resolve(source.getKey()), copies);
         }
-        files.sort(Comparator.comparingLong(file -> file.position));
-        long size = files.stream().mapToLong(file -> file.size - file.start).sum();
-        long total = volume.getPlannedSize();
-        Progress progress = new Progress(action, total);
-        for (FileCopy file : files) {
-            Files.createDirectories(file.target.getParent());
-            try (FileChannel channel = FileChannel.open(file.target, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
-                channel.position(file.start);
-                volume.write(file.file, file.start, Channels.newOutputStream(channel), () -> progress.show(total - volume.getPlannedSize()));
-            }
-        }
-        progress.finish(files.size() + " files with " + Progress.toMegabytes(size) + " are unpacked");
+        copies.run(action);
     }
 
-    private static void addFiles(ApfsVolume volume, String path, Path target, List<FileCopy> files) throws IOException {
+    private static void addFiles(ApfsVolume volume, String path, Path target, FileCopies copies) throws IOException {
         ApfsVolume.Inode file = volume.find(path);
         if (file == null) {
             return; // a link to a library, which is in the cache, or something that this system does not have
         }
         if (!file.isDirectory()) {
-            if (!Files.exists(target) || Files.size(target) != volume.getSize(file)) {
-                files.add(new FileCopy(volume, file, target));
-            }
+            copies.add(file, target);
             return;
         }
-        for (String name : volume.list(file)) {
-            addFiles(volume, path + "/" + name, target.resolve(name), files);
+        for (String name : file.list()) {
+            addFiles(volume, path + "/" + name, target.resolve(name), copies);
         }
     }
 

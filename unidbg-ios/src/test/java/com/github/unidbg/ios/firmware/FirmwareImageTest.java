@@ -238,8 +238,7 @@ public class FirmwareImageTest {
         assertEquals("1.2.3", ipsw.getVersion());
         assertEquals("4A5", ipsw.getBuild());
         try (Storage system = ipsw.openImage(Ipsw.SYSTEM, getImage())) {
-            ApfsVolume volume = new ApfsVolume(new DiskImage(system));
-            checkFiles(volume);
+            ApfsVolume volume = checkFiles(new DiskImage(system));
             assertArrayEquals(repeat("packed into the attribute\n", 40), read(volume, "small.txt"));
             assertArrayEquals("not packed\n".getBytes(StandardCharsets.UTF_8), read(volume, "raw.txt"));
         }
@@ -271,7 +270,7 @@ public class FirmwareImageTest {
         }
         assertEquals(expected, actual);
         try (Storage storage = new FileStorage(getImage())) {
-            checkFiles(new ApfsVolume(new DiskImage(storage)));
+            checkFiles(new DiskImage(storage));
         }
     }
 
@@ -304,7 +303,7 @@ public class FirmwareImageTest {
             assertEquals(3 << 20, image.getLength());
             long stored = image.getStoredSize(0, 3 << 20);
             assertTrue(stored > 0 && stored < getBinary("encrypted.dmg.aea").length());
-            checkFiles(new ApfsVolume(new DiskImage(image)));
+            checkFiles(new DiskImage(image));
         }
     }
 
@@ -314,13 +313,14 @@ public class FirmwareImageTest {
         }
     }
 
-    private static void checkFiles(ApfsVolume volume) throws Exception {
-        assertTrue(volume.list(volume.find("")).containsAll(Arrays.asList("bitmap.txt", "broken", "folder", "large.txt", "link")));
-        assertEquals(new HashSet<>(Arrays.asList("absolute", "empty.txt", "inner", "plain.txt")), new HashSet<>(volume.list(volume.find("folder"))));
+    private static ApfsVolume checkFiles(DiskImage image) throws Exception {
+        ApfsVolume volume = new ApfsVolume(image);
+        assertTrue(volume.find("").list().containsAll(Arrays.asList("bitmap.txt", "broken", "folder", "large.txt", "link")));
+        assertEquals(new HashSet<>(Arrays.asList("absolute", "empty.txt", "inner", "plain.txt")), new HashSet<>(volume.find("folder").list()));
 
         assertArrayEquals("plain\n".getBytes(StandardCharsets.UTF_8), read(volume, "folder/plain.txt"));
         ByteArrayOutputStream rest = new ByteArrayOutputStream();
-        volume.write(volume.find("folder/plain.txt"), 2, rest, () -> {
+        volume.find("folder/plain.txt").write(2, rest, () -> {
         });
         assertEquals("ain\n", rest.toString());
         assertArrayEquals(new byte[0], read(volume, "folder/empty.txt"));
@@ -335,10 +335,10 @@ public class FirmwareImageTest {
         large.write(repeat("packed into the resource fork\n", 5000));
         writeNoise(96000, large);
         large.write(repeat("the last block\n", 1000));
-        assertTrue(volume.plan(volume.find("large.txt"), 0) > 0);
-        assertTrue(volume.getPlannedSize() >= 0);
+        assertTrue(volume.find("large.txt").plan(0) > 0);
+        assertTrue(image.getPlannedSize() >= 0);
         assertArrayEquals(large.toByteArray(), read(volume, "large.txt"));
-        assertEquals(0, volume.getPlannedSize());
+        assertEquals(0, image.getPlannedSize());
 
         ByteArrayOutputStream bitmap = new ByteArrayOutputStream();
         for (long i = 0; bitmap.size() < BLOCK_SIZE; i++) {
@@ -348,6 +348,7 @@ public class FirmwareImageTest {
         writeNoise(BLOCK_SIZE, bitmap);
         bitmap.write(repeat("the last block\n", 1000));
         assertArrayEquals(bitmap.toByteArray(), read(volume, "bitmap.txt"));
+        return volume;
     }
 
     private static void writeNoise(int size, OutputStream out) throws Exception {
@@ -365,9 +366,9 @@ public class FirmwareImageTest {
         ApfsVolume.Inode file = volume.find(path);
         assertFalse(path, file.isDirectory());
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        volume.write(file, 0, out, () -> {
+        file.write(0, out, () -> {
         });
-        assertEquals(path, volume.getSize(file), out.size());
+        assertEquals(path, file.getSize(), out.size());
         return out.toByteArray();
     }
 

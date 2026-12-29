@@ -29,7 +29,7 @@ public final class Progress {
     }
 
     public static void print(String message) {
-        System.out.println("[firmware] " + message);
+        System.out.println("[unidbg] " + message);
     }
 
     public static String toMegabytes(long bytes) {
@@ -43,7 +43,7 @@ public final class Progress {
         }
         shownNanos = now;
         double seconds = (now - startNanos) / 1e9;
-        String line = String.format(Locale.US, "[firmware] %s %s of %s (%d%%), %.1f MB/s, %s left", action, toMegabytes(done), toMegabytes(total), done * 100 / total,
+        String line = String.format(Locale.US, "[unidbg] %s %s of %s (%d%%), %.1f MB/s, %s left", action, toMegabytes(done), toMegabytes(total), done * 100 / total,
                 done / seconds / MEGABYTE, done == 0 ? "?" : toTime((long) (seconds * (total - done) / done)));
         if (terminal) {
             System.out.print("\r" + String.format("%-" + Math.max(1, width) + "s", line)); // over the last one

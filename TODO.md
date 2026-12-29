@@ -465,9 +465,8 @@ newer system, or expect what iOS 7.1 has.
 
 `DarwinApp` runs them with the libraries of the Mac that it runs on, from its dyld shared cache.
 
-- A disk image, the `.dmg` that an app comes in, is to be opened as it is. The code that reads the images of a firmware
-  (`DiskImage`, `ApfsVolume`) is a start. What an image can have besides is to be seen from real ones, such as HFS+ in place of
-  APFS and other compressions.
+- A disk image that is encrypted, has a volume with files that HFS+ compressed or that have more than 8 extents, or has not
+  exactly one app at its top is refused with an exception, as there was no such one to try.
 - There is no window server, and none of the services that AppKit asks to launch an app, so `NSApplicationMain` does not get to
   the delegate.
 - The keychain of files, which is the default of macOS, needs `securityd` (`com.apple.SecurityServer`), and that asks

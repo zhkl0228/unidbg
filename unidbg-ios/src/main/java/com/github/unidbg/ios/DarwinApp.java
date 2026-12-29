@@ -6,6 +6,7 @@ import com.github.unidbg.AppBuilder;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.ios.firmware.AppImage;
 import com.github.unidbg.ios.firmware.Firmware;
 import com.github.unidbg.ios.ipa.IpaLoader;
 import com.github.unidbg.ios.ipa.IpaLoader64;
@@ -42,7 +43,7 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
     /**
      * An emulator with the defaults of {@link Builder}.
      *
-     * @param file an IPA, a Mach-O file, or the directory <code>X.app</code> of an app of macOS
+     * @param file an IPA, a Mach-O file, or an app of macOS: its directory <code>X.app</code>, or the disk image that it comes in
      */
     public static DarwinApp open(File file) {
         return builder(file).open();
@@ -60,6 +61,7 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
      * The process has the path of the executable of the IPA or the name of the Mach-O file. The root directory, in
      * <code>~/.unidbg/rootfs</code>, has the bundle identifier or the name of the file. The home directory is that of the app, for
      * a Mach-O file <code>/var/mobile</code>. An app of macOS runs with the libraries of the Mac, as after {@link #setHostSystem()}.
+     * One in a disk image is unpacked to <code>~/.unidbg/apps</code> once.
      */
     public static final class Builder extends AppBuilder<DarwinFileIO, Builder> {
 
@@ -103,8 +105,21 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
         }
 
         public DarwinApp open() {
-            hostSystem |= file.isDirectory();
-            return file.isFile() && readHeader(4).getInt() == ZIP_MAGIC ? openIpa() : openFile();
+            if (file.isDirectory()) {
+                return openApp(file);
+            }
+            if (readHeader(4).getInt() == ZIP_MAGIC) {
+                return openIpa();
+            }
+            return AppImage.isImage(file) ? openApp(AppImage.getApp(file)) : openFile(file);
+        }
+
+        /**
+         * @param app the directory of its bundle, which only macOS has
+         */
+        private DarwinApp openApp(File app) {
+            hostSystem = true;
+            return openFile(app);
         }
 
         private DarwinApp openIpa() {
@@ -123,22 +138,22 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
         /**
          * A program of macOS gets the path that it has here, as the bundle of an app is found by it.
          */
-        private DarwinApp openFile() {
+        private DarwinApp openFile(File target) {
             LibraryFile libraryFile;
             if (hostSystem) {
-                File program = (file.isDirectory() ? HostSystem.findExecutable(file) : file).toPath().toAbsolutePath().normalize().toFile();
+                File program = (target.isDirectory() ? HostSystem.findExecutable(target) : target).toPath().toAbsolutePath().normalize().toFile();
                 libraryFile = new HostLibraryFile(program);
                 if (processName == null) {
                     processName = program.getPath();
                 }
             } else {
-                libraryFile = new MachOLibraryFile(file);
+                libraryFile = new MachOLibraryFile(target);
                 if (processName == null) {
-                    processName = file.getName();
+                    processName = target.getName();
                 }
             }
             if (rootDir == null) {
-                rootDir = AbstractEmulator.getRootDir(file.getName());
+                rootDir = AbstractEmulator.getRootDir(target.getName());
             }
             List<String> defaults = new ArrayList<>();
             try {

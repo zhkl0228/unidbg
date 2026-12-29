@@ -6,18 +6,24 @@ import com.dd.plist.NSDictionary;
 import com.dd.plist.NSObject;
 import com.github.unidbg.firmware.Packed;
 import com.github.unidbg.firmware.Storage;
+import org.apache.commons.io.IOUtils;
+import org.tukaani.xz.XZInputStream;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Set;
 import java.util.TreeMap;
 
 /**
- * The APFS partition of a disk image (UDIF), whose chunks are packed one by one, or of one that has nothing else.
+ * The partition with the files in a disk image (UDIF), whose chunks are packed one by one, or that of an image that has nothing
+ * but APFS.
  */
 final class DiskImage {
 
@@ -30,10 +36,13 @@ final class DiskImage {
 
     private static final int SECTOR_SIZE = 512;
 
+    private static final int CHUNK_ZERO = 0;
     private static final int CHUNK_RAW = 1;
-    private static final int CHUNK_ZERO = 2;
+    private static final int CHUNK_FREE = 2;
     private static final int CHUNK_ZLIB = 0x80000005;
+    private static final int CHUNK_BZIP2 = 0x80000006;
     private static final int CHUNK_LZFSE = 0x80000007;
+    private static final int CHUNK_XZ = 0x80000008;
     private static final int CHUNK_END = 0xffffffff;
 
     private static final int CHUNK_SIZE = 1 << 20;
@@ -41,18 +50,23 @@ final class DiskImage {
 
     private static final class Chunk {
         private final int type;
-        private final int size;
+        private final long size;
         private final long offset;
         private final int packedSize;
-        private Chunk(int type, int size, long offset, int packedSize) {
+        private Chunk(int type, long size, long offset, int packedSize) {
             this.type = type;
             this.size = size;
             this.offset = offset;
             this.packedSize = packedSize;
         }
+
+        private boolean isEmpty() {
+            return type == CHUNK_ZERO || type == CHUNK_FREE;
+        }
     }
 
-    private static final String APFS = "7C3457EF-0000-11AA-AA11-00306543ECAC"; // the type of a partition, which has no name before iOS 11
+    private static final List<String> TYPES = Arrays.asList("Apple_APFS", "Apple_HFS", "Apple_HFSX",
+            "7C3457EF-0000-11AA-AA11-00306543ECAC"); // that of APFS, which has no name before iOS 11
 
     private final Storage storage;
     private final NavigableMap<Long, Chunk> chunks = new TreeMap<>(); // by the position
@@ -73,11 +87,10 @@ final class DiskImage {
             }
             return;
         }
-        ByteBuffer trailer = storage.read(storage.getLength() - TRAILER_SIZE, TRAILER_SIZE);
-        if (trailer.getInt(0) != TRAILER_SIGNATURE) {
-            throw new IOException("No disk image, or one that is encrypted, as in an IPSW before iOS 10: 0x" + Integer.toHexString(trailer.getInt(0)) + " at its end");
+        if (!isPacked(storage)) {
+            throw new IOException("No disk image, or one that is encrypted, as in an IPSW before iOS 10: 0x" + Integer.toHexString(readTrailer(storage).getInt(0)) + " at its end");
         }
-        NSDictionary plist = PropertyList.parse(storage.read(trailer.getLong(216), (int) trailer.getLong(224)).array());
+        NSDictionary plist = PropertyList.parse(readTable(storage));
         ByteBuffer partition = findPartition((NSArray) ((NSDictionary) plist.get("resource-fork")).get("blkx"));
         if (partition.getInt(0) != PARTITION_SIGNATURE) {
             throw new IOException("No partition: 0x" + Integer.toHexString(partition.getInt(0)));
@@ -90,7 +103,7 @@ final class DiskImage {
             int type = partition.getInt();
             partition.getInt(); // a comment
             long position = partition.getLong() * SECTOR_SIZE;
-            Chunk chunk = new Chunk(type, (int) partition.getLong() * SECTOR_SIZE, partition.getLong(), (int) partition.getLong());
+            Chunk chunk = new Chunk(type, partition.getLong() * SECTOR_SIZE, partition.getLong(), (int) partition.getLong());
             if (position != end || (type == CHUNK_END) != (i == count - 1)) {
                 throw new IOException("Chunk " + i + " of " + count + " is of type 0x" + Integer.toHexString(type) + " at " + position + ", not at " + end);
             }
@@ -104,15 +117,34 @@ final class DiskImage {
         }
     }
 
+    /**
+     * @return whether it is a disk image that has a table of chunks
+     */
+    static boolean isPacked(Storage storage) throws IOException {
+        return storage.getLength() > TRAILER_SIZE && readTrailer(storage).getInt(0) == TRAILER_SIGNATURE;
+    }
+
+    private static ByteBuffer readTrailer(Storage storage) throws IOException {
+        return storage.read(storage.getLength() - TRAILER_SIZE, TRAILER_SIZE);
+    }
+
+    /**
+     * @return the property list with the chunks of each partition, and with its checksum
+     */
+    static byte[] readTable(Storage storage) throws IOException {
+        ByteBuffer trailer = readTrailer(storage);
+        return storage.read(trailer.getLong(216), (int) trailer.getLong(224)).array();
+    }
+
     private static ByteBuffer findPartition(NSArray partitions) throws IOException {
         for (NSObject object : partitions.getArray()) {
             NSDictionary partition = (NSDictionary) object;
             String name = partition.get("Name").toString();
-            if (name.equals("Apple_APFS") || name.contains("(Apple_APFS : ") || name.contains("(" + APFS + " : ")) { // the first since iOS 14
+            if (name.equals("Apple_APFS") || TYPES.stream().anyMatch(type -> name.contains("(" + type + " : "))) { // the first since iOS 14
                 return ByteBuffer.wrap(((NSData) partition.get("Data")).bytes());
             }
         }
-        throw new IOException("No APFS partition: " + partitions.toXMLPropertyList());
+        throw new IOException("No partition with files: " + partitions.toXMLPropertyList());
     }
 
     private final Set<Chunk> planned = new HashSet<>();
@@ -141,8 +173,14 @@ final class DiskImage {
         while (buffer.hasRemaining()) {
             long next = position + buffer.position();
             Map.Entry<Long, Chunk> entry = chunks.floorEntry(next);
-            int start = (int) (next - entry.getKey());
-            buffer.put(getChunk(entry.getKey(), entry.getValue()), start, Math.min(buffer.remaining(), entry.getValue().size - start));
+            Chunk chunk = entry.getValue();
+            long start = next - entry.getKey();
+            int count = (int) Math.min(buffer.remaining(), chunk.size - start);
+            if (chunk.isEmpty()) {
+                buffer.position(buffer.position() + count);
+            } else {
+                buffer.put(getChunk(entry.getKey(), chunk), (int) start, count);
+            }
         }
         buffer.flip();
         return buffer;
@@ -161,15 +199,20 @@ final class DiskImage {
     }
 
     private byte[] unpack(Chunk chunk) throws IOException {
+        int size = (int) chunk.size;
+        if (chunk.type == CHUNK_RAW) { // the storage itself may have packed it, so that is no more than the size to download
+            return storage.read(chunk.offset, size).array();
+        }
+        byte[] data = storage.read(chunk.offset, chunk.packedSize).array();
         switch (chunk.type) {
-            case CHUNK_RAW:
-                return storage.read(chunk.offset, chunk.size).array();
-            case CHUNK_ZERO:
-                return new byte[chunk.size];
             case CHUNK_ZLIB:
-                return Packed.inflate(storage.read(chunk.offset, chunk.packedSize).array(), 0, chunk.packedSize, chunk.size, false);
+                return Packed.inflate(data, 0, data.length, size, false);
+            case CHUNK_BZIP2:
+                return Bzip2.unpack(data, size);
             case CHUNK_LZFSE:
-                return Lzfse.unpack(storage.read(chunk.offset, chunk.packedSize).array(), chunk.size);
+                return Lzfse.unpack(data, size);
+            case CHUNK_XZ:
+                return IOUtils.readFully(new XZInputStream(new ByteArrayInputStream(data)), size);
             default:
                 throw new IOException("Chunk of type 0x" + Integer.toHexString(chunk.type) + ", " + chunk.packedSize + " bytes at " + chunk.offset);
         }

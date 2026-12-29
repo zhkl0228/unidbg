@@ -12,11 +12,12 @@ import java.util.*;
 /**
  * Reads the only volume of an APFS container, as the Apple File System Reference describes it.
  */
-final class ApfsVolume {
+final class ApfsVolume implements Volume {
 
     private static final int CONTAINER_SIGNATURE = 0x4253584e; // NXSB
     private static final int VOLUME_SIGNATURE = 0x42535041; // APSB
 
+    private static final long INCOMPAT_CASE_INSENSITIVE = 1; // as that of an app is
     private static final long INCOMPAT_NORMALIZATION_INSENSITIVE = 8;
     private static final long INCOMPAT_SEALED_VOLUME = 0x20;
 
@@ -35,50 +36,9 @@ final class ApfsVolume {
     private static final int S_IFMT = 0xf000;
     private static final int S_IFDIR = 0x4000;
     private static final int S_IFLNK = 0xa000;
+    private static final int S_IXUSR = 0100;
 
     private static final int UF_COMPRESSED = 0x20;
-
-    /**
-     * A file, directory or symbolic link.
-     */
-    static final class Inode {
-        private final long id;
-        private final long streamId;
-        private final int mode;
-        private final int flags;
-        private final long streamSize;
-        private Inode(long id, ByteBuffer value) {
-            this.id = id;
-            this.streamId = value.getLong(8);
-            this.flags = value.getInt(68);
-            this.mode = value.getShort(80) & 0xffff;
-            this.streamSize = getStreamSize(value);
-        }
-
-        private static long getStreamSize(ByteBuffer value) {
-            int count = value.getShort(92);
-            int data = 96 + count * 4;
-            for (int i = 0; i < count; i++) {
-                if (value.get(96 + i * 4) == EXTENDED_FIELD_STREAM) {
-                    return value.getLong(data);
-                }
-                data += (value.getShort(98 + i * 4) + 7) & ~7;
-            }
-            return 0;
-        }
-
-        boolean isDirectory() {
-            return (mode & S_IFMT) == S_IFDIR;
-        }
-
-        boolean isLink() {
-            return (mode & S_IFMT) == S_IFLNK;
-        }
-
-        boolean isCompressed() {
-            return (flags & UF_COMPRESSED) != 0;
-        }
-    }
 
     private final DiskImage image;
     private final int blockSize;
@@ -105,10 +65,10 @@ final class ApfsVolume {
         ByteBuffer volume = readObject(getNode(readObject(container.getLong(160)).getLong(48)), volumeId);
         checkSignature(volume, VOLUME_SIGNATURE);
         long features = volume.getLong(56);
-        if ((features & ~(INCOMPAT_NORMALIZATION_INSENSITIVE | INCOMPAT_SEALED_VOLUME)) != 0) {
+        if ((features & ~(INCOMPAT_CASE_INSENSITIVE | INCOMPAT_NORMALIZATION_INSENSITIVE | INCOMPAT_SEALED_VOLUME)) != 0) {
             throw new IOException("The volume has the features 0x" + Long.toHexString(features));
         }
-        this.hashedNames = (features & INCOMPAT_NORMALIZATION_INSENSITIVE) != 0;
+        this.hashedNames = (features & (INCOMPAT_CASE_INSENSITIVE | INCOMPAT_NORMALIZATION_INSENSITIVE)) != 0;
         this.objectMap = getNode(readObject(volume.getLong(128)).getLong(48));
         this.root = getMappedNode(volume.getLong(136));
         boolean sealed = (features & INCOMPAT_SEALED_VOLUME) != 0;
@@ -317,26 +277,6 @@ final class ApfsVolume {
         return new Inode(id, records.get(0).value);
     }
 
-    /**
-     * @return the names of what is in it
-     */
-    List<String> list(Inode directory) throws IOException {
-        List<String> names = new ArrayList<>();
-        for (Record record : getEntries(directory)) {
-            names.add(getName(record));
-        }
-        return names;
-    }
-
-    private List<Record> getEntries(Inode directory) throws IOException {
-        List<Record> entries = directories.get(directory.id);
-        if (entries == null) {
-            entries = findRecords(directory.id, TYPE_DIRECTORY_RECORD);
-            directories.put(directory.id, entries);
-        }
-        return entries;
-    }
-
     private String getName(Record record) {
         return hashedNames ? readString(record.key, 12, record.key.getInt(8) & 0x3ff) : readString(record.key, 10, record.key.getShort(8) & 0xffff);
     }
@@ -351,13 +291,18 @@ final class ApfsVolume {
         return new String(name, StandardCharsets.UTF_8);
     }
 
+    @Override
+    public Inode getRoot() throws IOException {
+        return getInode(ROOT_DIRECTORY);
+    }
+
     /**
      * @param path from the root, whose symbolic links are followed
      * @return null when there is none
      */
     Inode find(String path) throws IOException {
         Deque<Inode> parents = new ArrayDeque<>();
-        parents.push(getInode(ROOT_DIRECTORY));
+        parents.push(getRoot());
         Deque<String> names = new ArrayDeque<>(Arrays.asList(path.split("/")));
         while (!names.isEmpty()) {
             String name = names.pop();
@@ -368,7 +313,7 @@ final class ApfsVolume {
                 parents.pop();
                 continue;
             }
-            Inode file = findEntry(parents.element(), name);
+            Inode file = parents.element().getEntry(name);
             if (file == null) {
                 return null;
             }
@@ -376,7 +321,7 @@ final class ApfsVolume {
                 parents.push(file);
                 continue;
             }
-            String target = readLink(file);
+            String target = file.readLink();
             if (target.startsWith("/")) {
                 parents = new ArrayDeque<>(Collections.singleton(parents.getLast()));
             }
@@ -387,87 +332,146 @@ final class ApfsVolume {
         return parents.element();
     }
 
-    private Inode findEntry(Inode directory, String name) throws IOException {
-        for (Record record : getEntries(directory)) {
-            if (getName(record).equals(name)) {
-                return getInode(record.value.getLong(0));
+    private static long getStreamSize(ByteBuffer value) {
+        int count = value.getShort(92);
+        int data = 96 + count * 4;
+        for (int i = 0; i < count; i++) {
+            if (value.get(96 + i * 4) == EXTENDED_FIELD_STREAM) {
+                return value.getLong(data);
             }
+            data += (value.getShort(98 + i * 4) + 7) & ~7;
         }
-        return null;
+        return 0;
     }
 
-    private String readLink(Inode link) throws IOException {
-        ByteBuffer value = findAttribute(link, "com.apple.fs.symlink");
-        return readString(Objects.requireNonNull(value), 4, value.getShort(2) & 0xffff);
-    }
+    final class Inode implements VolumeFile {
 
-    /**
-     * @return its value, which has the flags and the size first, or null
-     */
-    private ByteBuffer findAttribute(Inode file, String name) throws IOException {
-        for (Record record : findRecords(file.id, TYPE_XATTR)) {
-            if (readString(record.key, 10, record.key.getShort(8) & 0xffff).equals(name)) {
-                boolean stream = name.equals(CompressedFile.RESOURCE_FORK);
-                int flags = record.value.getShort(0);
-                if ((flags & (XATTR_STREAM | XATTR_EMBEDDED)) != (stream ? XATTR_STREAM : XATTR_EMBEDDED)) {
-                    throw new IOException("The attribute " + name + " of the inode 0x" + Long.toHexString(file.id) + " has the flags 0x" + Integer.toHexString(flags));
+        private final long id;
+        private final long streamId;
+        private final int mode;
+        private final int flags;
+        private final long streamSize;
+
+        private Inode(long id, ByteBuffer value) {
+            this.id = id;
+            this.streamId = value.getLong(8);
+            this.flags = value.getInt(68);
+            this.mode = value.getShort(80) & 0xffff;
+            this.streamSize = getStreamSize(value);
+        }
+
+        @Override
+        public boolean isDirectory() {
+            return (mode & S_IFMT) == S_IFDIR;
+        }
+
+        @Override
+        public boolean isLink() {
+            return (mode & S_IFMT) == S_IFLNK;
+        }
+
+        @Override
+        public boolean isExecutable() {
+            return (mode & S_IXUSR) != 0;
+        }
+
+        @Override
+        public boolean isCompressed() {
+            return (flags & UF_COMPRESSED) != 0;
+        }
+
+        private List<Record> getEntries() throws IOException {
+            List<Record> entries = directories.get(id);
+            if (entries == null) {
+                entries = findRecords(id, TYPE_DIRECTORY_RECORD);
+                directories.put(id, entries);
+            }
+            return entries;
+        }
+
+        @Override
+        public List<String> list() throws IOException {
+            List<String> names = new ArrayList<>();
+            for (Record record : getEntries()) {
+                names.add(getName(record));
+            }
+            return names;
+        }
+
+        @Override
+        public Inode getEntry(String name) throws IOException {
+            for (Record record : getEntries()) {
+                if (getName(record).equals(name)) {
+                    return getInode(record.value.getLong(0));
                 }
-                return record.value;
+            }
+            return null;
+        }
+
+        @Override
+        public String readLink() throws IOException {
+            ByteBuffer value = findAttribute("com.apple.fs.symlink");
+            return readString(Objects.requireNonNull(value), 4, value.getShort(2) & 0xffff);
+        }
+
+        /**
+         * @return its value, which has the flags and the size first, or null
+         */
+        private ByteBuffer findAttribute(String name) throws IOException {
+            for (Record record : findRecords(id, TYPE_XATTR)) {
+                if (readString(record.key, 10, record.key.getShort(8) & 0xffff).equals(name)) {
+                    boolean stream = name.equals(CompressedFile.RESOURCE_FORK);
+                    int flags = record.value.getShort(0);
+                    if ((flags & (XATTR_STREAM | XATTR_EMBEDDED)) != (stream ? XATTR_STREAM : XATTR_EMBEDDED)) {
+                        throw new IOException("The attribute " + name + " of the inode 0x" + Long.toHexString(id) + " has the flags 0x" + Integer.toHexString(flags));
+                    }
+                    return record.value;
+                }
+            }
+            return null;
+        }
+
+        private CompressedFile getCompressedFile() throws IOException {
+            return new CompressedFile(Objects.requireNonNull(findAttribute(CompressedFile.ATTRIBUTE)));
+        }
+
+        private Stream openStream() throws IOException {
+            return new Stream(streamId, streamSize);
+        }
+
+        /**
+         * @return null when it has none, as a small file is packed into the attribute
+         */
+        private Stream openResourceFork() throws IOException {
+            ByteBuffer value = findAttribute(CompressedFile.RESOURCE_FORK);
+            return value == null ? null : new Stream(value.getLong(4), value.getLong(12));
+        }
+
+        @Override
+        public long getSize() throws IOException {
+            return isCompressed() ? getCompressedFile().getSize() : streamSize;
+        }
+
+        @Override
+        @SuppressWarnings("resource")
+        public long plan(long from) throws IOException {
+            Stream stream = isCompressed() ? openResourceFork() : openStream();
+            if (stream == null) {
+                return 0;
+            }
+            stream.plan(from);
+            return stream.getPosition();
+        }
+
+        @Override
+        @SuppressWarnings("resource")
+        public void write(long from, OutputStream out, Runnable onRead) throws IOException {
+            if (isCompressed()) {
+                getCompressedFile().write(openResourceFork(), out, onRead);
+            } else {
+                openStream().write(from, out, onRead);
             }
         }
-        return null;
-    }
-
-    /**
-     * Has the image know that the file will be read.
-     *
-     * @param from see {@link #write}
-     * @return where its content is in the volume, as files should be read in that order
-     */
-    @SuppressWarnings("resource")
-    long plan(Inode file, long from) throws IOException {
-        Stream stream = file.isCompressed() ? openResourceFork(file) : openStream(file);
-        if (stream == null) {
-            return 0;
-        }
-        stream.plan(from);
-        return stream.getPosition();
-    }
-
-    /**
-     * @return how much of the files that are planned was not read yet, as it is packed in the image
-     */
-    long getPlannedSize() {
-        return image.getPlannedSize();
-    }
-
-    long getSize(Inode file) throws IOException {
-        return file.isCompressed() ? new CompressedFile(Objects.requireNonNull(findAttribute(file, CompressedFile.ATTRIBUTE))).getSize() : file.streamSize;
-    }
-
-    /**
-     * @param from   where to start in it, which is 0 for a compressed file
-     * @param onRead is called now and then meanwhile
-     */
-    @SuppressWarnings("resource")
-    void write(Inode file, long from, OutputStream out, Runnable onRead) throws IOException {
-        if (!file.isCompressed()) {
-            openStream(file).write(from, out, onRead);
-        } else {
-            new CompressedFile(Objects.requireNonNull(findAttribute(file, CompressedFile.ATTRIBUTE))).write(openResourceFork(file), out, onRead);
-        }
-    }
-
-    private Stream openStream(Inode file) throws IOException {
-        return new Stream(file.streamId, file.streamSize);
-    }
-
-    /**
-     * @return null when it has none, as a small file is packed into the attribute
-     */
-    private Stream openResourceFork(Inode file) throws IOException {
-        ByteBuffer value = findAttribute(file, CompressedFile.RESOURCE_FORK);
-        return value == null ? null : new Stream(value.getLong(4), value.getLong(12));
     }
 
     /**

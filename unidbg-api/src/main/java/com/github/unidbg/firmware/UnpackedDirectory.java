@@ -14,14 +14,15 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
 /**
- * The files of a system in <code>~/.unidbg/firmware</code>, see {@link UnidbgHome}. They are unpacked only once.
+ * What was unpacked from a firmware or another large file to a directory in <code>~/.unidbg</code>, see {@link UnidbgHome}. That is
+ * done only once.
  */
-public final class FirmwareDirectory {
+public final class UnpackedDirectory {
 
     public interface Unpacker {
 
         /**
-         * @param storage   the file that has the system
+         * @param storage   the file that has it all
          * @param directory where the files go. What an attempt before has left there is used.
          * @param image     a file for what has to be downloaded or unpacked as a whole first, see {@link ZipArchive#openLocally} and
          *                  {@link ZipArchive#openUnpacked}. It stays there until all is done, as another attempt may go on with it.
@@ -36,18 +37,18 @@ public final class FirmwareDirectory {
     }
 
     private final String name;
-    private final String system;
+    private final String title;
     private final String selection;
     private final Unpacker unpacker;
 
     /**
-     * @param name      of the directory
-     * @param system    its name for the user
+     * @param name      of the directory, such as firmware/Android_16
+     * @param title     of what is in it, for the user
      * @param selection what tells whether files that were unpacked before, maybe by an older version of unidbg, are those of today
      */
-    public FirmwareDirectory(String name, String system, String selection, Unpacker unpacker) {
+    public UnpackedDirectory(String name, String title, String selection, Unpacker unpacker) {
         this.name = name;
-        this.system = system;
+        this.title = title;
         this.selection = selection;
         this.unpacker = unpacker;
     }
@@ -83,7 +84,7 @@ public final class FirmwareDirectory {
      * Another process may do the same at the time, so the second one waits.
      */
     private synchronized File getFiles(Source source, String action) {
-        File directory = new File(UnidbgHome.getDirectory(), "firmware/" + name);
+        File directory = new File(UnidbgHome.getDirectory(), name);
         if (isComplete(directory)) {
             return directory;
         }
@@ -96,7 +97,7 @@ public final class FirmwareDirectory {
                 }
             }
         } catch (IOException e) {
-            throw new UncheckedIOException(action + " " + system + " to " + directory + " failed: the next attempt goes on from there", e);
+            throw new UncheckedIOException(action + " " + title + " to " + directory + " failed: the next attempt goes on from there", e);
         }
         return directory;
     }
@@ -104,10 +105,10 @@ public final class FirmwareDirectory {
     private void unpack(File directory, Source source, String action) throws IOException {
         Path part = new File(directory.getPath() + ".part").toPath();
         if (directory.exists()) {
-            Progress.print(action + " what " + directory + " does not have yet of " + system);
+            Progress.print(action + " what " + directory + " does not have yet of " + title);
             Files.move(directory.toPath(), part);
         } else {
-            Progress.print(action + " " + system + " to " + directory + ", which is only done once");
+            Progress.print(action + " " + title + " to " + directory + ", which is only done once");
         }
         File image = new File(directory.getPath() + ".image");
         try (Storage storage = source.open()) {

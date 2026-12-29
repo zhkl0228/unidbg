@@ -101,7 +101,7 @@ handler.getIdentifiers().setIdentifierForVendor(UUID.fromString("..."));   // an
 **A program of macOS** has the libraries of the Mac that the harness runs on, for which nothing is downloaded: Apple silicon, macOS 26 or later, the hypervisor backend.
 
 ```java
-DarwinApp app = DarwinApp.builder(new File("/Applications/Foo.app"))   // the directory: its executable is loaded
+DarwinApp app = DarwinApp.builder(new File("/Applications/Foo.app"))   // the directory: its executable is loaded. Foo.dmg works too
         .addBackendFactory(new HypervisorFactory(false)).open();
 DarwinApp tool = DarwinApp.builder(new File("foo"))                    // a program or a dylib
         .setHostSystem().addBackendFactory(new HypervisorFactory(false)).open();
@@ -110,6 +110,7 @@ DarwinApp tool = DarwinApp.builder(new File("foo"))                    // a prog
 - `app.run("-v", "a.txt")` in place of `app.load()` lets the initializers see the arguments too: Swift and `NSProcessInfo` keep those that were there at first.
 - The guest sees the files of the system and those of the app, read from the Mac, and besides them only what is in the root directory. It writes only there. Give it a file with `app.addIOResolver`.
 - The home directory is `/var/mobile`. An app of the App Store is in a sandbox, by its entitlement `com.apple.security.app-sandbox`, and has `/var/mobile/Library/Containers/<bundle identifier>/Data` in its place.
+- An app in a `.dmg` is unpacked to `~/.unidbg/apps` once. It has to be the only one at the top of the image.
 - An offset to hook inside a system library is the one that `dyld_info -disassemble` shows on the Mac, less the address of the library. It changes with each update of macOS.
 - There is no window server, so `NSApplicationMain` does not get to an app that runs: call what the target is made of. A key of `SecKeyCreateRandomKey` needs `kSecUseDataProtectionKeychain`.
 

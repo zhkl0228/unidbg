@@ -156,7 +156,7 @@ app.close();
 On a Mac with Apple silicon and macOS 26 or later a program of macOS runs with the libraries of that system:
 
 ```java
-DarwinApp app = DarwinApp.builder(new File("/Applications/Example.app"))   // or a program, a dylib: then with setHostSystem()
+DarwinApp app = DarwinApp.builder(new File("/Applications/Example.app"))   // or its .dmg; for a program or a dylib add setHostSystem()
         .addBackendFactory(new HypervisorFactory(false))
         .open();
 app.load();
@@ -164,7 +164,7 @@ String sign = app.callObjc("Signer", "sign:", "hello");
 int status = app.run("--version");                                         // main()
 ```
 
-Nothing has to be downloaded or copied, and what the program writes stays in the root directory of unidbg. Foundation, Swift, Security, the network and drawing work; there are no windows. [TODO.md](TODO.md#programs-of-macos) has what is missing.
+No system files have to be downloaded or copied, and what the program writes stays in the root directory of unidbg. Foundation, Swift, Security, the network and drawing work; there are no windows. [TODO.md](TODO.md#programs-of-macos) has what is missing.
 
 ### Calls
 
