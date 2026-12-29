@@ -44,6 +44,10 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
                 hypervisor.mem_unmap(address, size);
             }
             @Override
+            public void setPhysicalAddress(long address, long size, long physicalAddress) {
+                hypervisor.set_physical_address(address, size, physicalAddress);
+            }
+            @Override
             public void write(long address, byte[] bytes) {
                 hypervisor.host_write(address, bytes);
             }
@@ -193,13 +197,9 @@ public abstract class HypervisorBackend extends FastBackend implements Backend, 
     }
 
     @Override
-    protected void mapHostMemory(long address, long size, int perms, long hostAddress) {
-        if (!tables.canMap(address, size, hostAddress)) {
-            copyHostMemory(address, size, perms, hostAddress);
-            return;
-        }
+    protected void mapHostMemory(long address, long size, int perms, long hostAddress, boolean shared) {
         try {
-            tables.map(address, size, perms, hostAddress);
+            tables.map(address, size, perms, hostAddress, shared);
             hypervisor.set_page_perms(address, size, perms);
         } catch (HypervisorException e) {
             throw new BackendException(e);

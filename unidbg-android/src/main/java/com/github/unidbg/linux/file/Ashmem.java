@@ -1,18 +1,60 @@
 package com.github.unidbg.linux.file;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.file.MemoryFile;
+import com.github.unidbg.file.OpenFile;
 import com.github.unidbg.file.linux.AndroidFileIO;
+import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.pointer.UnidbgPointer;
+import com.github.unidbg.unix.file.SharedFile;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-class Ashmem extends DriverFileIO {
+import java.io.IOException;
+
+/**
+ * Memory that the guest shares by a descriptor: all that map it have the same.
+ */
+class Ashmem extends DriverFileIO implements SharedFile {
 
     private static final Logger log = LoggerFactory.getLogger(Ashmem.class);
 
+    private final OpenFile memory;
+    private final Inode inode = Inode.createNameless(0777); // of the memory, not of the device
+
     Ashmem(Emulator<?> emulator, int oflags, String path) {
         super(emulator, oflags, path);
+        this.memory = new MemoryFile(path).open();
+    }
+
+    @Override
+    public Inode getInode(Emulator<?> emulator) {
+        return inode;
+    }
+
+    @Override
+    public OpenFile shareOpenFile() {
+        return memory.share();
+    }
+
+    @Override
+    public boolean isInMemory() {
+        return true;
+    }
+
+    @Override
+    public int checkMapping(boolean write) {
+        return 0;
+    }
+
+    @Override
+    public void close() {
+        try {
+            memory.close();
+        } catch (IOException e) {
+            throw new IllegalStateException("close " + this, e);
+        }
     }
 
     private static final int ASHMEM_SET_NAME = 0x41007701;
@@ -48,6 +90,9 @@ class Ashmem extends DriverFileIO {
         return "/dev/ashmem" + (name == null ? "" : "/" + name) + " (deleted)";
     }
 
+    /**
+     * That of a mapping of its own, with MAP_PRIVATE, which has nothing of what is shared.
+     */
     @Override
     protected byte[] getMmapData(long addr, long offset, int length) {
         return new byte[0];

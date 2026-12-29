@@ -30,6 +30,7 @@ build links.mk sdk19.mk
 build dynamic_libraries.mk sdk19.mk
 build process_calls.mk sdk19.mk
 build file_calls.mk sdk19.mk
+build file_memory.mk sdk19.mk
 build file_events.mk sdk19.mk
 build fifos.mk sdk19.mk
 build faults.mk sdk19.mk

@@ -884,15 +884,23 @@ public:
 
 /*
  * The host memory of the pages of one mem_map, a single mapping: one for each page takes two system calls a page, and a
- * whole page of a host whose pages are of 16K. It is freed with the last of its pages that is mapped, unless Java keeps it.
+ * whole page of a host whose pages are of 16K. It is freed with the last of its pages that is mapped.
  */
 struct host_region {
   u64 first; // the number of its first page
   u64 count;
   u64 mapped;
-  bool borrowed;
 };
 typedef std::map<char *, host_region> host_region_map;
+
+/*
+ * Pages next to each other whose host memory Java has, which can be that of other pages too.
+ */
+struct borrowed_pages {
+  char *memory;
+  u64 count;
+};
+typedef std::map<u64, borrowed_pages> borrowed_page_map;
 
 typedef struct dynarmic {
   bool is64Bit;
@@ -904,7 +912,8 @@ typedef struct dynarmic {
   // where the permissions do not allow the access or a hook covers it, for it to go by the callbacks, see sync_jit_page.
   // The JIT takes the callbacks for the far pages.
   void **jit_page_table;
-  host_region_map *regions; // the host memory of the pages, by its address
+  host_region_map *regions; // the host memory of the pages, by its address, but that of Java
+  borrowed_page_map *borrowed; // by the number of the first page
   u64 mapped_pages;
   DynarmicCallbacks64 *cb64;
   Dynarmic::A64::Jit *jit64; // The cpu of cb64
@@ -1772,11 +1781,17 @@ static void set_memory_hooks(t_dynarmic dynarmic, std::vector<std::pair<u64, u64
     every |= range.first > range.second;
   }
   if(every) { // A range of every address: the pages mapped of the whole table
-    for(const auto &region : *dynarmic->regions) {
-      u64 end = std::min<u64>(region.second.first + region.second.count, dynarmic->num_page_table_entries);
-      for(u64 idx = region.second.first; idx < end; idx++) {
+    auto sync = [dynarmic](u64 first, u64 count) {
+      u64 end = std::min<u64>(first + count, dynarmic->num_page_table_entries);
+      for(u64 idx = first; idx < end; idx++) {
         sync_jit_page(dynarmic, idx);
       }
+    };
+    for(const auto &region : *dynarmic->regions) {
+      sync(region.second.first, region.second.count);
+    }
+    for(const auto &pages : *dynarmic->borrowed) {
+      sync(pages.first, pages.second.count);
     }
   } else {
     for(const auto &range : changed) {
@@ -1819,7 +1834,7 @@ static bool pages_mapped(t_dynarmic dynarmic, u64 first, u64 count, bool mapped)
 }
 
 static void free_region(char *memory, const host_region &region) {
-  if(!region.borrowed && munmap(memory, region.count * DYN_PAGE_SIZE) != 0) {
+  if(munmap(memory, region.count * DYN_PAGE_SIZE) != 0) {
     fprintf(stderr, "munmap failed[%s->%s:%d]: memory=%p, errno=%d\n", __FILE__, __func__, __LINE__, memory, errno);
   }
 }
@@ -1846,11 +1861,46 @@ static void discard_memory(char *memory, u64 size) {
 }
 
 /*
+ * Takes pages from idx on whose memory Java has out of the page table, as many as are next to each other before the end.
+ * Returns how many, 0 when the memory of the first is not Java's.
+ */
+static u64 unmap_borrowed(t_dynarmic dynarmic, u64 idx, u64 end) {
+  auto found = dynarmic->borrowed->upper_bound(idx);
+  if(found == dynarmic->borrowed->begin()) {
+    return 0;
+  }
+  --found;
+  u64 first = found->first;
+  borrowed_pages pages = found->second;
+  if(idx >= first + pages.count) {
+    return 0;
+  }
+  u64 run = std::min(end, first + pages.count) - idx;
+  for(u64 i = 0; i < run; i++) {
+    set_page(dynarmic, idx + i, NULL);
+  }
+  dynarmic->borrowed->erase(found);
+  u64 before = idx - first, behind = pages.count - before - run;
+  if(before != 0) {
+    (*dynarmic->borrowed)[first] = {pages.memory, before};
+  }
+  if(behind != 0) {
+    (*dynarmic->borrowed)[idx + run] = {pages.memory + (before + run) * DYN_PAGE_SIZE, behind};
+  }
+  return run;
+}
+
+/*
  * Takes the mapped pages [first, first + count) out of the page table and frees their host memory, by runs of pages of
  * one region.
  */
 static void unmap_pages(t_dynarmic dynarmic, u64 first, u64 count) {
   for(u64 idx = first; idx < first + count;) {
+    u64 borrowed = unmap_borrowed(dynarmic, idx, first + count);
+    if(borrowed != 0) {
+      idx += borrowed;
+      continue;
+    }
     char *memory = (char *) page_at(dynarmic, idx);
     auto region = std::prev(dynarmic->regions->upper_bound(memory));
     u64 left = std::min(first + count - idx, region->second.count - ((memory - region->first) >> DYN_PAGE_BITS));
@@ -1863,7 +1913,7 @@ static void unmap_pages(t_dynarmic dynarmic, u64 first, u64 count) {
     if(region->second.mapped == 0) {
       free_region(region->first, region->second);
       dynarmic->regions->erase(region);
-    } else if(!region->second.borrowed) {
+    } else {
       discard_memory(memory, run * DYN_PAGE_SIZE);
     }
     idx += run;
@@ -1897,6 +1947,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nat
   dynarmic->is64Bit = is64Bit == JNI_TRUE;
   dynarmic->far_pages = new far_page_map();
   dynarmic->regions = new host_region_map();
+  dynarmic->borrowed = new borrowed_page_map();
   if(dynarmic->is64Bit) {
     DynarmicCallbacks64 *callbacks = new DynarmicCallbacks64();
 
@@ -2027,6 +2078,7 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_nati
     fprintf(stderr, "munmap failed[%s->%s:%d]: jit_page_table=%p, errno=%d\n", __FILE__, __func__, __LINE__, dynarmic->jit_page_table, errno);
   }
   delete dynarmic->regions;
+  delete dynarmic->borrowed;
   delete dynarmic->far_pages;
   free(dynarmic);
 }
@@ -2096,14 +2148,16 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem_
     return 3;
   }
   char *memory = (char *) host_address;
-  if(memory == NULL) {
+  if(memory != NULL) {
+    (*dynarmic->borrowed)[first] = {memory, count};
+  } else {
     memory = (char *) mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if(memory == MAP_FAILED) {
       fprintf(stderr, "mmap failed[%s->%s:%d]: size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, (unsigned long long) size, errno);
       return 4;
     }
+    (*dynarmic->regions)[memory] = {first, count, count};
   }
-  (*dynarmic->regions)[memory] = {first, count, count, host_address != 0};
   for(u64 i = 0; i < count; i++) {
     set_page(dynarmic, first + i, page_entry(memory + i * DYN_PAGE_SIZE, perms));
   }
@@ -2992,13 +3046,13 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem
 #else
   u64 sys_page_size = sysconf(_SC_PAGESIZE);
   u64 resident = 0;
-  for(const auto &region : *dynarmic->regions) {
-    u64 size = region.second.count * DYN_PAGE_SIZE;
+  auto add = [sys_page_size, &resident](char *memory, u64 count) {
+    u64 size = count * DYN_PAGE_SIZE;
     std::vector<unsigned char> pages((size + sys_page_size - 1) / sys_page_size);
 #ifdef __APPLE__
-    if(mincore(region.first, size, reinterpret_cast<char *>(pages.data())) == 0) {
+    if(mincore(memory, size, reinterpret_cast<char *>(pages.data())) == 0) {
 #else
-    if(mincore(region.first, size, pages.data()) == 0) {
+    if(mincore(memory, size, pages.data()) == 0) {
 #endif
       for(unsigned char page : pages) {
         if(page & 1) {
@@ -3006,6 +3060,12 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_dynarmic_Dynarmic_mem
         }
       }
     }
+  };
+  for(const auto &region : *dynarmic->regions) {
+    add(region.first, region.second.count);
+  }
+  for(const auto &pages : *dynarmic->borrowed) {
+    add(pages.second.memory, pages.second.count);
   }
   return (jlong) resident;
 #endif

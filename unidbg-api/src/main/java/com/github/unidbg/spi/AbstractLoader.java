@@ -7,6 +7,7 @@ import com.github.unidbg.Module;
 import com.github.unidbg.ModuleListener;
 import com.github.unidbg.arm.ARM;
 import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.arm.backend.Stage1PageTables;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.NewFileIO;
 import com.github.unidbg.hook.HookListener;
@@ -40,6 +41,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.IntSupplier;
 import java.util.function.UnaryOperator;
 
 public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loader {
@@ -216,7 +218,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     /**
      * Where those of the hypervisor and KVM backends end.
      */
-    private static final long HIGH_MMAP_END = 1L << 36;
+    private static final long HIGH_MMAP_END = Stage1PageTables.ALIASES;
 
     /**
      * @return whether the guest has these addresses, which are beyond the end only when the base was set there
@@ -279,18 +281,15 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     protected final int mapFile(FileIO file, long addr, long aligned, int prot, long offset, long length, boolean shared) {
         SharedMappings sharedMappings = syscallHandler.getSharedMappings();
         sharedMappings.writeToFile(emulator, file);
-        try {
-            long ret = file.mmap2(emulator, addr, Math.toIntExact(aligned), prot, offset, Math.toIntExact(length));
-            if (ret < 0) {
-                return (int) ret;
+        int size = Math.toIntExact(aligned);
+        IntSupplier map = () -> {
+            try {
+                return (int) Math.min(0, file.mmap2(emulator, addr, size, prot, offset, Math.toIntExact(length)));
+            } catch (IOException e) {
+                throw new IllegalStateException("map " + file, e);
             }
-        } catch (IOException e) {
-            throw new IllegalStateException("map " + file, e);
-        }
-        if (shared) {
-            sharedMappings.add(emulator, file, offset, addr, (int) aligned);
-        }
-        return 0;
+        };
+        return shared ? sharedMappings.map(emulator, file, offset, addr, size, prot, map) : map.getAsInt();
     }
 
     /**
@@ -313,11 +312,12 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             if (from >= to) {
                 continue;
             }
-            syscallHandler.getSharedMappings().unmap(from, to);
-            if (!map.reserved) {
-                beforeChange(from, to);
-                backend.mem_unmap(from, to - from);
-            }
+            syscallHandler.getSharedMappings().unmap(from, to, () -> {
+                if (!map.reserved) {
+                    beforeChange(from, to);
+                    backend.mem_unmap(from, to - from);
+                }
+            });
             if (mMapListener != null) {
                 mMapListener.onUnmap(from, to - from);
             }

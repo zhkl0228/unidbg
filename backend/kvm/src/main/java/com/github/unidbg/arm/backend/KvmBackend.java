@@ -113,8 +113,12 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
                 unmapRegion(address, size);
             }
             @Override
+            public void setPhysicalAddress(long address, long size, long physicalAddress) {
+                kvm.set_physical_address(address, size, physicalAddress);
+            }
+            @Override
             public void write(long address, byte[] bytes) {
-                kvm.mem_write(address, bytes);
+                kvm.host_write(address, bytes);
             }
             @Override
             public void invalidateTlb() {
@@ -280,12 +284,8 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     }
 
     @Override
-    protected void mapHostMemory(long address, long size, int perms, long hostAddress) {
-        if (tables.canMap(address, size, hostAddress)) {
-            tables.map(address, size, perms, hostAddress);
-        } else {
-            copyHostMemory(address, size, perms, hostAddress);
-        }
+    protected void mapHostMemory(long address, long size, int perms, long hostAddress, boolean shared) {
+        tables.map(address, size, perms, hostAddress, shared);
     }
 
     /**

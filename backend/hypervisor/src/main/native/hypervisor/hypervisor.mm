@@ -36,6 +36,9 @@ typedef struct hypervisor {
   // By the number of a page of the guest: PAGE_MAPPED and the permissions its stage 1 tables give EL0, 0 when it is not
   // mapped
   uint8_t *page_perms = nullptr;
+  // By the number of a page of the guest: this xor the number of its physical page, which is 0 but for the few pages that
+  // set_physical_address was called for
+  uint32_t *page_aliases = nullptr;
   // The stage 1 tables changed an entry the TLB may hold, or one of another hypervisor that ran in this process before
   bool tlb_stale = false;
   pthread_key_t cpu_key = 0;
@@ -122,12 +125,12 @@ static jclass cHypervisorException = nullptr;
 static std::atomic<int> vcpu_count{0};
 
 /*
- * The memory at the address, whatever the pages of the guest, null when it has none there.
+ * The memory at the physical address, whatever the pages of the guest, null when it has none there.
  */
-static char *get_host_memory(t_hypervisor hypervisor, uint64_t vaddr) {
-  uint64_t idx = vaddr >> PAGE_BITS;
+static char *get_host_memory(t_hypervisor hypervisor, uint64_t address) {
+  uint64_t idx = address >> PAGE_BITS;
   char *page = idx < hypervisor->num_page_table_entries ? (char *) hypervisor->page_table[idx] : nullptr;
-  return page ? &page[vaddr & HVF_PAGE_MASK] : nullptr;
+  return page ? &page[address & HVF_PAGE_MASK] : nullptr;
 }
 
 /*
@@ -142,7 +145,11 @@ static uint8_t get_page_perms(t_hypervisor hypervisor, uint64_t vaddr) {
  * The memory at the address, null when no page of the guest is mapped there.
  */
 static inline void *get_memory(t_hypervisor hypervisor, uint64_t vaddr) {
-  return get_page_perms(hypervisor, vaddr) ? get_host_memory(hypervisor, vaddr) : nullptr;
+  if(!get_page_perms(hypervisor, vaddr)) {
+    return nullptr;
+  }
+  uint64_t alias = hypervisor->page_aliases[vaddr >> GUEST_PAGE_BITS];
+  return get_host_memory(hypervisor, vaddr ^ (alias << GUEST_PAGE_BITS));
 }
 
 /*
@@ -203,18 +210,31 @@ static uint64_t next_page(t_hypervisor hypervisor, uint64_t idx) {
  */
 static char *end_of_owner(t_hypervisor hypervisor, char *start, bool *borrowed) {
   char *end = (char *) UINTPTR_MAX;
-  *borrowed = false;
+  char *borrowed_end = nullptr; // Java may have given the same memory more than once
   for(size_t i = 0; i < hypervisor->num_borrowed; i++) {
     t_host_range memory = &hypervisor->borrowed[i];
     if(start >= memory->begin && start < memory->end) {
-      *borrowed = true;
-      return memory->end;
-    }
-    if(memory->begin > start && memory->begin < end) {
+      borrowed_end = memory->end > borrowed_end ? memory->end : borrowed_end;
+    } else if(memory->begin > start && memory->begin < end) {
       end = memory->begin;
     }
   }
-  return end;
+  *borrowed = borrowed_end != nullptr;
+  return *borrowed ? borrowed_end : end;
+}
+
+/*
+ * Java may free memory that the guest has no more, and this library get it then. Of what the guest had a part only, the
+ * rest is still there.
+ */
+static void drop_borrowed(t_hypervisor hypervisor, char *begin, char *end) {
+  for(size_t i = 0; i < hypervisor->num_borrowed; i++) {
+    t_host_range memory = &hypervisor->borrowed[i];
+    if(memory->begin == begin && memory->end == end) {
+      *memory = hypervisor->borrowed[--hypervisor->num_borrowed];
+      return;
+    }
+  }
 }
 
 /*
@@ -232,7 +252,9 @@ static void unmap_host_pages(t_hypervisor hypervisor, uint64_t first, uint64_t c
     while(run < end && table[run] == start + ((run - idx) << PAGE_BITS) && table[run] < owner_end) {
       run++;
     }
-    if(!borrowed && munmap(start, (run - idx) << PAGE_BITS) != 0) {
+    if(borrowed) {
+      drop_borrowed(hypervisor, start, start + ((run - idx) << PAGE_BITS));
+    } else if(munmap(start, (run - idx) << PAGE_BITS) != 0) {
       fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, start, (run - idx) << PAGE_BITS, errno);
     }
     memset(&table[idx], 0, (run - idx) * sizeof(void *));
@@ -1669,6 +1691,12 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor
     abort();
     return 0;
   }
+  hypervisor->page_aliases = (uint32_t *) mmap(nullptr, NUM_GUEST_PAGES * sizeof(uint32_t), PROT_READ | PROT_WRITE, MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+  if(hypervisor->page_aliases == MAP_FAILED) {
+    fprintf(stderr, "createVM mmap failed[%s->%s:%d] size=0x%llx, errno=%d, msg=%s\n", __FILE__, __func__, __LINE__, NUM_GUEST_PAGES * sizeof(uint32_t), errno, strerror(errno));
+    abort();
+    return 0;
+  }
   assert(pthread_key_create(&hypervisor->cpu_key, destroy_hypervisor_cpu) == 0);
   return (jlong) hypervisor;
 }
@@ -1699,6 +1727,9 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   }
   if(munmap(hypervisor->page_perms, NUM_GUEST_PAGES) != 0) {
     fprintf(stderr, "munmap failed[%s->%s:%d]: page_perms=%p, errno=%d\n", __FILE__, __func__, __LINE__, hypervisor->page_perms, errno);
+  }
+  if(munmap(hypervisor->page_aliases, NUM_GUEST_PAGES * sizeof(uint32_t)) != 0) {
+    fprintf(stderr, "munmap failed[%s->%s:%d]: page_aliases=%p, errno=%d\n", __FILE__, __func__, __LINE__, hypervisor->page_aliases, errno);
   }
   auto cpu = (t_hypervisor_cpu) pthread_getspecific(hypervisor->cpu_key);
   if(cpu) {
@@ -1796,6 +1827,22 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   auto hypervisor = (t_hypervisor) handle;
   int value = perms == com_github_unidbg_arm_backend_hypervisor_Hypervisor_NOT_MAPPED ? 0 : perms | PAGE_MAPPED;
   memset(&hypervisor->page_perms[(uint64_t) address >> GUEST_PAGE_BITS], value, (uint64_t) size >> GUEST_PAGE_BITS);
+}
+
+/*
+ * Class:     com_github_unidbg_arm_backend_hypervisor_Hypervisor
+ * Method:    set_physical_address
+ * Signature: (JJJJ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_set_1physical_1address
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jlong size, jlong physical_address) {
+  auto hypervisor = (t_hypervisor) handle;
+  uint64_t first = (uint64_t) address >> GUEST_PAGE_BITS;
+  uint64_t first_physical = (uint64_t) physical_address >> GUEST_PAGE_BITS;
+  uint64_t count = (uint64_t) size >> GUEST_PAGE_BITS;
+  for(uint64_t i = 0; i < count; i++) {
+    hypervisor->page_aliases[first + i] = (first + i) ^ (first_physical + i);
+  }
 }
 
 /*
@@ -2079,11 +2126,11 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_hypervisor_Hypervisor_
   auto hypervisor = (t_hypervisor) handle;
   uint64_t vaddr_end = address + size;
   for(uint64_t vaddr = address; vaddr < vaddr_end;) {
-    uint64_t end = (vaddr & ~HVF_PAGE_MASK) + HVF_PAGE_SIZE;
+    uint64_t end = (vaddr & ~GUEST_PAGE_MASK) + GUEST_PAGE_SIZE;
     if(end > vaddr_end) {
       end = vaddr_end;
     }
-    void *code = get_host_memory(hypervisor, vaddr);
+    void *code = get_memory(hypervisor, vaddr);
     if(code != nullptr) { // No code to drop where the guest has no memory
       sys_icache_invalidate(code, end - vaddr);
     }

@@ -246,11 +246,11 @@ public abstract class DynarmicBackend extends FastBackend implements Backend, Dy
 
     @Override
     public void mem_map(long address, long size, int perms) throws BackendException {
-        mapHostMemory(address, size, perms, 0);
+        mapHostMemory(address, size, perms, 0, false);
     }
 
     @Override
-    protected void mapHostMemory(long address, long size, int perms, long hostAddress) {
+    protected void mapHostMemory(long address, long size, int perms, long hostAddress, boolean shared) {
         try {
             dynarmic.mem_map(address, size, perms, hostAddress);
         } catch (DynarmicException e) {

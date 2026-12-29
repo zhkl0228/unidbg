@@ -285,7 +285,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
         ((AndroidElfLoader) memory).moveMap(map.part(old_address.peer, newSize, map.prot), address);
         if (shared != null) {
-            shared.to(address, newSize);
+            shared.to(address, newSize, map.prot);
         }
         return address;
     }

@@ -38,6 +38,7 @@ public class Hypervisor implements Closeable {
     private static native int mem_unmap(long handle, long address, long size);
     private static native int mem_map(long handle, long address, long size, long hostAddress);
     private static native void set_page_perms(long handle, long address, long size, int perms);
+    private static native void set_physical_address(long handle, long address, long size, long physicalAddress);
     private static native void host_write(long handle, long address, byte[] bytes);
     private static native void invalidate_tlb(long handle);
 
@@ -230,6 +231,14 @@ public class Hypervisor implements Closeable {
             log.trace("set_page_perms address=0x{}, size=0x{}, perms={}", Long.toHexString(address), Long.toHexString(size), perms);
         }
         set_page_perms(nativeHandle, address, size, perms);
+    }
+
+    /**
+     * Tells the native code that the stage 1 tables map pages of the guest to the physical addresses from this one on, or to
+     * themselves again.
+     */
+    public void set_physical_address(long address, long size, long physicalAddress) {
+        set_physical_address(nativeHandle, address, size, physicalAddress);
     }
 
     /**

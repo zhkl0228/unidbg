@@ -1,5 +1,6 @@
 package com.github.unidbg.file;
 
+import com.github.unidbg.arm.backend.Backend;
 import com.sun.jna.Platform;
 
 import java.io.Closeable;
@@ -16,7 +17,7 @@ import java.util.Arrays;
 /**
  * A file of the host that the guest has open, and may rename or delete meanwhile. Windows refuses both for a file that a
  * {@link RandomAccessFile} has open, but not for one of a {@link FileChannel}. Only Windows gets the channel, as an
- * interrupt of the thread closes it.
+ * interrupt of the thread closes it. A {@link MemoryFile} is not on the host at all.
  */
 public abstract class OpenFile implements Closeable {
 
@@ -27,12 +28,12 @@ public abstract class OpenFile implements Closeable {
         return Platform.isWindows() ? new Channel(file, mode) : new RandomAccess(file, mode);
     }
 
-    private final File file;
+    private final String name;
 
     private int users = 1;
 
-    private OpenFile(File file) {
-        this.file = file;
+    OpenFile(String name) {
+        this.name = name;
     }
 
     /**
@@ -77,7 +78,7 @@ public abstract class OpenFile implements Closeable {
         for (int total = 0; total < length; ) {
             int read = read(buffer, offset + total, length - total, position + total);
             if (read == -1) {
-                throw new EOFException("read " + total + " of " + length + " bytes of " + file);
+                throw new EOFException("read " + total + " of " + length + " bytes of " + name);
             }
             total += read;
         }
@@ -129,18 +130,32 @@ public abstract class OpenFile implements Closeable {
     }
 
     /**
+     * @return whether the memory of the host has the content itself, which a mapping with MAP_SHARED gets then
+     */
+    public boolean isInMemory() {
+        return false;
+    }
+
+    /**
+     * Maps the content where the guest has nothing mapped, for as long as the file is open, of one that is in memory.
+     */
+    public void map(Backend backend, long address, long size, int perms, long offset) {
+        throw new UnsupportedOperationException(name);
+    }
+
+    /**
      * @return what its name was when it was opened
      */
     @Override
     public final String toString() {
-        return file.toString();
+        return name;
     }
 
     private static final class RandomAccess extends OpenFile {
         private final RandomAccessFile file;
 
         RandomAccess(File file, String mode) throws IOException {
-            super(file);
+            super(file.toString());
             this.file = new RandomAccessFile(file, mode);
         }
 
@@ -195,7 +210,7 @@ public abstract class OpenFile implements Closeable {
         private long position;
 
         Channel(File file, String mode) throws IOException {
-            super(file);
+            super(file.toString());
             this.channel = FileChannel.open(file.toPath(), getOptions(mode));
         }
 

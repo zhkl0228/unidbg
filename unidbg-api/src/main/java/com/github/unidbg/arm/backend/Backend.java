@@ -3,6 +3,8 @@ package com.github.unidbg.arm.backend;
 import com.github.unidbg.debugger.BreakPoint;
 import com.github.unidbg.debugger.BreakPointCallback;
 
+import com.sun.jna.Pointer;
+
 import java.io.File;
 import java.util.Map;
 
@@ -143,12 +145,22 @@ public interface Backend {
      * @param address page-aligned starting guest virtual address
      * @param size    page-aligned size in bytes, which the file has from the offset on
      * @param perms   permissions bitmask (combination of UC_PROT_READ, UC_PROT_WRITE, UC_PROT_EXEC)
-     * @param offset  where the content begins in the file. A backend that gives the CPU of the host the memory, as those for KVM and
-     *                Hypervisor.framework do, needs the address, the size and the offset to be multiples of the pages of the host, and
-     *                copies the content if they are not
+     * @param offset  where the content begins in the file, a multiple of the pages of the guest
      * @throws BackendException if alignment is invalid or mapping fails
      */
     void mem_map_file(long address, long size, int perms, File file, long offset) throws BackendException;
+
+    /**
+     * Like {@link #mem_map(long, long, int)}, with memory of the host, which the guest may have at several addresses. It has to be
+     * there until the guest has it at none of them, or the backend is destroyed.
+     *
+     * @param address page-aligned starting guest virtual address
+     * @param size    page-aligned size in bytes
+     * @param perms   permissions bitmask (combination of UC_PROT_READ, UC_PROT_WRITE, UC_PROT_EXEC)
+     * @param memory  aligned as the pages of the guest. The memory of the host's pages that it begins and ends in has to be there too
+     * @throws BackendException if alignment is invalid or mapping fails
+     */
+    void mem_map_ptr(long address, long size, int perms, Pointer memory) throws BackendException;
 
     /**
      * Changes the access permissions of an existing memory mapping.
@@ -409,8 +421,8 @@ public interface Backend {
     Map<String, Integer> getCpuFeatures();
 
     /**
-     * Returns the total virtual memory size allocated via {@link #mem_map(long, long, int)} and
-     * {@link #mem_map_file(long, long, int, File, long)}.
+     * Returns the total virtual memory size allocated via {@link #mem_map(long, long, int)},
+     * {@link #mem_map_file(long, long, int, File, long)} and {@link #mem_map_ptr(long, long, int, Pointer)}.
      * <p>
      * This is the sum of all mapped pages tracked by the backend's native memory hash table.
      * For unicorn2, this is computed from {@code uc_mem_regions()}.

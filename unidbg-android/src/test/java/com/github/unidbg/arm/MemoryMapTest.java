@@ -154,11 +154,11 @@ public class MemoryMapTest {
     private static final int READ_WRITE = UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE;
 
     /**
-     * The offsets are one that all hosts can map, one that needs a copy for the hypervisor of a Mac, and one that needs a copy for KVM.
+     * The offsets are one where a page of any host begins, and one where a page of the guest does, but none of a Mac.
      */
     @Test
     public void file() throws IOException {
-        for (int offset : new int[]{0x10000, 0x1000, 0x10800}) {
+        for (int offset : new int[]{0x10000, 0x1000}) {
             File file = createFile(offset, 100);
             byte[] content = Files.readAllBytes(file.toPath());
             check((backend, guest) -> {

@@ -30,11 +30,19 @@ public class Stage1PageTablesTest {
     private static final long BEGIN = 0x40000000L - 40 * PAGE;
     private static final int PAGES = 80;
     private static final int NONE = -1;
+    /**
+     * Memory that the host has already, where the pages of the host begin otherwise than those of the guest.
+     */
+    private static final long SHARED = 0x7000000000L;
+    private static final int SHARED_PAGES = 24;
 
     private static class Host implements Stage1PageTables.HostMemory {
         final int pageSize;
         final Map<Long, byte[]> pages = new HashMap<>();
         final Map<Long, Long> tlb = new HashMap<>();
+        final Map<Long, Long> physicalAddresses = new HashMap<>(); // of the pages that do not map to themselves
+        final Map<Long, byte[]> memory = new HashMap<>(); // what the host has already, by its address
+        long nextMemory = 2 * SHARED;
         Host(int pageSize) {
             this.pageSize = pageSize;
         }
@@ -46,10 +54,24 @@ public class Stage1PageTablesTest {
         @Override
         public void map(long address, long size, long hostAddress) {
             checkRange(address, size);
-            assertEquals(0, hostAddress);
+            assertEquals(0, hostAddress % pageSize);
             for (long page = address; page < address + size; page += pageSize) {
-                assertNull("mapped twice: 0x" + Long.toHexString(page), pages.put(page, new byte[pageSize]));
+                byte[] bytes = hostAddress == 0 ? new byte[pageSize] : memory.computeIfAbsent(hostAddress + page - address, _address -> new byte[pageSize]);
+                assertNull("mapped twice: 0x" + Long.toHexString(page), pages.put(page, bytes));
             }
+        }
+        @Override
+        public void setPhysicalAddress(long address, long size, long physicalAddress) {
+            for (long page = 0; page < size; page += PAGE) {
+                if (physicalAddress == address) {
+                    assertNotNull(physicalAddresses.remove(address + page));
+                } else {
+                    assertNull(physicalAddresses.put(address + page, physicalAddress + page));
+                }
+            }
+        }
+        long getPhysicalAddress(long page) {
+            return physicalAddresses.getOrDefault(page, page);
         }
         @Override
         public void unmap(long address, long size) {
@@ -99,8 +121,8 @@ public class Stage1PageTablesTest {
                 return NONE;
             }
             tlb.put(page, entry);
-            assertEquals("maps to itself", page, entry & 0xffffff000L);
-            assertTrue("in memory", pages.containsKey(page & -pageSize));
+            assertEquals("maps to", getPhysicalAddress(page), entry & 0xffffff000L);
+            assertTrue("in memory", pages.containsKey(getPhysicalAddress(page) & -pageSize));
             int perms = 0;
             switch ((int) (entry >>> 6) & 3) {
                 case 1:
@@ -124,14 +146,43 @@ public class Stage1PageTablesTest {
     }
 
     /**
-     * Maps, protects and unmaps at random, against what each page is to have.
+     * What each page is to have.
+     */
+    private static class Expected {
+        final int[] perms = new int[PAGES];
+        final byte[] contents = new byte[PAGES];
+        final int[] sharedPages = new int[PAGES]; // which of those that the host shares, or NONE
+        final byte[] sharedContents = new byte[SHARED_PAGES];
+        Expected() {
+            Arrays.fill(perms, NONE);
+            Arrays.fill(sharedPages, NONE);
+        }
+        void map(int first, int count, int perms, int sharedPage) {
+            for (int i = 0; i < count; i++) {
+                this.perms[first + i] = perms;
+                contents[first + i] = 0;
+                sharedPages[first + i] = sharedPage == NONE ? NONE : sharedPage + i;
+            }
+        }
+        byte getContent(int page) {
+            return sharedPages[page] == NONE ? contents[page] : sharedContents[sharedPages[page]];
+        }
+        void setContent(int page, byte value) {
+            if (sharedPages[page] == NONE) {
+                contents[page] = value;
+            } else {
+                sharedContents[sharedPages[page]] = value;
+            }
+        }
+    }
+
+    /**
+     * Maps, protects and unmaps at random.
      */
     private void changesOfPages(int hostPageSize, Random random) {
         Host host = new Host(hostPageSize);
         Stage1PageTables tables = new Stage1PageTables(host, hostPageSize, TABLES);
-        int[] expected = new int[PAGES];
-        byte[] contents = new byte[PAGES];
-        Arrays.fill(expected, NONE);
+        Expected expected = new Expected();
         for (int i = 0; i < 400; i++) {
             int first = random.nextInt(PAGES);
             int count = 1 + random.nextInt(Math.min(PAGES - first, random.nextInt(4) == 0 ? PAGES : 6));
@@ -140,27 +191,43 @@ public class Stage1PageTablesTest {
             long size = (long) count * PAGE;
             int mapped = 0;
             for (int page = first; page < first + count; page++) {
-                mapped += expected[page] == NONE ? 0 : 1;
+                mapped += expected.perms[page] == NONE ? 0 : 1;
             }
-            switch (random.nextInt(3)) {
+            switch (random.nextInt(5)) {
                 case 0:
                     if (mapped > 0) {
                         assertRefused(() -> tables.map(address, size, perms));
                         break;
                     }
                     tables.map(address, size, perms);
-                    for (int page = first; page < first + count; page++) {
-                        expected[page] = perms;
-                        contents[page] = 0;
-                    }
+                    expected.map(first, count, perms, NONE);
                     break;
                 case 1:
+                    int sharedPage = random.nextInt(SHARED_PAGES - Math.min(count, SHARED_PAGES) + 1);
+                    if (mapped > 0 || count > SHARED_PAGES) {
+                        assertRefused(() -> tables.map(BEGIN, (long) PAGES * PAGE + (1L << 36), perms, SHARED, true));
+                        break;
+                    }
+                    tables.map(address, size, perms, SHARED + (long) (3 + sharedPage) * PAGE, true);
+                    expected.map(first, count, perms, sharedPage);
+                    break;
+                case 2:
+                    long hostAddress = host.nextMemory + (long) random.nextInt(3) * PAGE;
+                    if (mapped > 0) {
+                        assertRefused(() -> tables.map(address, size, perms, hostAddress, false));
+                        break;
+                    }
+                    tables.map(address, size, perms, hostAddress, false);
+                    host.nextMemory += 0x1000000;
+                    expected.map(first, count, perms, NONE);
+                    break;
+                case 3:
                     if (mapped < count) {
                         assertRefused(() -> tables.protect(address, size, perms));
                         break;
                     }
                     tables.protect(address, size, perms);
-                    Arrays.fill(expected, first, first + count, perms);
+                    Arrays.fill(expected.perms, first, first + count, perms);
                     break;
                 default:
                     if (mapped < count) {
@@ -168,11 +235,19 @@ public class Stage1PageTablesTest {
                         break;
                     }
                     tables.unmap(address, size);
-                    Arrays.fill(expected, first, first + count, NONE);
+                    Arrays.fill(expected.perms, first, first + count, NONE);
                     break;
             }
-            check(host, tables, expected, contents, (byte) (1 + i % 100));
+            check(host, tables, expected, (byte) (1 + i % 100));
         }
+        for (int page = 0; page < PAGES; page++) {
+            if (expected.perms[page] != NONE) {
+                tables.unmap(BEGIN + (long) page * PAGE, PAGE);
+                expected.perms[page] = NONE;
+            }
+        }
+        check(host, tables, expected, (byte) 0);
+        assertTrue("shared memory is left", host.pages.keySet().stream().noneMatch(address -> address >= Stage1PageTables.ALIASES));
     }
 
     private static void assertRefused(Runnable change) {
@@ -187,11 +262,11 @@ public class Stage1PageTablesTest {
     /**
      * Fills the pages with another value too.
      */
-    private void check(Host host, Stage1PageTables tables, int[] expected, byte[] contents, byte value) {
+    private void check(Host host, Stage1PageTables tables, Expected expected, byte value) {
         boolean[] held = new boolean[PAGES * PAGE / host.pageSize + 2];
         for (int i = 0; i < PAGES; i++) {
             long page = BEGIN + (long) i * PAGE;
-            int perms = expected[i];
+            int perms = expected.perms[i];
             assertEquals(perms != NONE, tables.isMapped(page));
             boolean writable = perms != NONE && (perms & UnicornConst.UC_PROT_WRITE) != 0;
             boolean readable = writable || perms != NONE && (perms & UnicornConst.UC_PROT_READ) != 0;
@@ -200,13 +275,16 @@ public class Stage1PageTablesTest {
             assertEquals(perms != NONE && (perms & UnicornConst.UC_PROT_EXEC) != 0, tables.executable(page));
             assertEquals(writable ? perms | UnicornConst.UC_PROT_READ : perms, host.access(page));
             if (perms != NONE) {
+                long physicalAddress = host.getPhysicalAddress(page);
                 byte[] bytes = new byte[PAGE];
-                Arrays.fill(bytes, contents[i]);
-                assertTrue("contents of page " + i, Arrays.equals(bytes, host.read(page)));
-                Arrays.fill(bytes, value);
-                host.write(page, bytes);
-                contents[i] = value;
-                held[(int) (page / host.pageSize - BEGIN / host.pageSize)] = true;
+                Arrays.fill(bytes, expected.getContent(i));
+                assertTrue("contents of page " + i, Arrays.equals(bytes, host.read(physicalAddress)));
+                Arrays.fill(bytes, (byte) (value + i));
+                host.write(physicalAddress, bytes);
+                expected.setContent(i, (byte) (value + i));
+                if (physicalAddress == page) {
+                    held[(int) (page / host.pageSize - BEGIN / host.pageSize)] = true;
+                }
             }
         }
         for (int i = 0; i < held.length; i++) {
@@ -238,9 +316,13 @@ public class Stage1PageTablesTest {
         Stage1PageTables tables = new Stage1PageTables(host, host.pageSize, TABLES);
         assertRefused(() -> tables.map(1L << 36, PAGE, UnicornConst.UC_PROT_ALL));
         assertRefused(() -> tables.map(0x1800, PAGE, UnicornConst.UC_PROT_ALL));
+        assertRefused(() -> tables.map(0x1000, PAGE, UnicornConst.UC_PROT_READ, SHARED + 0x800, false));
         assertFalse(tables.isMapped(1L << 36));
         assertFalse(tables.isMapped(0xffffff80001fc000L));
-        tables.map((1L << 36) - PAGE, PAGE, UnicornConst.UC_PROT_READ);
+        assertRefused(() -> tables.map(Stage1PageTables.ALIASES, PAGE, UnicornConst.UC_PROT_READ)); // where memory of the host goes
+        tables.map(Stage1PageTables.ALIASES - PAGE, PAGE, UnicornConst.UC_PROT_READ);
+        assertTrue(tables.isMapped(Stage1PageTables.ALIASES - 1));
+        tables.map((1L << 36) - PAGE, PAGE, UnicornConst.UC_PROT_READ, SHARED, false);
         assertTrue(tables.isMapped((1L << 36) - 1));
         assertFalse(tables.isMapped((1L << 36) - 8, 16));
     }

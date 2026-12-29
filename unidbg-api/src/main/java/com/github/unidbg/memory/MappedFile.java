@@ -20,4 +20,11 @@ public interface MappedFile {
      */
     long getNumber();
 
+    /**
+     * @return whether a mapping with MAP_SHARED has the memory of the file, see {@link com.github.unidbg.file.MemoryFile}
+     */
+    default boolean isInMemory() {
+        return false;
+    }
+
 }

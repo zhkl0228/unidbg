@@ -36,7 +36,7 @@ public class SimpleFileIO extends BaseAndroidFileIO implements SharedFile {
     private synchronized OpenFile checkOpenFile() {
         try {
             if (_openFile == null) {
-                _openFile = OpenFile.open(file, isWritable() ? "rws" : "r");
+                _openFile = openFile(isWritable() ? "rws" : "r");
                 if (isWritable() && (oflags & IOConstants.O_TRUNC) != 0) {
                     _openFile.setLength(0);
                 }
@@ -45,6 +45,13 @@ public class SimpleFileIO extends BaseAndroidFileIO implements SharedFile {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * @param mode as {@link OpenFile#open(File, String)} has it
+     */
+    OpenFile openFile(String mode) throws IOException {
+        return OpenFile.open(file, mode);
     }
 
     private boolean isWritable() {
@@ -92,7 +99,16 @@ public class SimpleFileIO extends BaseAndroidFileIO implements SharedFile {
     }
 
     /**
-     * @return the file on the host
+     * For a file that is not on the host.
+     */
+    SimpleFileIO(int oflags, String path) {
+        super(oflags);
+        this.file = null;
+        this.path = path;
+    }
+
+    /**
+     * @return the file on the host, null for one that is only in memory
      */
     public final File getHostFile() {
         return file;
@@ -173,7 +189,7 @@ public class SimpleFileIO extends BaseAndroidFileIO implements SharedFile {
     /**
      * Not by the name, which the guest may have changed or deleted since it opened the file.
      */
-    protected final long getFileLength() {
+    protected long getFileLength() {
         try {
             return _openFile == null ? file.length() : _openFile.length();
         } catch (IOException e) {

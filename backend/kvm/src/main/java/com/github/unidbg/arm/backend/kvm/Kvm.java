@@ -55,6 +55,8 @@ public class Kvm implements Closeable {
     private static native void set_spsr_ss(long handle, boolean on);
     private static native void invalidate_code(long handle, long address, int size);
 
+    private static native void set_physical_address(long handle, long address, long size, long physicalAddress);
+    private static native void host_write(long handle, long address, byte[] bytes);
     private static native int mem_write(long handle, long address, byte[] bytes);
     private static native byte[] mem_read(long handle, long address, int size);
 
@@ -292,6 +294,21 @@ public class Kvm implements Closeable {
         if (ret <= 0)
             throw new KvmException("getMaxSlots failed: ret=" + ret);
         return ret;
+    }
+
+    /**
+     * Tells the native code that the stage 1 tables map pages of the guest to the physical addresses from this one on, or to
+     * themselves again.
+     */
+    public void set_physical_address(long address, long size, long physicalAddress) {
+        set_physical_address(nativeHandle, address, size, physicalAddress);
+    }
+
+    /**
+     * Writes to a page of a memory region, whatever the pages of the guest.
+     */
+    public void host_write(long address, byte[] bytes) {
+        host_write(nativeHandle, address, bytes);
     }
 
     public void mem_write(long address, byte[] bytes) {

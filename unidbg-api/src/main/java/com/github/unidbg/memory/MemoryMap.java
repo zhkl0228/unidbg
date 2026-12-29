@@ -103,6 +103,13 @@ public class MemoryMap implements Serializable {
         return (prot & UnicornConst.UC_PROT_WRITE) != 0;
     }
 
+    /**
+     * @return whether the memory is that of a file, which all processes have that map it
+     */
+    public boolean hasFileMemory() {
+        return shared && file != null && file.isInMemory();
+    }
+
     @Override
     public void serialize(DataOutput out) throws IOException {
         out.writeLong(base);

@@ -9,15 +9,20 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.LongUnaryOperator;
 
 /**
  * The pages of the guest of a hardware backend, by its stage 1 translation tables, for a TCR_EL1 with a 4 KB granule and a
  * T0SZ of 28: a level 1 table of the 36-bit addresses, and under it a level 2 table for each 1 GB and a level 3 table for
- * each 2 MB where a page is mapped. A page maps to itself, Normal memory of attribute 0 of MAIR_EL1, with the permissions
- * its mapping gives EL0. An access to a page nothing maps, or that its permissions do not allow, is an abort the guest's
- * EL1 takes with the address in FAR_EL1, whatever the instruction.
+ * each 2 MB where a page is mapped. A page is Normal memory of attribute 0 of MAIR_EL1, with the permissions its mapping
+ * gives EL0. An access to a page nothing maps, or that its permissions do not allow, is an abort the guest's EL1 takes with
+ * the address in FAR_EL1, whatever the instruction.
+ * <p>
+ * A page maps to itself, but for memory that the host has already, which may be shared with other pages, or lie in the
+ * pages of the host otherwise than the guest has it: that is at the physical addresses from {@link #ALIASES} on.
  * <p>
  * The host gives the guest its memory in pages of its own, which may be larger: the 16 KB ones of an Apple Silicon Mac, or
  * up to 64 KB with Linux. One is there as long as a page of mem_map is on it, whatever the permissions, which the tables
@@ -43,6 +48,10 @@ public class Stage1PageTables {
         void map(long address, long size, long hostAddress);
         void unmap(long address, long size);
         /**
+         * Tells that pages of the guest map to the physical addresses from this one on, or to themselves again.
+         */
+        void setPhysicalAddress(long address, long size, long physicalAddress);
+        /**
          * Writes to memory that {@link #map(long, long, long)} gave, in one page of the host, whether a page of mem_map is
          * there or not.
          */
@@ -53,6 +62,10 @@ public class Stage1PageTables {
     public static final int GRANULE = 0x1000;
     private static final int ENTRIES = GRANULE / 8;
     private static final long ADDRESS_SPACE = 1L << 36;
+    /**
+     * Where the addresses end that pages can map to themselves at.
+     */
+    public static final long ALIASES = ADDRESS_SPACE - (4L << 30);
     private static final long CHUNK = 0x100000; // the memory of the tables grows 1 MB at a time
 
     private static final long VALID = 0b11; // a table at levels 1 and 2, a page at level 3
@@ -64,6 +77,8 @@ public class Stage1PageTables {
     private static final long UXN = 1L << 54;
     private static final long EL0_MAPPING = 1L << 55; // a bit for software, which walks ignore: a page of mem_map
     private static final long CLOSED = 1L << 56; // a bit for software: an executable page of mem_map, closed
+    private static final long ALIASED = 1L << 57; // a bit for software: a page that maps to one from ALIASES on
+    private static final long PHYSICAL_ADDRESS = ADDRESS_SPACE - GRANULE;
 
     private static class Table {
         final long address;
@@ -74,12 +89,25 @@ public class Stage1PageTables {
         }
     }
 
+    /**
+     * Memory that the host had, at the physical addresses from ALIASES on.
+     */
+    private static class Alias {
+        final long size;
+        long mapped; // how much of it pages of the guest map to
+        Alias(long size, long mapped) {
+            this.size = size;
+            this.mapped = mapped;
+        }
+    }
+
     private final HostMemory memory;
     private final int hostPageSize;
     private final Table level1;
     private final Map<Long, Table> level2 = new HashMap<>(); // by the address >> 30
     private final Map<Long, Table> level3 = new HashMap<>(); // by the address >> 21
     private final List<Table> tables = new ArrayList<>();
+    private final NavigableMap<Long, Alias> aliases = new TreeMap<>(); // by where they begin
     private long next;
     private long end;
     private boolean tlbStale;
@@ -148,8 +176,8 @@ public class Stage1PageTables {
      * The entry of a page EL0 reaches with perms: Linux's for arm64, which has no page EL0 may write but not read, makes
      * one of PROT_WRITE alone readable too.
      */
-    private static long el0Page(long address, int perms) {
-        long entry = address | NORMAL | PXN | EL0_MAPPING | VALID;
+    private static long el0Page(long physicalAddress, int perms) {
+        long entry = physicalAddress | NORMAL | PXN | EL0_MAPPING | VALID;
         if ((perms & UnicornConst.UC_PROT_WRITE) != 0) {
             entry |= AP_EL0_READ_WRITE;
         } else if ((perms & UnicornConst.UC_PROT_READ) != 0) {
@@ -166,6 +194,9 @@ public class Stage1PageTables {
      */
     public void map(long address, long size, int perms) {
         checkNotMapped(address, size);
+        if (address + size > ALIASES) {
+            throw new BackendException("No physical memory at these addresses: address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size));
+        }
         long[] hostPages = freeHostPages(address, size);
         if (hostPages[0] < hostPages[1]) {
             memory.map(hostPages[0], hostPages[1] - hostPages[0], 0);
@@ -174,24 +205,73 @@ public class Stage1PageTables {
     }
 
     /**
-     * Whether the host can give the guest memory that it has at hostAddress, which takes whole pages of the host.
+     * Maps pages of mem_map to memory that the host has.
+     *
+     * @param shared whether somebody else has the memory too: then it is not cleared when the pages are unmapped, and the
+     *               pages beside them do not get what is left of the host's pages
      */
-    public boolean canMap(long address, long size, long hostAddress) {
-        return ((address | size | hostAddress) & (hostPageSize - 1)) == 0;
-    }
-
-    /**
-     * Maps pages of mem_map to memory that the host has, see {@link #canMap(long, long, long)}.
-     */
-    public void map(long address, long size, int perms, long hostAddress) {
+    public void map(long address, long size, int perms, long hostAddress, boolean shared) {
         checkNotMapped(address, size);
-        memory.map(address, size, hostAddress);
-        mapPages(address, size, page -> closed(page, el0Page(page, perms)));
+        if ((hostAddress & (GRANULE - 1)) != 0) {
+            throw new BackendException("Not pages in the memory of the host: address=0x" + Long.toHexString(address) + ", hostAddress=0x" + Long.toHexString(hostAddress));
+        }
+        long physicalAddress;
+        if (shared || ((address | size | hostAddress) & (hostPageSize - 1)) != 0 || address + size > ALIASES) {
+            physicalAddress = mapAlias(size, hostAddress);
+            memory.setPhysicalAddress(address, size, physicalAddress);
+        } else {
+            physicalAddress = address;
+            memory.map(address, size, hostAddress);
+        }
+        long flags = physicalAddress == address ? 0 : ALIASED;
+        mapPages(address, size, page -> closed(page, el0Page(page - address + physicalAddress, perms) | flags));
     }
 
     /**
-     * The pages of the host that [address, address + size) is on and no page of mem_map: where they begin and end, the end
-     * not above the beginning when there are none. Only the first and the last may hold pages beside the range.
+     * Gives the guest the pages of the host that the memory is on, at the first physical addresses that are free.
+     *
+     * @return the physical address of the memory
+     */
+    private long mapAlias(long size, long hostAddress) {
+        long hostBegin = hostAddress & -hostPageSize;
+        long hostSize = ((hostAddress + size + hostPageSize - 1) & -hostPageSize) - hostBegin;
+        long begin = ALIASES;
+        for (Map.Entry<Long, Alias> alias : aliases.entrySet()) {
+            if (alias.getKey() - begin >= hostSize) {
+                break;
+            }
+            begin = alias.getKey() + alias.getValue().size;
+        }
+        if (begin + hostSize > ADDRESS_SPACE) {
+            throw new BackendException("No physical addresses left for shared memory: size=0x" + Long.toHexString(size));
+        }
+        memory.map(begin, hostSize, hostBegin);
+        aliases.put(begin, new Alias(hostSize, size));
+        return begin + hostAddress - hostBegin;
+    }
+
+    /**
+     * Takes the pages of the host back that no page of the guest maps to any longer.
+     *
+     * @param end may be that of another alias than the beginning is in
+     */
+    private void unmapAliases(long begin, long end) {
+        for (long address = begin; address < end; ) {
+            Map.Entry<Long, Alias> entry = aliases.floorEntry(address);
+            Alias alias = entry.getValue();
+            long partEnd = Math.min(end, entry.getKey() + alias.size);
+            alias.mapped -= partEnd - address;
+            if (alias.mapped == 0) {
+                aliases.remove(entry.getKey());
+                memory.unmap(entry.getKey(), alias.size);
+            }
+            address = partEnd;
+        }
+    }
+
+    /**
+     * The pages of the host that [address, address + size) is on and no page of mem_map that maps to itself: where they begin
+     * and end, the end not above the beginning when there are none. Only the first and the last may hold pages beside the range.
      */
     private long[] freeHostPages(long address, long size) {
         long begin = address & -hostPageSize;
@@ -207,7 +287,7 @@ public class Stage1PageTables {
 
     private boolean holdsPage(long hostPage) {
         for (long page = hostPage; page < hostPage + hostPageSize; page += GRANULE) {
-            if (isMapped(page)) {
+            if ((entry(page) & (EL0_MAPPING | ALIASED)) == EL0_MAPPING) {
                 return true;
             }
         }
@@ -326,12 +406,26 @@ public class Stage1PageTables {
         }
     }
 
-    /**
-     * Unmaps pages of mem_map. Those whose page of the host stays, for the ones beside them, are cleared, for another
-     * mapping to find them zero.
-     */
     public void unmap(long address, long size) {
         checkMapped(address, size);
+        for (long begin = address; begin < address + size; ) {
+            long aliased = entry(begin) & ALIASED, physicalAddress = entry(begin) & PHYSICAL_ADDRESS;
+            long end = begin + GRANULE;
+            while (end < address + size && (entry(end) & (ALIASED | PHYSICAL_ADDRESS)) == (aliased | (physicalAddress + end - begin))) {
+                end += GRANULE;
+            }
+            clearEntries(begin, end - begin);
+            if (aliased == 0) {
+                unmapHostPages(begin, end - begin);
+            } else {
+                memory.setPhysicalAddress(begin, end - begin, begin);
+                unmapAliases(physicalAddress, physicalAddress + end - begin);
+            }
+            begin = end;
+        }
+    }
+
+    private void clearEntries(long address, long size) {
         for (long page = address; page < address + size; page += GRANULE) {
             Table table = level3.get(page >>> 21);
             table.entries[(int) (page >>> 12) & (ENTRIES - 1)] = 0;
@@ -340,6 +434,12 @@ public class Stage1PageTables {
         }
         tlbStale = true;
         flush();
+    }
+
+    /**
+     * Those whose page of the host stays, for the ones beside them, are cleared, for another mapping to find them zero.
+     */
+    private void unmapHostPages(long address, long size) {
         long[] hostPages = freeHostPages(address, size);
         if (hostPages[0] < hostPages[1]) {
             memory.unmap(hostPages[0], hostPages[1] - hostPages[0]);
@@ -358,7 +458,9 @@ public class Stage1PageTables {
         checkMapped(address, size);
         for (long page = address; page < address + size; page += GRANULE) {
             Table table = level3.get(page >>> 21);
-            table.entries[(int) (page >>> 12) & (ENTRIES - 1)] = closed(page, el0Page(page, perms));
+            int index = (int) (page >>> 12) & (ENTRIES - 1);
+            long entry = table.entries[index];
+            table.entries[index] = closed(page, el0Page(entry & PHYSICAL_ADDRESS, perms) | entry & ALIASED);
             table.dirty = true;
             opened.remove(page);
         }

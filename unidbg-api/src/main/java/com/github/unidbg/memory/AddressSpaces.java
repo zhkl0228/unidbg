@@ -15,7 +15,8 @@ import java.util.TreeSet;
 
 /**
  * The memory of the processes of the guest, of which the backend has that of one at a time. A process that waits for its turn has a
- * copy of each page that may be another one by then: what it has no copy of is in the backend as it left it.
+ * copy of each page that may be another one by then: what it has no copy of is in the backend as it left it. The memory of a file
+ * needs no copies, see {@link MemoryMap#hasFileMemory()}.
  */
 public final class AddressSpaces {
 
@@ -176,7 +177,7 @@ public final class AddressSpaces {
         List<Keeper> keepers = new ArrayList<>();
         for (AddressSpace other : others) {
             MemoryMap kept = other.find(address);
-            if (hasMemory(kept)) {
+            if (hasMemory(kept) && !kept.hasFileMemory()) {
                 keepers.add(new Keeper(other, isCommon(map, kept)));
             }
         }
@@ -283,14 +284,19 @@ public final class AddressSpaces {
     private void exchange(AddressSpace next, MemoryMap old, MemoryMap map, long begin, long end) {
         boolean hasOld = hasMemory(old);
         List<Keeper> keepers = hasOld ? getKeepers(old, begin) : Collections.emptyList();
+        boolean replaced = hasOld && !isCommon(old, map) && (!hasMemory(map) || old.hasFileMemory() || map.hasFileMemory());
+        if (replaced) {
+            keepPages(keepers, begin, end);
+            backend.mem_unmap(begin, end - begin);
+        }
         if (!hasMemory(map)) {
-            if (hasOld) {
-                keepPages(keepers, begin, end);
-                backend.mem_unmap(begin, end - begin);
-            }
             return;
         }
-        if (!hasOld) {
+        if (!hasOld || replaced) {
+            if (map.hasFileMemory()) {
+                sharedMappings.mapMemory(begin, end, map.prot);
+                return;
+            }
             backend.mem_map(begin, end - begin, map.prot);
             for (long address = begin; address < end; address += pageSize) {
                 byte[] page = next.pages.remove(address);

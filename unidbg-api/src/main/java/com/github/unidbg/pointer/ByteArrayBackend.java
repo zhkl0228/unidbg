@@ -109,7 +109,7 @@ class ByteArrayBackend extends AbstractBackend implements Backend {
     }
 
     @Override
-    protected void mapHostMemory(long address, long size, int perms, long hostAddress) {
+    protected void mapHostMemory(long address, long size, int perms, long hostAddress, boolean shared) {
         throw new UnsupportedOperationException();
     }
 

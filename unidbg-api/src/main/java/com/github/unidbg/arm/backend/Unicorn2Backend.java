@@ -246,7 +246,7 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
     }
 
     @Override
-    protected void mapHostMemory(long address, long size, int perms, long hostAddress) {
+    protected void mapHostMemory(long address, long size, int perms, long hostAddress, boolean shared) {
         try {
             unicorn.mem_map_ptr(address, size, perms, hostAddress);
         } catch (UnicornException e) {

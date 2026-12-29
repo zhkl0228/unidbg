@@ -1,23 +1,18 @@
 package com.github.unidbg.linux.file;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.file.MemoryFile;
+import com.github.unidbg.file.OpenFile;
 import com.github.unidbg.file.linux.IOConstants;
 import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.unix.UnixEmulator;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
-import java.io.File;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 
 /**
- * What memfd_create makes: a file without a name in the file system, which is a temporary one on the host.
+ * What memfd_create makes: a file without a name in the file system, which is only in memory.
  */
 public final class MemoryFileIO extends SimpleFileIO {
-
-    private static final Logger log = LoggerFactory.getLogger(MemoryFileIO.class);
 
     private static final int MFD_CLOEXEC = 1;
     private static final int MFD_ALLOW_SEALING = 2;
@@ -36,12 +31,11 @@ public final class MemoryFileIO extends SimpleFileIO {
      * What all that have the file open share.
      */
     private static final class Content {
-        private final File file;
+        private final MemoryFile file;
         private final Inode inode;
         private int seals;
-        private int users;
 
-        private Content(File file, Inode inode, int seals) {
+        private Content(MemoryFile file, Inode inode, int seals) {
             this.file = file;
             this.inode = inode;
             this.seals = seals;
@@ -57,14 +51,8 @@ public final class MemoryFileIO extends SimpleFileIO {
         }
         boolean executable = (flags & MFD_NOEXEC_SEAL) == 0;
         int seals = !executable ? F_SEAL_EXEC : (flags & MFD_ALLOW_SEALING) == 0 ? F_SEAL_SEAL : 0;
-        try {
-            File file = File.createTempFile("unidbg", ".memfd");
-            file.deleteOnExit(); // when the guest does not close it
-            Content content = new Content(file, Inode.createNameless(executable ? 0777 : 0666), seals);
-            return new MemoryFileIO(IOConstants.O_RDWR, "/memfd:" + name, content);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        String path = "/memfd:" + name;
+        return new MemoryFileIO(IOConstants.O_RDWR, path, new Content(new MemoryFile(path), Inode.createNameless(executable ? 0777 : 0666), seals));
     }
 
     /**
@@ -77,18 +65,23 @@ public final class MemoryFileIO extends SimpleFileIO {
     private final Content content;
 
     private MemoryFileIO(int oflags, String path, Content content) {
-        super(oflags, content.file, path);
+        super(oflags, path);
         this.content = content;
     }
 
-    private boolean open; // not when it only was looked up
+    @Override
+    OpenFile openFile(String mode) {
+        return content.file.open();
+    }
 
     @Override
-    public void onOpen(Emulator<?> emulator) {
-        super.onOpen(emulator);
+    protected long getFileLength() {
+        return content.file.getLength();
+    }
 
-        open = true;
-        content.users++;
+    @Override
+    public boolean isInMemory() {
+        return true;
     }
 
     /**
@@ -101,14 +94,6 @@ public final class MemoryFileIO extends SimpleFileIO {
     @Override
     public Inode getInode(Emulator<?> emulator) {
         return content.inode;
-    }
-
-    @Override
-    public void close() {
-        super.close();
-        if (open && --content.users == 0 && !file.delete()) { // a mapping of it goes on, but on Windows
-            log.debug("The host does not delete {}", file);
-        }
     }
 
     private boolean isSealed(int seals) {

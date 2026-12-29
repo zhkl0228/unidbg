@@ -4,6 +4,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.Inode;
 import com.github.unidbg.memory.MappedFile;
+import com.github.unidbg.unix.file.SharedFile;
 
 /**
  * A file that the guest has mapped, and may have closed since.
@@ -28,6 +29,11 @@ final class FileMapping implements MappedFile {
     @Override
     public long getDevice() {
         return inode == null ? 0 : inode.getDevice();
+    }
+
+    @Override
+    public boolean isInMemory() {
+        return file instanceof SharedFile && ((SharedFile) file).isInMemory();
     }
 
     @Override
