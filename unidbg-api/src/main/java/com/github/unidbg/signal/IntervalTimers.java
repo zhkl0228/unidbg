@@ -3,12 +3,10 @@ package com.github.unidbg.signal;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.syscall.Arguments;
-import com.github.unidbg.unix.syscall.Syscall;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntConsumer;
 import java.util.function.IntPredicate;
@@ -39,11 +37,6 @@ public final class IntervalTimers {
      */
     public IntervalTimers(LongSupplier runClock) {
         this.timers = new KernelTimer[]{new KernelTimer(System::nanoTime), new KernelTimer(runClock), new KernelTimer(runClock)};
-    }
-
-    public void addTo(Map<String, Syscall> calls) {
-        calls.put("setitimer", this::set);
-        calls.put("getitimer", this::get);
     }
 
     /**

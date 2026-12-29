@@ -589,12 +589,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
     }
 
     protected long fork(Emulator<?> emulator) {
-        if (hasProgramRunner()) {
-            return forkProgram(emulator);
-        }
-        log.info("fork");
-        emulator.getMemory().setErrno(UnixEmulator.ENOSYS);
-        return -1;
+        return forkProcess(emulator);
     }
 
     private int pselect6(Emulator<?> emulator) {

@@ -11,6 +11,7 @@ import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalContext;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
+import com.github.unidbg.thread.GuestProcess;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadDispatcher;
 import com.github.unidbg.unix.UnixEmulator;
@@ -40,6 +41,9 @@ public class Signals extends AbstractSignals<SigAction> {
     public static final int SIGCHLD = 17;
     private static final int SIGCONT = 18;
     public static final int SIGSTOP = 19;
+    private static final int SIGTSTP = 20;
+    private static final int SIGTTIN = 21;
+    private static final int SIGTTOU = 22;
     private static final int SIGURG = 23;
     private static final int SIGWINCH = 28;
     private static final int SIGSYS = 31;
@@ -51,6 +55,8 @@ public class Signals extends AbstractSignals<SigAction> {
 
     private static final long IGNORED_BY_DEFAULT = bit(SIGCHLD) | bit(SIGCONT) | bit(SIGURG) | bit(SIGWINCH);
 
+    private static final long STOPPING = bit(SIGSTOP) | bit(SIGTSTP) | bit(SIGTTIN) | bit(SIGTTOU);
+
     /** The si_code of a kill and of a tgkill. */
     public static final int SI_USER = 0;
     public static final int SI_TKILL = -6;
@@ -60,8 +66,9 @@ public class Signals extends AbstractSignals<SigAction> {
     private static final int SI_TIMER = -2;
     /** The si_code of a signal that no process sent. */
     private static final int SI_KERNEL = 0x80;
-    /** The si_code of the SIGCHLD of a child that called _exit. */
+    /** The si_code of the SIGCHLD of a child that called _exit, and of one that a signal has ended. */
     private static final int CLD_EXITED = 1;
+    private static final int CLD_KILLED = 2;
 
     /** The si_code of the signals of a fault. */
     private static final int SEGV_MAPERR = 1;
@@ -88,9 +95,10 @@ public class Signals extends AbstractSignals<SigAction> {
     /**
      * @return the siginfo of the SIGCHLD that the parent of a child gets when it exits
      */
-    public byte[] createChildInfo(int pid, int status) {
-        ByteBuffer buffer = createBuffer(SIGCHLD, CLD_EXITED);
-        buffer.putInt(pid).putInt(0).putInt(status); // si_pid, si_uid and si_status
+    public byte[] createChildInfo(GuestProcess child) {
+        boolean killed = child.getSignal() != 0;
+        ByteBuffer buffer = createBuffer(SIGCHLD, killed ? CLD_KILLED : CLD_EXITED);
+        buffer.putInt(child.getPid()).putInt(child.getUser()).putInt(killed ? child.getSignal() : child.getStatus()); // si_pid, si_uid and si_status
         return buffer.array();
     }
 
@@ -132,7 +140,7 @@ public class Signals extends AbstractSignals<SigAction> {
         int signum = from.getInt(), errno = from.getInt(), code = from.getInt();
         from.position(getInfoOffset());
         buffer.putInt(signum).putInt(errno).putInt(code).putInt(from.getInt()).putInt(from.getInt()); // up to ssi_pid and ssi_uid
-        if (signum == SIGCHLD && code == CLD_EXITED) {
+        if (signum == SIGCHLD && (code == CLD_EXITED || code == CLD_KILLED)) {
             buffer.putInt(40, from.getInt()); // ssi_status
         } else if (code == SI_TIMER) {
             buffer.putLong(12, 0); // it has no ssi_pid and ssi_uid
@@ -195,8 +203,11 @@ public class Signals extends AbstractSignals<SigAction> {
             addHandler(task, new SignalTask(signum, action, take(info), null, this));
             return true;
         }
-        if (isIgnored(signum) || signum == SIGPIPE) { // which the VM blocks in the threads of an app
+        boolean isChild = emulator.getThreadDispatcher().getProcesses().isChild();
+        if (isIgnored(signum) || signum == SIGPIPE && !isChild) { // which the VM blocks in the threads of an app
             onIgnored(info);
+        } else if (isChild && (STOPPING & bit(signum)) == 0) {
+            emulator.getThreadDispatcher().killProcess(signum);
         } else {
             log.warn("Signal {} has no handler, on a device it ends or stops the process. It goes on, LR={}", signum, emulator.getContext().getLRPointer());
         }
@@ -204,7 +215,7 @@ public class Signals extends AbstractSignals<SigAction> {
     }
 
     @Override
-    protected int getSignum(GuestFaultException fault) {
+    public int getSignum(GuestFaultException fault) {
         switch (fault.getKind()) {
             case UNMAPPED:
             case DENIED:

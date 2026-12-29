@@ -50,6 +50,11 @@ public class ReadWaiter extends CallWaiter {
     }
 
     @Override
+    public boolean mayDispatch() {
+        return canDispatch();
+    }
+
+    @Override
     public boolean canDispatch() {
         if (interrupted || canRead.getAsBoolean()) {
             return true;

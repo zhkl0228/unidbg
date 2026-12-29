@@ -1,6 +1,5 @@
 package com.github.unidbg.linux;
 
-import com.github.unidbg.AbstractEmulator;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.LongJumpException;
 import com.github.unidbg.StopEmulatorException;
@@ -710,16 +709,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
     }
 
     protected int fork(Emulator<?> emulator) {
-        if (hasProgramRunner()) {
-            return forkProgram(emulator);
-        }
-        log.info("fork");
-        Logger log = LoggerFactory.getLogger(AbstractEmulator.class);
-        if (log.isDebugEnabled()) {
-            createBreaker(emulator).debug("fork() called");
-        }
-        emulator.getMemory().setErrno(UnixEmulator.ENOSYS);
-        return -1;
+        return forkProcess(emulator);
     }
 
     private int llseek(Backend backend, Emulator<?> emulator) {

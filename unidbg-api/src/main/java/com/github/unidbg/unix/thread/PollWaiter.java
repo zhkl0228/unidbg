@@ -55,6 +55,11 @@ public class PollWaiter extends CallWaiter {
     }
 
     @Override
+    public boolean mayDispatch() {
+        return canDispatch();
+    }
+
+    @Override
     public boolean canDispatch() {
         if (interrupted || ready.getAsBoolean()) {
             return true;

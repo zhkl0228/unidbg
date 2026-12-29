@@ -213,6 +213,11 @@ public class WorkqueueThread extends ThreadTask implements StartFlags {
         }
 
         @Override
+        public boolean mayDispatch() {
+            return canDispatch();
+        }
+
+        @Override
         public void onContinueRun(Emulator<?> emulator) {
             source.assignWork(WorkqueueThread.this);
             flags |= WQ_FLAG_THREAD_REUSE;

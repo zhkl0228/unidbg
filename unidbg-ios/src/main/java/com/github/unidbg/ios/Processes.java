@@ -3,6 +3,8 @@ package com.github.unidbg.ios;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.ios.DarwinFileIO;
+import com.github.unidbg.ios.signal.Signals;
+import com.github.unidbg.thread.GuestProcess;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.syscall.Arguments;
 import com.github.unidbg.unix.syscall.ProcessIds;
@@ -13,9 +15,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
- * The calls for other processes: there are none, and the process has no child either.
+ * The calls for other processes, of which there are only those that the guest has made with fork: none runs another program.
  */
 final class Processes {
 
@@ -23,18 +26,20 @@ final class Processes {
 
     private final DarwinSyscallHandler handler;
     private final Emulator<DarwinFileIO> emulator;
+    private final ProcessIds processIds;
 
-    Processes(DarwinSyscallHandler handler, Emulator<DarwinFileIO> emulator) {
+    Processes(DarwinSyscallHandler handler, Emulator<DarwinFileIO> emulator, ProcessIds processIds) {
         this.handler = handler;
         this.emulator = emulator;
+        this.processIds = processIds;
     }
 
     void addTo(Map<String, Syscall> calls) {
         for (String suffix : new String[]{"", "_nocancel"}) {
-            calls.put("wait4" + suffix, (emulator, arguments) -> arguments.getInt(0) == Integer.MIN_VALUE ? -UnixEmulator.EINVAL : -UnixEmulator.ECHILD);
-            calls.put("waitid" + suffix, (emulator, arguments) -> arguments.getInt(3) == 0 ? -UnixEmulator.EINVAL : -UnixEmulator.ECHILD);
+            calls.put("wait4" + suffix, (emulator, arguments) -> waitForStatus(arguments));
+            calls.put("waitid" + suffix, (emulator, arguments) -> waitForInfo(arguments));
         }
-        calls.put("vfork", (emulator, arguments) -> handler.fork(emulator));
+        calls.put("vfork", (emulator, arguments) -> handler.startProcess(emulator, true));
         calls.put("posix_spawn", (emulator, arguments) -> run(1));
         calls.put("execve", (emulator, arguments) -> run(0));
         calls.put("__mac_execve", (emulator, arguments) -> run(0));
@@ -42,6 +47,57 @@ final class Processes {
         calls.put("abort_with_payload", (emulator, arguments) -> handler.abort(emulator, describeReason(arguments, 0)));
         calls.put("terminate_with_payload", this::terminate);
         calls.put("memorystatus_control", this::controlMemory);
+    }
+
+    private static final int WNOHANG = 1, WEXITED = 4, WSTOPPED = 8, WCONTINUED = 0x10, WNOWAIT = 0x20;
+    private static final int RUSAGE_SIZE = 144;
+
+    /**
+     * int pid, int *status, int options, struct rusage *rusage
+     */
+    private int waitForStatus(Arguments arguments) {
+        int pid = arguments.getInt(0);
+        Pointer status = arguments.getOptionalPointer(1);
+        int options = arguments.getInt(2);
+        Pointer usage = arguments.getOptionalPointer(3);
+        log.debug("wait4 pid={}, status={}, options=0x{}, usage={}", pid, status, Integer.toHexString(options), usage);
+        if (pid == Integer.MIN_VALUE) {
+            return -UnixEmulator.EINVAL;
+        }
+        return DarwinSyscallHandler.waitForChild(emulator, processIds.select(emulator, pid), true, (options & WNOHANG) == 0, child -> {
+            emulator.getThreadDispatcher().getProcesses().remove(child);
+            if (status != null) {
+                status.setInt(0, child.getWaitStatus());
+            }
+            if (usage != null) {
+                usage.setMemory(0, RUSAGE_SIZE, (byte) 0);
+            }
+            return child.getPid();
+        });
+    }
+
+    private static final int P_ALL = 0, P_PID = 1, P_PGID = 2;
+
+    /**
+     * idtype_t type, id_t id, siginfo_t *info, int options
+     */
+    private int waitForInfo(Arguments arguments) {
+        int type = arguments.getInt(0);
+        int id = arguments.getInt(1);
+        Pointer info = arguments.getPointer(2);
+        int options = arguments.getInt(3);
+        log.debug("waitid type={}, id={}, info={}, options=0x{}", type, id, info, Integer.toHexString(options));
+        if (options == 0 || (options & ~(WNOHANG | WEXITED | WSTOPPED | WCONTINUED | WNOWAIT)) != 0 || type != P_ALL && (type != P_PID && type != P_PGID || id < 0)) {
+            return -UnixEmulator.EINVAL;
+        }
+        Predicate<GuestProcess> selected = type == P_ALL ? child -> true : type == P_PID ? child -> child.getPid() == id : processIds.isInGroup(id);
+        return DarwinSyscallHandler.waitForChild(emulator, selected, (options & WEXITED) != 0, (options & WNOHANG) == 0, child -> {
+            if ((options & WNOWAIT) == 0) {
+                emulator.getThreadDispatcher().getProcesses().remove(child);
+            }
+            info.write(0, Signals.createChildInfo(child), 0, Signals.SIGINFO_SIZE);
+            return 0;
+        });
     }
 
     /**
@@ -63,14 +119,14 @@ final class Processes {
         if (arguments.getInt(0) != emulator.getPid()) {
             return -UnixEmulator.ESRCH;
         }
-        handler.end(emulator, "The guest ended itself with a reason: " + describeReason(arguments, 1));
+        handler.end(emulator, Signals.SIGKILL, "The guest ended itself with a reason: " + describeReason(arguments, 1));
         return 0;
     }
 
     /**
      * @return the negative errno of a call that would run another program
      */
-    static int refuse(DarwinSyscallHandler handler) {
+    private int refuse() {
         return handler.isSandboxed() ? -UnixEmulator.EPERM : -UnixEmulator.ENOSYS;
     }
 
@@ -87,7 +143,7 @@ final class Processes {
                 return -UnixEmulator.EACCES;
             }
             log.warn("The guest wants to run another program, which fails: path={}, LR={}", path, emulator.getContext().getLRPointer());
-            return refuse(handler);
+            return refuse();
         });
     }
 

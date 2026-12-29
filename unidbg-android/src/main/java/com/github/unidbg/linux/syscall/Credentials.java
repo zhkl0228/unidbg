@@ -47,6 +47,16 @@ public final class Credentials {
             setEffective(id);
         }
 
+        private Runnable save() {
+            int real = this.real, effective = this.effective, saved = this.saved, file = this.file;
+            return () -> {
+                this.real = real;
+                this.effective = effective;
+                this.saved = saved;
+                this.file = file;
+            };
+        }
+
         @Override
         public String toString() {
             return IntStream.of(real, effective, saved, file).mapToObj(Integer::toUnsignedString).collect(Collectors.joining("\t"));
@@ -54,6 +64,23 @@ public final class Credentials {
     }
 
     private static final int KEEP = -1;
+
+    /**
+     * @return gives this back what the current process has now
+     */
+    public Runnable save() {
+        Runnable user = this.user.save(), group = this.group.save();
+        int[] groups = this.groups;
+        long effective = this.effective, permitted = this.permitted, inheritable = this.inheritable;
+        return () -> {
+            user.run();
+            group.run();
+            this.groups = groups;
+            this.effective = effective;
+            this.permitted = permitted;
+            this.inheritable = inheritable;
+        };
+    }
 
     private final Ids user = new Ids(), group = new Ids();
     private int[] groups = {};

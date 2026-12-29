@@ -28,7 +28,7 @@ public class SequenceWaiter extends CallWaiter {
 
     /**
      * @param nanos   0 to wait without a limit
-     * @param onLeave called when the thread goes on without a grant
+     * @param onLeave called when the thread goes on without a grant, or ends
      */
     public final void setLimit(long nanos, Runnable onLeave) {
         this.deadline = nanos == 0 ? null : System.nanoTime() + nanos;
@@ -63,6 +63,18 @@ public class SequenceWaiter extends CallWaiter {
     @Override
     public final boolean canDispatch() {
         return granted || interrupted || deadline != null && System.nanoTime() - deadline >= 0;
+    }
+
+    @Override
+    public final boolean mayDispatch() {
+        return canDispatch();
+    }
+
+    @Override
+    public final void onThreadEnd() {
+        if (!granted) {
+            onLeave.run();
+        }
     }
 
     @Override

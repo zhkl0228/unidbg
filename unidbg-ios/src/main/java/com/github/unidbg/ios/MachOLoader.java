@@ -2401,6 +2401,33 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         throw new UnsupportedOperationException();
     }
 
+    @Override
+    public Runnable saveMemory() {
+        Map<String, MachOModule> modules = new LinkedHashMap<>(this.modules), path_modules = new HashMap<>(this.path_modules);
+        List<UnidbgPointer> addImageCallbacks = new ArrayList<>(this.addImageCallbacks);
+        List<UnidbgPointer> loadImageCallbacks = new ArrayList<>(this.loadImageCallbacks);
+        List<UnidbgPointer> bulkImageCallbacks = new ArrayList<>(this.bulkImageCallbacks);
+        ObjcCallbacks objcCallbacks = this.objcCallbacks;
+        List<Runnable> states = new ArrayList<>(Arrays.asList(super.saveMemory(), imageStates.save(), allImageInfos.save(), ((Dyld) emulator.getDlfcn()).save()));
+        modules.values().forEach(module -> states.add(module.saveReferenceCount()));
+        return () -> {
+            states.forEach(Runnable::run);
+            this.modules.clear();
+            this.modules.putAll(modules);
+            this.path_modules.clear();
+            this.path_modules.putAll(path_modules);
+            replace(this.addImageCallbacks, addImageCallbacks);
+            replace(this.loadImageCallbacks, loadImageCallbacks);
+            replace(this.bulkImageCallbacks, bulkImageCallbacks);
+            this.objcCallbacks = objcCallbacks;
+        };
+    }
+
+    private static void replace(List<UnidbgPointer> list, List<UnidbgPointer> content) {
+        list.clear();
+        list.addAll(content);
+    }
+
     private Symbol malloc, free;
 
     @Override
@@ -2727,13 +2754,17 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         }
 
         if (file == null) {
-            mapMemory(addr, aligned, prot);
+            backend.mem_map(addr, aligned, prot);
         } else {
             error = mapFile(file, addr, aligned, prot, offset, length, shared);
             if (error != 0) {
                 return error;
             }
-            addMapping(new MemoryMap(addr, aligned, prot, false));
+        }
+        if (shared) {
+            addMapping(MemoryMap.ofFile(addr, aligned, prot, file == null ? SharedMapping.ofMemory() : SharedMapping.ofFile(emulator, (DarwinFileIO) file), offset, true));
+        } else {
+            addMapping(new MemoryMap(addr, aligned, prot, file == null));
         }
         if (log.isDebugEnabled()) {
             log.debug("mmap2 addr=0x{}, mmapBaseAddress=0x{}, start=0x{}, length=0x{}, prot={}, flags=0x{}, fd={}, offset=0x{}", Long.toHexString(addr), Long.toHexString(mmapBaseAddress), Long.toHexString(start), Long.toHexString(length), prot, Integer.toHexString(flags), fd, Long.toHexString(offset));

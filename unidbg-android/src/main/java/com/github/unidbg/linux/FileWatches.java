@@ -58,7 +58,7 @@ final class FileWatches {
             return -UnixEmulator.EINVAL;
         }
         this.emulator = emulator;
-        getEvents().setOpenFiles(inode -> files.values().stream().anyMatch(file -> file.getInode(emulator) == inode));
+        getEvents().setOpenFiles(inode -> handler.getOpenFiles().anyMatch(file -> file.getInode(emulator) == inode));
         return handler.openFile(emulator, new InotifyFD(getEvents(), flags & IOConstants.O_NONBLOCK), "inotify_init", flags);
     }
 

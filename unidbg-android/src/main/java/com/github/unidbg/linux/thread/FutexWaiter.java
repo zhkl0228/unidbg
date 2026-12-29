@@ -14,6 +14,7 @@ import unicorn.ArmConst;
 public class FutexWaiter extends AndroidWaiter {
 
     private Pointer uaddr;
+    private Object key;
     private final int val;
     private final int bits;
     private final Long endNanos; // of System.nanoTime, null to wait without a limit
@@ -22,11 +23,13 @@ public class FutexWaiter extends AndroidWaiter {
     private boolean interrupted;
 
     /**
+     * @param key   what a thread that wakes this one finds it by
      * @param bits  only a wake with one of them wakes the thread
      * @param nanos how long it waits at most, null for as long as it takes
      */
-    public FutexWaiter(Pointer uaddr, int val, int bits, Long nanos) {
+    public FutexWaiter(Pointer uaddr, Object key, int val, int bits, Long nanos) {
         this.uaddr = uaddr;
+        this.key = key;
         this.val = val;
         this.bits = bits;
         this.endNanos = nanos == null ? null : (Long) (System.nanoTime() + nanos);
@@ -46,8 +49,13 @@ public class FutexWaiter extends AndroidWaiter {
     }
 
     @Override
+    public boolean mayDispatch() {
+        return wokenUp || interrupted || isTimedOut();
+    }
+
+    @Override
     public boolean canDispatch() {
-        if (wokenUp || interrupted || !moved && uaddr.getInt(0) != val || isTimedOut()) {
+        if (mayDispatch() || !moved && uaddr.getInt(0) != val) {
             return true;
         }
         if (endNanos != null) {
@@ -66,8 +74,8 @@ public class FutexWaiter extends AndroidWaiter {
     /**
      * @return whether the thread waits there for one of the bits
      */
-    public final boolean isWaiting(Pointer uaddr, int bits) {
-        return !wokenUp && !interrupted && (this.bits & bits) != 0 && this.uaddr.equals(uaddr);
+    public final boolean isWaiting(Object key, int bits) {
+        return !wokenUp && !interrupted && (this.bits & bits) != 0 && this.key.equals(key);
     }
 
     public final void wakeUp() {
@@ -77,8 +85,9 @@ public class FutexWaiter extends AndroidWaiter {
     /**
      * @param uaddr where the thread waits from now on
      */
-    public final void move(Pointer uaddr) {
+    public final void move(Pointer uaddr, Object key) {
         this.uaddr = uaddr;
+        this.key = key;
         moved = true;
     }
 

@@ -98,14 +98,37 @@ public final class MachMessage implements Mach {
      * The reply of a mig routine that gives a right.
      */
     MachMessage createReply(PortRight right, int... values) {
-        ByteBuffer body = allocate(COUNT_SIZE + MessageDescriptor.Right.SIZE + (values.length == 0 ? 0 : NDR_SIZE + values.length * 4));
-        body.putInt(1);
-        body.position(COUNT_SIZE + MessageDescriptor.Right.SIZE);
+        return createReply(new PortRight[]{right}, values);
+    }
+
+    /**
+     * The reply of a mig routine that gives rights, each with a descriptor of its own.
+     */
+    MachMessage createReply(PortRight[] rights, int... values) {
+        int size = COUNT_SIZE + rights.length * MessageDescriptor.Right.SIZE;
+        ByteBuffer body = allocate(size + (values.length == 0 ? 0 : NDR_SIZE + values.length * 4));
+        body.putInt(rights.length);
+        body.position(size);
         if (values.length > 0) {
             putNdr(body);
             Arrays.stream(values).forEach(body::putInt);
         }
-        return createReply(true, body.array(), Collections.singletonList(new MessageDescriptor.Right(COUNT_SIZE, right)));
+        List<MessageDescriptor> descriptors = new ArrayList<>();
+        for (PortRight right : rights) {
+            descriptors.add(new MessageDescriptor.Right(COUNT_SIZE + descriptors.size() * MessageDescriptor.Right.SIZE, right));
+        }
+        return createReply(true, body.array(), descriptors);
+    }
+
+    /**
+     * The reply of a mig routine that gives an array of send rights.
+     */
+    MachMessage createArrayReply(PortRight[] rights) {
+        ByteBuffer body = allocate(COUNT_SIZE + MessageDescriptor.Rights.SIZE + NDR_SIZE + 4);
+        body.putInt(1);
+        body.position(COUNT_SIZE + MessageDescriptor.Rights.SIZE);
+        putNdr(body).putInt(rights.length);
+        return createReply(true, body.array(), Collections.singletonList(new MessageDescriptor.Rights(COUNT_SIZE, MACH_MSG_TYPE_MOVE_SEND, Arrays.asList(rights))));
     }
 
     /**
@@ -191,6 +214,13 @@ public final class MachMessage implements Mach {
      */
     public byte[] getBody() {
         return body;
+    }
+
+    /**
+     * @return those of a descriptor with an array of them
+     */
+    List<PortRight> getRights(int index) {
+        return ((MessageDescriptor.Rights) descriptors.get(index)).getRights();
     }
 
     PortRight getRight(int index) {

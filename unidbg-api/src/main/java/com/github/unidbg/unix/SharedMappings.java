@@ -140,7 +140,39 @@ public final class SharedMappings {
         }
     }
 
-    private final List<Mapping> mappings = new ArrayList<>();
+    private final List<Mapping> mappings = new ArrayList<>(); // of the current process
+
+    /**
+     * @return gives this back what the current process has mapped now
+     */
+    public Runnable save() {
+        List<Mapping> saved = new ArrayList<>(mappings);
+        return () -> {
+            mappings.clear();
+            mappings.addAll(saved);
+        };
+    }
+
+    /**
+     * Call when a child has become current that has a copy of the memory of its parent: it has the files mapped for itself.
+     */
+    public void onForked() {
+        mappings.replaceAll(mapping -> mapping.part(mapping.base, mapping.base + mapping.size));
+    }
+
+    /**
+     * Call before another process than the current one gets the memory of the backend.
+     */
+    public void writeToFiles() {
+        mappings.forEach(Mapping::writeToFile);
+    }
+
+    /**
+     * Call when the current process has got the memory of the backend, for what others have written since.
+     */
+    public void readFromFiles() {
+        mappings.forEach(Mapping::readFromFile);
+    }
 
     /**
      * @param size of whole pages
@@ -227,15 +259,11 @@ public final class SharedMappings {
     }
 
     /**
-     * Call when the emulator is closed.
+     * Call when the process ends, or the emulator is closed.
      */
     public void close() {
-        for (Mapping mapping : mappings) {
-            mapping.writeToFile();
-        }
-        for (Mapping mapping : mappings) {
-            mapping.closeFile();
-        }
+        writeToFiles();
+        mappings.forEach(Mapping::closeFile);
         mappings.clear();
     }
 

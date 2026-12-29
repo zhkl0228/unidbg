@@ -47,6 +47,24 @@ final class AsynchronousFiles {
         this.files = files;
     }
 
+    /**
+     * @return gives this back what the current process has now
+     */
+    Runnable save() {
+        Map<Long, Integer> results = new HashMap<>(this.results);
+        return () -> {
+            this.results.clear();
+            this.results.putAll(results);
+        };
+    }
+
+    /**
+     * A child knows nothing of what its parent has started.
+     */
+    void onForked() {
+        results.clear();
+    }
+
     void addTo(Map<String, Syscall> calls) {
         calls.put("aio_read", (emulator, arguments) -> start(emulator, arguments, LIO_READ));
         calls.put("aio_write", (emulator, arguments) -> start(emulator, arguments, LIO_WRITE));

@@ -23,6 +23,13 @@ public final class EndedCall extends Number {
     }
 
     /**
+     * @return what has failed, null when the guest has called exit
+     */
+    public RuntimeException getCause() {
+        return cause;
+    }
+
+    /**
      * @param function what was called
      */
     IllegalStateException toException(String function) {

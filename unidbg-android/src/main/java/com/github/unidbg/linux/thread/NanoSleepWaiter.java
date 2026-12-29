@@ -54,6 +54,11 @@ public class NanoSleepWaiter extends AndroidWaiter {
     }
 
     @Override
+    public boolean mayDispatch() {
+        return canDispatch();
+    }
+
+    @Override
     public boolean canDispatch() {
         if (onSignal || System.nanoTime() - endNanos >= 0) {
             return true;

@@ -60,6 +60,14 @@ final class Workqueue implements WorkqueueThread.WorkSource, StartFlags {
     }
 
     /**
+     * @param messenger of the child
+     * @return that of a child, whose library starts anew
+     */
+    Workqueue createForChild(MachMessenger messenger) {
+        return new Workqueue(emulator, syscallHandler, files, messenger, start, later);
+    }
+
+    /**
      * Libdispatch has blocks to run on so many threads more.
      *
      * @param priority    pthread_priority_t, or on iOS 7 what start_wqthread is to be told

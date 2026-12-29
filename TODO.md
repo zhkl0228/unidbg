@@ -58,8 +58,11 @@ take out what gets done, and add what a change leaves open.
   `sigaltstack` fails with `EINVAL` for `SS_AUTODISARM`, and the log warns of it.
 - In 32-bit code the undefined instructions that Linux takes for breakpoints (`e7f001f0`, `de01`, `f7f0a000`) send `SIGILL`
   instead of `SIGTRAP`.
-- `fork` fails with `ENOSYS`, or with a `ProgramRunner` works like `vfork`: the child runs on the memory of its parent, which
-  goes on when the child calls `execve` or `_exit`. `getpid` gives the child the pid of its parent.
+- `execve` starts no program of the guest: a `ProgramRunner` stands in for it, in a child only, and without one it fails with
+  `ENOENT`.
+- `clone` gives a child that is no thread copies of what `CLONE_FILES`, `CLONE_FS` and `CLONE_SIGHAND` have it share, and the log
+  warns of it. A signal that stops a process does not stop a child either. Of the calls about another process `kill`, `waitid`,
+  those of groups and sessions, and its files in `/proc` work: `process_vm_readv` and those of the scheduler fail with `ESRCH`.
 - A program that a `ProgramRunner` runs has ended before the parent goes on, so it gets no input that the parent writes
   later, as with `popen` for writing.
 
@@ -111,6 +114,45 @@ take out what gets done, and add what a change leaves open.
 - With the libraries of Android 16 (`AndroidResolver(36)`), which are for 64-bit code only: their properties are those of
   the emulator of the Android SDK, and there are no system libraries of the versions between 6.0 and 16.
 
+### A module that runs the Java code of an app
+
+Looked into in December 2026: the real ART of Android 16 runs in the emulator, so a module (`unidbg-art`) that loads an APK and
+runs its dex files with the libraries of `sdk36` is possible. Nothing of it is in the project yet. It would take the place of
+`DalvikVM` with its `Jni`: the classes of the app and those of Java are real, and so are references, exceptions and the garbage
+collector. An interpreter for dex in Java, or a translation to classes of the host, would need another model of each of these, and
+packers and hook frameworks look into the structures of ART itself.
+
+What was tried, with the modules `com.android.art`, `com.android.i18n`, `com.android.conscrypt` and `com.android.tzdata`, and
+`/system/framework` of the image `arm64-v8a-36_r02` of the Android SDK in the root directory:
+
+- `dalvikvm64 -Xusejit:false -cp hello.dex Hello` prints what it should: strings, collections, lambdas, `MessageDigest` with the
+  provider of Conscrypt, threads, a `NullPointerException` that comes from a fault, `System.gc()`. From the start of Java to its
+  end that takes 1.7 s with dynarmic and 5.5 s with unicorn2.
+- `System.load` of a library of the app calls its `JNI_OnLoad` with the `JNIEnv` of ART, and calls go both ways.
+- With the jars of the framework classes such as `android.util.Base64`, `TextUtils` and `Bundle` work. `libandroid_runtime.so`
+  loads with all 246 libraries it needs (83 MB), and its `registerFrameworkNatives` registers most of the native methods, until
+  it fails for `android.media.AudioSystem`.
+
+What it takes, about in this order:
+
+1. The files. 280 MB are too much for the project: like a `Firmware` of iOS they would be taken from the image, a download of 811 MB,
+   into `~/.unidbg`, by Java alone: the partitions of `super`, ext4, and the modules (`.apex` and `.capex`, a zip in a zip).
+2. The loader: the namespaces of the linker (`android_create_namespace` and the six others of `libdl_android.so`, for which the
+   test had functions that only succeed), a search in `/apex/*/lib64`, environment variables like `ANDROID_ART_ROOT` and
+   `ANDROID_TZDATA_ROOT`, and `/linkerconfig/apex.libraries.config.txt`.
+3. `userfaultfd`, which the boot image is compiled for: without it ART takes another garbage collector, and then neither the image
+   nor its compiled code. Two mappings of one `memfd` that have the same memory at once, see the last entry of `unidbg-api`:
+   without that the JIT aborts, which `-Xusejit:false` avoids.
+4. An API as short as that of `AndroidApp`: call a method of Java by its name, have a method of Java replaced by one of the host,
+   and arguments and results as objects of the host.
+5. The rest of the framework's native methods, and an `Application` with a `Context`, a `LoadedApk` and the class loader of the APK,
+   made without `ActivityThread.main`.
+6. What an app asks the system for: package manager, settings, telephony and so on are services behind Binder, which there is
+   none of. A proxy for each interface in `ServiceManager.sCache`, made by a small dex file of the project, that asks the harness
+   for the answer is shorter than a driver for Binder. This is what one has to fill in for an app then, and it has no end.
+
+The first four make it useful for classes that need no `Context`. 64-bit code only.
+
 ## unidbg-ios
 
 ### System calls, 64-bit
@@ -135,15 +177,21 @@ take out what gets done, and add what a change leaves open.
 - What is told about a volume, such as how much of it is free, is that of an iPhone 5s and never changes.
 - `/var`, `/etc` and `/tmp` are directories, where a device has links to those in `/private`. A file is found under both names,
   but `lstat` tells of no link, `realpath` and `F_GETPATH` keep `/var`, and a list of `/private/var` misses what is in `/var`.
-- A signal without a handler does not end or stop the process, `SIGPIPE` neither: the log warns of it. Only `SIGABRT` ends the call.
+- A signal without a handler does not end or stop the first process, `SIGPIPE` neither: the log warns of it. Only `SIGABRT` ends the
+  call.
 - A fault goes to the handler of the signal only: `task_set_exception_ports` succeeds without an effect, so a crash reporter
   that waits for Mach exceptions hears of none.
 - Of the system calls since iOS 8 there are those with a path that is relative to a directory (`openat` to `setattrlistat`),
   `ulock_wait`, `ulock_wake`, `thread_selfusage`, `preadv`, `pwritev`, `getentropy`, `renameatx_np`, `sysctlbyname`,
   `kevent_qos`, `kevent_id` and `persona`. What else a program calls without a function of the library fails with `ENOSYS`, such as
   `clonefileat` and `os_fault_with_payload`, and the log warns of it.
-- There is only one process, which can neither make another nor become one: `fork` and `posix_spawn` fail with `EPERM`, or with
-  `ENOSYS` when the process is not in a sandbox.
+- No program is run by another one: `posix_spawn` and `execve` fail with `EPERM`, or with `ENOSYS` when the process is not in a
+  sandbox. Outside of it `fork` and `vfork` make a child.
+- A child has ports and services of its own, so no message gets from one process to another, and `notify_post` neither. It also has
+  the memory that is mapped with `VM_INHERIT_NONE`. A signal that stops a process does not stop a child. Of the calls about another
+  process `kill`, `waitid`, those of groups and sessions, `kevent` and `sysctl` work: `task_name_for_pid`, `getpriority` and
+  `setpriority` fail.
+- With a firmware each turn of a process compares all memory that is writable, which is the data of all libraries of the system.
 - What `setrlimit`, `setpriority` and `setiopolicy_np` set is only told. `aio_read` and the like are done before they return.
 - `shm_open` always fails with `EACCES`, and the semaphores of `sem_open` last as long as the emulator.
 

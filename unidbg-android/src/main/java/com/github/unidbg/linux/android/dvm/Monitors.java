@@ -31,6 +31,10 @@ final class Monitors {
             this.thread = thread;
         }
         @Override
+        public boolean mayDispatch() {
+            return canDispatch();
+        }
+        @Override
         public boolean canDispatch() {
             return !monitors.containsKey(object);
         }

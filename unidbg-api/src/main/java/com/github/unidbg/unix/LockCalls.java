@@ -5,6 +5,7 @@ import com.github.unidbg.file.AbstractFileIO;
 import com.github.unidbg.file.BaseInode;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.NewFileIO;
+import com.github.unidbg.thread.GuestProcess;
 import com.github.unidbg.unix.file.FileLocks;
 import com.github.unidbg.unix.file.FileLocks.Lock;
 import com.github.unidbg.unix.struct.LockLayout;
@@ -13,7 +14,7 @@ import com.sun.jna.Pointer;
 
 /**
  * The calls that lock files. A lock of flock and one of F_OFD_SETLK are of the open file: another descriptor of the process has
- * them too when it comes from dup, and is kept out when it does not. One of F_SETLK is of the process, of which there is only one.
+ * them too when it comes from dup, and is kept out when it does not. One of F_SETLK is of the process.
  */
 public abstract class LockCalls<T extends NewFileIO> {
 
@@ -29,11 +30,6 @@ public abstract class LockCalls<T extends NewFileIO> {
     private static final int O_WRONLY = 1;
     private static final int O_ACCMODE = 3;
 
-    /**
-     * Who has the locks of F_SETLK.
-     */
-    protected final Object process = this;
-
     protected final Emulator<T> emulator;
     private final BlockingSyscallHandler<T> handler;
     /**
@@ -47,12 +43,19 @@ public abstract class LockCalls<T extends NewFileIO> {
     }
 
     /**
+     * @return who has the locks of F_SETLK
+     */
+    protected final GuestProcess getProcess() {
+        return emulator.getThreadDispatcher().getProcesses().getCurrent();
+    }
+
+    /**
      * A descriptor of a file is closed, with which the process loses the locks that it has on the file.
      */
     public final void onDescriptorClosed(T file) {
         BaseInode inode = file.getInode(emulator);
         if (inode != null) {
-            locks.remove(inode, process);
+            locks.remove(inode, getProcess());
         }
     }
 
@@ -149,7 +152,7 @@ public abstract class LockCalls<T extends NewFileIO> {
             if (conflict == null) {
                 layout.setUnlocked(flock);
             } else {
-                layout.setLock(flock, conflict.isExclusive(), conflict.getStart(), conflict.getLength(), conflict.getOwner() == process ? emulator.getPid() : -1);
+                layout.setLock(flock, conflict.isExclusive(), conflict.getStart(), conflict.getLength(), conflict.getOwner() instanceof GuestProcess ? ((GuestProcess) conflict.getOwner()).getPid() : -1);
             }
             return 0;
         });

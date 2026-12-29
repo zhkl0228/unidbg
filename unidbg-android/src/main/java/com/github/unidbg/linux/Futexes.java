@@ -3,9 +3,11 @@ package com.github.unidbg.linux;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.linux.thread.FutexLockWaiter;
 import com.github.unidbg.linux.thread.FutexWaiter;
+import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.thread.Waiter;
+import com.github.unidbg.unix.MappedMemory;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.struct.TimeSpec;
 import com.github.unidbg.unix.syscall.Arguments;
@@ -25,6 +27,7 @@ final class Futexes {
     private static final Logger log = LoggerFactory.getLogger(Futexes.class);
 
     private static final int FUTEX_CMD_MASK = 0x7f;
+    private static final int FUTEX_PRIVATE_FLAG = 0x80;
     private static final int FUTEX_CLOCK_REALTIME = 0x100;
     private static final int FUTEX_WAIT = 0;
     private static final int FUTEX_WAKE = 1;
@@ -58,32 +61,34 @@ final class Futexes {
         int op = arguments.getInt(1);
         int val = arguments.getInt(2);
         int command = op & FUTEX_CMD_MASK;
+        boolean isPrivate = (op & FUTEX_PRIVATE_FLAG) != 0;
+        Object key = MappedMemory.getWord(emulator, UnidbgPointer.nativeValue(uaddr), !isPrivate);
         int old = uaddr.getInt(0);
         if (log.isDebugEnabled()) {
             log.debug("futex uaddr={}, op=0x{}, val=0x{}, old=0x{}, task={}, LR={}", uaddr, Integer.toHexString(op), Integer.toHexString(val), Integer.toHexString(old), (Task) emulator.get(Task.TASK_KEY), emulator.getContext().getLRPointer());
         }
         switch (command) {
             case FUTEX_WAIT:
-                return wait(emulator, uaddr, val, ALL_BITS, getTime(emulator, arguments));
+                return wait(emulator, uaddr, key, val, ALL_BITS, getTime(emulator, arguments));
             case FUTEX_WAIT_BITSET:
-                return arguments.getInt(5) == 0 ? -UnixEmulator.EINVAL : wait(emulator, uaddr, val, arguments.getInt(5), getTimeLeft(emulator, arguments, (op & FUTEX_CLOCK_REALTIME) != 0));
+                return arguments.getInt(5) == 0 ? -UnixEmulator.EINVAL : wait(emulator, uaddr, key, val, arguments.getInt(5), getTimeLeft(emulator, arguments, (op & FUTEX_CLOCK_REALTIME) != 0));
             case FUTEX_WAKE:
-                return finish(emulator, wake(emulator, uaddr, val, ALL_BITS));
+                return finish(emulator, wake(emulator, key, val, ALL_BITS));
             case FUTEX_WAKE_BITSET:
-                return arguments.getInt(5) == 0 ? -UnixEmulator.EINVAL : finish(emulator, wake(emulator, uaddr, val, arguments.getInt(5)));
+                return arguments.getInt(5) == 0 ? -UnixEmulator.EINVAL : finish(emulator, wake(emulator, key, val, arguments.getInt(5)));
             case FUTEX_CMP_REQUEUE:
-                return old != arguments.getInt(5) ? -UnixEmulator.EAGAIN : finish(emulator, requeue(emulator, uaddr, val, arguments));
+                return old != arguments.getInt(5) ? -UnixEmulator.EAGAIN : finish(emulator, requeue(emulator, key, val, arguments, isPrivate));
             case FUTEX_REQUEUE:
-                return finish(emulator, requeue(emulator, uaddr, val, arguments));
+                return finish(emulator, requeue(emulator, key, val, arguments, isPrivate));
             case FUTEX_WAKE_OP:
-                return finish(emulator, wakeWithOperation(emulator, uaddr, val, arguments));
+                return finish(emulator, wakeWithOperation(emulator, key, val, arguments, isPrivate));
             case FUTEX_LOCK_PI:
             case FUTEX_LOCK_PI2:
-                return lock(emulator, uaddr, old, () -> getTimeLeft(emulator, arguments, command == FUTEX_LOCK_PI || (op & FUTEX_CLOCK_REALTIME) != 0));
+                return lock(emulator, uaddr, key, old, () -> getTimeLeft(emulator, arguments, command == FUTEX_LOCK_PI || (op & FUTEX_CLOCK_REALTIME) != 0));
             case FUTEX_TRYLOCK_PI:
                 return tryLock(emulator, uaddr, old);
             case FUTEX_UNLOCK_PI:
-                return unlock(emulator, uaddr, old);
+                return unlock(emulator, uaddr, key, old);
             default:
                 log.warn("futex fails with ENOSYS for an operation that is not implemented: uaddr={}, op=0x{}, val=0x{}, old=0x{}, LR={}", uaddr, Integer.toHexString(op), Integer.toHexString(val), Integer.toHexString(old), emulator.getContext().getLRPointer());
                 return -UnixEmulator.ENOSYS;
@@ -109,11 +114,11 @@ final class Futexes {
     /**
      * @param nanos how long at most, null for as long as it takes
      */
-    private int wait(Emulator<?> emulator, Pointer uaddr, int val, int bits, Long nanos) {
+    private int wait(Emulator<?> emulator, Pointer uaddr, Object key, int val, int bits, Long nanos) {
         if (uaddr.getInt(0) != val) {
             return -UnixEmulator.EAGAIN;
         }
-        return AndroidSyscallHandler.waitFor(emulator, new FutexWaiter(uaddr, val, bits, nanos));
+        return AndroidSyscallHandler.waitFor(emulator, new FutexWaiter(uaddr, key, val, bits, nanos));
     }
 
     /**
@@ -128,11 +133,20 @@ final class Futexes {
         return 0;
     }
 
-    private static List<FutexWaiter> findWaiters(Emulator<?> emulator, Pointer uaddr, int bits) {
+    /**
+     * @return the threads of all processes
+     */
+    private static List<Task> getThreads(Emulator<?> emulator) {
+        List<Task> threads = emulator.getThreadDispatcher().getTaskList();
+        threads.addAll(emulator.getThreadDispatcher().getProcesses().getOtherTasks());
+        return threads;
+    }
+
+    private static List<FutexWaiter> findWaiters(Emulator<?> emulator, Object key, int bits) {
         List<FutexWaiter> waiters = new ArrayList<>();
-        for (Task task : emulator.getThreadDispatcher().getTaskList()) {
+        for (Task task : getThreads(emulator)) {
             Waiter waiter = task.getWaiter();
-            if (waiter instanceof FutexWaiter && ((FutexWaiter) waiter).isWaiting(uaddr, bits)) {
+            if (waiter instanceof FutexWaiter && ((FutexWaiter) waiter).isWaiting(key, bits)) {
                 waiters.add((FutexWaiter) waiter);
             }
         }
@@ -143,9 +157,9 @@ final class Futexes {
      * @param limit how many at most, one also for less
      * @return how many threads it woke
      */
-    private static int wake(Emulator<?> emulator, Pointer uaddr, int limit, int bits) {
+    private static int wake(Emulator<?> emulator, Object key, int limit, int bits) {
         int count = 0;
-        for (FutexWaiter waiter : findWaiters(emulator, uaddr, bits)) {
+        for (FutexWaiter waiter : findWaiters(emulator, key, bits)) {
             waiter.wakeUp();
             if (++count >= limit) {
                 break;
@@ -159,15 +173,16 @@ final class Futexes {
      *
      * @return how many both are
      */
-    private static int requeue(Emulator<?> emulator, Pointer uaddr, int wakeLimit, Arguments arguments) {
+    private static int requeue(Emulator<?> emulator, Object key, int wakeLimit, Arguments arguments, boolean isPrivate) {
         long moveLimit = arguments.getInt(3);
         Pointer other = arguments.getPointer(4);
+        Object otherKey = MappedMemory.getWord(emulator, UnidbgPointer.nativeValue(other), !isPrivate);
         int count = 0;
-        for (FutexWaiter waiter : findWaiters(emulator, uaddr, ALL_BITS)) {
+        for (FutexWaiter waiter : findWaiters(emulator, key, ALL_BITS)) {
             if (count < wakeLimit) {
                 waiter.wakeUp();
             } else if (count - Math.max(wakeLimit, 0) < moveLimit) {
-                waiter.move(other);
+                waiter.move(other, otherKey);
             } else {
                 break;
             }
@@ -181,7 +196,7 @@ final class Futexes {
     /**
      * Changes the word at another place, and wakes who waits there too when the old value was like the guest says.
      */
-    private static int wakeWithOperation(Emulator<?> emulator, Pointer uaddr, int limit, Arguments arguments) {
+    private static int wakeWithOperation(Emulator<?> emulator, Object key, int limit, Arguments arguments, boolean isPrivate) {
         Pointer other = arguments.getPointer(4);
         int encoded = arguments.getInt(5);
         int operation = encoded >>> 28, comparison = encoded >>> 24 & 0xf;
@@ -196,8 +211,8 @@ final class Futexes {
             return -UnixEmulator.ENOSYS;
         }
         other.setInt(0, changed);
-        int count = wake(emulator, uaddr, limit, ALL_BITS);
-        return wakesOthers ? count + wake(emulator, other, arguments.getInt(3), ALL_BITS) : count;
+        int count = wake(emulator, key, limit, ALL_BITS);
+        return wakesOthers ? count + wake(emulator, MappedMemory.getWord(emulator, UnidbgPointer.nativeValue(other), !isPrivate), arguments.getInt(3), ALL_BITS) : count;
     }
 
     /**
@@ -246,17 +261,17 @@ final class Futexes {
         Long get();
     }
 
-    private static int lock(Emulator<?> emulator, Pointer uaddr, int old, TimeLimit limit) {
+    private static int lock(Emulator<?> emulator, Pointer uaddr, Object key, int old, TimeLimit limit) {
         int result = tryLock(emulator, uaddr, old);
         if (result != -UnixEmulator.EAGAIN) {
             return result;
         }
         int owner = old & FUTEX_TID_MASK;
-        if (emulator.getThreadDispatcher().getTask(owner) == null) {
+        if (getThreads(emulator).stream().noneMatch(task -> !task.isFinish() && task.getId() == owner)) {
             return -UnixEmulator.ESRCH;
         }
         uaddr.setInt(0, old | FUTEX_WAITERS);
-        return AndroidSyscallHandler.waitFor(emulator, new FutexLockWaiter(uaddr, limit.get()));
+        return AndroidSyscallHandler.waitFor(emulator, new FutexLockWaiter(key, limit.get()));
     }
 
     /**
@@ -275,14 +290,14 @@ final class Futexes {
     /**
      * Hands the lock over to the first thread that waits for it.
      */
-    private int unlock(Emulator<?> emulator, Pointer uaddr, int old) {
+    private int unlock(Emulator<?> emulator, Pointer uaddr, Object key, int old) {
         if ((old & FUTEX_TID_MASK) != AndroidSyscallHandler.getCurrentThreadId(emulator)) {
             return -UnixEmulator.EPERM;
         }
-        Predicate<Task> waits = task -> task.getWaiter() instanceof FutexLockWaiter && ((FutexLockWaiter) task.getWaiter()).isWaiting(uaddr);
+        Predicate<Task> waits = task -> task.getWaiter() instanceof FutexLockWaiter && ((FutexLockWaiter) task.getWaiter()).isWaiting(key);
         Task next = null;
         int count = 0;
-        for (Task task : emulator.getThreadDispatcher().getTaskList()) {
+        for (Task task : getThreads(emulator)) {
             if (waits.test(task)) {
                 next = next == null ? task : next;
                 count++;

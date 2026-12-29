@@ -848,6 +848,32 @@ API int memory_at_addresses() {
   return 0;
 }
 
+static int are_registered(mach_port_t first, mach_port_t second) {
+  mach_port_array_t ports = NULL;
+  mach_msg_type_number_t count = 0;
+  SUCCESS(mach_ports_lookup(SELF, &ports, &count));
+  CHECK(count == 3 && ports[0] == first && ports[1] == second && ports[2] == MACH_PORT_NULL);
+  SUCCESS(vm_deallocate(SELF, (vm_address_t) ports, count * sizeof(*ports)));
+  return 0;
+}
+
+// The ports that are left for a child, of which there is place for three
+API int registered_ports() {
+  mach_port_t a = new_send_port(), b = new_send_port(), ports[] = {a, b, MACH_PORT_NULL, a};
+  SUCCESS(mach_ports_register(SELF, ports, 1));
+  CHECK(refs_of(a, SEND) == 1 && are_registered(a, MACH_PORT_NULL) == 0 && refs_of(a, SEND) == 2);
+  SUCCESS(mach_ports_register(SELF, ports, 3));
+  CHECK(are_registered(a, b) == 0 && refs_of(a, SEND) == 3 && refs_of(b, SEND) == 2);
+  CHECK(mach_ports_register(SELF, ports, 4) == KERN_INVALID_ARGUMENT);
+  CHECK(are_registered(a, b) == 0 && refs_of(a, SEND) == 4);
+  destroy_port(a);
+  CHECK(are_registered(MACH_PORT_DEAD, b) == 0);
+  SUCCESS(mach_ports_register(SELF, ports, 0));
+  CHECK(are_registered(MACH_PORT_NULL, MACH_PORT_NULL) == 0);
+  destroy_port(b);
+  return 0;
+}
+
 // realloc asks for the memory behind a large block, and moves the block when it cannot have all of it
 API int memory_of_large_blocks() {
   vm_size_t page = vm_page_size, size = 64 * page;

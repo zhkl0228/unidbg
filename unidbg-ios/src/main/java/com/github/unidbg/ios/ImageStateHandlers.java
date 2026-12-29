@@ -57,6 +57,29 @@ final class ImageStateHandlers {
     }
 
     /**
+     * @return gives this back what the current process has now
+     */
+    Runnable save() {
+        Runnable bound = save(boundHandlers), initialized = save(initializedHandlers);
+        Set<MachOModule> modules = new HashSet<>(this.bound);
+        return () -> {
+            bound.run();
+            initialized.run();
+            this.bound.clear();
+            this.bound.addAll(modules);
+        };
+    }
+
+    private static Runnable save(Map<UnidbgPointer, Set<MachOModule>> handlers) {
+        Map<UnidbgPointer, Set<MachOModule>> copy = new LinkedHashMap<>();
+        handlers.forEach((handler, known) -> copy.put(handler, new HashSet<>(known)));
+        return () -> {
+            handlers.clear();
+            handlers.putAll(copy);
+        };
+    }
+
+    /**
      * @param batch  whether one call may be for several images
      * @param loaded each after those it needs
      * @return the calls for the images that are there already

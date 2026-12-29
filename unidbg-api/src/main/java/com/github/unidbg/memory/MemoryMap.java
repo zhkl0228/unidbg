@@ -63,7 +63,7 @@ public class MemoryMap implements Serializable {
         this.offset = offset;
         this.shared = shared;
         this.name = name;
-        this.charged = charged || !shared && (prot & UnicornConst.UC_PROT_WRITE) != 0;
+        this.charged = charged || !shared && isWritable();
     }
 
     public static MemoryMap ofFile(long base, long size, int prot, MappedFile file, long offset, boolean shared) {
@@ -97,6 +97,10 @@ public class MemoryMap implements Serializable {
      */
     public MemoryMap named(String name) {
         return new MemoryMap(base, size, prot, anonymous, reserved, file, offset, shared, name, charged);
+    }
+
+    public boolean isWritable() {
+        return (prot & UnicornConst.UC_PROT_WRITE) != 0;
     }
 
     @Override

@@ -19,6 +19,11 @@ public class MachPortTest extends AbstractNativeTest {
     }
 
     @Test
+    public void registered() throws IOException {
+        check("registered_ports");
+    }
+
+    @Test
     public void sets() throws IOException {
         check("port_sets");
     }

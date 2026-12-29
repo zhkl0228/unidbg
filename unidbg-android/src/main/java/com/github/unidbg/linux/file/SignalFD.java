@@ -10,16 +10,21 @@ import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 
+import java.util.function.Supplier;
+
 /**
  * The signals of a set that wait for the thread that reads this or for any. The guest blocks them, so that they wait.
  */
 public class SignalFD extends BaseAndroidFileIO {
 
     private final Emulator<?> emulator;
-    private final Signals signals;
+    private final Supplier<Signals> signals;
     private long mask;
 
-    public SignalFD(Emulator<?> emulator, Signals signals, long mask, int flags) {
+    /**
+     * @param signals gives those of the process that uses this
+     */
+    public SignalFD(Emulator<?> emulator, Supplier<Signals> signals, long mask, int flags) {
         super(IOConstants.O_RDWR | flags);
         this.emulator = emulator;
         this.signals = signals;
@@ -36,7 +41,7 @@ public class SignalFD extends BaseAndroidFileIO {
 
     @Override
     public boolean canRead() {
-        return (signals.getPendingMask(getThread()) & mask) != 0;
+        return (signals.get().getPendingMask(getThread()) & mask) != 0;
     }
 
     @Override
@@ -46,7 +51,7 @@ public class SignalFD extends BaseAndroidFileIO {
 
     @Override
     public long getTotalInput() {
-        return signals.getTotalPending();
+        return signals.get().getTotalPending();
     }
 
     @Override
@@ -58,7 +63,7 @@ public class SignalFD extends BaseAndroidFileIO {
     public int read(Backend backend, Pointer buffer, int count) {
         int size = 0;
         while (size + Signals.SIGINFO_SIZE <= count && canRead()) {
-            byte[] info = signals.toFileInfo(signals.take(getThread(), mask));
+            byte[] info = signals.get().toFileInfo(signals.get().take(getThread(), mask));
             buffer.write(size, info, 0, info.length);
             size += info.length;
         }

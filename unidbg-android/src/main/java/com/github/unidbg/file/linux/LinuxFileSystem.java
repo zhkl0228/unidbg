@@ -19,7 +19,6 @@ import com.github.unidbg.linux.file.Stdin;
 import com.github.unidbg.linux.file.Stdout;
 import com.github.unidbg.linux.file.ThreadNameFileIO;
 import com.github.unidbg.linux.syscall.Credentials;
-import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
 import org.apache.commons.io.FileUtils;
@@ -28,7 +27,6 @@ import java.io.File;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.stream.IntStream;
 
 public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implements FileSystem<AndroidFileIO>, IOConstants {
 
@@ -215,8 +213,7 @@ public class LinuxFileSystem extends BaseFileSystem<AndroidFileIO, Inode> implem
             return -1;
         }
         String id = path.substring(TASKS.length(), end);
-        IntStream threads = IntStream.concat(IntStream.of(emulator.getPid()), emulator.getThreadDispatcher().getTaskList().stream().filter(task -> !task.isFinish()).mapToInt(Task::getId));
-        return threads.filter(tid -> id.equals(Integer.toString(tid))).findFirst().orElse(-1);
+        return AndroidSyscallHandler.getThreadIds(emulator).filter(tid -> id.equals(Integer.toString(tid))).findFirst().orElse(-1);
     }
 
     /**

@@ -84,6 +84,9 @@ import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
 import com.github.unidbg.spi.SyscallHandler;
+import com.github.unidbg.thread.ForkedTask;
+import com.github.unidbg.thread.GuestProcess;
+import com.github.unidbg.thread.GuestProcesses;
 import com.github.unidbg.thread.MainTask;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
@@ -105,6 +108,10 @@ import com.github.unidbg.unix.thread.MaskedPollWaiter;
 import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
+import java.util.function.Predicate;
+import java.util.stream.IntStream;
+import java.util.HashSet;
+import java.util.Set;
 import net.dongliu.apk.parser.utils.Pair;
 import org.apache.commons.io.IOUtils;
 import org.slf4j.Logger;
@@ -144,7 +151,11 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     private static final Logger log = LoggerFactory.getLogger(AndroidSyscallHandler.class);
 
     private static final int CLONE_VM = 0x100;
+    private static final int CLONE_FS = 0x200;
+    private static final int CLONE_FILES = 0x400;
+    private static final int CLONE_SIGHAND = 0x800;
     private static final int CLONE_VFORK = 0x4000;
+    private static final int CLONE_THREAD = 0x10000;
     private static final int CLONE_SETTLS = 0x80000;
     private static final int CLONE_PARENT_SETTID = 0x100000;
     private static final int CLONE_CHILD_CLEARTID = 0x200000;
@@ -451,7 +462,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return -UnixEmulator.EINVAL;
         }
         if (fd == -1) {
-            return openFile(emulator, new SignalFD(emulator, getSignals(emulator), mask, flags), "signalfd(0x" + Long.toHexString(mask) + ")", flags);
+            return openFile(emulator, new SignalFD(emulator, () -> getSignals(emulator), mask, flags), "signalfd(0x" + Long.toHexString(mask) + ")", flags);
         }
         AndroidFileIO file = fdMap.get(fd);
         if (!(file instanceof SignalFD)) {
@@ -487,7 +498,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         watches.addTo(syscalls);
         syscalls.put("clock_getres", this::clock_getres);
         syscalls.put("epoll_pwait2", this::epoll_pwait2);
-        syscalls.put("tkill", (emulator, arguments) -> sendToThread(emulator, arguments.getInt(0), arguments.getInt(1), null));
+        syscalls.put("tkill", (emulator, arguments) -> tkill(emulator, arguments.getInt(0), arguments.getInt(1)));
         syscalls.put("rt_tgsigqueueinfo", this::rt_tgsigqueueinfo);
     }
 
@@ -783,19 +794,19 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     /**
-     * Sends a signal to the process with the pid, which for the guest is the only one there is.
+     * Sends a signal to a process.
+     *
+     * @param pid 0 for the group of the current one, -1 for all but that one, and less for a group
      */
     private int sendToProcess(Emulator<?> emulator, int pid, int sig, SignalInfo info) {
         if (sig < 0 || sig > 64) {
             return -UnixEmulator.EINVAL;
         }
-        if (pid != emulator.getPid() && pid != 0) {
-            return pid == processIds.getParent() ? -UnixEmulator.EPERM : -UnixEmulator.ESRCH;
-        }
-        if (sig == 0) { // only checks that the process is there
-            return 0;
-        }
-        return handleSignal(getSignals(emulator).sendToProcess(info));
+        return sendToProcesses(emulator, processIds, pid, false, sig == 0 ? null : () -> getSignals(emulator).sendToProcess(info));
+    }
+
+    private static GuestProcesses getProcesses(Emulator<?> emulator) {
+        return emulator.getThreadDispatcher().getProcesses();
     }
 
     protected int setitimer(Emulator<?> emulator) {
@@ -932,16 +943,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     public void onDispatch(Emulator<?> emulator) {
         Task main = emulator.getThreadDispatcher().getTask(0);
         if (main == null || main.isContextSaved()) {
-            expireTimers(emulator);
+            expireTimers();
         }
-    }
-
-    /**
-     * A child runs on without the other threads, which are those of its parent.
-     */
-    @Override
-    public boolean isPreemptible(Emulator<?> emulator) {
-        return !childProcesses.isChild(emulator);
     }
 
     @Override
@@ -950,12 +953,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     /**
-     * A child runs as the thread of its parent, which gets its signals once the child has ended.
-     *
      * @return whether a signal was sent
      */
-    private boolean expireTimers(Emulator<?> emulator) {
-        return signals != null && !childProcesses.isChild(emulator) && signals.getTimers().expire();
+    private boolean expireTimers() {
+        return signals != null && signals.getTimers().expire();
     }
 
     /**
@@ -963,7 +964,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      * that get one run first.
      */
     private void handleTimers(Emulator<?> emulator) {
-        if (expireTimers(emulator)) {
+        if (expireTimers()) {
             emulator.getBackend().emu_stop();
             throw new ThreadContextSwitchException();
         }
@@ -1005,9 +1006,17 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return FileResult.success(new DirectoryFileIO(oflags, pathname, list.toArray(new DirectoryFileIO.DirectoryEntry[0])));
     }
 
+    /**
+     * @return the ids of the threads of the current process, that of the main thread first
+     */
+    public static IntStream getThreadIds(Emulator<?> emulator) {
+        return IntStream.concat(IntStream.of(emulator.getPid()), emulator.getThreadDispatcher().getTaskList().stream().filter(task -> !task.isFinish()).mapToInt(Task::getId)).distinct();
+    }
+
     @Override
     protected FileResult<AndroidFileIO> createTaskDir(Emulator<AndroidFileIO> emulator, int oflags, String pathname) {
-        return FileResult.success(new DirectoryFileIO(oflags, pathname, new DirectoryFileIO.DirectoryEntry(false, Integer.toString(emulator.getPid()))));
+        return FileResult.success(new DirectoryFileIO(oflags, pathname, getThreadIds(emulator)
+                .mapToObj(tid -> new DirectoryFileIO.DirectoryEntry(false, Integer.toString(tid))).toArray(DirectoryFileIO.DirectoryEntry[]::new)));
     }
 
     protected int fstatfs64(Emulator<AndroidFileIO> emulator, int fd, Pointer buf) {
@@ -1289,6 +1298,10 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      * @return null when the path is no link
      */
     private String readlink(Emulator<AndroidFileIO> emulator, String path) {
+        GuestProcess other = findOtherProcess(emulator, path);
+        if (other != null) {
+            return getProcesses(emulator).ask(other, () -> readlink(emulator, path));
+        }
         int fd = parseProcFd(path, emulator.getPid());
         if (fd >= 0) {
             AndroidFileIO file = fdMap.get(fd);
@@ -1502,28 +1515,17 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         return ret;
     }
 
-    /**
-     * @return whether it was a child that exits, whose parent goes on
-     */
-    private boolean isExitOfChild(Emulator<?> emulator, int status) {
-        if (!childProcesses.isChild(emulator)) {
-            return false;
-        }
-        int pid = exitChild(emulator, status);
-        emulator.getBackend().reg_write(emulator.is32Bit() ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, pid);
-        return true;
-    }
-
     protected void exit(Emulator<AndroidFileIO> emulator) {
         RegisterContext context = emulator.getContext();
         int status = context.getIntArg(0);
-        if (isExitOfChild(emulator, status)) {
-            return;
-        }
         Task task = emulator.get(Task.TASK_KEY);
         if (task instanceof ThreadTask) {
             ThreadTask threadTask = (ThreadTask) task;
             threadTask.setExitStatus(status);
+            throw new ThreadContextSwitchException().setReturnValue(0);
+        }
+        if (task instanceof ForkedTask) {
+            ((ForkedTask) task).setExitStatus(status);
             throw new ThreadContextSwitchException().setReturnValue(0);
         }
         getSignals(emulator).getTimers().clear();
@@ -1617,7 +1619,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         if (log.isDebugEnabled()) {
             log.debug("tgkill tgid={}, tid={}, sig={}", tgid, tid, sig);
         }
-        return tgid == emulator.getPid() ? sendToThread(emulator, tid, sig, null) : tgid <= 0 ? -UnixEmulator.EINVAL : -UnixEmulator.ESRCH;
+        return sendToThread(emulator, tgid, tid, sig, getSignals(emulator).createInfo(sig, Signals.SI_TKILL));
     }
 
     /**
@@ -1626,28 +1628,41 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     private int rt_tgsigqueueinfo(Emulator<?> emulator, Arguments arguments) {
         int tgid = arguments.getInt(0);
         int sig = arguments.getInt(2);
-        SignalInfo info = readSignalInfo(arguments.getPointer(3), sig);
-        if (tgid != emulator.getPid()) {
-            return tgid <= 0 ? -UnixEmulator.EINVAL : -UnixEmulator.ESRCH;
-        }
-        return sendToThread(emulator, arguments.getInt(1), sig, info);
+        return sendToThread(emulator, tgid, arguments.getInt(1), sig, readSignalInfo(arguments.getPointer(3), sig));
     }
 
-    /**
-     * @param info null for the one that tkill gives a signal
-     */
-    private int sendToThread(Emulator<?> emulator, int tid, int sig, SignalInfo info) {
-        if (sig < 0 || sig > 64 || tid <= 0) {
+    private int tkill(Emulator<?> emulator, int tid, int sig) {
+        GuestProcess process = getProcesses(emulator).getRunning().stream().filter(running -> hasThread(emulator, running, tid)).findFirst().orElse(getProcesses(emulator).getCurrent());
+        return sendToThread(emulator, process.getPid(), tid, sig, getSignals(emulator).createInfo(sig, Signals.SI_TKILL));
+    }
+
+    private boolean hasThread(Emulator<?> emulator, GuestProcess process, int tid) {
+        return getProcesses(emulator).ask(process, () -> isThread(emulator, tid));
+    }
+
+    private int sendToThread(Emulator<?> emulator, int pid, int tid, int sig, SignalInfo info) {
+        if (sig < 0 || sig > 64 || tid <= 0 || pid <= 0) {
             return -UnixEmulator.EINVAL;
         }
-        if (!isThread(emulator, tid)) {
+        GuestProcess process = getProcesses(emulator).find(pid);
+        if (process == null || process.isEnded() || !hasThread(emulator, process, tid)) {
             return -UnixEmulator.ESRCH;
         }
         if (sig == 0) { // only checks that the thread is there
             return 0;
         }
-        Signals signals = getSignals(emulator);
-        return handleSignal(signals.send(signals.getThread(tid), info == null ? signals.createInfo(sig, Signals.SI_TKILL) : info));
+        if (process == getProcesses(emulator).getCurrent()) {
+            Signals signals = getSignals(emulator);
+            return handleSignal(signals.send(signals.getThread(tid), info));
+        }
+        process.post(() -> {
+            Signals signals = getSignals(emulator);
+            Task thread = signals.getThread(tid);
+            if (thread != null) { // which has ended since otherwise
+                signals.send(thread, info);
+            }
+        });
+        return 0;
     }
 
     protected int set_tid_address(Emulator<AndroidFileIO> emulator) {
@@ -1913,7 +1928,8 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
      * @param waitMillis negative to wait without a limit
      */
     final int poll(Emulator<?> emulator, Pointer fds, int nfds, long waitMillis, Pointer sigmask) {
-        return waitForFiles(emulator, () -> pollFiles(fds, nfds) > 0, () -> pollFiles(fds, nfds), waitMillis, sigmask);
+        Poll poll = new Poll(fds, nfds, this::getPollResult);
+        return waitForFiles(emulator, poll::isReady, poll::finish, waitMillis, sigmask);
     }
 
     final int epoll_create1(Emulator<?> emulator, int flags) {
@@ -2211,11 +2227,13 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     protected void exit_group(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int status = context.getIntArg(0);
-        if (isExitOfChild(emulator, status)) {
-            return;
-        }
         getSignals(emulator).getTimers().clear();
         ((AndroidElfLoader) emulator.getMemory()).onExit();
+        if (getProcesses(emulator).isChild()) {
+            log.debug("exit_group of {}, status={}", getProcesses(emulator).getCurrent(), status);
+            emulator.getThreadDispatcher().exitProcess(status);
+            return;
+        }
         if (log.isDebugEnabled()) {
             log.debug("exit with code: {}", status, new Exception("exit_group status=" + status));
         } else {
@@ -2782,14 +2800,15 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         int flags = context.getIntArg(0);
         UnidbgPointer child_stack = context.getPointerArg(1);
         Pointer pid = context.getPointerArg(2);
-        if (child_stack == null && (flags & CLONE_VFORK) != 0) {
-            return vfork(emulator);
-        }
-        if (child_stack == null || (flags & CLONE_VM) == 0) {
-            // http://androidxref.com/6.0.1_r10/xref/bionic/libc/bionic/fork.cpp#47
-            return fork.getAsInt();
-        }
         UnidbgPointer tls = context.getPointerArg(3);
+        if ((flags & CLONE_THREAD) == 0) {
+            cloneCall = new CloneCall(flags, child_stack, pid, tls, ctid);
+            try {
+                return (flags & CLONE_VM) == 0 ? fork.getAsInt() : startProcess(emulator, cloneCall);
+            } finally {
+                cloneCall = null;
+            }
+        }
         long pc = context.getPCPointer().peer;
         Module module = emulator.getMemory().findModuleByAddress(pc);
         if (module != null && "libc.so".equals(module.name)) {
@@ -2893,33 +2912,40 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         assert filename != null;
         List<String> args = readStrings(emulator, context.getPointerArg(1));
         List<String> env = readStrings(emulator, context.getPointerArg(2));
-        log.info("execve filename={}, args={}, env={}", filename.getString(0), args, env);
+        if (log.isDebugEnabled()) {
+            log.debug("execve filename={}, args={}, env={}", filename.getString(0), args, env);
+        }
         if (emulator.is32Bit() && LoggerFactory.getLogger(AbstractEmulator.class).isDebugEnabled()) {
             createBreaker(emulator).debug("execve: " + filename.getString(0));
         }
-        if (programRunner != null && childProcesses.isChild(emulator)) {
+        if (programRunner != null && getProcesses(emulator).isChild()) {
             Program program = new Program(filename.getString(0), args, env, fdMap.get(IO.FD_STDOUT), fdMap.get(IO.FD_STDERR));
             try {
                 int status = programRunner.run(emulator, program);
                 if (status != ProgramRunner.NOT_FOUND) {
-                    return exitChild(emulator, status);
+                    emulator.getThreadDispatcher().exitProcess(status);
+                    return 0;
                 }
             } catch (IOException e) {
                 throw new IllegalStateException("run " + program, e);
             }
         }
-        log.warn("No ProgramRunner ran the program that the guest starts, see AndroidSyscallHandler.setProgramRunner: filename={}, args={}, LR={}", filename.getString(0), args, context.getLRPointer());
+        String path = filename.getString(0);
+        if (missingPrograms.add(path.substring(path.lastIndexOf('/') + 1))) { // execvp looks for one in all directories of PATH
+            log.warn("The guest starts a program, which fails with ENOENT unless a ProgramRunner runs it, see AndroidSyscallHandler.setProgramRunner: filename={}, args={}, LR={}", path, args, context.getLRPointer());
+        }
         return -UnixEmulator.ENOENT;
     }
 
-    private final ChildProcesses childProcesses = new ChildProcesses(fdMap);
+    /**
+     * The names of those that the log has told of.
+     */
+    private final Set<String> missingPrograms = new HashSet<>();
 
     private ProgramRunner programRunner;
 
     /**
-     * @param programRunner gets the programs that the guest starts, each of which is not found without one. With it fork
-     *                      works too, for a child that does no more than start a program: as with vfork it runs on the
-     *                      memory of its parent, which goes on when the child calls execve or _exit.
+     * @param programRunner gets the programs that the children of the guest start, each of which is not found without one
      */
     public void setProgramRunner(ProgramRunner programRunner) {
         this.programRunner = programRunner;
@@ -2944,7 +2970,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
 
     @Override
     protected final void onDescriptorClosed(AndroidFileIO file) {
-        if (locks != null && !childProcesses.isRunning()) { // a child does not have the locks of its parent
+        if (locks != null) {
             locks.onDescriptorClosed(file);
         }
     }
@@ -2957,86 +2983,146 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
         }
     }
 
-    @Override
-    protected final boolean isUnused(AndroidFileIO file) {
-        return super.isUnused(file) && childProcesses.isUnusedByParents(file);
+    /**
+     * The arguments of a clone that makes a process.
+     */
+    private static final class CloneCall {
+
+        private static final CloneCall FORK = new CloneCall(0, null, null, null, null);
+        private static final CloneCall VFORK = new CloneCall(CLONE_VM | CLONE_VFORK, null, null, null, null);
+
+        private final int flags;
+        private final UnidbgPointer stack; // null for that of the parent
+        private final Pointer parentId;
+        private final UnidbgPointer tls;
+        private final Pointer childId;
+
+        private CloneCall(int flags, UnidbgPointer stack, Pointer parentId, UnidbgPointer tls, Pointer childId) {
+            this.flags = flags;
+            this.stack = stack;
+            this.parentId = parentId;
+            this.tls = tls;
+            this.childId = childId;
+        }
     }
 
     /**
-     * Goes on as a child on the memory of the parent, until it calls execve or _exit: then vfork returns once more, for the
-     * parent.
+     * That which calls fork of the subclass, null for the system call fork.
+     */
+    private CloneCall cloneCall;
+
+    /**
+     * Makes a child that has a copy of the memory, see {@link GuestProcesses}.
+     *
+     * @return never, the thread leaves the call to get the pid of the child
+     */
+    final int forkProcess(Emulator<?> emulator) {
+        return startProcess(emulator, cloneCall == null ? CloneCall.FORK : cloneCall);
+    }
+
+    /**
+     * The child runs on the memory of the parent, whose thread goes on once the child has ended.
      */
     protected final int vfork(Emulator<?> emulator) {
-        return startChild(emulator, false);
+        return startProcess(emulator, CloneCall.VFORK);
     }
 
-    /**
-     * fork like vfork, which only works for a child that does no more than start a program.
-     */
-    final int forkProgram(Emulator<?> emulator) {
-        return startChild(emulator, true);
-    }
-
-    final boolean hasProgramRunner() {
-        return programRunner != null;
-    }
-
-    private int startChild(Emulator<?> emulator, boolean ownStack) {
-        int pid = incrementThreadId(emulator);
+    private int startProcess(Emulator<?> emulator, CloneCall call) {
+        int pid = createThreadId(emulator);
         if (log.isDebugEnabled()) {
-            log.debug("start child pid={}, ownStack={}, LR={}", pid, ownStack, emulator.getContext().getLRPointer());
+            log.debug("start child pid={}, stack={}, flags={}, LR={}", pid, call.stack, cloneFlags(call.flags), emulator.getContext().getLRPointer());
         }
-        childProcesses.start(emulator, pid, getSignals(emulator), ownStack);
-        emulator.getThreadDispatcher().limitRun();
-        return 0;
+        if ((call.flags & (CLONE_FILES | CLONE_FS | CLONE_SIGHAND)) != 0) {
+            log.warn("The child {} has copies of what it should share with its parent: flags={}, LR={}", pid, cloneFlags(call.flags), emulator.getContext().getLRPointer());
+        }
+        scheduling.inherit(emulator, pid);
+        processOptions.inherit(emulator, pid);
+        emulator.getThreadDispatcher().fork(pid, (call.flags & CLONE_VM) != 0, (call.flags & CLONE_VFORK) != 0, child -> {
+            Backend backend = emulator.getBackend();
+            boolean is32Bit = emulator.is32Bit();
+            backend.reg_write(is32Bit ? ArmConst.UC_ARM_REG_R0 : Arm64Const.UC_ARM64_REG_X0, 0);
+            if (call.stack != null) {
+                backend.reg_write(is32Bit ? ArmConst.UC_ARM_REG_SP : Arm64Const.UC_ARM64_REG_SP, call.stack.peer);
+            }
+            if ((call.flags & CLONE_SETTLS) != 0) {
+                backend.reg_write(is32Bit ? ArmConst.UC_ARM_REG_C13_C0_3 : Arm64Const.UC_ARM64_REG_TPIDR_EL0, call.tls.peer);
+            }
+            if ((call.flags & CLONE_PARENT_SETTID) != 0) {
+                call.parentId.setInt(0, pid);
+            }
+            if ((call.flags & CLONE_CHILD_SETTID) != 0) {
+                getProcesses(emulator).writeMemory(child, UnidbgPointer.nativeValue(call.childId), ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(pid).array());
+            }
+        });
+        throw new ThreadContextSwitchException().setReturnValue(pid);
+    }
+
+    @Override
+    public final Runnable saveProcess(GuestProcess process) {
+        Signals signals = this.signals;
+        int persona = this.persona;
+        List<Runnable> states = Arrays.asList(super.saveProcess(process), credentials.save(), processOptions.save(), limits.save());
+        return () -> {
+            states.forEach(Runnable::run);
+            this.signals = signals;
+            this.persona = persona;
+        };
     }
 
     /**
-     * @return what vfork returns to the parent, that goes on
+     * A child has the handlers, but neither the signals that wait nor the timers.
      */
-    private int exitChild(Emulator<?> emulator, int status) {
-        status &= 0xff;
+    @Override
+    public final void onForked(Emulator<?> emulator, GuestProcess parent, GuestProcess child) {
+        Map<Integer, SigAction> actions = getSignals(emulator).getActions();
+        actions.replaceAll((signum, action) -> action.copy(emulator));
+        signals = new Signals(emulator);
+        signals.setActions(actions);
+        processOptions.onForked();
+        processIds.addChild(parent, child);
+    }
+
+    @Override
+    public final void onProcessEnd(Emulator<?> emulator, GuestProcess child) {
+        super.onProcessEnd(emulator, child);
+        child.setUser(credentials.getUid());
+    }
+
+    /**
+     * One that ignores the signal does not have to wait for its children.
+     */
+    @Override
+    public final void onChildEnded(Emulator<?> emulator, GuestProcess child) {
         Signals signals = getSignals(emulator);
-        int pid = childProcesses.exit(emulator, status, signals, this::releaseFile);
-        emulator.getThreadDispatcher().limitRun();
-        if (log.isDebugEnabled()) {
-            log.debug("child {} exits with {}", pid, status);
+        SigAction action = signals.getAction(Signals.SIGCHLD);
+        if (action != null && action.leavesNoChildren()) {
+            getProcesses(emulator).remove(child);
         }
-        if (signals.sendToProcess(new SignalInfo(signals.createChildInfo(pid, status)))) {
-            throw new ThreadContextSwitchException().setReturnValue(pid);
-        }
-        return pid;
+        signals.sendToProcess(new SignalInfo(signals.createChildInfo(child)));
     }
 
-    /**
-     * Children have ended already when their parent goes on.
-     */
+    private static final int WAIT_OPTIONS = 0xe000000b; // WNOHANG, WUNTRACED, WCONTINUED, __WNOTHREAD, __WALL and __WCLONE
+
     protected int wait4(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
         int pid = context.getIntArg(0);
         Pointer wstatus = context.getPointerArg(1);
         int options = context.getIntArg(2);
         Pointer rusage = context.getPointerArg(3);
-        int child = pid < -1 ? findExitedOfGroup(-pid) : childProcesses.findExited(pid);
         if (log.isDebugEnabled()) {
-            log.debug("wait4 pid={}, wstatus={}, options=0x{}, rusage={}, child={}", pid, wstatus, Integer.toHexString(options), rusage, child);
+            log.debug("wait4 pid={}, wstatus={}, options=0x{}, rusage={}, LR={}", pid, wstatus, Integer.toHexString(options), rusage, context.getLRPointer());
         }
-        if (child == 0) {
-            return -UnixEmulator.ECHILD;
+        if ((options & ~WAIT_OPTIONS) != 0) {
+            return -UnixEmulator.EINVAL;
         }
-        int status = childProcesses.takeStatus(child);
-        if (wstatus != null) {
-            wstatus.setInt(0, status << 8);
-        }
-        clearUsage(emulator, rusage);
-        return child;
-    }
-
-    /**
-     * A child is in the process group of its parent.
-     */
-    private int findExitedOfGroup(int group) {
-        return group == processIds.getGroup() ? childProcesses.findExited(0) : 0;
+        return waitForChild(emulator, processIds.select(emulator, pid), true, (options & WNOHANG) == 0, child -> {
+            getProcesses(emulator).remove(child);
+            if (wstatus != null) {
+                wstatus.setInt(0, child.getWaitStatus());
+            }
+            clearUsage(emulator, rusage);
+            return child.getPid();
+        });
     }
 
     private static void clearUsage(Emulator<?> emulator, Pointer rusage) {
@@ -3065,23 +3151,21 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
                 idtype != P_ALL && ((idtype != P_PID && idtype != P_PGID) || id <= 0)) {
             return -UnixEmulator.EINVAL;
         }
-        int child = 0;
-        if ((options & WEXITED) != 0) {
-            child = idtype == P_PGID ? findExitedOfGroup(id) : childProcesses.findExited(idtype == P_ALL ? 0 : id);
+        Predicate<GuestProcess> selected = idtype == P_ALL ? child -> true : idtype == P_PID ? child -> child.getPid() == id : processIds.isInGroup(id);
+        Signals signals = getSignals(emulator);
+        if (info != null && (options & WNOHANG) != 0) {
+            info.setMemory(0, signals.getChildInfoSize(), (byte) 0); // which it is when no child has ended
         }
-        if (child == 0) {
-            return -UnixEmulator.ECHILD;
-        }
-        int status = childProcesses.getStatus(child);
-        if ((options & WNOWAIT) == 0) {
-            childProcesses.takeStatus(child);
-        }
-        if (info != null) {
-            Signals signals = getSignals(emulator);
-            info.write(0, signals.createChildInfo(child, status), 0, signals.getChildInfoSize());
-        }
-        clearUsage(emulator, rusage);
-        return 0;
+        return waitForChild(emulator, selected, (options & WEXITED) != 0, (options & WNOHANG) == 0, child -> {
+            if ((options & WNOWAIT) == 0) {
+                getProcesses(emulator).remove(child);
+            }
+            if (info != null) {
+                info.write(0, signals.createChildInfo(child), 0, signals.getChildInfoSize());
+            }
+            clearUsage(emulator, rusage);
+            return 0;
+        });
     }
 
     protected int sigprocmask(Emulator<?> emulator) {

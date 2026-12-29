@@ -4,6 +4,8 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.memory.MemoryMap;
 
+import java.util.Arrays;
+
 /**
  * What there is of the memory that the guest names in a system call.
  */
@@ -47,6 +49,18 @@ public final class MappedMemory {
             }
         }
         return null;
+    }
+
+    /**
+     * @param shared whether threads of other processes may wait for the word as well, in memory that both have
+     * @return what the kernel knows a word by that threads wait for, the same for each address that it has
+     */
+    public static Object getWord(Emulator<?> emulator, long address, boolean shared) {
+        MemoryMap map = shared ? find(emulator, address) : null;
+        if (map == null || !map.shared) {
+            return Arrays.asList(emulator.getThreadDispatcher().getProcesses().getCurrent().getMemoryOwner(), address);
+        }
+        return Arrays.asList(map.file.getDevice(), map.file.getNumber(), map.offset + address - map.base);
     }
 
     /**

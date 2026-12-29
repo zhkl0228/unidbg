@@ -91,7 +91,7 @@ final class LinuxLocks extends LockCalls<AndroidFileIO> {
             }
             return 0; // a pipe or a socket, which nobody else can open
         }
-        Object owner = ofFile ? file : process;
+        Object owner = ofFile ? file : getProcess();
         if (asks) {
             return getLock(file, inode, owner, layout, pointer);
         }

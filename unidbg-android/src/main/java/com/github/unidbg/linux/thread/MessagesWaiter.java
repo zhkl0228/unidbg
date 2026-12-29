@@ -104,6 +104,11 @@ public class MessagesWaiter extends CallWaiter {
     }
 
     @Override
+    public boolean mayDispatch() {
+        return done || file.canRead() || file.getReceiveTimeout() > 0;
+    }
+
+    @Override
     public boolean canDispatch() {
         receive();
         if (!done && file.getReceiveTimeout() > 0 && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - waitNanos) >= file.getReceiveTimeout()) {

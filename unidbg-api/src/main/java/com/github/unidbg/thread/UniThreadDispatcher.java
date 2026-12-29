@@ -5,6 +5,7 @@ import com.github.unidbg.EndedCall;
 import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.memory.Memory;
+import com.github.unidbg.signal.AbstractSignals;
 import com.github.unidbg.signal.AlternateStack;
 import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalOps;
@@ -24,10 +25,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /**
- * Runs one thread at a time: until its code waits, or its time slice ends, see {@link #setTimeSlice(long, TimeUnit)}.
+ * Runs one thread at a time: until its code waits, or its time slice ends, see {@link #setTimeSlice(long, TimeUnit)}. The tasks are
+ * those of the current process, see {@link GuestProcesses}.
  */
 public class UniThreadDispatcher implements ThreadDispatcher {
 
@@ -37,10 +41,17 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     private final AbstractEmulator<?> emulator;
 
     private final RunLimiter runLimiter;
+    private final GuestProcesses processes;
 
     public UniThreadDispatcher(AbstractEmulator<?> emulator) {
         this.emulator = emulator;
+        this.processes = new GuestProcesses(emulator, this);
         this.runLimiter = new RunLimiter(emulator.getBackend(), emulator::isDebugging);
+    }
+
+    @Override
+    public GuestProcesses getProcesses() {
+        return processes;
     }
 
     private long timeSliceNanos = TimeUnit.MILLISECONDS.toNanos(100);
@@ -71,14 +82,14 @@ public class UniThreadDispatcher implements ThreadDispatcher {
 
     private long getRunLimit() {
         SyscallHandler<?> syscallHandler = emulator.getSyscallHandler();
-        if (timeSliceNanos == 0 || !syscallHandler.isPreemptible(emulator)) {
+        if (timeSliceNanos == 0) {
             return RunLimiter.UNLIMITED;
         }
         long nextSignal = syscallHandler.getNextSignalNanos();
         if (nextSignal >= 0) {
             return Math.min(nextSignal, timeSliceNanos);
         }
-        int others = taskList.size() - waitingTasks.size() + threadTaskList.size() - 1;
+        int others = getTaskCount() - waitingTasks.size() - 1;
         return others > 0 ? timeSliceNanos : RunLimiter.UNLIMITED;
     }
 
@@ -281,7 +292,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
             waitingTasks.remove(below);
             memory.setStackPoint(sp);
         }
-        if (below != null && exit != null) {
+        if (below != null && processes.getCurrent().exit != null) {
             remove(below);
         }
         if (main == detachedTask) {
@@ -299,11 +310,22 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     /**
      * Another thread may get the memory of one that has ended.
      */
+    private static void endWait(Waiter waiter) {
+        if (waiter != null) {
+            waiter.onThreadEnd();
+        }
+    }
+
     private void remove(Task task) {
         log.debug("Finish task={}", task);
+        if (task instanceof ForkedTask) {
+            processes.getCurrent().status = ((ForkedTask) task).getExitStatus();
+        }
+        endWait(task.getWaiter());
         task.destroy(emulator);
         taskList.remove(task);
         for (SignalTask signalTask : task.getSignalTaskList()) {
+            endWait(signalTask.getWaiter());
             signalTask.destroy(emulator);
             task.removeSignalTask(signalTask);
         }
@@ -415,7 +437,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 this.runningTask = signalTask;
                 Number ret = signalTask.callHandler(emulator);
                 countRunTime(null);
-                if (exit != null) {
+                if (processes.getCurrent().exit != null) {
                     return false;
                 }
                 log.debug("End run signalTask={}, ret={}", signalTask, ret);
@@ -423,7 +445,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 if (left != null) {
                     leaveHandler(task, signalTask, left);
                     if (ret == null) {
-                        left.saveContext(emulator);
+                        saveContext(left);
                     } else if (left == task) {
                         finish(task, ret);
                         return false;
@@ -437,7 +459,7 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                     continue;
                 }
                 if (ret == null) {
-                    signalTask.saveContext(emulator);
+                    saveContext(signalTask);
                     return false;
                 }
                 signalTask.onReturn(emulator, code);
@@ -522,9 +544,77 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     private void finish(Task task, Number ret) {
         task.setResult(emulator, ret);
         remove(task);
-        if (task.isMainThread()) {
+        if (processes.getCurrent().exit != null) { // which has stopped the code
+            return;
+        }
+        boolean fails = ret instanceof EndedCall && ((EndedCall) ret).getCause() != null;
+        if (processes.isChild() && (fails || task instanceof ForkedTask)) { // what fails ends the process there, as a kernel does
+            if (!fails) {
+                log.warn("A child returns to Java, which goes on for its parent only: {} ends, result={}", processes.getCurrent(), ret);
+            }
+            processes.getCurrent().exit = fails ? (EndedCall) ret : EndedCall.exited(0);
+        } else if (task.isMainThread()) {
             results.put(task, ret);
         }
+    }
+
+    /**
+     * What makes a child of the thread that runs, once its registers are saved. Null while no fork waits for that.
+     */
+    private Runnable fork;
+
+    private void saveContext(RunnableTask task) {
+        task.saveContext(emulator);
+        if (fork != null) {
+            Runnable fork = this.fork;
+            this.fork = null;
+            fork.run();
+        }
+    }
+
+    @Override
+    public void fork(int pid, boolean sharesMemory, boolean waits, Consumer<GuestProcess> onForked) {
+        Task forking = dispatchedTask;
+        SignalOps signalOps = getSignalOps(forking);
+        this.fork = () -> processes.start(pid, sharesMemory, child -> {
+            ForkedTask task = new ForkedTask(pid, emulator.getReturnAddress(), getThread(forking));
+            if (waits) {
+                forking.suspend();
+                child.onEnd = forking::resume;
+            }
+            mainThreadAlternateStack = signalOps.getAlternateStack();
+            mainThreadSigMaskSet = signalOps.getSigMaskSet() == null ? null : new UnixSigSet(signalOps.getSigMaskSet().getMask());
+            mainThreadSigPendingSet = null;
+            runNanos = mainThreadRunNanos = 0;
+            taskList.clear();
+            taskList.add(task);
+            threadTaskList.clear();
+            onForked.accept(child);
+            task.saveContext(emulator);
+        });
+    }
+
+    /**
+     * @return gives the dispatcher back what it has of the current process now
+     */
+    Runnable saveProcess() {
+        countRunTime(null);
+        List<Task> tasks = new ArrayList<>(taskList);
+        List<ThreadTask> threads = new ArrayList<>(threadTaskList);
+        SigSet mask = mainThreadSigMaskSet, pending = mainThreadSigPendingSet;
+        AlternateStack alternateStack = mainThreadAlternateStack;
+        long nanos = runNanos, mainThreadNanos = mainThreadRunNanos;
+        return () -> {
+            taskList.clear();
+            taskList.addAll(tasks);
+            threadTaskList.clear();
+            threadTaskList.addAll(threads);
+            mainThreadSigMaskSet = mask;
+            mainThreadSigPendingSet = pending;
+            mainThreadAlternateStack = alternateStack;
+            runNanos = nanos;
+            mainThreadRunNanos = mainThreadNanos;
+        };
     }
 
     /**
@@ -536,12 +626,22 @@ public class UniThreadDispatcher implements ThreadDispatcher {
         }
     }
 
-    private EndedCall exit;
-
     @Override
     public void exitProcess(int status) {
-        exit = EndedCall.exited(status);
-        emulator.getBackend().emu_stop();
+        endProcess(EndedCall.exited(status));
+    }
+
+    @Override
+    public void killProcess(int signal) {
+        processes.getCurrent().signal = signal;
+        endProcess(EndedCall.failed(new IllegalStateException("Signal " + signal + " ends " + processes.getCurrent())));
+    }
+
+    private void endProcess(EndedCall exit) {
+        processes.getCurrent().exit = exit;
+        if (emulator.isRunning()) {
+            emulator.getBackend().emu_stop();
+        }
     }
 
     /**
@@ -559,96 +659,202 @@ public class UniThreadDispatcher implements ThreadDispatcher {
     }
 
     /**
+     * @return whether a thread of the current process may have something to do, without the memory of the process
+     */
+    private boolean mayRun() {
+        GuestProcess process = processes.getCurrent();
+        return process.ready || process.hasEvents() || !threadTaskList.isEmpty() || emulator.getSyscallHandler().getNextSignalNanos() == 0 ||
+                isAnyReady(Waiter::mayDispatch);
+    }
+
+    /**
+     * @param ready asked for the waiter of a thread
+     */
+    private boolean isAnyReady(Predicate<Waiter> ready) {
+        for (Task task : taskList) {
+            if (!waitingTasks.contains(task) && task.getSuspensions() == 0) {
+                Waiter waiter = AbstractSignals.getWaiter(task);
+                if (waiter == null || ready.test(waiter)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * To call with the memory of the current process still loaded, once its threads had their turn.
+     */
+    private void leaveProcess() {
+        addNewThreads();
+        processes.getCurrent().ready = isAnyReady(Waiter::canDispatch); // for a word in the memory that has changed
+    }
+
+    /**
+     * Runs each task of the current process once that can run.
+     *
+     * @param main the task to return the result of, or null
+     * @return null while there is none
+     */
+    private Number runTasks(MainTask main) {
+        GuestProcess process = processes.getCurrent();
+        process.runEvents();
+        emulator.getSyscallHandler().onDispatch(emulator);
+        if (process.exit != null) {
+            removeTasks(main);
+            return process.exit;
+        }
+        for (Task task : new ArrayList<>(taskList)) { // a run that Java code of a task starts changes the list
+            if (waitingTasks.contains(task) || !taskList.contains(task)) {
+                continue;
+            }
+            if (task.isFinish()) {
+                remove(task);
+                continue;
+            }
+            if (task.getSuspensions() > 0) {
+                continue;
+            }
+            boolean interrupted = !runSignalHandlers(task);
+            if (process.exit != null) {
+                removeTasks(main);
+                return process.exit;
+            }
+            if (interrupted) {
+                if (results.containsKey(main)) { // a handler left for the rest of its code
+                    return results.remove(main);
+                }
+                continue;
+            }
+            if (task.canDispatch()) {
+                log.debug("Start dispatch task={}", task);
+                setRunning(task, task);
+
+                try {
+                    Number ret = task.dispatch(emulator);
+                    countRunTime(null);
+                    log.debug("End dispatch task={}, ret={}", task, ret);
+                    if (ret != null) {
+                        finish(task, ret);
+                    } else {
+                        saveContext(task);
+                    }
+                } catch(PopContextException e) {
+                    this.runningTask.popContext(emulator);
+                }
+                if (process.exit != null) {
+                    removeTasks(main);
+                    return process.exit;
+                }
+                if (results.containsKey(main)) {
+                    return results.remove(main);
+                }
+            } else {
+                if (log.isTraceEnabled() && task.isContextSaved()) {
+                    task.restoreContext(emulator);
+                    log.trace("Skip dispatch task={}", task);
+                    emulator.getUnwinder().unwind();
+                } else {
+                    log.debug("Skip dispatch task={}", task);
+                }
+            }
+        }
+        return null;
+    }
+
+    private void addNewThreads() {
+        Collections.reverse(threadTaskList);
+        for (Iterator<ThreadTask> iterator = threadTaskList.iterator(); iterator.hasNext(); ) {
+            taskList.add(0, iterator.next());
+            iterator.remove();
+        }
+    }
+
+    /**
+     * Gives all processes their turn but the current one.
+     */
+    private void runOtherProcesses() {
+        GuestProcess process = processes.getCurrent();
+        for (GuestProcess other : processes.getRunning()) {
+            if (other == process || other.isEnded()) {
+                continue;
+            }
+            processes.enter(other);
+            if (mayRun()) {
+                processes.loadMemory();
+                runTasks(null);
+                leaveProcess();
+            }
+            if (processes.isChild()) {
+                if (taskList.isEmpty() && other.exit == null) { // the last thread has ended without the others
+                    other.exit = EndedCall.exited(other.getStatus());
+                }
+                if (other.exit != null && taskList.isEmpty()) { // else what Java has called in it has yet to return
+                    processes.end();
+                }
+            }
+        }
+        processes.enter(process);
+    }
+
+    /**
      * @param main the task to return the result of, null to run until the timeout.
      */
     private Number run(MainTask main, long timeout, TimeUnit unit) {
         Task caller = dispatchedTask;
         RunnableTask callerRunning = runningTask;
-        exit = null;
+        GuestProcess process = processes.getCurrent();
+        if (!processes.isChild()) {
+            process.exit = null; // Java goes on with it, also after an exit
+        } else if (process.exit != null) {
+            return process.exit;
+        }
         try {
             long start = System.currentTimeMillis();
             long lastRuns = runs;
             long lastRunNanos = System.nanoTime();
             boolean longWaitTold = main == null; // then the caller has set a limit, or wants all of the threads to end
             while (true) {
-                if (taskList.isEmpty()) {
+                if (taskList.isEmpty() && (main != null || processes.isAlone())) {
                     return null; // the last thread ended in an earlier run
                 }
-                emulator.getSyscallHandler().onDispatch(emulator);
-                for (Task task : new ArrayList<>(taskList)) { // a run that Java code of a task starts changes the list
-                    if (waitingTasks.contains(task) || !taskList.contains(task)) {
-                        continue;
+                if (processes.isAlone() || mayRun()) {
+                    processes.loadMemory();
+                    Number ret = runTasks(main);
+                    if (ret != null) {
+                        return ret;
                     }
-                    if (task.isFinish()) {
-                        remove(task);
-                        continue;
-                    }
-                    if (task.getSuspensions() > 0) {
-                        continue;
-                    }
-                    boolean interrupted = !runSignalHandlers(task);
-                    if (exit != null) {
-                        removeTasks(main);
-                        return exit;
-                    }
-                    if (interrupted) {
-                        if (results.containsKey(main)) { // a handler left for the rest of its code
-                            return results.remove(main);
-                        }
-                        continue;
-                    }
-                    if (task.canDispatch()) {
-                        log.debug("Start dispatch task={}", task);
-                        setRunning(task, task);
 
-                        try {
-                            Number ret = task.dispatch(emulator);
-                            countRunTime(null);
-                            log.debug("End dispatch task={}, ret={}", task, ret);
-                            if (ret != null) {
-                                finish(task, ret);
-                            } else {
-                                task.saveContext(emulator);
-                            }
-                        } catch(PopContextException e) {
-                            this.runningTask.popContext(emulator);
-                        }
-                        if (exit != null) {
-                            removeTasks(main);
-                            return exit;
-                        }
-                        if (results.containsKey(main)) {
-                            return results.remove(main);
-                        }
+                    if (detaching && main != null && !threads.containsKey(main) && isBetweenEvents(main) && !main.canDispatch()) {
+                        detaching = false;
+                        detachedTask = main;
+                        restore(main);
+                        return 0;
+                    }
+
+                    if (processes.isAlone()) {
+                        addNewThreads();
                     } else {
-                        if (log.isTraceEnabled() && task.isContextSaved()) {
-                            task.restoreContext(emulator);
-                            log.trace("Skip dispatch task={}", task);
-                            emulator.getUnwinder().unwind();
-                        } else {
-                            log.debug("Skip dispatch task={}", task);
-                        }
+                        leaveProcess();
                     }
-                }
-
-                if (detaching && main != null && !threads.containsKey(main) && isBetweenEvents(main) && !main.canDispatch()) {
-                    detaching = false;
-                    detachedTask = main;
-                    restore(main);
-                    return 0;
-                }
-
-                Collections.reverse(threadTaskList);
-                for (Iterator<ThreadTask> iterator = threadTaskList.iterator(); iterator.hasNext(); ) {
-                    taskList.add(0, iterator.next());
-                    iterator.remove();
                 }
 
                 if (timeout > 0 && unit != null && canEnd(System.currentTimeMillis() - start - unit.toMillis(timeout))) {
                     return null;
                 }
-                if (taskList.isEmpty()) {
+                if (taskList.isEmpty() && (main != null || processes.isAlone())) {
                     return null;
+                }
+
+                if (!processes.isAlone()) {
+                    runOtherProcesses();
+                    if (process.exit != null) { // in a run that Java code of another process started
+                        removeTasks(main);
+                        return process.exit;
+                    }
+                    if (results.containsKey(main)) {
+                        return results.remove(main);
+                    }
                 }
 
                 if (runs == lastRuns) {
@@ -664,13 +870,15 @@ public class UniThreadDispatcher implements ThreadDispatcher {
                 }
             }
         } finally {
+            processes.enter(process);
+            processes.loadMemory();
             setRunning(caller, callerRunning);
         }
     }
 
     @Override
     public int getTaskCount() {
-        return taskList.size() + threadTaskList.size();
+        return taskList.size() + threadTaskList.size() + processes.getOtherTasks().size();
     }
 
     private SigSet mainThreadSigMaskSet;

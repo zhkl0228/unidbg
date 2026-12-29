@@ -7,6 +7,7 @@ import com.sun.jna.Pointer;
 
 public abstract class SigAction extends UnidbgStructure implements SignalAction {
 
+    private static final int SA_NOCLDWAIT = 0x00000002;
     private static final int SA_SIGINFO = 0x00000004;
     private static final int SA_ONSTACK = 0x08000000;
     private static final int SA_RESTART = 0x10000000;
@@ -34,11 +35,24 @@ public abstract class SigAction extends UnidbgStructure implements SignalAction 
      * @param action null for the default one
      */
     public void set(SigAction action) {
+        copy(action);
+        pack();
+    }
+
+    private void copy(SigAction action) {
         setSaHandler(action == null ? SIG_DFL : action.getSaHandler());
         setSaRestorer(action == null ? 0 : action.getSaRestorer());
         setFlags(action == null ? 0 : action.getFlags());
         setMask(action == null ? 0 : action.getMask());
-        pack();
+    }
+
+    /**
+     * @return the same for a child of the process, which changes its own
+     */
+    public final SigAction copy(Emulator<?> emulator) {
+        SigAction copy = emulator.is32Bit() ? new RtSigAction32(getPointer()) : new SigAction64(getPointer());
+        copy.copy(this);
+        return copy;
     }
 
     public abstract long getSaHandler();
@@ -77,6 +91,13 @@ public abstract class SigAction extends UnidbgStructure implements SignalAction 
 
     public boolean needSigInfo() {
         return (getFlags() & SA_SIGINFO) != 0;
+    }
+
+    /**
+     * @return whether nobody has to wait for the children that end, for the action of SIGCHLD
+     */
+    public boolean leavesNoChildren() {
+        return isIgnored() || (getFlags() & SA_NOCLDWAIT) != 0;
     }
 
     /**

@@ -308,7 +308,7 @@ xHook.refresh();
 
 ## Programs
 
-`popen`, `system`, and `vfork` with `execve` start a program, of which there is none in unidbg. The WARN `No ProgramRunner ran the program that the guest starts` tells which: `args=[sh, -c, getprop ro.serialno]` is the command of a `popen`. Give what it prints on the device (`adb shell`):
+`popen`, `system`, and `vfork` with `execve` start a program, of which there is none in unidbg. The WARN `The guest starts a program, which fails with ENOENT unless a ProgramRunner runs it` tells which, once for each program: `args=[sh, -c, getprop ro.serialno]` is the command of a `popen`. Give what it prints on the device (`adb shell`):
 
 ```java
 ((AndroidSyscallHandler) emulator.getSyscallHandler()).setProgramRunner((emu, program) -> {
@@ -321,7 +321,7 @@ xHook.refresh();
 });
 ```
 
-Without a `ProgramRunner` `fork` fails with `ENOSYS`. With one it works for a child that does no more than start a program. The parent waits until the child calls `execve` or `_exit`, so a child that watches the parent for ever hangs: override `fork` in a syscall handler of your own (next section) to return -1 then.
+`fork`, `vfork` and `clone` make a real child: with memory, registers, descriptors, signal handlers and threads of its own, that runs in turn with its parent, also after the function has returned to Java and called again. `wait4`, `kill` and `SIGCHLD` work between them. Only the first process returns to Java: when a child leaves the function that Java has called, the log warns `A child returns to Java` and the child ends. A child that watches its parent does no harm; to do without it override `fork` in a syscall handler of your own (next section) and return -1.
 
 ## Syscalls
 

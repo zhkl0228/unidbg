@@ -52,6 +52,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -1147,6 +1148,7 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
                 mMapListener.onMap(end, newEnd - end, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE);
             }
         } else if (newEnd < end) {
+            beforeChange(newEnd, end);
             backend.mem_unmap(newEnd, end - newEnd);
             if (mMapListener != null) {
                 mMapListener.onUnmap(newEnd, end - newEnd);
@@ -1185,6 +1187,28 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         }
         maps.sort((a, b) -> Long.compareUnsigned(a.base, b.base));
         return maps;
+    }
+
+    @Override
+    public List<MemoryMap> getLayout() {
+        return getMappings();
+    }
+
+    @Override
+    public Runnable saveMemory() {
+        Map<String, LinuxModule> modules = new LinkedHashMap<>(this.modules);
+        long brk = this.brk;
+        int loads = this.loads, unloads = this.unloads;
+        List<Runnable> states = new ArrayList<>(Arrays.asList(super.saveMemory(), threadLocals.save()));
+        modules.values().forEach(module -> states.add(module.saveReferenceCount()));
+        return () -> {
+            states.forEach(Runnable::run);
+            this.modules.clear();
+            this.modules.putAll(modules);
+            this.brk = brk;
+            this.loads = loads;
+            this.unloads = unloads;
+        };
     }
 
     private static final int MAP_SHARED = 0x1;

@@ -33,6 +33,19 @@ final class AllImageInfos {
         this.loader = loader;
     }
 
+    /**
+     * @return gives this back what it knows of the memory of the current process
+     */
+    Runnable save() {
+        MemoryBlock infos = this.infos, images = this.images;
+        int capacity = this.capacity;
+        return () -> {
+            this.infos = infos;
+            this.images = images;
+            this.capacity = capacity;
+        };
+    }
+
     UnidbgPointer update(Emulator<?> emulator) {
         SvcMemory svcMemory = emulator.getSvcMemory();
         List<Module> modules = loader.getLoadedModulesNoVirtual();

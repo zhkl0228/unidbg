@@ -97,6 +97,11 @@ public final class ReceiveAllWaiter extends CallWaiter {
     }
 
     @Override
+    public boolean mayDispatch() {
+        return done || socket.canRead() || socket.getReceiveTimeout() > 0;
+    }
+
+    @Override
     public boolean canDispatch() {
         receive();
         long timeout = socket.getReceiveTimeout();

@@ -39,6 +39,13 @@ final class RestartableRanges implements Mach {
         this.emulator = emulator;
     }
 
+    /**
+     * The code is that of a child too, whose threads need this as much, though macOS forgets it.
+     */
+    void inherit(RestartableRanges parent) {
+        ranges.addAll(parent.ranges);
+    }
+
     int register(ByteBuffer arguments) {
         int count = arguments.getInt();
         for (int i = 0; i < count; i++) {

@@ -36,6 +36,7 @@ public class FirmwareTest extends AbstractNativeTest {
     private static final String FIRMWARE = System.getProperty("test.firmware");
 
     private boolean entitled;
+    private boolean sandboxed = true;
     private String processName = "unidbg";
 
     public FirmwareTest() {
@@ -68,6 +69,11 @@ public class FirmwareTest extends AbstractNativeTest {
 
     private ARM64SyscallHandler createSyscallHandler(SvcMemory svcMemory) {
         ARM64SyscallHandler handler = new ARM64SyscallHandler(svcMemory) {
+            @Override
+            protected boolean isSandboxed() {
+                return sandboxed;
+            }
+
             @Override
             protected byte[] getEntitlements(Emulator<?> emulator) {
                 return entitled ? "<plist version=\"1.0\"><dict><key>com.apple.developer.networking.wifi-info</key><true/><key>com.apple.captive.private</key><true/></dict></plist>".getBytes(StandardCharsets.UTF_8) : null;
@@ -195,6 +201,17 @@ public class FirmwareTest extends AbstractNativeTest {
         if (getMajorVersion() >= 14) { // which brought UTType
             check("type_objects");
         }
+    }
+
+    /**
+     * As in {@link DarwinProcessesTest}.
+     */
+    @Test
+    public void processes() throws IOException {
+        libraryName = "libprocesses.dylib";
+        sandboxed = false;
+        check("own_memory", "talks", "crashes", "ends_by_signal", "leaves_with_exit", "signals", "shared_memory", "shared_locks", "grandchildren", "shared_files");
+        check("threads", "at_fork", "child_of_vfork", "own_ports", "events_of_child", "descriptions");
     }
 
     /**

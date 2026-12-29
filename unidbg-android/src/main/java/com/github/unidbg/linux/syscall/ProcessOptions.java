@@ -67,6 +67,27 @@ public final class ProcessOptions {
         filters.addTo(calls);
     }
 
+    /**
+     * @return gives this back what the current process has now
+     */
+    public Runnable save() {
+        Map<Integer, Integer> values = new HashMap<>(this.values);
+        long droppedCapabilities = this.droppedCapabilities;
+        return () -> {
+            this.values.clear();
+            this.values.putAll(values);
+            this.droppedCapabilities = droppedCapabilities;
+        };
+    }
+
+    /**
+     * A child of the process does not get all that this has.
+     */
+    public void onForked() {
+        values.remove(PR_SET_PDEATHSIG);
+        values.remove(PR_SET_CHILD_SUBREAPER);
+    }
+
     public SyscallFilters getFilters() {
         return filters;
     }

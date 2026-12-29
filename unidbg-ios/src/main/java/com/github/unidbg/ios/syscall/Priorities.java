@@ -42,6 +42,22 @@ public final class Priorities {
         this.processIds = processIds;
     }
 
+    /**
+     * @return gives this back what the current process has now
+     */
+    public Runnable save() {
+        int nice = this.nice;
+        Set<Integer> background = new HashSet<>(this.background);
+        Map<Integer, Integer> policies = new HashMap<>(this.policies);
+        return () -> {
+            this.nice = nice;
+            this.background.clear();
+            this.background.addAll(background);
+            this.policies.clear();
+            this.policies.putAll(policies);
+        };
+    }
+
     public void addTo(Map<String, Syscall> calls) {
         calls.put("getpriority", this::get);
         calls.put("setpriority", this::set);
@@ -59,7 +75,7 @@ public final class Priorities {
                 known = ProcessIds.isSelf(emulator, who);
                 break;
             case PRIO_PGRP:
-                known = who == 0 || who == processIds.getGroup();
+                known = who == 0 || who == processIds.getGroup(emulator);
                 break;
             case PRIO_USER:
                 known = who == 0 || who == credentials.getEffectiveUid();

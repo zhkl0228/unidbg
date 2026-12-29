@@ -6,11 +6,14 @@ import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.file.AbstractFileIO;
 import com.github.unidbg.file.FileIO;
 import com.github.unidbg.file.NewFileIO;
+import com.github.unidbg.thread.GuestProcess;
+import com.github.unidbg.thread.GuestProcesses;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.thread.Waiter;
 import com.github.unidbg.unix.file.LimitedFileIO;
 import com.github.unidbg.unix.file.StreamSocket;
+import com.github.unidbg.unix.syscall.ProcessIds;
 import com.github.unidbg.unix.thread.MaskedPollWaiter;
 import com.github.unidbg.unix.thread.PollWaiter;
 import com.github.unidbg.unix.thread.ReadWaiter;
@@ -23,12 +26,18 @@ import org.slf4j.LoggerFactory;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.List;
+import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * The system calls that wait for a file, and those for sockets. While one waits the other threads of the guest run, or it
@@ -67,6 +76,54 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     public static int waitFor(Emulator<?> emulator, Waiter waiter) {
         emulator.getThreadDispatcher().getRunningTask().setWaiter(emulator, waiter);
         throw new ThreadContextSwitchException();
+    }
+
+    /**
+     * What kill does.
+     *
+     * @param pid          as {@link ProcessIds#select} takes it
+     * @param includesSelf whether the current process is one of all
+     * @param send         sends the signal to the process that is current then, and tells whether a handler is to run. Null to only ask
+     *                     whether there is a process
+     */
+    protected static int sendToProcesses(Emulator<?> emulator, ProcessIds processIds, int pid, boolean includesSelf, BooleanSupplier send) {
+        GuestProcesses processes = emulator.getThreadDispatcher().getProcesses();
+        GuestProcess current = processes.getCurrent();
+        List<GuestProcess> receivers = processes.getAll().stream().filter(processIds.select(emulator, pid)).collect(Collectors.toList());
+        if (pid == -1 && !includesSelf) {
+            receivers.remove(current);
+        }
+        if (receivers.isEmpty()) {
+            return processIds.isStarter(pid) ? -UnixEmulator.EPERM : -UnixEmulator.ESRCH;
+        }
+        if (send == null) {
+            return 0;
+        }
+        for (GuestProcess receiver : receivers) {
+            if (receiver != current) {
+                receiver.post(send::getAsBoolean);
+            }
+        }
+        return handleSignal(receivers.contains(current) && send.getAsBoolean());
+    }
+
+    /**
+     * @param selected which children the process waits for
+     * @param ended    whether it waits for one that has ended, the others are never told of: no child stops
+     * @param onEnded  gets the child, and gives what the call returns
+     */
+    public static int waitForChild(Emulator<?> emulator, Predicate<GuestProcess> selected, boolean ended, boolean waits, ToIntFunction<GuestProcess> onEnded) {
+        GuestProcess process = emulator.getThreadDispatcher().getProcesses().getCurrent();
+        Supplier<Stream<GuestProcess>> children = () -> process.getChildren().stream().filter(selected).filter(child -> ended || !child.isEnded());
+        BooleanSupplier ready = () -> children.get().allMatch(child -> false) || children.get().anyMatch(GuestProcess::isEnded);
+        IntSupplier call = () -> {
+            Optional<GuestProcess> child = children.get().filter(GuestProcess::isEnded).findFirst();
+            return child.isPresent() ? onEnded.applyAsInt(child.get()) : -UnixEmulator.ECHILD;
+        };
+        if (ready.getAsBoolean()) {
+            return call.getAsInt();
+        }
+        return waits ? waitFor(emulator, new ReadWaiter(ready, call, 0, 0)) : 0;
     }
 
     /**
@@ -534,31 +591,53 @@ public abstract class BlockingSyscallHandler<T extends NewFileIO> extends UnixSy
     }
 
     /**
-     * Fills in what is ready of the files of a poll.
-     *
-     * @return how many of the files are
+     * The files of a poll.
      */
-    protected final int pollFiles(Pointer fds, int nfds) {
-        return pollFiles(fds, nfds, this::getPollResult);
-    }
+    protected static final class Poll {
 
-    /**
-     * @param result gives what is ready of a file, by its descriptor and what the poll asks for
-     */
-    protected static int pollFiles(Pointer fds, int nfds, IntBinaryOperator result) {
-        int count = 0;
-        for (int i = 0; i < nfds; i++) {
-            Pointer pollfd = fds.share(i * 8L);
-            int fd = pollfd.getInt(0);
-            short events = pollfd.getShort(4); // requested events
-            int revents = fd < 0 ? 0 : result.applyAsInt(fd, events);
-            log.debug("poll fd={}, events={}, revents={}", fd, events, revents);
-            pollfd.setShort(6, (short) revents); // returned events
-            if (revents != 0) {
-                count++;
+        private final Pointer fds;
+        private final int[] descriptors;
+        private final short[] events; // that the guest asks for
+        private final IntBinaryOperator result;
+
+        /**
+         * @param result gives what is ready of a file, by its descriptor and what the poll asks for
+         */
+        public Poll(Pointer fds, int nfds, IntBinaryOperator result) {
+            this.fds = fds;
+            this.descriptors = new int[nfds];
+            this.events = new short[nfds];
+            for (int i = 0; i < nfds; i++) {
+                descriptors[i] = fds.getInt(i * 8L);
+                events[i] = fds.getShort(i * 8L + 4);
             }
+            this.result = result;
         }
-        return count;
+
+        private short getReady(int index) {
+            int fd = descriptors[index];
+            return fd < 0 ? 0 : (short) result.applyAsInt(fd, events[index]);
+        }
+
+        public boolean isReady() {
+            return IntStream.range(0, descriptors.length).anyMatch(i -> getReady(i) != 0);
+        }
+
+        /**
+         * Tells the guest what is ready.
+         *
+         * @return how many of the files are
+         */
+        public int finish() {
+            int count = 0;
+            for (int i = 0; i < descriptors.length; i++) {
+                short ready = getReady(i);
+                log.debug("poll fd={}, events={}, revents={}", descriptors[i], events[i], ready);
+                fds.setShort(i * 8L + 6, ready);
+                count += ready == 0 ? 0 : 1;
+            }
+            return count;
+        }
     }
 
 }

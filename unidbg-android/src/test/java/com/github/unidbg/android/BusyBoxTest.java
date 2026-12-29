@@ -6,8 +6,8 @@ public class BusyBoxTest {
 
     public static void main(String[] args) {
         try (AndroidApp app = AndroidApp.open("unidbg-android/src/test/resources/example_binaries/busybox")) {
-            // not https, for which it forks
-            int code = app.run("wget", "http://ip-api.com/json/?lang=zh-CN", "-O", "-");
+            // Looks for openssl first, then forks a child that does TLS by itself
+            int code = app.run("wget", "https://ipinfo.io/json", "-O", "-");
             System.out.println("exit code: " + code);
         }
     }

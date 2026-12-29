@@ -55,6 +55,14 @@ public final class ResourceLimits {
         limits[RLIMIT_NOFILE] = new Limit(FIRST_FILES, UNLIMITED);
     }
 
+    /**
+     * @return gives this back what the current process has now
+     */
+    public Runnable save() {
+        Limit[] limits = this.limits.clone();
+        return () -> System.arraycopy(limits, 0, this.limits, 0, COUNT);
+    }
+
     public void addTo(Map<String, Syscall> calls) {
         calls.put("getrlimit", (emulator, arguments) -> get(arguments));
         calls.put("setrlimit", (emulator, arguments) -> set(arguments));

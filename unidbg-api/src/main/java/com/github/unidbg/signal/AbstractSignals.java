@@ -121,7 +121,7 @@ public abstract class AbstractSignals<A extends SignalAction> {
     /**
      * @return the signal that the kernel sends a thread for the fault
      */
-    protected abstract int getSignum(GuestFaultException fault);
+    public abstract int getSignum(GuestFaultException fault);
 
     /**
      * @return a task that runs the handler for the signal of a fault

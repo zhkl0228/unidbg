@@ -307,9 +307,6 @@ public class ARM32SyscallHandler extends DarwinSyscallHandler {
                 case 37:
                     returnResult(emulator, kill(emulator));
                     return;
-                case 39:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, getppid());
-                    return;
                 case 46:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, sigaction(emulator));
                     return;

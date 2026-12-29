@@ -26,6 +26,15 @@ public final class Credentials {
      */
     private static final class Ids {
         private int real, effective, saved;
+
+        private Runnable save() {
+            int real = this.real, effective = this.effective, saved = this.saved;
+            return () -> {
+                this.real = real;
+                this.effective = effective;
+                this.saved = saved;
+            };
+        }
     }
 
     private static final int KEEP = -1;
@@ -35,6 +44,21 @@ public final class Credentials {
     private final Ids user = new Ids(), group = new Ids();
     private int[] otherGroups = {}; // after the effective one
     private String login = "root";
+
+    /**
+     * @return gives this back what the current process has now
+     */
+    public Runnable save() {
+        Runnable user = this.user.save(), group = this.group.save();
+        int[] otherGroups = this.otherGroups;
+        String login = this.login;
+        return () -> {
+            user.run();
+            group.run();
+            this.otherGroups = otherGroups;
+            this.login = login;
+        };
+    }
 
     public void addTo(Map<String, Syscall> calls) {
         calls.put("getuid", (emulator, arguments) -> toResult(user.real));

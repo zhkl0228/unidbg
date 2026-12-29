@@ -148,6 +148,11 @@ public class WriteWaiter extends CallWaiter {
         }
     }
 
+    @Override
+    public boolean mayDispatch() {
+        return onEnd != null || onCount != null || canDispatch(); // these two write what they get to memory
+    }
+
     /**
      * @return false also when the handler of a SIGPIPE is to run, which it does before the call returns
      */

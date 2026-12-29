@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 /**
  * The calls of task.defs, thread_act.defs and mach_host.defs that tell of the threads of the process, and of the memory and the
@@ -86,6 +87,8 @@ public final class TaskRequests implements Mach {
     private static final int HOST_STATISTICS = 216;
     private static final int HOST_STATISTICS64 = 219;
     private static final int TASK_THREADS = 3402;
+    private static final int MACH_PORTS_REGISTER = 3403;
+    private static final int MACH_PORTS_LOOKUP = 3404;
     private static final int TASK_INFO = 3405;
     private static final int TASK_SET_INFO = 3406;
     private static final int TASK_CREATE_IDENTITY_TOKEN = 3457;
@@ -99,6 +102,7 @@ public final class TaskRequests implements Mach {
     private final Emulator<?> emulator;
     private final Source source;
     private final RestartableRanges restartableRanges;
+    private final RegisteredPorts registeredPorts = new RegisteredPorts();
     private final long startNanos = System.nanoTime();
 
     private long residentPeak;
@@ -108,6 +112,15 @@ public final class TaskRequests implements Mach {
         this.emulator = emulator;
         this.source = source;
         this.restartableRanges = new RestartableRanges(emulator);
+    }
+
+    /**
+     * @param parent    that of the process which has made this one
+     * @param toOwnPort gives the port that this process has for one of its parent, null for none
+     */
+    public void inherit(TaskRequests parent, UnaryOperator<MachPort> toOwnPort) {
+        restartableRanges.inherit(parent.restartableRanges);
+        registeredPorts.inherit(parent.registeredPorts, toOwnPort);
     }
 
     /**
@@ -124,6 +137,10 @@ public final class TaskRequests implements Mach {
                 return getHostStatistics(request);
             case TASK_THREADS:
                 return getThreads(request);
+            case MACH_PORTS_REGISTER:
+                return request.createReply(registeredPorts.register(hasSinglePorts() ? Arrays.asList(request.getRight(0), request.getRight(1), request.getRight(2)) : request.getRights(0)));
+            case MACH_PORTS_LOOKUP:
+                return registeredPorts.lookUp(request, hasSinglePorts());
             case TASK_INFO:
                 return reply(request, KERN_INVALID_ARGUMENT, getTaskInfo(request.getArgument(0), request.getArgument(1)));
             case TASK_SET_INFO:
@@ -144,6 +161,13 @@ public final class TaskRequests implements Mach {
             default:
                 return null;
         }
+    }
+
+    /**
+     * @return whether the registered ports are one by one in a message, where the older systems have an array of them
+     */
+    private boolean hasSinglePorts() {
+        return source.getKernelVersion() >= 17;
     }
 
     /**
@@ -401,14 +425,7 @@ public final class TaskRequests implements Mach {
     }
 
     private MachMessage getThreads(MachMessage request) {
-        List<PortRight> rights = new ArrayList<>();
-        getThreads().forEach(thread -> rights.add(source.getThreadPort(getThreadId(thread)).makeSend()));
-        ByteBuffer body = MachMessage.allocate(MachMessage.COUNT_SIZE + MessageDescriptor.Rights.SIZE + MachMessage.NDR_SIZE + 4);
-        body.putInt(1);
-        body.position(MachMessage.COUNT_SIZE + MessageDescriptor.Rights.SIZE);
-        MachMessage.putNdr(body).putInt(rights.size());
-        return request.createReply(true, body.array(), Collections.singletonList(
-                new MessageDescriptor.Rights(MachMessage.COUNT_SIZE, MACH_MSG_TYPE_MOVE_SEND, rights)));
+        return request.createArrayReply(getThreads().stream().map(thread -> source.getThreadPort(getThreadId(thread)).makeSend()).toArray(PortRight[]::new));
     }
 
     /**

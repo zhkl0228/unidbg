@@ -13,6 +13,7 @@ public final class SigAction implements SignalAction {
     private static final int SA_RESTART = 0x0002; /* restart system on signal return */
     private static final int SA_RESETHAND = 0x0004; /* reset to SIG_DFL when taking signal */
     private static final int SA_NODEFER = 0x0010; /* don't mask the signal we're delivering */
+    private static final int SA_NOCLDWAIT = 0x0020; /* don't keep zombies around */
     private static final int SA_SIGINFO = 0x0040; /* signal handler with SA_SIGINFO args */
     /** Has the kernel check who calls sigreturn. libsystem_platform sets it since iOS 11, and no caller of sigaction sees it. */
     private static final int SA_VALIDATE_SIGRETURN_FROM_SIGTRAMP = 0x0400;
@@ -91,6 +92,13 @@ public final class SigAction implements SignalAction {
      */
     public boolean interruptsCall() {
         return (flags & SA_RESTART) == 0;
+    }
+
+    /**
+     * @return for SIGCHLD whether the process does not want to wait for its children
+     */
+    public boolean leavesNoChildren() {
+        return isIgnored() || (flags & SA_NOCLDWAIT) != 0;
     }
 
     boolean runsOnAlternateStack() {

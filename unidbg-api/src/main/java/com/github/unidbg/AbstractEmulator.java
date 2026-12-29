@@ -36,7 +36,6 @@ import unicorn.Arm64Const;
 import unicorn.ArmConst;
 
 import java.io.*;
-import java.lang.management.ManagementFactory;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
@@ -63,10 +62,6 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
     public static final long DEFAULT_TIMEOUT = 0;
 
     protected final Backend backend;
-
-    private static final int INIT_PID = 1; // of init or launchd, which the guest is not
-
-    private final int pid;
 
     protected long timeout = DEFAULT_TIMEOUT;
 
@@ -96,10 +91,6 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         this.backend = BackendFactory.createBackend(this, is64Bit, backendFactories);
         this.processName = processName == null ? "unidbg" : processName;
         this.registerContext = createRegisterContext(backend);
-
-        String name = ManagementFactory.getRuntimeMXBean().getName();
-        int pid = Integer.parseInt(name.split("@")[0]) & 0x7fff;
-        this.pid = pid > INIT_PID ? pid : pid + 1000; // Java itself often is the first process of a container
 
         this.svcMemory = new ARMSvcMemory(svcBase, svcSize, this);
         this.threadDispatcher = createThreadDispatcher();
@@ -206,7 +197,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
 
     @Override
     public int getPid() {
-        return pid;
+        return threadDispatcher.getProcesses().getCurrent().getPid();
     }
 
     @Override
@@ -589,6 +580,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
                 debugger = null;
             }
 
+            threadDispatcher.getProcesses().close();
             closeInternal();
             disassembleCache.clear();
 

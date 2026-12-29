@@ -35,6 +35,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -117,6 +118,43 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
     @Override
     public Collection<MemoryMap> getMemoryMap() {
         return memoryMap.values();
+    }
+
+    /**
+     * @return what the current process has mapped, also what the guest did not map itself, sorted by address. Not what belongs to Java
+     */
+    public List<MemoryMap> getLayout() {
+        List<MemoryMap> layout = new ArrayList<>(memoryMap.values());
+        layout.add(new MemoryMap(STACK_BASE - stackSize, stackSize, UnicornConst.UC_PROT_READ | UnicornConst.UC_PROT_WRITE));
+        layout.sort(Comparator.comparingLong(map -> map.base));
+        return layout;
+    }
+
+    /**
+     * Called when a process with other memory is to be current than now, or when the current one makes a child, which gets a copy.
+     *
+     * @return gives the loader back what it knows of the memory of the current process
+     */
+    public Runnable saveMemory() {
+        Map<Long, MemoryMap> maps = new TreeMap<>(memoryMap);
+        Boolean[] threadStacks = threadStackMap.clone();
+        long mmapBaseAddress = this.mmapBaseAddress, sp = this.sp;
+        Runnable files = syscallHandler.getSharedMappings().save();
+        return () -> {
+            memoryMap.clear();
+            memoryMap.putAll(maps);
+            threadStackMap = threadStacks.clone();
+            this.mmapBaseAddress = mmapBaseAddress;
+            this.sp = sp;
+            files.run();
+        };
+    }
+
+    /**
+     * Call before the current process unmaps memory, or makes some writable.
+     */
+    protected final void beforeChange(long from, long to) {
+        emulator.getThreadDispatcher().getProcesses().beforeChange(from, to);
     }
 
     @Override
@@ -260,6 +298,7 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             }
             syscallHandler.getSharedMappings().unmap(from, to);
             if (!map.reserved) {
+                beforeChange(from, to);
                 backend.mem_unmap(from, to - from);
             }
             if (mMapListener != null) {
@@ -308,6 +347,9 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             if (address < m.base + m.size && protEnd > m.base) {
                 affected.add(m);
             }
+        }
+        if ((prot & UnicornConst.UC_PROT_WRITE) != 0) {
+            beforeChange(address, protEnd);
         }
         protectMemory(address, protEnd, prot, affected);
         final int protection = prot;

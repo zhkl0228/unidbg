@@ -83,7 +83,7 @@ final class DarwinLocks extends LockCalls<DarwinFileIO> {
         if (pointer == null) {
             return -UnixEmulator.EFAULT;
         }
-        Object owner = cmd >= F_OFD_SETLK ? file : process;
+        Object owner = cmd >= F_OFD_SETLK ? file : getProcess();
         switch (cmd) {
             case F_GETLK:
             case F_OFD_GETLK:

@@ -13,6 +13,8 @@ import com.github.unidbg.ios.mach.MachMessenger;
 import com.github.unidbg.ios.mach.MessageSource;
 import com.github.unidbg.ios.mach.NotificationCenter;
 import com.github.unidbg.ios.mach.PortSpace;
+import com.github.unidbg.thread.GuestProcess;
+import com.github.unidbg.thread.GuestProcesses;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
 import org.slf4j.Logger;
@@ -62,8 +64,8 @@ class EventQueue {
     static final int EV_ERROR = 0x4000; /* error, data contains errno */
     private static final int KNOWN_FLAGS = EV_ADD | EV_DELETE | EV_ENABLE | EV_DISABLE | EV_ONESHOT | Knote.EV_CLEAR | EV_RECEIPT | EV_DISPATCH2 | EV_VANISHED | EV_SYSFLAGS;
 
-    private static final int NOTE_EXIT = 0x80000000; /* process exited */
-    private static final int NOTE_EXITSTATUS = 0x04000000; /* exit status to be returned, valid for child process only */
+    static final int NOTE_EXIT = 0x80000000; /* process exited */
+    static final int NOTE_EXITSTATUS = 0x04000000; /* exit status to be returned, valid for child process only */
     private static final int NOTE_TRACK = 0x00000001; /* follow across forks */
     private static final int NOTE_TRACKERR = 0x00000002; /* could not track child */
     private static final int NOTE_CHILD = 0x00000004; /* am a child process */
@@ -203,7 +205,7 @@ class EventQueue {
                 if (error != 0) {
                     return error;
                 }
-                note = new ProcessKnote(kev, isOwnProcess(kev));
+                note = new ProcessKnote(kev, getProcesses().find((int) kev.ident), kev.ident == emulator.getPid());
                 break;
             case EVFILT_TIMER:
                 note = new TimerKnote(kev);
@@ -280,8 +282,8 @@ class EventQueue {
         throw new UnsupportedOperationException("kev=" + kev + ", file=" + file);
     }
 
-    private boolean isOwnProcess(KEvent kev) {
-        return kev.ident == emulator.getPid();
+    private GuestProcesses getProcesses() {
+        return emulator.getThreadDispatcher().getProcesses();
     }
 
     /**
@@ -291,11 +293,12 @@ class EventQueue {
         if ((kev.fflags & (NOTE_TRACK | NOTE_TRACKERR | NOTE_CHILD)) != 0) {
             return -DarwinSyscall.ENOTSUP;
         }
-        if (!isOwnProcess(kev) && kev.ident != DarwinSyscall.LAUNCHD_PID && kev.ident != NotificationCenter.PID) {
+        GuestProcess process = getProcesses().find((int) kev.ident);
+        if (process == null ? kev.ident != DarwinSyscall.LAUNCHD_PID && kev.ident != NotificationCenter.PID : process.isEnded()) {
             return -UnixEmulator.ESRCH;
         }
         final int exitStatus = NOTE_EXIT | NOTE_EXITSTATUS; // only the parent gets it
-        return (kev.fflags & exitStatus) == exitStatus ? -UnixEmulator.EACCES : 0;
+        return (kev.fflags & exitStatus) == exitStatus && (process == null || process.getParent() != getProcesses().getCurrent()) ? -UnixEmulator.EACCES : 0;
     }
 
     /**

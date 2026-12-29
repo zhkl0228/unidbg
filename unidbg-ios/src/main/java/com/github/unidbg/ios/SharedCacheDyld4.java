@@ -7,7 +7,6 @@ import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.spi.LibraryFile;
-import com.github.unidbg.thread.Task;
 import com.sun.jna.Pointer;
 import io.kaitai.MachO;
 import keystone.Keystone;
@@ -15,6 +14,7 @@ import keystone.KeystoneArchitecture;
 import keystone.KeystoneMode;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.io.IOUtils;
+import unicorn.Arm64Const;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
@@ -443,8 +443,8 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
     private static final int PTHREAD_KEY_CREATE_THREAD_EXIT = 7, PTHREAD_SETSPECIFIC = 9;
     /** With which libpthread has _finalizeListTLV called at the end of a thread that has a value for it. */
     private UnidbgPointer key;
-    /** Those of a thread with their arguments, the main one is null. */
-    private final Map<Task, Deque<long[]>> destructors = new HashMap<>();
+    /** Those of a thread with their arguments, by the address of its data, which a thread that calls fork has in the child too. */
+    private final Map<Long, Deque<long[]>> destructors = new HashMap<>();
 
     private long[] createHelperCall(int function, long... arguments) {
         long[] call = new long[arguments.length + 2];
@@ -465,25 +465,37 @@ final class SharedCacheDyld4 extends SharedCacheDyld {
             CallingSvc.pushCalls(emulator, Collections.singletonList(createHelperCall(PTHREAD_KEY_CREATE_THREAD_EXIT, key.peer)), 0);
         });
         addCalling("__dyld__tlv_atexit", (emulator, context) -> { // void (void (*function)(void* object), void* object)
-            Task thread = getThread(emulator);
+            long thread = getThread(emulator);
             List<long[]> calls = destructors.containsKey(thread) ? Collections.emptyList() : Collections.singletonList(createHelperCall(PTHREAD_SETSPECIFIC, key.getLong(0), 1));
-            destructors.computeIfAbsent(thread, task -> new ArrayDeque<>()).push(new long[]{context.getLongArg(0), context.getLongArg(1)});
+            destructors.computeIfAbsent(thread, key -> new ArrayDeque<>()).push(new long[]{context.getLongArg(0), context.getLongArg(1)});
             CallingSvc.pushCalls(emulator, calls, 0);
         });
         addCalling("__dyld__finalizeListTLV", (emulator, context) -> callDestructors(emulator)); // void (void* list)
         addCalling("__dyld__tlv_exit", (emulator, context) -> callDestructors(emulator));
     }
 
-    private static Task getThread(Emulator<?> emulator) {
-        Task task = emulator.get(Task.TASK_KEY);
-        return task == null || task.isMainThread() ? null : task;
+    private static long getThread(Emulator<?> emulator) {
+        return emulator.getBackend().reg_read(Arm64Const.UC_ARM64_REG_TPIDRRO_EL0).longValue();
+    }
+
+    @Override
+    Runnable save() {
+        Map<Long, Deque<long[]>> destructors = new HashMap<>();
+        this.destructors.forEach((thread, functions) -> destructors.put(thread, new ArrayDeque<>(functions)));
+        Map<Long, Map<String, long[]>> sections = new HashMap<>(this.sections);
+        return () -> {
+            this.destructors.clear();
+            this.destructors.putAll(destructors);
+            this.sections.clear();
+            this.sections.putAll(sections);
+        };
     }
 
     /**
      * Calls the last one first, also one that such a call has added.
      */
     private void callDestructors(Emulator<?> emulator) {
-        Task thread = getThread(emulator);
+        long thread = getThread(emulator);
         CallingSvc.pushCalls(emulator, Collections.singletonList(createNextCall(() -> {
             Deque<long[]> functions = destructors.get(thread);
             if (functions == null || functions.isEmpty()) {

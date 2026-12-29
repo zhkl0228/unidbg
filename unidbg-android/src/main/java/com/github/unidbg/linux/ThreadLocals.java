@@ -98,6 +98,35 @@ public class ThreadLocals {
         this.threadSize = getSlotsSize();
     }
 
+    /**
+     * @return gives this back what it knows of the current process
+     */
+    Runnable save() {
+        Map<Integer, Segment> segments = new HashMap<>(this.segments);
+        Map<Long, Map<Segment, UnidbgPointer>> blocks = copy(this.blocks);
+        List<Segment> threadSegments = new ArrayList<>(this.threadSegments);
+        int lastId = this.lastId;
+        long threadSize = this.threadSize;
+        boolean starting = this.starting;
+        return () -> {
+            this.segments.clear();
+            this.segments.putAll(segments);
+            this.blocks.clear();
+            this.blocks.putAll(copy(blocks));
+            this.threadSegments.clear();
+            this.threadSegments.addAll(threadSegments);
+            this.lastId = lastId;
+            this.threadSize = threadSize;
+            this.starting = starting;
+        };
+    }
+
+    private static Map<Long, Map<Segment, UnidbgPointer>> copy(Map<Long, Map<Segment, UnidbgPointer>> blocks) {
+        Map<Long, Map<Segment, UnidbgPointer>> copy = new HashMap<>();
+        blocks.forEach((thread, map) -> copy.put(thread, new HashMap<>(map)));
+        return copy;
+    }
+
     private int getSlotsSize() {
         return SLOTS * emulator.getPointerSize();
     }

@@ -211,7 +211,8 @@ public class BionicLinker extends VirtualModule<Void> {
 
     /**
      * Called when the process ends: exit has locked a mutex, which keeps other threads from calling it too.
-     * Here the memory stays for what is called or run next, which may exit from another thread.
+     * Here the memory stays for what is called or run next, which may exit from another thread. After vfork it is that of
+     * the parent, whose next child would wait for the mutex when it exits, on a device too.
      */
     final void onExit() {
         LinuxModule libc = (LinuxModule) emulator.getMemory().findModule("libc.so");

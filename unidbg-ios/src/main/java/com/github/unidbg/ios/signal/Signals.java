@@ -9,6 +9,7 @@ import com.github.unidbg.signal.SigSet;
 import com.github.unidbg.signal.SignalContext;
 import com.github.unidbg.signal.SignalOps;
 import com.github.unidbg.signal.UnixSigSet;
+import com.github.unidbg.thread.GuestProcess;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.UnixEmulator;
 import com.sun.jna.Pointer;
@@ -17,6 +18,8 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * The signals of the process. One that is blocked waits for the thread that it was sent to, once, however often it came.
@@ -28,15 +31,18 @@ public class Signals extends AbstractSignals<SigAction> {
     private static final int SIGILL = 4;
     private static final int SIGTRAP = 5;
     public static final int SIGABRT = 6;
-    private static final int SIGKILL = 9;
+    public static final int SIGKILL = 9;
     private static final int SIGBUS = 10;
     private static final int SIGSEGV = 11;
     public static final int SIGSYS = 12;
     public static final int SIGPIPE = 13;
     private static final int SIGURG = 16;
     private static final int SIGSTOP = 17;
+    private static final int SIGTSTP = 18;
     private static final int SIGCONT = 19;
-    private static final int SIGCHLD = 20;
+    public static final int SIGCHLD = 20;
+    private static final int SIGTTIN = 21;
+    private static final int SIGTTOU = 22;
     private static final int SIGIO = 23;
     private static final int SIGWINCH = 28;
     private static final int SIGINFO = 29;
@@ -45,18 +51,24 @@ public class Signals extends AbstractSignals<SigAction> {
     private static final long NEVER_BLOCKED = bit(SIGKILL) | bit(SIGSTOP);
     private static final long IGNORED_BY_DEFAULT = bit(SIGURG) | bit(SIGCONT) | bit(SIGCHLD) | bit(SIGIO) | bit(SIGWINCH) | bit(SIGINFO);
 
+    /** What stops a process that has no handler. */
+    private static final long STOPPING = bit(SIGSTOP) | bit(SIGTSTP) | bit(SIGTTIN) | bit(SIGTTOU);
+
     /**
      * What a thread of a workqueue blocks: all but SIGILL to SIGPIPE.
      */
     public static final long WORKER_MASK = 0xffffffffL & ~(bit(SIGPIPE + 1) - bit(SIGILL) | NEVER_BLOCKED);
 
-    static final int SIGINFO_SIZE = 104;
+    public static final int SIGINFO_SIZE = 104;
     private static final int ADDRESS_OFFSET = 24;
 
     /** The si_code of the signals of a fault. */
     private static final int SEGV_ACCERR = 2;
     private static final int BUS_ADRALN = 1;
     private static final int ILL_ILLTRP = 2;
+    /** Those of the signal for a child that has ended. */
+    private static final int CLD_EXITED = 1;
+    private static final int CLD_KILLED = 2;
 
     private final Runnable abort;
 
@@ -117,43 +129,55 @@ public class Signals extends AbstractSignals<SigAction> {
     }
 
     /**
-     * Sends a signal to a thread.
+     * What came last of each signal that a thread blocks.
+     */
+    private final Map<Integer, byte[]> heldInfos = new HashMap<>();
+
+    /**
+     * Sends a signal to a thread, from the process itself.
      *
      * @return whether a handler is to run
      */
     public boolean send(Task thread, int signum) {
+        return send(thread, createInfo(signum, emulator.getPid(), 0));
+    }
+
+    private boolean send(Task thread, byte[] info) {
+        int signum = info[0];
         if (isIgnored(signum) && signum != SIGCONT) {
             return false; // also when the thread blocks it
         }
         if (isHeld(thread, signum)) {
             getPending(thread).addSigNumber(signum);
+            heldInfos.put(signum, info);
             return false;
         }
         SigAction action = getAction(signum);
         if (action == null || !action.hasHandler()) {
+            boolean ends = emulator.getThreadDispatcher().getProcesses().isChild() && (STOPPING & bit(signum)) == 0;
             if (signum == SIGABRT) {
                 abort.run();
+            } else if (ends && signum != SIGCONT) {
+                emulator.getThreadDispatcher().killProcess(signum);
             }
-            if (signum != SIGCONT) {
+            if (signum != SIGCONT && !ends) {
                 log.warn("Signal {} has no handler, on a device it ends or stops the process. It goes on, LR={}", signum, emulator.getContext().getLRPointer());
             }
             return false;
         }
-        ByteBuffer info = createInfo(signum, 0);
-        info.putInt(emulator.getPid()).putInt(0).putInt(signum); // si_pid, si_uid and si_status, getuid gives 0 too
         addHandler(thread, createHandler(signum, action, info, null));
         return true;
     }
 
-    private SignalTask createHandler(int signum, SigAction action, ByteBuffer info, GuestFaultException fault) {
+    private SignalTask createHandler(int signum, SigAction action, byte[] info, GuestFaultException fault) {
         if (action.isForOnce() && signum != SIGILL && signum != SIGTRAP) {
             setAction(signum, action.toDefault());
         }
-        return new SignalTask(signum, action, info.array(), fault, this);
+        return new SignalTask(signum, action, info, fault, this);
     }
 
     @Override
-    protected int getSignum(GuestFaultException fault) {
+    public int getSignum(GuestFaultException fault) {
         switch (fault.getKind()) {
             case UNMAPPED:
                 return SIGSEGV;
@@ -190,9 +214,9 @@ public class Signals extends AbstractSignals<SigAction> {
 
     @Override
     protected AbstractSignalTask createHandler(int signum, SigAction action, GuestFaultException fault) {
-        ByteBuffer info = createInfo(signum, getCode(fault));
+        ByteBuffer info = createBuffer(signum, getCode(fault));
         info.putLong(ADDRESS_OFFSET, fault.getAddress());
-        return createHandler(signum, action, info, fault);
+        return createHandler(signum, action, info.array(), fault);
     }
 
     @Override
@@ -246,15 +270,33 @@ public class Signals extends AbstractSignals<SigAction> {
      *
      * @return whether a handler is to run
      */
-    public boolean sendToProcess(int signum) {
-        Task receiver = findReceiver(signum);
-        return send(receiver == null ? getThreads().iterator().next() : receiver, signum);
+    public boolean sendToProcess(byte[] info) {
+        Task receiver = findReceiver(info[0]);
+        return send(receiver == null ? getThreads().iterator().next() : receiver, info);
+    }
+
+    /**
+     * @param pid of the process that sends it
+     * @param uid its user
+     * @return the siginfo of a signal that a process sends
+     */
+    public static byte[] createInfo(int signum, int pid, int uid) {
+        return createBuffer(signum, 0).putInt(pid).putInt(uid).putInt(signum).array(); // si_pid, si_uid and si_status
+    }
+
+    /**
+     * @return the siginfo of the SIGCHLD that the parent of a child gets when it has ended
+     */
+    public static byte[] createChildInfo(GuestProcess child) {
+        boolean killed = child.getSignal() != 0;
+        return createBuffer(SIGCHLD, killed ? CLD_KILLED : CLD_EXITED).
+                putInt(child.getPid()).putInt(child.getUser()).putInt(killed ? child.getSignal() : child.getStatus()).array();
     }
 
     /**
      * @return a siginfo, at the position of si_pid
      */
-    private static ByteBuffer createInfo(int signum, int code) {
+    private static ByteBuffer createBuffer(int signum, int code) {
         ByteBuffer buffer = ByteBuffer.allocate(SIGINFO_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         buffer.putInt(signum).putInt(0).putInt(code); // si_signo, si_errno and si_code
         return buffer;
@@ -267,7 +309,7 @@ public class Signals extends AbstractSignals<SigAction> {
         boolean handled = false;
         int signum;
         while ((signum = take(thread, ~(getMask(thread) | awaited))) != 0) { // a handler can block the next one
-            handled |= send(thread, signum);
+            handled |= send(thread, heldInfos.get(signum));
         }
         return handled;
     }

@@ -137,6 +137,14 @@ public abstract class Module {
         return --referenceCount;
     }
 
+    /**
+     * @return gives this back how often the current process has opened it
+     */
+    public final Runnable saveReferenceCount() {
+        int count = referenceCount;
+        return () -> referenceCount = count;
+    }
+
     private boolean forceCallInit;
 
     public boolean isForceCallInit() {

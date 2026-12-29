@@ -52,7 +52,6 @@ import com.github.unidbg.ios.struct.kernel.IOServiceGetMatchingServiceRequest;
 import com.github.unidbg.ios.struct.kernel.MachMsgHeader;
 import com.github.unidbg.ios.struct.kernel.MachPortOptions;
 import com.github.unidbg.ios.struct.kernel.MachPortReply;
-import com.github.unidbg.ios.struct.kernel.MachPortsLookupReply64;
 import com.github.unidbg.ios.struct.kernel.MachTimebaseInfo;
 import com.github.unidbg.ios.struct.kernel.MachVmMapReply;
 import com.github.unidbg.ios.struct.kernel.MachVmMapRequest;
@@ -91,9 +90,11 @@ import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.pointer.UnidbgStructure;
+import com.github.unidbg.thread.GuestProcess;
 import com.github.unidbg.thread.PopContextException;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.thread.ThreadContextSwitchException;
+import com.github.unidbg.unix.MappedMemory;
 import com.github.unidbg.unix.UnixEmulator;
 import com.github.unidbg.unix.struct.TimeSpec;
 import com.github.unidbg.unix.struct.TimeVal64;
@@ -1284,6 +1285,13 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     }
 
     /**
+     * @return what stands for a lock of libsystem_pthread, which processes may share when it is in memory that both have
+     */
+    private static Object getLock(Emulator<?> emulator, UnidbgPointer lock) {
+        return MappedMemory.getWord(emulator, lock.peer, true);
+    }
+
+    /**
      * Waits for a contended mutex: its count of requests with the own one, and how many of them are done.
      */
     private int psynch_mutexwait(Emulator<?> emulator) {
@@ -1294,7 +1302,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("psynch_mutexwait mutex={}, mgen=0x{}, ugen=0x{}, tid={}, flags=0x{}, LR={}", mutex, Integer.toHexString(mgen), Integer.toHexString(context.getIntArg(2)), context.getLongArg(3), Integer.toHexString(flags), context.getLRPointer());
         }
-        return waitForGrant(emulator, locks.waitForMutex(mutex.peer, mgen, flags, getLockOwner(emulator)));
+        return waitForGrant(emulator, locks.waitForMutex(getLock(emulator, mutex), mgen, flags, getLockOwner(emulator)));
     }
 
     /**
@@ -1308,7 +1316,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("psynch_mutexdrop mutex={}, mgen=0x{}, ugen=0x{}, tid={}, flags=0x{}, LR={}", mutex, Integer.toHexString(context.getIntArg(1)), Integer.toHexString(ugen), context.getLongArg(3), Integer.toHexString(flags), context.getLRPointer());
         }
-        locks.dropMutex(mutex.peer, ugen, flags);
+        locks.dropMutex(getLock(emulator, mutex), ugen, flags);
         return 0;
     }
 
@@ -1319,7 +1327,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("psynch_cvbroad cond={}, cvlsgen=0x{}, cvudgen=0x{}, LR={}", cond, Long.toHexString(cvlsgen), Long.toHexString(context.getLongArg(2)), context.getLRPointer());
         }
-        locks.broadcastCondition(cond.peer, (int) cvlsgen, (int) (cvlsgen >>> 32));
+        locks.broadcastCondition(getLock(emulator, cond), (int) cvlsgen, (int) (cvlsgen >>> 32));
         return 0;
     }
 
@@ -1331,7 +1339,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("psynch_cvsignal cond={}, cvlsgen=0x{}, cvugen=0x{}, threadPort=0x{}, LR={}", cond, Long.toHexString(cvlsgen), Integer.toHexString(context.getIntArg(2)), Integer.toHexString(threadPort), context.getLRPointer());
         }
-        locks.signalCondition(cond.peer, (int) cvlsgen, (int) (cvlsgen >>> 32), threadPort);
+        locks.signalCondition(getLock(emulator, cond), (int) cvlsgen, (int) (cvlsgen >>> 32), threadPort);
         return 0;
     }
 
@@ -1352,9 +1360,9 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
                     mutex, Long.toHexString(mugen), Integer.toHexString(flags), sec, nsec, context.getLRPointer());
         }
         if (mutex != null) {
-            locks.dropMutex(mutex.peer, (int) (mugen >>> 32), flags);
+            locks.dropMutex(getLock(emulator, mutex), (int) (mugen >>> 32), flags);
         }
-        return waitForGrant(emulator, locks.waitForCondition(cond.peer, (int) cvlsgen, (int) (cvlsgen >>> 32), getLockOwner(emulator), TimeUnit.SECONDS.toNanos(sec) + nsec));
+        return waitForGrant(emulator, locks.waitForCondition(getLock(emulator, cond), (int) cvlsgen, (int) (cvlsgen >>> 32), getLockOwner(emulator), TimeUnit.SECONDS.toNanos(sec) + nsec));
     }
 
     private int psynch_rw_lock(Emulator<?> emulator, boolean write) {
@@ -1366,7 +1374,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("{} rwlock={}, lgen=0x{}, ugen=0x{}, sgen=0x{}, LR={}", call, rwlock, Integer.toHexString(lgen), Integer.toHexString(context.getIntArg(2)), Integer.toHexString(sgen), context.getLRPointer());
         }
-        return waitForGrant(emulator, locks.waitForReadWriteLock(rwlock.peer, write, lgen, sgen, getLockOwner(emulator)));
+        return waitForGrant(emulator, locks.waitForReadWriteLock(getLock(emulator, rwlock), write, lgen, sgen, getLockOwner(emulator)));
     }
 
     private int psynch_rw_unlock(Emulator<?> emulator) {
@@ -1378,7 +1386,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (log.isDebugEnabled()) {
             log.debug("psynch_rw_unlock rwlock={}, lgen=0x{}, ugen=0x{}, sgen=0x{}, LR={}", rwlock, Integer.toHexString(lgen), Integer.toHexString(ugen), Integer.toHexString(sgen), context.getLRPointer());
         }
-        locks.unlockReadWriteLock(rwlock.peer, lgen, ugen, sgen);
+        locks.unlockReadWriteLock(getLock(emulator, rwlock), lgen, ugen, sgen);
         return 0;
     }
 
@@ -1430,7 +1438,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (!same) {
             return 0;
         }
-        return waitForGrant(emulator, locks.waitForWord(address.peer, waited, operation, getLockOwner(emulator), nanos));
+        return waitForGrant(emulator, locks.waitForWord(MappedMemory.getWord(emulator, address.peer, false), waited, operation, getLockOwner(emulator), nanos));
     }
 
     private int ulock_wake(Emulator<?> emulator) {
@@ -1445,7 +1453,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             case UL_COMPARE_AND_WAIT:
             case UL_UNFAIR_LOCK:
             case UL_COMPARE_AND_WAIT64:
-                return locks.wakeForWord(address.peer, waited, (operation & ULF_WAKE_ALL) != 0);
+                return locks.wakeForWord(MappedMemory.getWord(emulator, address.peer, false), waited, (operation & ULF_WAKE_ALL) != 0);
             default:
                 throw new UnsupportedOperationException("ulock_wake operation=0x" + Integer.toHexString(operation) + ", address=" + address);
         }
@@ -1696,6 +1704,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (executable == null) {
             executable = emulator.getProcessName();
         }
+        GuestProcess process = emulator.getThreadDispatcher().getProcesses().find(pid);
         String msg = "proc_info callNum=" + callNum + ", pid=" + pid + ", flavor=" + flavor + ", arg=" + arg + ", buffer=" + buffer + ", bufferSize=" + bufferSize;
         if (PROC_INFO_CALL_SETCONTROL == callNum && PROC_SELFSET_THREADNAME == flavor) {
             String threadName = buffer.getString(0);
@@ -1710,7 +1719,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
             String processName = getCommandName(emulator);
             info.pbsi_pid = pid;
-            info.pbsi_status = ProcBsdShortInfo.SRUN;
+            info.pbsi_status = process != null && process.isEnded() ? ProcBsdShortInfo.SZOMB : ProcBsdShortInfo.SRUN;
             info.pbsi_comm = Arrays.copyOf(Arrays.copyOf(processName.getBytes(), DarwinSyscall.MAXCOMLEN - 1), DarwinSyscall.MAXCOMLEN);
             info.pbsi_flags = 0x24090;
             info.pbsi_uid = 0;
@@ -1719,16 +1728,16 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             info.pbsi_gid = 0;
             info.pbsi_rgid = 0;
             info.pbsi_svgid = 0;
-            info.pbsi_pgid = 0;
-            info.pbsi_ppid = LAUNCHD_PID;
+            info.pbsi_pgid = process == null ? 0 : getGroup(process);
+            info.pbsi_ppid = getParent(emulator, process);
             info.pack();
             if (log.isDebugEnabled()) {
                 log.debug("{}, info={}", msg, info);
             }
             return info.size();
-        } else if (PROC_INFO_CALL_PIDINFO == callNum && PROC_PIDUNIQIDENTIFIERINFO == flavor && pid == emulator.getPid()) {
+        } else if (PROC_INFO_CALL_PIDINFO == callNum && PROC_PIDUNIQIDENTIFIERINFO == flavor && process != null) {
             byte[] uuid = ((MachOLoader) emulator.getMemory()).getProgramUUID();
-            byte[] info = ByteBuffer.allocate(PROC_UNIQUE_IDENTIFIER_INFO_SIZE).order(ByteOrder.LITTLE_ENDIAN).put(uuid).putLong(pid).putLong(LAUNCHD_PID).array(); // no other process ever has these numbers
+            byte[] info = ByteBuffer.allocate(PROC_UNIQUE_IDENTIFIER_INFO_SIZE).order(ByteOrder.LITTLE_ENDIAN).put(uuid).putLong(pid).putLong(getParent(emulator, process)).array(); // no other process ever has these numbers
             buffer.write(0, info, 0, info.length);
             return info.length;
         } else if (PROC_INFO_CALL_PIDINFO == callNum && PROC_PIDPATHINFO == flavor && executable != null) {
@@ -1995,19 +2004,19 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
         if (number[0] == CTL_KERN && number[1] == KERN_BOOTTIME) {
             fillKernelBootTime(buffer);
         } else if (number[0] == CTL_KERN && number[1] == KERN_PROC && value.length > 0) {
-            fillProcess(emulator, new KInfoProc64(buffer));
+            fillProcess(emulator, emulator.getThreadDispatcher().getProcesses().find(number[3]), new KInfoProc64(buffer));
         }
         return 0;
     }
 
-    private void fillProcess(Emulator<?> emulator, KInfoProc64 process) {
+    private void fillProcess(Emulator<?> emulator, GuestProcess guest, KInfoProc64 process) {
         process.unpack();
         process.kp_proc.p_flag = P_LP64 | P_EXEC; // not P_TRACED
-        process.kp_proc.p_stat = ProcBsdShortInfo.SRUN;
-        process.kp_proc.p_pid = emulator.getPid();
+        process.kp_proc.p_stat = (byte) (guest.isEnded() ? ProcBsdShortInfo.SZOMB : ProcBsdShortInfo.SRUN);
+        process.kp_proc.p_pid = guest.getPid();
         process.kp_proc.p_comm = Arrays.copyOf(Arrays.copyOf(getCommandName(emulator).getBytes(StandardCharsets.UTF_8), MAXCOMLEN), MAXCOMLEN + 1);
-        process.kp_eproc.e_ppid = getppid();
-        process.kp_eproc.e_pgid = emulator.getPid();
+        process.kp_eproc.e_ppid = getParent(emulator, guest);
+        process.kp_eproc.e_pgid = getGroup(guest);
         process.pack();
     }
 
@@ -2040,7 +2049,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             return Sysctls.ofInts(number[2]);
         }
         if (number.length == 4 && number[0] == CTL_KERN && number[1] == KERN_PROC && number[2] == KERN_PROC_PID) {
-            return new byte[number[3] == emulator.getPid() ? UnidbgStructure.calculateSize(KInfoProc64.class) : 0]; // nothing for a process that is not there
+            return new byte[emulator.getThreadDispatcher().getProcesses().find(number[3]) == null ? 0 : UnidbgStructure.calculateSize(KInfoProc64.class)]; // nothing for a process that is not there
         }
         if (number.length == 6 && number[0] == CTL_NET && number[1] == AF_ROUTE && number[4] == NET_RT_IFLIST) {
             try {
@@ -2747,28 +2756,6 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
                 if (log.isDebugEnabled()) {
                     log.debug("task_get_exception_ports reply={}", reply);
-                }
-                return MACH_MSG_SUCCESS;
-            }
-            case 3404: // mach_ports_lookup
-            {
-                MachPortsLookupReply64 reply = new MachPortsLookupReply64(request);
-                reply.unpack();
-
-                header.toReply(true, reply.size());
-
-                reply.retCode = 1;
-                reply.outPortLow = (int) request.toUIntPeer();
-                reply.outPortHigh = (int) (request.peer >> 32L);
-                reply.mask = 0x2110000;
-                reply.cnt = 0;
-                reply.pack();
-
-                if (log.isDebugEnabled()) {
-                    log.debug("mach_ports_lookup reply={}", reply);
-                }
-                if (verbose) {
-                    System.out.printf("mach_ports_lookup from %s%n", emulator.getContext().getLRPointer());
                 }
                 return MACH_MSG_SUCCESS;
             }

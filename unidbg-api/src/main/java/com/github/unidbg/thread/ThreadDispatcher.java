@@ -4,6 +4,7 @@ import com.github.unidbg.signal.SignalOps;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 public interface ThreadDispatcher extends SignalOps {
@@ -35,10 +36,31 @@ public interface ThreadDispatcher extends SignalOps {
     void detachMain();
 
     /**
-     * Ends the process, whose threads are gone then. What runs does not go on, and the call into the guest returns the status.
+     * Ends the current process, whose threads are gone then. What runs does not go on, and for the first process the call into the
+     * guest returns the status.
      */
     void exitProcess(int status);
 
+    /**
+     * Ends the current process as a signal does without a handler.
+     */
+    void killProcess(int signal);
+
+    GuestProcesses getProcesses();
+
+    /**
+     * Has the thread that runs make a child of its process, once it leaves its system call with a {@link ThreadContextSwitchException}.
+     *
+     * @param sharesMemory whether the child has the memory of its parent, and not a copy of it
+     * @param waits        whether the thread waits until the child has ended, as with vfork
+     * @param onForked     gets the child, which is current then. The memory of the parent is still the one that is loaded, and the
+     *                     registers are those of the thread after the call: the child has from the start what this makes of them
+     */
+    void fork(int pid, boolean sharesMemory, boolean waits, Consumer<GuestProcess> onForked);
+
+    /**
+     * @return how many there are in all processes
+     */
     int getTaskCount();
 
     /**

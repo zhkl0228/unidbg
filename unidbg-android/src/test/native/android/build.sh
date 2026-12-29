@@ -24,6 +24,7 @@ build jni_functions.mk sdk19.mk
 build dns.mk sdk19.mk
 build udp.mk sdk19.mk
 build programs.mk sdk19.mk
+build processes.mk sdk19.mk
 build filesystem.mk sdk19.mk
 build links.mk sdk19.mk
 build dynamic_libraries.mk sdk19.mk

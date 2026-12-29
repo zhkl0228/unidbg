@@ -4,6 +4,7 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.ios.mach.Mach;
 import com.github.unidbg.ios.mach.MachPort;
 import com.github.unidbg.ios.mach.VoucherPort;
+import com.github.unidbg.ios.signal.Signals;
 import com.github.unidbg.thread.ThreadContextSwitchException;
 import com.github.unidbg.unix.syscall.Arguments;
 import com.github.unidbg.unix.syscall.Syscall;
@@ -15,6 +16,7 @@ import org.slf4j.LoggerFactory;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntSupplier;
 
 /**
  * Further traps of Mach, which return a KERN_*.
@@ -23,8 +25,9 @@ final class MachTraps implements Mach {
 
     private static final Logger log = LoggerFactory.getLogger(MachTraps.class);
 
+    private static final String TASK_NAME = "name of the task"; // among the servicePorts
+
     private final DarwinSyscallHandler handler;
-    private final MachPort taskName = new MachPort("name of the task");
 
     MachTraps(DarwinSyscallHandler handler) {
         this.handler = handler;
@@ -43,8 +46,8 @@ final class MachTraps implements Mach {
         calls.put("semaphore_wait_signal_trap", (emulator, arguments) -> waitAndSignal(emulator, arguments, -1));
         calls.put("semaphore_timedwait_signal_trap", (emulator, arguments) ->
                 waitAndSignal(emulator, arguments, DarwinSyscallHandler.toMillis(arguments.getInt(2) & 0xffffffffL, arguments.getInt(3))));
-        calls.put("task_for_pid", (emulator, arguments) -> getTask(emulator, arguments, handler.taskPort));
-        calls.put("task_name_for_pid", (emulator, arguments) -> getTask(emulator, arguments, taskName));
+        calls.put("task_for_pid", (emulator, arguments) -> getTask(emulator, arguments, () -> handler.ports.copyOut(handler.taskPort.makeSend())));
+        calls.put("task_name_for_pid", (emulator, arguments) -> getTask(emulator, arguments, () -> handler.getServicePort(TASK_NAME)));
         calls.put("pid_for_task", this::getPid);
         calls.put("swtch", (emulator, arguments) -> {
             throw new ThreadContextSwitchException().setReturnValue(0);
@@ -165,17 +168,19 @@ final class MachTraps implements Mach {
     }
 
     /**
-     * There is no other process whose port the guest could get.
+     * The guest gets the port of no other process, also not of a child.
+     *
+     * @param port gives the name of the port
      */
-    private int getTask(Emulator<?> emulator, Arguments arguments, MachPort port) {
+    private int getTask(Emulator<?> emulator, Arguments arguments, IntSupplier port) {
         boolean known = arguments.getInt(1) == emulator.getPid() && handler.ports.getPort(arguments.getInt(0)) == handler.taskPort;
-        arguments.getPointer(2).setInt(0, known ? handler.ports.copyOut(port.makeSend()) : MACH_PORT_NULL);
+        arguments.getPointer(2).setInt(0, known ? port.getAsInt() : MACH_PORT_NULL);
         return known ? KERN_SUCCESS : KERN_FAILURE;
     }
 
     private int getPid(Emulator<?> emulator, Arguments arguments) {
         MachPort port = handler.ports.getPort(arguments.getInt(0));
-        boolean known = port != null && (port == handler.taskPort || port == taskName);
+        boolean known = port != null && (port == handler.taskPort || port == handler.servicePorts.get(TASK_NAME));
         arguments.getPointer(1).setInt(0, known ? emulator.getPid() : -1);
         return known ? KERN_SUCCESS : KERN_FAILURE;
     }

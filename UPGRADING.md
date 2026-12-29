@@ -86,6 +86,7 @@ A handler that calls `emulator.getMemory().setErrno(errno)` and returns -1 works
 - **Libraries are told of the CPU by `AT_HWCAP`**, so `libcrypto.so`, for one, takes its code with instructions for AES and SHA. When a hook in the code for any CPU is not reached any more, override `getHwcap(Backend)` to return 0. The ID registers are those of a Cortex-A53.
 - **Failed system calls give the errno of Linux.** It was 1 for most of them. `unlink`, `mkdir`, `rmdir`, `rename`, `chmod` and `chown` do what they say, or fail.
 - **A shared mapping is written to its file**, so what a library such as MMKV keeps is there in the next run.
+- **`fork`, `vfork` and `clone` make a child that runs** beside its parent, with memory and files of its own. `fork` failed with `ENOSYS` before. A target whose child watches it or looks for a debugger has that child now: override `fork` of the syscall handler to return -1 if the result does not need it. A program that the child starts with `execve` is not found without a `ProgramRunner`.
 - **Sockets wait, or fail with `EAGAIN` or `EINPROGRESS`**, as on Linux. A local socket that nobody serves fails with `ENOENT` or `ECONNREFUSED`.
 - **`/proc/self/maps` has the files behind the memory.** A file below the root directory does not take its place any more, as it cannot tell what is loaded: use an `IOResolver`.
 - `dlopen` in native code calls the init functions in the order of the linker, those of the needed libraries first, and an `InitFunctionListener` is told of them.

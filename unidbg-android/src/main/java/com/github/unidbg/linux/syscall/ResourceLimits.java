@@ -63,6 +63,14 @@ public final class ResourceLimits {
         calls.put("setrlimit", this::setLimit);
     }
 
+    /**
+     * @return gives this back what the current process has now
+     */
+    public Runnable save() {
+        Limit[] limits = this.limits == null ? null : this.limits.clone();
+        return () -> this.limits = limits == null ? null : limits.clone();
+    }
+
     private Limit[] getLimits(Emulator<?> emulator) {
         if (limits == null) {
             limits = new Limit[COUNT];

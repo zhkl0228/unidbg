@@ -161,7 +161,7 @@ public final class ProcessFiles {
     }
 
     private static int getThreadCount(AndroidEmulator emulator) {
-        return Math.max(emulator.getThreadDispatcher().getTaskCount(), 1);
+        return Math.max(emulator.getThreadDispatcher().getTaskList().size(), 1);
     }
 
     private String getStat(AndroidEmulator emulator, int tid) {
@@ -170,9 +170,9 @@ public final class ProcessFiles {
         int id = tid == 0 ? emulator.getPid() : tid;
         MemorySizes sizes = getMemorySizes(emulator);
         long[] fields = new long[handler.isKernelBefore(emulator, 3, 5) ? 48 : 53]; // counted from 1, of which the first three are no numbers here
-        fields[4] = handler.getProcessIds().getParent();
-        fields[5] = handler.getProcessIds().getGroup();
-        fields[6] = handler.getProcessIds().getSession();
+        fields[4] = handler.getProcessIds().getParent(emulator);
+        fields[5] = handler.getProcessIds().getGroup(emulator);
+        fields[6] = handler.getProcessIds().getSession(emulator);
         fields[8] = -1; // tpgid
         fields[14] = (tid == 0 ? dispatcher.getRunNanos() : dispatcher.getRunNanos(thread)) / NANOS_PER_TICK; // utime
         int priority = handler.getScheduling().getPriority(emulator, 0, id);
@@ -221,7 +221,7 @@ public final class ProcessFiles {
             append(status, "Ngid", 0);
         }
         append(status, "Pid", id);
-        append(status, "PPid", handler.getProcessIds().getParent());
+        append(status, "PPid", handler.getProcessIds().getParent(emulator));
         append(status, "TracerPid", 0);
         append(status, "Uid", credentials.getUserIds());
         append(status, "Gid", credentials.getGroupIds());

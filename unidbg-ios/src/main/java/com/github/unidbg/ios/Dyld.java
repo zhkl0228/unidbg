@@ -20,6 +20,13 @@ public abstract class Dyld extends Dlfcn {
         super(svcMemory);
     }
 
+    /**
+     * @return gives this back what it has of the current process
+     */
+    Runnable save() {
+        return () -> {};
+    }
+
     abstract int _stub_binding_helper();
 
     abstract int _dyld_func_lookup(Emulator<?> emulator, String name, Pointer address);

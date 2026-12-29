@@ -21,6 +21,8 @@ import com.github.unidbg.memory.MemoryMap;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.signal.AbstractSignals;
 import com.github.unidbg.spi.SyscallHandler;
+import com.github.unidbg.thread.GuestProcess;
+import com.github.unidbg.thread.GuestProcesses;
 import com.github.unidbg.thread.MainTask;
 import com.github.unidbg.thread.Task;
 import com.github.unidbg.unix.struct.TimeVal32;
@@ -39,8 +41,8 @@ import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Arrays;
 import java.util.Calendar;
+import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -48,6 +50,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 public abstract class UnixSyscallHandler<T extends NewFileIO> implements SyscallHandler<T> {
 
@@ -132,10 +135,71 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     }
 
     /**
-     * @return whether the file is open nowhere: neither by a descriptor of this process, nor without one, such as in another process of the guest
+     * @return whether the file is open nowhere: neither by a descriptor of a process, nor without one
      */
     protected boolean isUnused(T file) {
-        return !fdMap.containsValue(file) && !sentFiles.contains(file);
+        return !fdMap.containsValue(file) && !sentFiles.contains(file) && otherFiles.values().stream().noneMatch(files -> files.contains(file));
+    }
+
+    /**
+     * The files of the processes that are not current.
+     */
+    private final Map<GuestProcess, Collection<T>> otherFiles = new HashMap<>();
+
+    /**
+     * @return the files that the guest has open, in any process
+     */
+    public final Stream<T> getOpenFiles() {
+        return Stream.concat(fdMap.values().stream(), otherFiles.values().stream().flatMap(Collection::stream));
+    }
+
+    /**
+     * Called when another process is to be current than now, or when the current one makes a child, which has the same.
+     *
+     * @return gives the handler back what it has of the current process
+     */
+    public Runnable saveProcess(GuestProcess process) {
+        Map<Integer, T> files = new HashMap<>(fdMap);
+        BitSet closeOnExec = (BitSet) this.closeOnExec.clone();
+        T workDir = this.workDir;
+        int mask = this.mask;
+        Map<Integer, byte[]> actions = new HashMap<>(sigMap);
+        otherFiles.put(process, files.values());
+        return () -> {
+            otherFiles.remove(process);
+            fdMap.clear();
+            fdMap.putAll(files);
+            this.closeOnExec.clear();
+            this.closeOnExec.or(closeOnExec);
+            this.workDir = workDir;
+            this.mask = mask;
+            sigMap.clear();
+            sigMap.putAll(actions);
+        };
+    }
+
+    /**
+     * Called when a child is current for the first time, with what its parent has: takes away what it does not get.
+     */
+    public abstract void onForked(Emulator<?> emulator, GuestProcess parent, GuestProcess child);
+
+    /**
+     * Called when a child is about to end, which is current.
+     */
+    public void onProcessEnd(Emulator<?> emulator, GuestProcess child) {
+        new ArrayList<>(fdMap.keySet()).forEach(this::removeFile);
+    }
+
+    /**
+     * Called when a child of the current process has ended.
+     */
+    public abstract void onChildEnded(Emulator<?> emulator, GuestProcess child);
+
+    /**
+     * @return the signal that a kernel ends the process with for what has failed in it
+     */
+    public final int getSignal(Emulator<?> emulator, RuntimeException cause) {
+        return cause instanceof GuestFaultException ? getSignals(emulator).getSignum((GuestFaultException) cause) : SIGKILL;
     }
 
     /**
@@ -333,9 +397,25 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
         }
     }
 
+    /**
+     * @return the process that has the path in its directory in /proc, null for none and for the current one
+     */
+    protected static GuestProcess findOtherProcess(Emulator<?> emulator, String path) {
+        if (!path.startsWith("/proc/")) {
+            return null;
+        }
+        GuestProcesses processes = emulator.getThreadDispatcher().getProcesses();
+        return processes.getRunning().stream().filter(process -> process != processes.getCurrent() && (path + "/").startsWith("/proc/" + process.getPid() + "/")).findFirst().orElse(null);
+    }
+
     protected final FileResult<T> resolve(Emulator<T> emulator, String pathname, int oflags) {
         if (pathname.isEmpty()) {
             return FileResult.failed(UnixEmulator.ENOENT);
+        }
+
+        GuestProcess other = findOtherProcess(emulator, pathname);
+        if (other != null) {
+            return emulator.getThreadDispatcher().getProcesses().ask(other, () -> resolve(emulator, pathname, oflags));
         }
 
         FileResult<T> failResult = null;
@@ -794,6 +874,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     private static final int SIGABRT = 6;
     protected static final int SIGBUS = 7; /* BUS error (4.2 BSD).  */
     private static final int SIGFPE = 8; /* Floating-point exception (ANSI).  */
+    private static final int SIGKILL = 9;
     private static final int SIGUSR1 = 10;
     private static final int SIGSEGV = 11;
     private static final int SIGUSR2 = 12;
@@ -1114,7 +1195,7 @@ public abstract class UnixSyscallHandler<T extends NewFileIO> implements Syscall
     @Override
     public void destroy() {
         sharedMappings.close();
-        Set<FileIO> files = new HashSet<>(fdMap.values());
+        Set<FileIO> files = getOpenFiles().collect(Collectors.toSet());
         files.addAll(sentFiles);
         files.forEach(FileIO::close);
     }

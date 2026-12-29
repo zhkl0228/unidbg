@@ -131,6 +131,10 @@ abstract class MessageDescriptor implements Mach {
             this.rights = rights;
         }
 
+        List<PortRight> getRights() {
+            return rights;
+        }
+
         @Override
         int getSize() {
             return SIZE;

@@ -10,6 +10,7 @@ import java.util.List;
 public class ProcBsdShortInfo extends UnidbgStructure implements DarwinSyscall {
 
     public static final int SRUN = 2; /* Currently runnable. */
+    public static final int SZOMB = 5; /* Awaiting collection by parent. */
     public static final int P_SUGID = 0x00000100; /* Has set privileges since last exec */
 
     public ProcBsdShortInfo(Pointer p) {

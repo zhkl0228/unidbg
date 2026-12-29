@@ -50,6 +50,24 @@ final class DescriptorGuards {
         this.files = files;
     }
 
+    /**
+     * @return gives this back what the current process has now
+     */
+    Runnable save() {
+        Map<Integer, Guard> guards = new HashMap<>(this.guards);
+        return () -> {
+            this.guards.clear();
+            this.guards.putAll(guards);
+        };
+    }
+
+    /**
+     * @return whether a child does not get the descriptor
+     */
+    boolean isForProcess(int fd) {
+        return get(fd) != null || confined.contains(files.get(fd));
+    }
+
     void addTo(Map<String, Syscall> calls) {
         calls.put("guarded_open_np", (emulator, arguments) -> open(arguments, path -> handler.open(this.emulator, path, arguments.getInt(3), arguments.getInt(4))));
         calls.put("guarded_open_dprotected_np", (emulator, arguments) -> open(arguments, path ->
@@ -97,7 +115,7 @@ final class DescriptorGuards {
     }
 
     /**
-     * Has the file stay in this process, as SQLite of newer systems asks for: no other one runs here that could get it.
+     * Has the file stay in this process, as SQLite of newer systems asks for.
      *
      * @return 0 or the negative errno
      */
