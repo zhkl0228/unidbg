@@ -266,6 +266,15 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         }
     }
 
+    /**
+     * Called when the process ends.
+     */
+    final void onExit() {
+        if (linker != null) {
+            linker.onExit();
+        }
+    }
+
     public ThreadLocals getThreadLocals() {
         return threadLocals;
     }

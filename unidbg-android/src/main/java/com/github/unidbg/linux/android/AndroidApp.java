@@ -70,7 +70,7 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
          */
         private static final int APP_UID = 10100;
 
-        private int sdk = 23;
+        private Integer sdk;
         private Boolean is64Bit;
         private Integer uid;
 
@@ -79,7 +79,8 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
         }
 
         /**
-         * The API level of the system libraries, 23 by default: see {@link AndroidResolver}.
+         * The API level of the system libraries, see {@link AndroidResolver}: by default the latest that there are, 36 for 64-bit
+         * code and 23 for 32-bit code.
          */
         public Builder setSdk(int sdk) {
             this.sdk = sdk;
@@ -116,6 +117,9 @@ public final class AndroidApp extends AbstractApp<AndroidFileIO, AndroidEmulator
             }
             if (is64Bit == null) {
                 is64Bit = isApk ? hasLibraries64(apk) : header.get(EI_CLASS) == ELFCLASS64;
+            }
+            if (sdk == null) {
+                sdk = is64Bit ? 36 : 23;
             }
             AndroidEmulator emulator = is64Bit ? createEmulator64() : createEmulator32();
             emulator.getMemory().setLibraryResolver(new AndroidResolver(sdk));

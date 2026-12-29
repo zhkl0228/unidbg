@@ -1,7 +1,6 @@
 package com.github.unidbg.ios;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
@@ -12,7 +11,6 @@ import com.github.unidbg.file.ios.IOConstants;
 import com.github.unidbg.ios.file.SocketIO;
 import com.github.unidbg.ios.struct.Dirent;
 import com.github.unidbg.ios.struct.kernel.Stat64;
-import com.github.unidbg.memory.Memory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.IO;
 import com.github.unidbg.unix.UnixEmulator;
@@ -48,7 +46,7 @@ public class DarwinFileSystemTest {
     @Rule
     public final TemporaryFolder folder = new TemporaryFolder();
 
-    private Module module;
+    private DarwinApp app;
     private Emulator<DarwinFileIO> emulator;
 
     private interface Check {
@@ -62,57 +60,52 @@ public class DarwinFileSystemTest {
     }
 
     private void check(BackendFactory factory, File rootDir, Check check) throws IOException {
-        try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().setRootDir(rootDir).addBackendFactory(factory).build()) {
-            this.emulator = emulator;
-            Memory memory = emulator.getMemory();
-            memory.setLibraryResolver(new DarwinResolver());
-            module = memory.load(new File("src/test/resources/example_binaries/libpthread_join.dylib"));
+        try (DarwinApp app = DarwinApp.builder(new File(AbstractNativeTest.BINARIES, "libpthread_join.dylib")).setRootDir(rootDir).addBackendFactory(factory).open()) {
+            this.app = app;
+            emulator = app.getEmulator();
+            app.load();
             check.run();
         }
     }
 
-    private Number function(String symbolName, Object... args) {
-        return module.findSymbolByName(symbolName, true).call(emulator, args);
+    private int call(String function, Object... args) {
+        return app.call(function, args).intValue();
     }
 
-    private int call(String symbolName, Object... args) {
-        return function(symbolName, args).intValue();
-    }
-
-    private void failed(int errno, String symbolName, Object... args) {
-        assertEquals(symbolName, -1, call(symbolName, args));
-        assertEquals(symbolName, errno, UnidbgPointer.pointer(emulator, function("___error")).getInt(0));
+    private void failed(int errno, String function, Object... args) {
+        assertEquals(function, -1, call(function, args));
+        assertEquals(function, errno, app.call("__error").getPointer().getInt(0));
     }
 
     private int create(String path, String content) {
-        int fd = call("_open", path, IOConstants.O_RDWR | IOConstants.O_CREAT | IOConstants.O_TRUNC, 0600);
+        int fd = call("open", path, IOConstants.O_RDWR | IOConstants.O_CREAT | IOConstants.O_TRUNC, 0600);
         assertNotEquals(-1, fd);
-        assertEquals(content.length(), call("_write", fd, content.getBytes(StandardCharsets.UTF_8), content.length()));
+        assertEquals(content.length(), call("write", fd, content.getBytes(StandardCharsets.UTF_8), content.length()));
         return fd;
     }
 
     private String read(int fd, int count) {
-        UnidbgPointer buffer = UnidbgPointer.pointer(emulator, function("_malloc", count));
-        return new String(buffer.getByteArray(0, call("_read", fd, buffer, count)), StandardCharsets.UTF_8);
+        UnidbgPointer buffer = app.call("malloc", count).getPointer();
+        return new String(buffer.getByteArray(0, call("read", fd, buffer, count)), StandardCharsets.UTF_8);
     }
 
     @Test
     public void errors() throws IOException {
         check(() -> {
             create("/tmp/file", "content");
-            assertEquals(0, call("_mkdir", "/tmp/directory", 0700));
-            failed(UnixEmulator.EEXIST, "_mkdir", "/tmp/directory", 0700);
-            failed(UnixEmulator.ENOENT, "_unlink", "/tmp/missing");
-            failed(UnixEmulator.EPERM, "_unlink", "/tmp/directory");
-            failed(UnixEmulator.ENOENT, "_rmdir", "/tmp/missing");
-            failed(UnixEmulator.ENOTDIR, "_rmdir", "/tmp/file");
-            failed(UnixEmulator.ENOENT, "_rename", "/tmp/missing", "/tmp/file");
-            failed(UnixEmulator.EISDIR, "_rename", "/tmp/file", "/tmp/directory");
-            assertEquals(0, call("_rename", "/tmp/file", "/tmp/directory/file"));
-            failed(ENOTEMPTY, "_rmdir", "/tmp/directory");
-            assertEquals(0, call("_unlink", "/tmp/directory/file"));
-            assertEquals(0, call("_rmdir", "/tmp/directory"));
-            failed(UnixEmulator.ENOENT, "_rmdir", "/tmp/directory");
+            assertEquals(0, call("mkdir", "/tmp/directory", 0700));
+            failed(UnixEmulator.EEXIST, "mkdir", "/tmp/directory", 0700);
+            failed(UnixEmulator.ENOENT, "unlink", "/tmp/missing");
+            failed(UnixEmulator.EPERM, "unlink", "/tmp/directory");
+            failed(UnixEmulator.ENOENT, "rmdir", "/tmp/missing");
+            failed(UnixEmulator.ENOTDIR, "rmdir", "/tmp/file");
+            failed(UnixEmulator.ENOENT, "rename", "/tmp/missing", "/tmp/file");
+            failed(UnixEmulator.EISDIR, "rename", "/tmp/file", "/tmp/directory");
+            assertEquals(0, call("rename", "/tmp/file", "/tmp/directory/file"));
+            failed(ENOTEMPTY, "rmdir", "/tmp/directory");
+            assertEquals(0, call("unlink", "/tmp/directory/file"));
+            assertEquals(0, call("rmdir", "/tmp/directory"));
+            failed(UnixEmulator.ENOENT, "rmdir", "/tmp/directory");
         });
     }
 
@@ -120,18 +113,18 @@ public class DarwinFileSystemTest {
     public void openFile() throws IOException {
         check(() -> {
             create("/tmp/file", "content");
-            int old = call("_open", "/tmp/file", IOConstants.O_RDONLY);
+            int old = call("open", "/tmp/file", IOConstants.O_RDONLY);
             create("/tmp/other", "next");
-            assertEquals(0, call("_rename", "/tmp/other", "/tmp/file"));
+            assertEquals(0, call("rename", "/tmp/other", "/tmp/file"));
             assertEquals("cont", read(old, 4));
-            int next = call("_open", "/tmp/file", IOConstants.O_RDONLY);
-            assertEquals(0, call("_unlink", "/tmp/file"));
+            int next = call("open", "/tmp/file", IOConstants.O_RDONLY);
+            assertEquals(0, call("unlink", "/tmp/file"));
             assertEquals("next", read(next, 8));
-            failed(UnixEmulator.ENOENT, "_open", "/tmp/file", IOConstants.O_RDONLY);
+            failed(UnixEmulator.ENOENT, "open", "/tmp/file", IOConstants.O_RDONLY);
 
             create("/tmp/file", "content");
             int fd = create("/tmp/file", "new");
-            assertEquals(3, call("_lseek", fd, 0, FileIO.SEEK_END));
+            assertEquals(3, call("lseek", fd, 0, FileIO.SEEK_END));
         });
     }
 
@@ -140,9 +133,9 @@ public class DarwinFileSystemTest {
     public void openSystemFileAsDirectory() throws IOException {
         check(() -> {
             String path = "/System/Library/CoreServices/SystemVersion.plist";
-            assertNotEquals(-1, call("_open", path, IOConstants.O_RDONLY));
-            failed(UnixEmulator.ENOTDIR, "_open", path + "/", IOConstants.O_RDONLY);
-            failed(UnixEmulator.ENOTDIR, "_open", path, IOConstants.O_RDONLY | IOConstants.O_DIRECTORY);
+            assertNotEquals(-1, call("open", path, IOConstants.O_RDONLY));
+            failed(UnixEmulator.ENOTDIR, "open", path + "/", IOConstants.O_RDONLY);
+            failed(UnixEmulator.ENOTDIR, "open", path, IOConstants.O_RDONLY | IOConstants.O_DIRECTORY);
         });
     }
 
@@ -151,25 +144,25 @@ public class DarwinFileSystemTest {
     public void attributes() throws IOException {
         check(() -> {
             create("/tmp/file", "content");
-            assertEquals(0, call("_setxattr", "/tmp/file", "test", "value", 5, 0, 0));
+            assertEquals(0, call("setxattr", "/tmp/file", "test", "value", 5, 0, 0));
             create("/tmp/other", "content");
-            failed(UnixEmulator.EISDIR, "_rename", "/tmp/file", "/tmp");
-            assertEquals(5, call("_getxattr", "/tmp/file", "test", null, 0, 0, 0));
-            assertEquals(0, call("_rename", "/tmp/file", "/tmp/renamed"));
-            assertEquals(5, call("_getxattr", "/tmp/renamed", "test", null, 0, 0, 0));
-            assertEquals(0, call("_rename", "/tmp/other", "/tmp/renamed"));
-            assertEquals(-1, call("_getxattr", "/tmp/renamed", "test", null, 0, 0, 0));
+            failed(UnixEmulator.EISDIR, "rename", "/tmp/file", "/tmp");
+            assertEquals(5, call("getxattr", "/tmp/file", "test", null, 0, 0, 0));
+            assertEquals(0, call("rename", "/tmp/file", "/tmp/renamed"));
+            assertEquals(5, call("getxattr", "/tmp/renamed", "test", null, 0, 0, 0));
+            assertEquals(0, call("rename", "/tmp/other", "/tmp/renamed"));
+            assertEquals(-1, call("getxattr", "/tmp/renamed", "test", null, 0, 0, 0));
         });
     }
 
     private Stat64 stat(String symbolName, String path) {
-        UnidbgPointer buffer = UnidbgPointer.pointer(emulator, function("_malloc", 0x100));
+        UnidbgPointer buffer = app.call("malloc", 0x100).getPointer();
         assertEquals(path, 0, call(symbolName, path, buffer));
         return new Stat64(buffer);
     }
 
     private void checkStat(String path, int mode, int uid, int gid, int flags) {
-        Stat64 stat = stat("_stat", path);
+        Stat64 stat = stat("stat", path);
         assertEquals(path, Integer.toOctalString(mode), Integer.toOctalString(stat.st_mode & 0xffff));
         assertEquals(path, uid, stat.st_uid);
         assertEquals(path, gid, stat.st_gid);
@@ -188,31 +181,31 @@ public class DarwinFileSystemTest {
         File rootDir = folder.newFolder();
         File directory = new File(rootDir, "tmp/directory");
         check(new Unicorn2Factory(false), rootDir, () -> {
-            assertEquals(0, call("_mkdir", "/tmp/directory", 0755));
+            assertEquals(0, call("mkdir", "/tmp/directory", 0755));
             Files.write(new File(directory, "file").toPath(), new byte[5]);
             checkStat("/tmp/directory/file", IO.S_IFREG | 0644, 0, 0, 0);
             assertArrayEquals(new String[0], getAttributeFiles(directory));
 
-            assertEquals(0, call("_chown", "/tmp/directory/file", 501, -1));
-            assertEquals(0, call("_chown", "/tmp/directory/file", -1, 20));
-            assertEquals(0, call("_chmod", "/tmp/directory/file", 0));
-            assertEquals(0, call("_chflags", "/tmp/directory/file", 0x8000));
-            assertEquals(0, call("_setxattr", "/tmp/directory/file", "test", "value", 5, 0, 0));
-            assertEquals(0, call("_rename", "/tmp/directory/file", "/tmp/directory/renamed"));
-            assertEquals(0, call("_chown", "/tmp/directory", 501, 502));
-            assertEquals(0, call("_mkdir", "/tmp/directory/new", 0700));
+            assertEquals(0, call("chown", "/tmp/directory/file", 501, -1));
+            assertEquals(0, call("chown", "/tmp/directory/file", -1, 20));
+            assertEquals(0, call("chmod", "/tmp/directory/file", 0));
+            assertEquals(0, call("chflags", "/tmp/directory/file", 0x8000));
+            assertEquals(0, call("setxattr", "/tmp/directory/file", "test", "value", 5, 0, 0));
+            assertEquals(0, call("rename", "/tmp/directory/file", "/tmp/directory/renamed"));
+            assertEquals(0, call("chown", "/tmp/directory", 501, 502));
+            assertEquals(0, call("mkdir", "/tmp/directory/new", 0700));
             assertEquals(3, getAttributeFiles(directory).length + getAttributeFiles(new File(directory, "new")).length);
         });
         check(new DynarmicFactory(false), rootDir, () -> {
             checkStat("/tmp/directory/renamed", IO.S_IFREG, 501, 20, 0x8000);
-            assertEquals(5, call("_getxattr", "/tmp/directory/renamed", "test", null, 0, 0, 0));
+            assertEquals(5, call("getxattr", "/tmp/directory/renamed", "test", null, 0, 0, 0));
             checkStat("/tmp/directory", IO.S_IFDIR | 0755, 501, 502, 0);
             checkStat("/tmp/directory/new", IO.S_IFDIR | 0700, 0, 502, 0); // which has the group of the directory
 
-            assertEquals(0, call("_unlink", "/tmp/directory/renamed"));
+            assertEquals(0, call("unlink", "/tmp/directory/renamed"));
             assertArrayEquals(new String[]{UnidbgFileFilter.UNIDBG_PREFIX + ".json"}, getAttributeFiles(directory));
-            assertEquals(0, call("_rmdir", "/tmp/directory/new"));
-            assertEquals(0, call("_rmdir", "/tmp/directory"));
+            assertEquals(0, call("rmdir", "/tmp/directory/new"));
+            assertEquals(0, call("rmdir", "/tmp/directory"));
         });
     }
 
@@ -222,25 +215,25 @@ public class DarwinFileSystemTest {
         File rootDir = folder.newFolder();
         byte[] address = "\0\1/tmp/socket".getBytes(StandardCharsets.UTF_8); // a sockaddr_un
         check(new Unicorn2Factory(false), rootDir, () -> {
-            int server = call("_socket", SocketIO.AF_LOCAL, SocketIO.SOCK_STREAM, 0);
-            assertEquals(0, call("_bind", server, address, address.length));
-            assertEquals(0, call("_listen", server, 1));
-            assertEquals(0, call("_connect", call("_socket", SocketIO.AF_LOCAL, SocketIO.SOCK_STREAM, 0), address, address.length));
-            assertEquals(0, call("_chmod", "/tmp/socket", 0600));
+            int server = call("socket", SocketIO.AF_LOCAL, SocketIO.SOCK_STREAM, 0);
+            assertEquals(0, call("bind", server, address, address.length));
+            assertEquals(0, call("listen", server, 1));
+            assertEquals(0, call("connect", call("socket", SocketIO.AF_LOCAL, SocketIO.SOCK_STREAM, 0), address, address.length));
+            assertEquals(0, call("chmod", "/tmp/socket", 0600));
             checkStat("/tmp/socket", IO.S_IFSOCK | 0600, 0, 0, 0);
         });
         check(new DynarmicFactory(false), rootDir, () -> {
             checkStat("/tmp/socket", IO.S_IFSOCK | 0600, 0, 0, 0);
-            int fd = call("_socket", SocketIO.AF_LOCAL, SocketIO.SOCK_STREAM, 0);
-            failed(DarwinSyscall.ECONNREFUSED, "_connect", fd, address, address.length);
-            failed(DarwinSyscall.EADDRINUSE, "_bind", fd, address, address.length);
-            failed(DarwinSyscall.EOPNOTSUPP, "_open", "/tmp/socket", IOConstants.O_RDWR);
-            assertEquals(0, call("_unlink", "/tmp/socket"));
-            assertEquals(0, call("_bind", fd, address, address.length));
+            int fd = call("socket", SocketIO.AF_LOCAL, SocketIO.SOCK_STREAM, 0);
+            failed(DarwinSyscall.ECONNREFUSED, "connect", fd, address, address.length);
+            failed(DarwinSyscall.EADDRINUSE, "bind", fd, address, address.length);
+            failed(DarwinSyscall.EOPNOTSUPP, "open", "/tmp/socket", IOConstants.O_RDWR);
+            assertEquals(0, call("unlink", "/tmp/socket"));
+            assertEquals(0, call("bind", fd, address, address.length));
             create("/tmp/file", "content");
-            assertEquals(0, call("_rename", "/tmp/file", "/tmp/socket"));
-            assertEquals(IO.S_IFREG, stat("_stat", "/tmp/socket").st_mode & 0xf000);
-            failed(38, "_connect", fd, address, address.length); // ENOTSOCK
+            assertEquals(0, call("rename", "/tmp/file", "/tmp/socket"));
+            assertEquals(IO.S_IFREG, stat("stat", "/tmp/socket").st_mode & 0xf000);
+            failed(38, "connect", fd, address, address.length); // ENOTSOCK
         });
     }
 
@@ -253,8 +246,8 @@ public class DarwinFileSystemTest {
             Files.write(new File(tmp, UnidbgFileFilter.UNIDBG_PREFIX + "_file.json").toPath(),
                     "{\"flags\":0,\"gid\":0,\"mode\":0,\"uid\":0,\"xattr\":{\"test\":\"dmFsdWU=\"}}".getBytes(StandardCharsets.UTF_8));
             checkStat("/tmp/file", IO.S_IFREG | 0644, 0, 0, 0);
-            assertEquals(5, call("_getxattr", "/tmp/file", "test", null, 0, 0, 0));
-            assertEquals(0, call("_access", "/tmp/file", 1));
+            assertEquals(5, call("getxattr", "/tmp/file", "test", null, 0, 0, 0));
+            assertEquals(0, call("access", "/tmp/file", 1));
         });
     }
 
@@ -265,23 +258,23 @@ public class DarwinFileSystemTest {
             Path tmp = new File(emulator.getFileSystem().getRootDir(), "tmp").toPath();
             for (String name : new String[]{"made", "renamed"}) {
                 Files.write(tmp.resolve(name), new byte[5]);
-                assertEquals(0, call("_chmod", "/tmp/" + name, 0600));
+                assertEquals(0, call("chmod", "/tmp/" + name, 0600));
                 Files.delete(tmp.resolve(name));
             }
             assertEquals(2, getAttributeFiles(tmp.toFile()).length);
 
-            assertEquals(0, call("_mkdir", "/tmp/made", 0755));
+            assertEquals(0, call("mkdir", "/tmp/made", 0755));
             checkStat("/tmp/made", IO.S_IFDIR | 0755, 0, 0, 0);
             Files.write(tmp.resolve("file"), new byte[5]);
-            assertEquals(0, call("_rename", "/tmp/file", "/tmp/renamed"));
+            assertEquals(0, call("rename", "/tmp/file", "/tmp/renamed"));
             checkStat("/tmp/renamed", IO.S_IFREG | 0644, 0, 0, 0);
         });
     }
 
     private void sameFile(String... paths) {
-        long number = stat("_stat", paths[0]).st_ino;
+        long number = stat("stat", paths[0]).st_ino;
         for (String path : paths) {
-            assertEquals(path, number, stat("_stat", path).st_ino);
+            assertEquals(path, number, stat("stat", path).st_ino);
         }
     }
 
@@ -298,21 +291,21 @@ public class DarwinFileSystemTest {
                 sameFile("/etc/" + name, "/private/etc/" + name);
                 sameFile("/tmp/" + name, "/var/tmp/" + name, "/private/var/tmp/" + name);
             }
-            assertEquals("private/etc/own", read(call("_open", "/etc/own", IOConstants.O_RDONLY), 100));
+            assertEquals("private/etc/own", read(call("open", "/etc/own", IOConstants.O_RDONLY), 100));
 
             create("/private/var/mobile/new", "content");
             sameFile("/var/mobile/new", "/private/var/mobile/new");
             create("/tmp/new", "content");
             sameFile("/tmp/new", "/var/tmp/new", "/private/var/tmp/new");
-            assertEquals(0, call("_mkdir", "/var/directory", 0700));
-            failed(UnixEmulator.EEXIST, "_mkdir", "/private/var/directory", 0700);
-            assertEquals(0, call("_rename", "/private/var/directory", "/private/var/tmp/moved"));
-            assertEquals(0, call("_rename", "/var/mobile/new", "/tmp/moved/file"));
+            assertEquals(0, call("mkdir", "/var/directory", 0700));
+            failed(UnixEmulator.EEXIST, "mkdir", "/private/var/directory", 0700);
+            assertEquals(0, call("rename", "/private/var/directory", "/private/var/tmp/moved"));
+            assertEquals(0, call("rename", "/var/mobile/new", "/tmp/moved/file"));
             sameFile("/tmp/moved/file", "/private/var/tmp/moved/file");
-            assertEquals(0, call("_unlink", "/var/tmp/moved/file"));
-            UnidbgPointer buffer = UnidbgPointer.pointer(emulator, function("_malloc", 0x100));
+            assertEquals(0, call("unlink", "/var/tmp/moved/file"));
+            UnidbgPointer buffer = app.call("malloc", 0x100).getPointer();
             for (String missing : new String[]{"/tmp/moved/file", "/var/directory", "/private/var/directory", "/var/mobile/new/x", "/private/x", "/private/tmp/new", "/various", "/etc/x"}) {
-                failed(UnixEmulator.ENOENT, "_stat", missing, buffer);
+                failed(UnixEmulator.ENOENT, "stat", missing, buffer);
             }
         });
     }
@@ -329,33 +322,33 @@ public class DarwinFileSystemTest {
             } catch (IOException | UnsupportedOperationException e) {
                 assumeNoException(e); // Windows wants a privilege for it
             }
-            Stat64 link = stat("_lstat", "/tmp/link"), file = stat("_lstat", "/tmp/file");
+            Stat64 link = stat("lstat", "/tmp/link"), file = stat("lstat", "/tmp/file");
             assertEquals((short) (IO.S_IFLNK | 0755), link.st_mode);
             assertEquals(4, link.st_size);
             assertEquals(8, link.st_blocks);
             assertEquals(1, link.st_nlink);
             assertNotEquals(file.st_ino, link.st_ino);
-            assertEquals(0, call("_chmod", "/tmp/link", 0600));
-            assertEquals((short) (IO.S_IFLNK | 0755), stat("_lstat", "/tmp/link").st_mode);
-            for (Stat64 stat : new Stat64[]{stat("_stat", "/tmp/link"), stat("_stat", "/tmp/file")}) {
+            assertEquals(0, call("chmod", "/tmp/link", 0600));
+            assertEquals((short) (IO.S_IFLNK | 0755), stat("lstat", "/tmp/link").st_mode);
+            for (Stat64 stat : new Stat64[]{stat("stat", "/tmp/link"), stat("stat", "/tmp/file")}) {
                 assertEquals((short) (IO.S_IFREG | 0600), stat.st_mode);
                 assertEquals(file.st_ino, stat.st_ino);
                 assertEquals(5, stat.st_size);
             }
 
-            UnidbgPointer buffer = UnidbgPointer.pointer(emulator, function("_malloc", 0x100));
+            UnidbgPointer buffer = app.call("malloc", 0x100).getPointer();
             buffer.write(0, "????????".getBytes(StandardCharsets.UTF_8), 0, 8);
-            assertEquals(4, call("_readlink", "/tmp/link", buffer, 0x100));
+            assertEquals(4, call("readlink", "/tmp/link", buffer, 0x100));
             assertEquals("file????", new String(buffer.getByteArray(0, 8), StandardCharsets.UTF_8));
-            assertEquals(3, call("_readlink", "/tmp/dangling", buffer, 3));
-            failed(UnixEmulator.EINVAL, "_readlink", "/tmp/file", buffer, 0x100);
-            assertEquals((short) (IO.S_IFLNK | 0755), stat("_lstat", "/tmp/dangling").st_mode);
-            failed(UnixEmulator.ENOENT, "_stat", "/tmp/dangling", buffer);
+            assertEquals(3, call("readlink", "/tmp/dangling", buffer, 3));
+            failed(UnixEmulator.EINVAL, "readlink", "/tmp/file", buffer, 0x100);
+            assertEquals((short) (IO.S_IFLNK | 0755), stat("lstat", "/tmp/dangling").st_mode);
+            failed(UnixEmulator.ENOENT, "stat", "/tmp/dangling", buffer);
 
-            long dir = function("_opendir", "/tmp").longValue();
+            long dir = app.call("opendir", "/tmp").longValue();
             Map<String, Long> links = new HashMap<>();
             UnidbgPointer pointer;
-            while ((pointer = UnidbgPointer.pointer(emulator, function("_readdir", dir))) != null) {
+            while ((pointer = app.call("readdir", dir).getPointer()) != null) {
                 if (pointer.getByte(20) == Dirent.DT_LNK) {
                     links.put(pointer.getString(21), pointer.getLong(0));
                 }

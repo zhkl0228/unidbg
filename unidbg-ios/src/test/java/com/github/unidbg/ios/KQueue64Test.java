@@ -1,12 +1,8 @@
 package com.github.unidbg.ios;
 
-import com.alibaba.fastjson.util.IOUtils;
-import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
-import com.github.unidbg.memory.Memory;
 import org.apache.log4j.Level;
 import org.apache.log4j.Logger;
 
@@ -14,30 +10,25 @@ import java.io.File;
 
 public class KQueue64Test {
 
-    private final Emulator<?> emulator;
-    private final Module module;
+    private final DarwinApp app;
 
     public KQueue64Test() {
-        this.emulator = DarwinEmulatorBuilder.for64Bit()
-                .setRootDir(new File("target/rootfs/kqueue"))
+        app = DarwinApp.builder(new File("unidbg-ios/src/test/resources/example_binaries/kqueue"))
                 .addBackendFactory(new HypervisorFactory(true))
                 .addBackendFactory(new DynarmicFactory(true))
                 .addBackendFactory(new Unicorn2Factory(true))
-                .build();
-        emulator.getSyscallHandler().setEnableThreadDispatcher(true);
-        Memory memory = emulator.getMemory();
-        memory.setLibraryResolver(new DarwinResolver());
-        this.module = memory.load(new File("unidbg-ios/src/test/resources/example_binaries/kqueue"));
+                .open();
+        app.load();
     }
 
     private void test() {
         long start = System.currentTimeMillis();
-        module.callEntry(emulator,"1");
-        System.out.println("offset=" + (System.currentTimeMillis() - start) + "ms, backend=" + emulator.getBackend());
+        app.run("1");
+        System.out.println("offset=" + (System.currentTimeMillis() - start) + "ms, backend=" + app.getEmulator().getBackend());
     }
 
     private void destroy() {
-        IOUtils.close(emulator);
+        app.close();
     }
 
     public static void main(String[] args) {

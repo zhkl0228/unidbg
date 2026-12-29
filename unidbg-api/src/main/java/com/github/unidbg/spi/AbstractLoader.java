@@ -484,7 +484,9 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
 
     @Override
     public final void addModuleListener(ModuleListener listener) {
-        moduleListeners.add(listener);
+        if (!moduleListeners.contains(listener)) {
+            moduleListeners.add(listener);
+        }
     }
 
     protected final void notifyModuleLoaded(Module module) {

@@ -128,7 +128,7 @@ public class ConnectionTest extends AbstractNativeTest {
     public void requests() throws IOException {
         arguments = new Object[]{server.getAddress().getPort()};
         check("connection_requests");
-        assertEquals(Collections.singleton("unidbg (unknown version) CFNetwork/672.1.15 Darwin/14.0.0 en-us"), clients);
+        assertEquals(Collections.singleton("libconnection.dylib (unknown version) CFNetwork/672.1.15 Darwin/14.0.0 en-us"), clients);
     }
 
     @Test
@@ -136,7 +136,7 @@ public class ConnectionTest extends AbstractNativeTest {
         systemVersion = "17.4.1";
         arguments = new Object[]{server.getAddress().getPort()};
         check("connection_requests");
-        assertEquals(Collections.singleton("unidbg (unknown version) CFNetwork/1494.0.7 Darwin/23.4.0 en-US,en;q=0.9"), clients);
+        assertEquals(Collections.singleton("libconnection.dylib (unknown version) CFNetwork/1494.0.7 Darwin/23.4.0 en-US,en;q=0.9"), clients);
     }
 
     @Test

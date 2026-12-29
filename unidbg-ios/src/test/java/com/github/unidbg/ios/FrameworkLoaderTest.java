@@ -12,7 +12,6 @@ import com.github.unidbg.ios.classdump.IClassDumper;
 import com.github.unidbg.ios.ipa.BundleLoader;
 import com.github.unidbg.ios.ipa.EmulatorConfigurator;
 import com.github.unidbg.ios.ipa.LoadedBundle;
-import com.github.unidbg.ios.objc.NSString;
 import com.github.unidbg.ios.objc.ObjC;
 import com.github.unidbg.ios.struct.objc.ObjcClass;
 import com.github.unidbg.ios.struct.objc.ObjcObject;
@@ -49,9 +48,7 @@ public class FrameworkLoaderTest implements EmulatorConfigurator, MsgSendCallbac
         final HookLoader hookLoader = HookLoader.load(emulator);
         final ObjcClass cApproov = objc.getClass("Approov");
         String initialConfig = "#447440#GLWOzh88IjYKBLg5szMsGeOR4VhqPwen5Qrq0rNtdQs=";
-        boolean success = cApproov.callObjcInt("initialize:updateConfig:comment:error:",
-                objc.newString(initialConfig),
-                null, null, null) != 0;
+        boolean success = cApproov.invoke("initialize:updateConfig:comment:error:", initialConfig, null, null, null);
         if (!success) {
             throw new IllegalStateException("Approov.initialize failed.");
         }
@@ -59,14 +56,14 @@ public class FrameworkLoaderTest implements EmulatorConfigurator, MsgSendCallbac
             final IClassDumper classDumper = ClassDumper.getInstance(emulator);
             String objcClass = classDumper.dumpClass("Approov");
             System.out.println("[" + Thread.currentThread().getName() + "]\n" + objcClass);
-            NSString sdkId = cApproov.callObjc("getSDKID").toNSString();
-            NSString deviceID = cApproov.callObjc("getDeviceID").toNSString();
-            System.out.println("sdkId=" + sdkId.getString() + ", deviceID=" + deviceID.getString());
+            String sdkId = cApproov.invoke("getSDKID");
+            String deviceID = cApproov.invoke("getDeviceID");
+            System.out.println("sdkId=" + sdkId + ", deviceID=" + deviceID);
 
             hookLoader.hookObjcMsgSend(FrameworkLoaderTest.this);
             Logger.getLogger(UniThreadDispatcher.class).setLevel(Level.TRACE);
             Logger.getLogger("com.github.unidbg.ios.debug").setLevel(Level.DEBUG);
-            ObjcObject result = cApproov.callObjc("fetchApproovTokenAndWait:", objc.newString("api.papara.com"));
+            ObjcObject result = cApproov.invoke("fetchApproovTokenAndWait:", "api.papara.com");
             System.out.println("fetchApproovTokenAndWait result=" + result);
             return null;
         });

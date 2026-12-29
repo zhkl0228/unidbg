@@ -1,10 +1,7 @@
 package com.github.unidbg.ios;
 
+import com.github.unidbg.CallResult;
 import com.github.unidbg.Emulator;
-import com.github.unidbg.LibraryResolver;
-import com.github.unidbg.Module;
-import com.github.unidbg.Symbol;
-import com.github.unidbg.arm.ARMEmulator;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
@@ -13,7 +10,6 @@ import com.github.unidbg.hook.HookLoader;
 import com.github.unidbg.hook.MsgSendCallback;
 import com.github.unidbg.ios.ipa.SymbolResolver;
 import com.github.unidbg.ios.struct.kernel.ThreadBasicInfo;
-import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import org.apache.commons.codec.DecoderException;
@@ -21,44 +17,35 @@ import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.io.FileUtils;
 
 import java.io.File;
+import java.io.IOException;
 
-public class Substrate64Test extends EmulatorTest<ARMEmulator<DarwinFileIO>> implements MsgSendCallback {
+public class Substrate64Test implements MsgSendCallback {
 
-    @Override
-    protected LibraryResolver createLibraryResolver() {
-        return new DarwinResolver();
-    }
+    private final DarwinApp app;
+    private final Emulator<DarwinFileIO> emulator;
 
-    @Override
-    protected ARMEmulator<DarwinFileIO> createARMEmulator() {
-        return DarwinEmulatorBuilder.for64Bit()
-                .addEnv("CFFIXED_USER_HOME=/var/mobile")
-                .setRootDir(new File("target/rootfs/substrate"))
+    private Substrate64Test() throws IOException {
+        app = DarwinApp.builder(new File("unidbg-ios/src/test/resources/example_binaries/libsubstrate.dylib"))
                 .addBackendFactory(new DynarmicFactory(true))
                 .addBackendFactory(new HypervisorFactory(true))
                 .addBackendFactory(new Unicorn2Factory(true))
-                .build();
+                .open();
+        emulator = app.getEmulator();
+        FileUtils.forceMkdir(new File(emulator.getFileSystem().getRootDir(), "var/mobile/Documents/WechatPrivate"));
+        emulator.getMemory().addHookListener(new SymbolResolver(emulator));
     }
 
-    public void testMS() {
-        MachOLoader loader = (MachOLoader) emulator.getMemory();
-        Module module = emulator.loadLibrary(new File("unidbg-ios/src/test/resources/example_binaries/libsubstrate.dylib"));
-
-        Symbol symbol = module.findSymbolByName("_MSGetImageByName");
-        assertNotNull(symbol);
+    private void testMS() {
+        String path = app.load().getPath();
 
         long start = System.currentTimeMillis();
-        Number number = symbol.call(emulator, "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate");
-        long ret = number.longValue();
-        System.err.println("_MSGetImageByName ret=0x" + Long.toHexString(ret) + ", offset=" + (System.currentTimeMillis() - start) + "ms");
+        CallResult image = app.call("MSGetImageByName", path);
+        System.err.println("_MSGetImageByName ret=" + image + ", offset=" + (System.currentTimeMillis() - start) + "ms");
 
-        symbol = module.findSymbolByName("_MSFindSymbol");
-        assertNotNull(symbol);
         start = System.currentTimeMillis();
         // emulator.traceCode();
-        number = symbol.call(emulator, UnidbgPointer.pointer(emulator, ret), "_MSGetImageByName");
-        ret = number.longValue();
-        System.err.println("_MSFindSymbol ret=0x" + Long.toHexString(ret) + ", offset=" + (System.currentTimeMillis() - start) + "ms");
+        CallResult symbol = app.call("MSFindSymbol", image, "_MSGetImageByName");
+        System.err.println("_MSFindSymbol ret=" + symbol + ", offset=" + (System.currentTimeMillis() - start) + "ms");
 
         HookLoader.load(emulator).hookObjcMsgSend(this);
 
@@ -73,25 +60,14 @@ public class Substrate64Test extends EmulatorTest<ARMEmulator<DarwinFileIO>> imp
             throw new IllegalStateException(e);
         }
 
-        loader.getExecutableModule().callEntry(emulator);
+        ((MachOLoader) emulator.getMemory()).getExecutableModule().callEntry(emulator);
         System.err.println("callExecutableEntry offset=" + (System.currentTimeMillis() - start) + "ms");
     }
 
-    @Override
-    protected void setUp() throws Exception {
-        super.setUp();
-
-        FileUtils.forceMkdir(new File(emulator.getFileSystem().getRootDir(), "var/mobile/Documents/WechatPrivate"));
-        emulator.getSyscallHandler().setEnableThreadDispatcher(true);
-        emulator.getSyscallHandler().setVerbose(false);
-        emulator.getMemory().addHookListener(new SymbolResolver(emulator));
-    }
-
-    public static void main(String[] args) throws Exception {
+    public static void main(String[] args) throws IOException {
         Substrate64Test test = new Substrate64Test();
-        test.setUp();
         test.testMS();
-        test.tearDown();
+        test.app.close();
     }
 
     @Override

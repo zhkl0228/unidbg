@@ -1,19 +1,25 @@
 package com.github.unidbg.linux;
 
 import com.github.unidbg.AndroidEmulator;
-import com.github.unidbg.Module;
+import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.HookStatus;
 import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
+import com.github.unidbg.hook.ReplaceCallback;
 import com.github.unidbg.hook.hookzz.Dobby;
+import com.github.unidbg.hook.whale.Whale;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.unix.ThreadJoinVisitor;
 import com.sun.jna.Pointer;
 import org.junit.Test;
 
-import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -88,17 +94,39 @@ public class Android16Test extends NativeLibraryTest {
     public void patchedThread() throws IOException {
         checkAndroid16(111, "thread_result");
         for (BackendFactory factory : TestBackends.of(true)) {
-            try (AndroidEmulator emulator = AndroidEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
-                AndroidResolver resolver = new AndroidResolver(36);
-                emulator.getMemory().setLibraryResolver(resolver);
-                Module module = emulator.getMemory().load(new File("src/test/native/android/libs/arm64-v8a/libandroid16.so"));
-                resolver.patchThread(emulator, Dobby.getInstance(emulator), new ThreadJoinVisitor() {
+            try (AndroidApp app = builder("android16", "arm64-v8a", factory).setSdk(36).open()) {
+                app.load();
+                AndroidEmulator emulator = app.getEmulator();
+                new AndroidResolver(36).patchThread(emulator, Dobby.getInstance(emulator), new ThreadJoinVisitor() {
                     @Override
                     public boolean canJoin(Pointer start_routine, int threadId) {
                         return true;
                     }
                 });
-                assertEquals(111, module.callFunction(emulator, "thread_result").intValue());
+                assertEquals(111, app.call("thread_result").intValue());
+            }
+        }
+    }
+
+    /** The first instructions of free have an ADR, which whale moves to the code that calls the original. */
+    @Test
+    public void hookedFree() {
+        for (BackendFactory factory : TestBackends.of(true)) {
+            try (AndroidApp app = builder("android16", "arm64-v8a", factory).setSdk(36).open()) {
+                app.load();
+                AndroidEmulator emulator = app.getEmulator();
+                List<Pointer> freed = new ArrayList<>();
+                Whale.getInstance(emulator).inlineHookFunction(emulator.getMemory().findModule("libc.so").findSymbolByName("free"), new ReplaceCallback() {
+                    @Override
+                    public HookStatus onCall(Emulator<?> emulator, long originFunction) {
+                        freed.add(emulator.getContext().getPointerArg(0));
+                        return HookStatus.RET(emulator, originFunction);
+                    }
+                });
+                freed.clear();
+                Pointer pointer = app.call("malloc", 32).getPointer();
+                app.call("free", pointer);
+                assertEquals(Collections.singletonList(pointer), freed);
             }
         }
     }

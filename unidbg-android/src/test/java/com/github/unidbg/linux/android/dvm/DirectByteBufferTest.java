@@ -3,20 +3,18 @@ package com.github.unidbg.linux.android.dvm;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
 import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.android.dvm.api.DirectByteBuffer;
 import com.github.unidbg.linux.android.dvm.array.ByteArray;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.github.unidbg.virtualmodule.android.AndroidModule;
-import com.github.unidbg.virtualmodule.android.JniGraphics;
 import org.junit.After;
 import org.junit.Test;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
-import java.io.File;
 import java.util.Arrays;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -97,24 +95,24 @@ public class DirectByteBufferTest {
 
     @Test
     public void library64() throws Exception {
-        create(true);
         library("arm64-v8a");
     }
 
     @Test
     public void library32() throws Exception {
-        create(false);
         library("armeabi-v7a");
     }
 
     private void library(String abi) throws Exception {
-        new JniGraphics(emulator, vm).register(emulator.getMemory());
-        new AndroidModule(emulator, vm).register(emulator.getMemory());
-        DalvikModule module = vm.loadLibrary(new File("src/test/resources/example_binaries/" + abi + "/libtmessages.29.so"), true);
-        module.callJNI_OnLoad(emulator);
+        AndroidApp app = AndroidApp.open("src/test/resources/example_binaries/" + abi + "/libtmessages.29.so");
+        emulator = app.getEmulator();
+        vm = (BaseVM) app.getVM();
+        app.setJni(new AbstractJni() {
+        });
+        Module module = app.load();
         encrypt();
         resample();
-        fromLibrary(module.getModule());
+        fromLibrary(module);
     }
 
     private void encrypt() throws Exception {

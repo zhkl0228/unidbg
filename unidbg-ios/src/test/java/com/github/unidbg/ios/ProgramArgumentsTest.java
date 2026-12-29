@@ -1,9 +1,7 @@
 package com.github.unidbg.ios;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.spi.LibraryFile;
 import org.apache.commons.io.FilenameUtils;
 import org.junit.Test;
@@ -17,8 +15,6 @@ import static org.junit.Assert.assertEquals;
  * What the initializers of an image and the main function of a program are given. The functions are in src/test/native/arguments.m.
  */
 public class ProgramArgumentsTest extends AbstractNativeTest {
-
-    private static final File BINARIES = new File("src/test/resources/example_binaries");
 
     private String processName = "/private/var/程序/arguments";
 
@@ -34,8 +30,8 @@ public class ProgramArgumentsTest extends AbstractNativeTest {
     }
 
     @Override
-    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        return DarwinEmulatorBuilder.for64Bit().addEnv("ARGUMENTS_TEST=a=b").setProcessName(processName).addBackendFactory(factory).build();
+    void configure(DarwinApp.Builder builder, BackendFactory factory) {
+        builder.addEnv("ARGUMENTS_TEST=a=b").setProcessName(processName);
     }
 
     @Test
@@ -49,10 +45,8 @@ public class ProgramArgumentsTest extends AbstractNativeTest {
     @Test
     public void program() throws IOException {
         for (BackendFactory factory : backendFactories()) {
-            try (Emulator<DarwinFileIO> emulator = createEmulator(factory)) {
-                emulator.getMemory().setLibraryResolver(libraryResolver);
-                Module program = emulator.getMemory().load(new File(BINARIES, "arguments"));
-                assertEquals(0, program.callEntry(emulator, "-one", "zwei ü"));
+            try (DarwinApp app = open("arguments", factory)) {
+                assertEquals(0, app.run("-one", "zwei ü"));
             }
         }
     }

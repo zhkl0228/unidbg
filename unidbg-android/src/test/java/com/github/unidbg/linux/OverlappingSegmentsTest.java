@@ -1,10 +1,6 @@
 package com.github.unidbg.linux;
 
-import com.github.unidbg.AndroidEmulator;
-import com.github.unidbg.Module;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
-import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.linux.android.AndroidApp;
 import org.apache.commons.io.FileUtils;
 import org.junit.Rule;
 import org.junit.Test;
@@ -43,11 +39,11 @@ public class OverlappingSegmentsTest {
         int fileSize = text + (is64Bit ? 32 : 16);
         int textSize = elf.getInt(fileSize);
 
-        checkLibrary(is64Bit, library);
+        checkLibrary(library);
         setSize(elf, is64Bit, fileSize, textSize + 0x100); // ends inside the data
-        checkLibrary(is64Bit, library);
+        checkLibrary(library);
         setSize(elf, is64Bit, fileSize, library.length); // the whole file, with what follows the data
-        checkLibrary(is64Bit, library);
+        checkLibrary(library);
     }
 
     /** Both p_filesz and p_memsz. */
@@ -56,14 +52,12 @@ public class OverlappingSegmentsTest {
         elf.putInt(offset + (is64Bit ? 8 : 4), size);
     }
 
-    private void checkLibrary(boolean is64Bit, byte[] library) throws IOException {
+    private void checkLibrary(byte[] library) throws IOException {
         File file = folder.newFile();
         FileUtils.writeByteArrayToFile(file, library);
-        AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
-        try (AndroidEmulator emulator = builder.addBackendFactory(new Unicorn2Factory(false)).build()) {
-            emulator.getMemory().setLibraryResolver(new AndroidResolver(23));
-            Module module = emulator.getMemory().load(file);
-            assertEquals(12340, module.callFunction(emulator, "check_segments").intValue());
+        try (AndroidApp app = AndroidApp.open(file)) {
+            app.load();
+            assertEquals(12340, app.call("check_segments").intValue());
         }
     }
 

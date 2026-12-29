@@ -4,6 +4,7 @@ import com.dd.plist.NSDictionary;
 import com.dd.plist.PropertyListParser;
 import com.github.unidbg.Emulator;
 import com.github.unidbg.LibraryResolver;
+import com.github.unidbg.ModuleListener;
 import com.github.unidbg.Module;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.IOResolver;
@@ -286,15 +287,20 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
         return null;
     }
 
+    private static final ModuleListener DISPATCH_PATCHER = new LibDispatchPatcher(), OBJC_PATCHER = new LibObjcPatcher();
+
+    /**
+     * Another resolver may take the place of one, when the loader has the patchers already.
+     */
     @Override
     public void onSetToLoader(Emulator<?> emulator) {
         Memory memory = emulator.getMemory();
         if (!((MachOLoader) memory).hasBundledLibraries()) {
             return;
         }
-        memory.addModuleListener(new LibDispatchPatcher());
+        memory.addModuleListener(DISPATCH_PATCHER);
         if (emulator.is64Bit()) {
-            memory.addModuleListener(new LibObjcPatcher());
+            memory.addModuleListener(OBJC_PATCHER);
         }
     }
 

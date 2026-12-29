@@ -2,14 +2,10 @@ package com.github.unidbg.ios;
 
 import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.file.ios.DarwinFileIO;
-import com.github.unidbg.memory.SvcMemory;
-import com.github.unidbg.unix.UnixSyscallHandler;
 import org.junit.Test;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
 
 /**
  * What systems after iOS 7.1 added to SecureTransport, and the passwords that an app shares with Safari. The functions are in
@@ -27,18 +23,13 @@ public class SecureTransportTest extends AbstractNativeTest {
     }
 
     @Override
-    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        return new DarwinARM64Emulator(null, null, Collections.singletonList(factory)) {
+    void configure(DarwinApp.Builder builder, BackendFactory factory) {
+        builder.setSyscallHandler(svcMemory -> new ARM64SyscallHandler(svcMemory) {
             @Override
-            protected UnixSyscallHandler<DarwinFileIO> createSyscallHandler(SvcMemory svcMemory) {
-                return new ARM64SyscallHandler(svcMemory) {
-                    @Override
-                    protected byte[] getEntitlements(Emulator<?> emulator) {
-                        return entitled ? ENTITLEMENTS.getBytes(StandardCharsets.UTF_8) : null;
-                    }
-                };
+            protected byte[] getEntitlements(Emulator<?> emulator) {
+                return entitled ? ENTITLEMENTS.getBytes(StandardCharsets.UTF_8) : null;
             }
-        };
+        });
     }
 
     @Test

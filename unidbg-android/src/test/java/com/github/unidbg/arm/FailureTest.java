@@ -6,14 +6,12 @@ import com.github.unidbg.arm.backend.Backend;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.CodeHook;
 import com.github.unidbg.arm.backend.UnHook;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.android.dvm.AbstractJni;
 import com.github.unidbg.linux.android.dvm.BaseVM;
-import com.github.unidbg.linux.android.dvm.DalvikModule;
 import com.github.unidbg.linux.android.dvm.DvmClass;
 import com.github.unidbg.linux.android.dvm.DvmObject;
-import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.linux.android.dvm.VarArg;
 import com.github.unidbg.memory.Memory;
 import com.github.unidbg.pointer.UnidbgPointer;
@@ -31,8 +29,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
 
 /**
  * A failed call returns -1 only: the emulator tells why, and callJNI_OnLoad throws it.
@@ -198,25 +196,18 @@ public class FailureTest {
         }
     }
 
-    private void jniOnLoad(BackendFactory factory) throws IOException {
-        try (AndroidEmulator emulator = AndroidEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
-            emulator.getMemory().setLibraryResolver(new AndroidResolver(23));
-            VM vm = emulator.createDalvikVM();
-            vm.setJni(new AbstractJni() {
+    private void jniOnLoad(BackendFactory factory) {
+        try (AndroidApp app = AndroidApp.builder(new File("src/test/resources/example_binaries/arm64-v8a/libjnidispatch.so")).addBackendFactory(factory).open()) {
+            app.setJni(new AbstractJni() {
                 @Override
                 public DvmObject<?> callStaticObjectMethod(BaseVM vm, DvmClass dvmClass, String signature, VarArg varArg) {
                     throw new UnsupportedOperationException(signature);
                 }
             });
-            DalvikModule module = vm.loadLibrary(new File("src/test/resources/example_binaries/arm64-v8a/libjnidispatch.so"), false);
-            try {
-                module.callJNI_OnLoad(emulator);
-                fail();
-            } catch (IllegalStateException e) {
-                assertSame(emulator.getFailure(), e.getCause());
-                assertEquals(UnsupportedOperationException.class, e.getCause().getClass());
-                assertTrue(e.getMessage(), e.getMessage().contains("java/lang/System->getProperty(Ljava/lang/String;)Ljava/lang/String;"));
-            }
+            IllegalStateException e = assertThrows(IllegalStateException.class, app::load);
+            assertSame(app.getEmulator().getFailure(), e.getCause());
+            assertEquals(UnsupportedOperationException.class, e.getCause().getClass());
+            assertTrue(e.getMessage(), e.getMessage().contains("java/lang/System->getProperty(Ljava/lang/String;)Ljava/lang/String;"));
         }
     }
 }

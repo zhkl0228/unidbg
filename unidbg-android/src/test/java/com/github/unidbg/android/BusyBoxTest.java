@@ -1,12 +1,15 @@
 package com.github.unidbg.android;
 
-import java.io.File;
-import java.io.IOException;
+import com.github.unidbg.linux.android.AndroidApp;
 
 public class BusyBoxTest {
 
-    public static void main(String[] args) throws IOException {
-        RunExecutable.run(new File("unidbg-android/src/test/resources/example_binaries/busybox"), null, "wget", "http://pv.sohu.com/cityjson?ie=utf-8", "-O", "-");
+    public static void main(String[] args) {
+        try (AndroidApp app = AndroidApp.open("unidbg-android/src/test/resources/example_binaries/busybox")) {
+            // not https, for which it forks
+            int code = app.run("wget", "http://ip-api.com/json/?lang=zh-CN", "-O", "-");
+            System.out.println("exit code: " + code);
+        }
     }
 
 }

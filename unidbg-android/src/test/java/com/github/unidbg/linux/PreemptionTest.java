@@ -14,12 +14,10 @@ import com.github.unidbg.arm.backend.ReplayableReadHook;
 import com.github.unidbg.arm.backend.ReplayableWriteHook;
 import com.github.unidbg.arm.backend.UnHook;
 import com.github.unidbg.arm.backend.WriteHook;
-import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.pointer.UnidbgPointer;
 import org.junit.Test;
 
-import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -381,23 +379,22 @@ public class PreemptionTest extends NativeLibraryTest {
     @Test
     public void nestedCall() throws IOException {
         for (BackendFactory factory : TestBackends.of(true)) {
-            try (AndroidEmulator emulator = AndroidEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
+            try (AndroidApp app = builder("preemption", "arm64-v8a", factory).open()) {
+                AndroidEmulator emulator = app.getEmulator();
                 if (!emulator.getBackend().isReentrant()) {
                     continue;
                 }
                 configure(emulator);
-                emulator.getMemory().setLibraryResolver(new AndroidResolver(23));
-                emulator.getSyscallHandler().setEnableThreadDispatcher(true);
-                Module module = emulator.getMemory().load(new File("src/test/native/android/libs/arm64-v8a/libpreemption.so"));
+                app.load();
                 UnidbgPointer function = emulator.getSvcMemory().registerSvc(new Arm64Svc() {
                     @Override
                     public long handle(Emulator<?> emulator) {
-                        return module.callFunction(emulator, "turns").intValue();
+                        return app.call("turns").intValue();
                     }
                 });
                 String name = factory.getClass().getSimpleName();
-                assertEquals(name, 61, module.callFunction(emulator, "call", function).intValue());
-                assertEquals(name, 1, module.callFunction(emulator, "spin_for_thread").intValue());
+                assertEquals(name, 61, app.call("call", function).intValue());
+                assertEquals(name, 1, app.call("spin_for_thread").intValue());
             }
         }
     }

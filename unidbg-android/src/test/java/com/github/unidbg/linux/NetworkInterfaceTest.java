@@ -1,16 +1,11 @@
 package com.github.unidbg.linux;
 
 import com.github.unidbg.AndroidEmulator;
-import com.github.unidbg.Module;
-import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.file.linux.AndroidFileIO;
-import com.github.unidbg.linux.android.AndroidARM64Emulator;
-import com.github.unidbg.linux.android.AndroidARMEmulator;
-import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.linux.file.NetworkIF;
 import com.github.unidbg.linux.file.SocketIO;
-import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.unix.UnixEmulator;
@@ -18,7 +13,6 @@ import com.github.unidbg.unix.UnixSyscallHandler;
 import com.sun.jna.Pointer;
 import org.junit.Test;
 
-import java.io.File;
 import java.io.IOException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -26,8 +20,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
+import java.util.function.Function;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -59,52 +53,38 @@ public class NetworkInterfaceTest {
         return (Inet4Address) InetAddress.getByAddress(new byte[]{(byte) a, (byte) b, (byte) c, (byte) d});
     }
 
-    private static final List<BackendFactory> FACTORIES = Collections.singletonList(new Unicorn2Factory(false));
-
+    private AndroidApp app;
     private AndroidEmulator emulator;
-    private Module libc;
     private Pointer buffer;
 
     @Test
-    public void arm64() throws IOException {
-        check(new AndroidARM64Emulator("test", null, FACTORIES) {
+    public void arm64() {
+        check("arm64-v8a", svcMemory -> new ARM64SyscallHandler(svcMemory) {
             @Override
-            protected UnixSyscallHandler<AndroidFileIO> createSyscallHandler(SvcMemory svcMemory) {
-                return new ARM64SyscallHandler(svcMemory) {
-                    @Override
-                    public List<NetworkIF> getNetworkIFs() throws IOException {
-                        return createNetworkIFs();
-                    }
-                };
+            public List<NetworkIF> getNetworkIFs() throws IOException {
+                return createNetworkIFs();
             }
-        }, "arm64-v8a");
+        });
     }
 
     @Test
-    public void arm32() throws IOException {
-        check(new AndroidARMEmulator("test", null, FACTORIES) {
+    public void arm32() {
+        check("armeabi-v7a", svcMemory -> new ARM32SyscallHandler(svcMemory) {
             @Override
-            protected UnixSyscallHandler<AndroidFileIO> createSyscallHandler(SvcMemory svcMemory) {
-                return new ARM32SyscallHandler(svcMemory) {
-                    @Override
-                    public List<NetworkIF> getNetworkIFs() throws IOException {
-                        return createNetworkIFs();
-                    }
-                };
+            public List<NetworkIF> getNetworkIFs() throws IOException {
+                return createNetworkIFs();
             }
-        }, "armeabi-v7a");
+        });
     }
 
-    private void check(AndroidEmulator androidEmulator, String abi) throws IOException {
-        try (AndroidEmulator emulator = androidEmulator) {
-            this.emulator = emulator;
-            Memory memory = emulator.getMemory();
-            memory.setLibraryResolver(new AndroidResolver(23));
-            Module module = memory.load(new File("src/test/native/android/libs/" + abi + "/libblocking_io.so"));
-            libc = memory.findModule("libc.so");
-            buffer = memory.malloc(0x1000, true).getPointer();
+    private void check(String abi, Function<SvcMemory, UnixSyscallHandler<AndroidFileIO>> handler) {
+        try (AndroidApp app = NativeLibraryTest.builder("blocking_io", abi, new Unicorn2Factory(false)).setSyscallHandler(handler).open()) {
+            this.app = app;
+            emulator = app.getEmulator();
+            app.load();
+            buffer = emulator.getMemory().malloc(0x1000, true).getPointer();
 
-            assertEquals(119, module.callFunction(emulator, "interface_address").intValue()); // SIOCGIFCONF gives them all
+            assertEquals(119, call("interface_address")); // SIOCGIFCONF gives them all
             checkIoctl(SocketIO.SOCK_DGRAM);
             checkIoctl(SocketIO.SOCK_STREAM);
             checkNetLink();
@@ -112,7 +92,7 @@ public class NetworkInterfaceTest {
     }
 
     private int call(String function, Object... args) {
-        return libc.callFunction(emulator, function, args).intValue();
+        return app.call(function, args).intValue();
     }
 
     private int ioctl(int fd, int request, String name) {
@@ -121,7 +101,7 @@ public class NetworkInterfaceTest {
     }
 
     private int errno() {
-        return UnidbgPointer.pointer(emulator, libc.callFunction(emulator, "__errno")).getInt(0);
+        return app.call("__errno").getPointer().getInt(0);
     }
 
     /**

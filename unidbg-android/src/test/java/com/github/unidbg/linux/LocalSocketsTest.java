@@ -1,21 +1,15 @@
 package com.github.unidbg.linux;
 
-import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
+import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.file.linux.StatStructure;
-import com.github.unidbg.linux.android.AndroidARM64Emulator;
-import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.linux.file.LocalSocketIO;
-import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.SvcMemory;
-import com.github.unidbg.unix.UnixSyscallHandler;
 import org.junit.Test;
 
-import java.io.File;
 import java.io.IOException;
-import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
 
@@ -65,32 +59,25 @@ public class LocalSocketsTest extends NativeLibraryTest {
 
     /** Java answers with the same. */
     @Test
-    public void service() throws IOException {
-        try (AndroidEmulator emulator = new ServiceEmulator()) {
-            Memory memory = emulator.getMemory();
-            memory.setLibraryResolver(new AndroidResolver(23));
-            Module module = memory.load(new File("src/test/native/android/libs/arm64-v8a/liblocal_sockets.so"));
-            assertEquals(111, module.callFunction(emulator, "service").intValue());
+    public void service() {
+        try (AndroidApp app = builder("local_sockets", "arm64-v8a", new Unicorn2Factory(false)).setSyscallHandler(ServiceHandler::new).open()) {
+            app.load();
+            assertEquals(111, app.call("service").intValue());
         }
     }
 
-    private static class ServiceEmulator extends AndroidARM64Emulator {
+    private static class ServiceHandler extends ARM64SyscallHandler {
 
-        ServiceEmulator() {
-            super(null, null, Collections.emptyList());
+        ServiceHandler(SvcMemory svcMemory) {
+            super(svcMemory);
         }
 
         @Override
-        protected UnixSyscallHandler<AndroidFileIO> createSyscallHandler(SvcMemory svcMemory) {
-            return new ARM64SyscallHandler(svcMemory) {
+        protected AndroidFileIO createLocalSocketIO(Emulator<?> emulator, int sdk) {
+            return new LocalSocketIO(emulator, sdk) {
                 @Override
-                protected AndroidFileIO createLocalSocketIO(Emulator<?> emulator, int sdk) {
-                    return new LocalSocketIO(emulator, sdk) {
-                        @Override
-                        protected SocketHandler resolveHandler(String path) {
-                            return "/dev/socket/unidbg".equals(path) ? new Echo() : super.resolveHandler(path);
-                        }
-                    };
+                protected SocketHandler resolveHandler(String path) {
+                    return "/dev/socket/unidbg".equals(path) ? new Echo() : super.resolveHandler(path);
                 }
             };
         }

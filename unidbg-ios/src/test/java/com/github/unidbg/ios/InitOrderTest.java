@@ -1,13 +1,7 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.Emulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.file.ios.DarwinFileIO;
-import com.github.unidbg.ios.ipa.EmulatorConfigurator;
-import com.github.unidbg.ios.ipa.IpaLoader64;
-import com.github.unidbg.ios.ipa.LoadedIpa;
-import com.github.unidbg.pointer.UnidbgPointer;
 import org.apache.commons.io.FileUtils;
 import org.junit.Rule;
 import org.junit.Test;
@@ -21,7 +15,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
 
 /**
  * In which order images are initialized, and where the libraries that they need are found. The functions are in
@@ -29,19 +22,11 @@ import static org.junit.Assert.assertNotNull;
  */
 public class InitOrderTest extends AbstractNativeTest {
 
-    private static final File BINARIES = new File("src/test/resources/example_binaries");
-
     @Rule
     public final TemporaryFolder folder = new TemporaryFolder();
 
     public InitOrderTest() {
         super("libinit_order.dylib");
-    }
-
-    private static String events(Emulator<?> emulator, Module module) {
-        UnidbgPointer events = UnidbgPointer.pointer(emulator, module.callFunction(emulator, "_init_order_events").longValue());
-        assertNotNull(events);
-        return events.getString(0);
     }
 
     @Test
@@ -54,10 +39,10 @@ public class InitOrderTest extends AbstractNativeTest {
     public void unbound() throws IOException {
         for (boolean forceCallInit : new boolean[]{false, true}) {
             for (BackendFactory factory : backendFactories()) {
-                try (Emulator<DarwinFileIO> emulator = createEmulator(factory)) {
-                    emulator.getMemory().setLibraryResolver(libraryResolver);
-                    Module module = emulator.getMemory().load(new File(BINARIES, "libinit_order_unbound.dylib"), forceCallInit);
-                    assertEquals(forceCallInit ? "unbound load, unbound, " : "unbound load, ", events(emulator, module));
+                String fileName = "libinit_order_unbound.dylib";
+                try (DarwinApp app = open(fileName, factory)) {
+                    Module module = app.getEmulator().getMemory().load(new File(BINARIES, fileName), forceCallInit);
+                    assertEquals(forceCallInit ? "unbound load, unbound, " : "unbound load, ", app.call(module, "init_order_events").getString());
                 }
             }
         }
@@ -77,22 +62,10 @@ public class InitOrderTest extends AbstractNativeTest {
             }
         }
         for (BackendFactory factory : backendFactories()) {
-            IpaLoader64 loader = new IpaLoader64(ipa, folder.newFolder());
-            loader.addBackendFactory(factory);
-            String[] before = new String[1];
-            LoadedIpa loaded = loader.load(new EmulatorConfigurator() {
-                @Override
-                public void configure(Emulator<DarwinFileIO> emulator, String executableBundlePath, File rootDir, String bundleIdentifier) {
-                }
-                @Override
-                public void onExecutableLoaded(Emulator<DarwinFileIO> emulator, MachOModule executable) {
-                    before[0] = events(emulator, executable);
-                }
-            });
-            try (Emulator<DarwinFileIO> emulator = loaded.getEmulator()) {
-                assertEquals("", before[0]);
+            try (DarwinApp app = DarwinApp.builder(ipa).setRootDir(folder.newFolder()).addBackendFactory(factory).open()) {
+                app.load(executable -> assertEquals("", app.call(executable, "init_order_events").getString()));
                 for (String name : new String[]{"init_order", "init_order_weak", "init_order_linked_upward"}) {
-                    assertEquals(name, 0, loaded.getExecutable().callFunction(emulator, "_" + name).intValue());
+                    assertEquals(name, 0, app.call(name).intValue());
                 }
             }
         }

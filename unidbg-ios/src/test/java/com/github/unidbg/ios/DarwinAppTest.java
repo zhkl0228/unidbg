@@ -29,6 +29,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -253,6 +254,18 @@ public class DarwinAppTest {
         try (DarwinApp app = DarwinApp.builder(new File(BINARIES, "libapp.dylib")).setProcessName("Another").open()) {
             call(app, app.load(), "app_file", "Another");
         }
+    }
+
+    /** The one that was opened is what others need by its install name, and is not loaded once more from elsewhere. */
+    @Test
+    public void installName() throws IOException {
+        File substrate = new File(BINARIES.getParentFile(), "libsubstrate.dylib"), copy = folder.newFile("CydiaSubstrate");
+        FileUtils.copyFile(substrate, copy);
+        check(substrate, app -> {
+            Module module = app.load();
+            assertEquals("/vendor/lib/libsubstrate.dylib", module.getPath());
+            assertSame(module, app.getEmulator().getMemory().load(copy));
+        });
     }
 
 }

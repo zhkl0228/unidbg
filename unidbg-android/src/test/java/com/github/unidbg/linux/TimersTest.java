@@ -1,15 +1,10 @@
 package com.github.unidbg.linux;
 
-import com.github.unidbg.AndroidEmulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
-import com.github.unidbg.memory.Memory;
+import com.github.unidbg.linux.android.AndroidApp;
 import org.junit.Test;
 
-import java.io.File;
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
@@ -201,11 +196,11 @@ public class TimersTest extends NativeLibraryTest {
     @Test
     public void withoutThreadDispatcher() throws IOException {
         for (BackendFactory factory : TestBackends.of(true)) {
-            try (AndroidEmulator emulator = load(factory)) {
-                Module module = load(emulator);
-                assertEquals(1111101, module.callFunction(emulator, "real_timer").intValue());
-                assertEquals(11110, module.callFunction(emulator, "real_interval").intValue());
-                assertEquals(111, module.callFunction(emulator, "pauses").intValue());
+            try (AndroidApp app = openWithoutThreads(factory)) {
+                app.load();
+                assertEquals(1111101, app.call("real_timer").intValue());
+                assertEquals(11110, app.call("real_interval").intValue());
+                assertEquals(111, app.call("pauses").intValue());
             }
         }
     }
@@ -216,26 +211,22 @@ public class TimersTest extends NativeLibraryTest {
     @Test
     public void betweenCalls() throws IOException, InterruptedException {
         for (BackendFactory factory : TestBackends.of(true)) {
-            try (AndroidEmulator emulator = load(factory)) {
-                emulator.getThreadDispatcher().setTimeSlice(0, TimeUnit.MILLISECONDS); // for no signal to interrupt the code
-                Module module = load(emulator);
-                module.callFunction(emulator, "set_alarm", 20);
-                assertEquals(0, module.callFunction(emulator, "count_handled").intValue());
+            try (AndroidApp app = openWithoutThreads(factory)) {
+                app.getEmulator().getThreadDispatcher().setTimeSlice(0, TimeUnit.MILLISECONDS); // for no signal to interrupt the code
+                app.load();
+                app.call("set_alarm", 20);
+                assertEquals(0, app.call("count_handled").intValue());
                 TimeUnit.MILLISECONDS.sleep(30);
-                assertEquals("without a system call", 0, module.callFunction(emulator, "count_handled").intValue());
-                assertEquals(1, module.callFunction(emulator, "count_handled_after_call").intValue());
+                assertEquals("without a system call", 0, app.call("count_handled").intValue());
+                assertEquals(1, app.call("count_handled_after_call").intValue());
             }
         }
     }
 
-    private static AndroidEmulator load(BackendFactory factory) {
-        return AndroidEmulatorBuilder.for64Bit().addBackendFactory(factory).build();
-    }
-
-    private static Module load(AndroidEmulator emulator) {
-        Memory memory = emulator.getMemory();
-        memory.setLibraryResolver(new AndroidResolver(23));
-        return memory.load(new File("src/test/native/android/libs/arm64-v8a/libtimers.so"));
+    private static AndroidApp openWithoutThreads(BackendFactory factory) {
+        AndroidApp app = builder("timers", "arm64-v8a", factory).open();
+        app.getEmulator().getSyscallHandler().setEnableThreadDispatcher(false);
+        return app;
     }
 
 }

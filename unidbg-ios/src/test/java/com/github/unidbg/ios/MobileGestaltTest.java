@@ -1,17 +1,11 @@
 package com.github.unidbg.ios;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.file.ios.DarwinFileIO;
-import com.github.unidbg.memory.SvcMemory;
-import com.github.unidbg.unix.UnixSyscallHandler;
 import org.junit.Test;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
 
@@ -58,37 +52,29 @@ public class MobileGestaltTest extends AbstractNativeTest {
     @Test
     public void signedProgram() throws IOException {
         for (BackendFactory factory : backendFactories()) {
-            try (Emulator<DarwinFileIO> emulator = super.createEmulator(factory)) {
-                emulator.getMemory().setLibraryResolver(libraryResolver);
-                emulator.getSyscallHandler().setEnableThreadDispatcher(true);
-                Module program = emulator.getMemory().load(new File("src/test/resources/example_binaries/entitled"));
-                assertEquals(0, program.callEntry(emulator));
+            try (DarwinApp app = open("entitled", factory)) {
+                assertEquals(0, app.run());
             }
         }
     }
 
     @Override
-    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
+    void configure(DarwinApp.Builder builder, BackendFactory factory) {
         if (allowedKeys == null && sandboxed) {
-            return super.createEmulator(factory);
+            return;
         }
-        return new DarwinARM64Emulator(null, null, Collections.singletonList(factory)) {
+        builder.setSyscallHandler(svcMemory -> new ARM64SyscallHandler(svcMemory) {
             @Override
-            protected UnixSyscallHandler<DarwinFileIO> createSyscallHandler(SvcMemory svcMemory) {
-                return new ARM64SyscallHandler(svcMemory) {
-                    @Override
-                    protected byte[] getEntitlements(Emulator<?> emulator) {
-                        return allowedKeys == null ? null : ("<plist version=\"1.0\"><dict><key>com.apple.private.MobileGestalt.AllowedProtectedKeys</key>" +
-                                "<array>" + allowedKeys + "</array></dict></plist>").getBytes(StandardCharsets.UTF_8);
-                    }
-
-                    @Override
-                    protected boolean isSandboxed() {
-                        return sandboxed;
-                    }
-                };
+            protected byte[] getEntitlements(Emulator<?> emulator) {
+                return allowedKeys == null ? null : ("<plist version=\"1.0\"><dict><key>com.apple.private.MobileGestalt.AllowedProtectedKeys</key>" +
+                        "<array>" + allowedKeys + "</array></dict></plist>").getBytes(StandardCharsets.UTF_8);
             }
-        };
+
+            @Override
+            protected boolean isSandboxed() {
+                return sandboxed;
+            }
+        });
     }
 
 }

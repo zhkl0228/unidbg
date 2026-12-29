@@ -1,31 +1,23 @@
 package com.github.unidbg.android;
 
-import com.alibaba.fastjson.util.IOUtils;
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.NestedRun;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.arm.context.EditableArm64RegisterContext;
-import com.github.unidbg.file.linux.AndroidFileIO;
 import com.github.unidbg.linux.ARM64SyscallHandler;
-import com.github.unidbg.linux.android.AndroidARM64Emulator;
-import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.linux.android.dvm.AbstractJni;
 import com.github.unidbg.linux.android.dvm.BaseVM;
-import com.github.unidbg.linux.android.dvm.DalvikModule;
 import com.github.unidbg.linux.android.dvm.DvmClass;
 import com.github.unidbg.linux.android.dvm.DvmObject;
 import com.github.unidbg.linux.android.dvm.StringObject;
-import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.linux.android.dvm.VarArg;
 import com.github.unidbg.linux.struct.Stat64;
-import com.github.unidbg.memory.Memory;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.github.unidbg.unix.UnixSyscallHandler;
 import com.github.unidbg.virtualmodule.android.SystemProperties;
 import com.sun.jna.Pointer;
 import org.apache.log4j.Level;
@@ -35,7 +27,6 @@ import unicorn.Arm64Const;
 import java.io.File;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.util.Arrays;
 
 public class Android64Test extends AbstractJni {
 
@@ -46,12 +37,11 @@ public class Android64Test extends AbstractJni {
     }
 
     private void destroy() {
-        IOUtils.close(emulator);
+        app.close();
     }
 
+    private final AndroidApp app;
     private final AndroidEmulator emulator;
-    private final Module module;
-    private final DvmClass cJniTest;
 
     private static class MyARMSyscallHandler extends ARM64SyscallHandler {
         private MyARMSyscallHandler(SvcMemory svcMemory) {
@@ -64,33 +54,22 @@ public class Android64Test extends AbstractJni {
     }
 
     private Android64Test() {
-        final File executable = new File("unidbg-android/src/test/native/android/libs/arm64-v8a/test");
-        emulator = new AndroidARM64Emulator(executable.getName(),
-                new File("target/rootfs"),
-                Arrays.asList(new DynarmicFactory(true), new HypervisorFactory(true), new Unicorn2Factory(true))) {
-            @Override
-            protected UnixSyscallHandler<AndroidFileIO> createSyscallHandler(SvcMemory svcMemory) {
-                return new MyARMSyscallHandler(svcMemory);
-            }
-        };
-
-        Memory memory = emulator.getMemory();
-        emulator.getSyscallHandler().setEnableThreadDispatcher(true);
-        AndroidResolver resolver = new AndroidResolver(23);
-        memory.setLibraryResolver(resolver);
-        new SystemProperties(emulator, null).register(memory);
-
-        module = emulator.loadLibrary(executable);
-
-        VM vm = emulator.createDalvikVM();
-        vm.setVerbose(true);
-        vm.setJni(this);
-        DalvikModule dm = vm.loadLibrary(new File("unidbg-android/src/test/native/android/libs/arm64-v8a/libnative.so"), false);
-        dm.callJNI_OnLoad(emulator);
-        this.cJniTest = vm.resolveClass("com/github/unidbg/android/JniTest");
+        File libs = new File("unidbg-android/src/test/native/android/libs/arm64-v8a");
+        app = AndroidApp.builder(new File(libs, "test"))
+                .setSyscallHandler(MyARMSyscallHandler::new)
+                .addBackendFactory(new DynarmicFactory(true))
+                .addBackendFactory(new HypervisorFactory(true))
+                .addBackendFactory(new Unicorn2Factory(true))
+                .open();
+        emulator = app.getEmulator();
+        new SystemProperties(emulator, null).register(emulator.getMemory());
+        app.getVM().setVerbose(true);
+        app.setJni(this);
+        app.load();
+        app.loadLibrary(new File(libs, "libnative.so"));
 
         {
-            Pointer pointer = memory.allocateStack(0x100);
+            Pointer pointer = emulator.getMemory().allocateStack(0x100);
             System.out.println(new Stat64(pointer));
         }
     }
@@ -193,14 +172,14 @@ public class Android64Test extends AbstractJni {
     }
 
     private void test() {
-        cJniTest.callStaticJniMethod(emulator, "testJni(Ljava/lang/String;JIDZSFDBJF)V",
+        app.callJni("com/github/unidbg/android/JniTest", "testJni(Ljava/lang/String;JIDZSFDBJF)V",
                 getClass().getName(), 0x123456789abcdefL,
                 0x789a, 0.12345D, true, 0x123, 0.456f, 0.789123D, (byte) 0x7f,
                 0x89abcdefL, 0.123f);
 
         Logger.getLogger("com.github.unidbg.thread").setLevel(Level.INFO);
         Logger.getLogger("com.github.unidbg.linux.AndroidSyscallHandler").setLevel(Level.INFO);
-        System.err.println("exit code: " + module.callEntry(emulator) + ", backend=" + emulator.getBackend());
+        System.err.println("exit code: " + app.run() + ", backend=" + emulator.getBackend());
     }
 
 }

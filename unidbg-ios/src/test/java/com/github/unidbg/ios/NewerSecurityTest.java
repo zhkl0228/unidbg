@@ -1,8 +1,6 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.file.ios.DarwinFileIO;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -24,8 +22,8 @@ public class NewerSecurityTest extends AbstractNativeTest {
     }
 
     @Override
-    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        return DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).setRootDir(new File(folder.getRoot(), factory.getClass().getSimpleName())).build();
+    void configure(DarwinApp.Builder builder, BackendFactory factory) {
+        builder.setRootDir(new File(folder.getRoot(), factory.getClass().getSimpleName()));
     }
 
     /**

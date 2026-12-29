@@ -1,8 +1,6 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.file.ios.DarwinFileIO;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -19,12 +17,10 @@ public class LogsTest extends AbstractNativeTest {
     }
 
     @Override
-    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        DarwinEmulatorBuilder builder = DarwinEmulatorBuilder.for64Bit();
+    void configure(DarwinApp.Builder builder, BackendFactory factory) {
         if (mode != null) {
             builder.addEnv("OS_ACTIVITY_MODE=" + mode);
         }
-        return builder.addBackendFactory(factory).build();
     }
 
     @Test

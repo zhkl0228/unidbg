@@ -1,13 +1,6 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.file.ios.DarwinFileIO;
-import com.github.unidbg.ios.ipa.EmulatorConfigurator;
-import com.github.unidbg.ios.ipa.IpaLoader64;
-import com.github.unidbg.ios.ipa.LoadedIpa;
-import com.github.unidbg.pointer.UnidbgPointer;
 import org.apache.commons.io.FileUtils;
 import org.junit.After;
 import org.junit.Rule;
@@ -23,7 +16,6 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
 
 /**
  * The language and the region of the guest, which are those of the host, and what goes with the version of the system. The program is
@@ -32,7 +24,7 @@ import static org.junit.Assert.assertNotNull;
 public class LanguagesTest {
 
     private static final String HELLO = "\u4f60\u597d", FAILED = "\u672a\u80fd\u5b8c\u6210\u64cd\u4f5c\u3002\uff08NSURLErrorDomain\u9519\u8bef-1001\u3002\uff09";
-    private static final File BINARIES = new File("src/test/resources/example_binaries");
+    private static final File BINARIES = AbstractNativeTest.BINARIES;
 
     @Rule
     public final TemporaryFolder folder = new TemporaryFolder();
@@ -43,12 +35,6 @@ public class LanguagesTest {
     @After
     public void restoreLocale() {
         Locale.setDefault(locale);
-    }
-
-    private static String report(Emulator<?> emulator, Module module) {
-        UnidbgPointer report = UnidbgPointer.pointer(emulator, module.callFunction(emulator, "_system_report").longValue());
-        assertNotNull(report);
-        return report.getString(0);
     }
 
     private void checkApp(Locale locale, String systemVersion, String... lines) throws IOException {
@@ -62,19 +48,10 @@ public class LanguagesTest {
             add(zip, "zh-Hans.lproj/Localizable.strings", ("\"hello\" = \"" + HELLO + "\";").getBytes(StandardCharsets.UTF_8));
         }
         for (BackendFactory factory : factories) {
-            IpaLoader64 loader = new IpaLoader64(ipa, folder.newFolder());
-            loader.addBackendFactory(factory);
-            LoadedIpa loaded = loader.load(new EmulatorConfigurator() {
-                @Override
-                public void configure(Emulator<DarwinFileIO> emulator, String executableBundlePath, File rootDir, String bundleIdentifier) {
-                    ((MachOLoader) emulator.getMemory()).setSystemVersion(systemVersion);
-                }
-                @Override
-                public void onExecutableLoaded(Emulator<DarwinFileIO> emulator, MachOModule executable) {
-                }
-            });
-            try (Emulator<DarwinFileIO> emulator = loaded.getEmulator()) {
-                assertEquals(String.join("\n", lines), report(emulator, loaded.getExecutable()));
+            try (DarwinApp app = DarwinApp.builder(ipa).setRootDir(folder.newFolder()).addBackendFactory(factory).open()) {
+                app.setSystemVersion(systemVersion);
+                app.load();
+                assertEquals(String.join("\n", lines), app.call("system_report").getString());
             }
         }
     }
@@ -112,15 +89,14 @@ public class LanguagesTest {
     }
 
     @Test
-    public void library() throws IOException {
+    public void library() {
         Locale.setDefault(Locale.TRADITIONAL_CHINESE);
         for (BackendFactory factory : factories) {
-            try (Emulator<DarwinFileIO> emulator = DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build()) {
-                emulator.getMemory().setLibraryResolver(new DarwinResolver());
-                ((MachOLoader) emulator.getMemory()).setSystemVersion("18.6.2");
-                Module module = emulator.getMemory().load(new File(BINARIES, "liblanguages.dylib"));
+            try (DarwinApp app = DarwinApp.builder(new File(BINARIES, "liblanguages.dylib")).addBackendFactory(factory).open()) {
+                app.setSystemVersion("18.6.2");
+                app.load();
                 assertEquals(String.join("\n", "zh-Hant-TW", "zh-Hant-TW", "zh_TW zh TW", "en", "hello",
-                        "The operation couldn\u2019t be completed. (NSURLErrorDomain error -1001.)", "Version 18.6.2 (Build 22G100) 22G100 24.6.0"), report(emulator, module));
+                        "The operation couldn\u2019t be completed. (NSURLErrorDomain error -1001.)", "Version 18.6.2 (Build 22G100) 22G100 24.6.0"), app.call("system_report").getString());
             }
         }
     }

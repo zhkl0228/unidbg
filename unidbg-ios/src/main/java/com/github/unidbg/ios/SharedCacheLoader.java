@@ -320,7 +320,7 @@ final class SharedCacheLoader extends MachOLoader {
         if (version.major >= 15) {
             setThreadLocalThunks(machO);
         }
-        addModule(module, layout.dylibPath, false, layout.subModule);
+        addModule(module, layout, false);
         onSystemModuleLoaded(module);
         notifyModuleLoaded(module);
         return module;

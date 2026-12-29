@@ -9,9 +9,11 @@ import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.virtualmodule.VirtualModule;
 import com.sun.jna.Pointer;
+import net.fornwall.jelf.ElfSymbol;
 import unicorn.Arm64Const;
 import unicorn.UnicornConst;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -203,6 +205,26 @@ public class BionicLinker extends VirtualModule<Void> {
         globals.setLong(GLOBALS_TLS_MODULE_COUNT, segments.size());
         globals.setLong(GLOBALS_TLS_MODULE_COUNT + 8, segments.size()); // all of them start with the process
         globals.setPointer(GLOBALS_TLS_MODULE_TABLE, modules);
+    }
+
+    private static final long PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP = 0x4000;
+
+    /**
+     * Called when the process ends: exit has locked a mutex, which keeps other threads from calling it too.
+     * Here the memory stays for what is called or run next, which may exit from another thread.
+     */
+    final void onExit() {
+        LinuxModule libc = (LinuxModule) emulator.getMemory().findModule("libc.so");
+        if (libc == null) { // which a static program does without
+            return;
+        }
+        try {
+            ElfSymbol mutex = libc.elfFile.getSymbolTableSection().getELFSymbolByName("_ZL12g_exit_mutex");
+            Pointer pointer = UnidbgPointer.pointer(emulator, new LinuxSymbol(libc, mutex).getAddress());
+            Objects.requireNonNull(pointer).setLong(0, PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP); // its state and owner
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

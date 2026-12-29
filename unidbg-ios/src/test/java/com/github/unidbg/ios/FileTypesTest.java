@@ -28,8 +28,8 @@ public class FileTypesTest extends AbstractNativeTest {
     }
 
     @Override
-    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        return DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).setProcessName(PROCESS_NAME).build();
+    void configure(DarwinApp.Builder builder, BackendFactory factory) {
+        builder.setProcessName(PROCESS_NAME);
     }
 
     @Test

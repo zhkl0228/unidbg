@@ -1,42 +1,41 @@
 package org.aeonlucid;
 
-import com.github.unidbg.AndroidEmulator;
-import com.github.unidbg.LibraryResolver;
-import com.github.unidbg.Module;
-import com.github.unidbg.android.EmulatorTest;
-import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.linux.android.AndroidApp;
+import junit.framework.TestCase;
 
-import java.io.File;
+public class AndroidNativeEmuTest extends TestCase {
 
-public class AndroidNativeEmuTest extends EmulatorTest<AndroidEmulator> {
+    private AndroidApp app;
 
     @Override
-    protected LibraryResolver createLibraryResolver() {
-        return new AndroidResolver(23);
+    protected void setUp() throws Exception {
+        super.setUp();
+
+        app = AndroidApp.open("src/test/resources/example_binaries/libnative-lib.so");
+        app.setVerbose(true);
+        app.load();
+    }
+
+    @Override
+    protected void tearDown() throws Exception {
+        super.tearDown();
+
+        app.close();
     }
 
     public void testExample() {
-        Module module = emulator.loadLibrary(new File("src/test/resources/example_binaries/libnative-lib.so"));
-
-        emulator.traceCode();
-        Number number = module.callFunction(emulator, 0x7e0 + 1);
+        app.getEmulator().traceCode();
+        Number number = app.call(0x7e0 + 1);
         System.out.println("eFunc length is: " + number.intValue());
 
-        emulator.traceCode();
-        number = module.callFunction(emulator, 0x7e0 + 1);
-        System.out.println("eFunc length is: " + number.intValue() + ", backend=" + emulator.getBackend());
+        app.getEmulator().traceCode();
+        number = app.call(0x7e0 + 1);
+        System.out.println("eFunc length is: " + number.intValue() + ", backend=" + app.getEmulator().getBackend());
     }
 
     public void testCallTest() {
-        Module module = emulator.loadLibrary(new File("src/test/resources/example_binaries/libnative-lib.so"));
-
-        Number number = module.callFunction(emulator, "_Z4testv");
+        Number number = app.call("_Z4testv");
         System.out.println("String length is: " + number.intValue());
     }
 
-    @Override
-    protected AndroidEmulator createARMEmulator() {
-        return AndroidEmulatorBuilder.for32Bit().setProcessName(getClass().getSimpleName()).build();
-    }
 }

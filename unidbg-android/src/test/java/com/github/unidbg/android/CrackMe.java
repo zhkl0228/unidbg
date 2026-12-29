@@ -1,54 +1,42 @@
 package com.github.unidbg.android;
 
 import com.github.unidbg.Emulator;
-import com.github.unidbg.LibraryResolver;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.HookStatus;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.context.RegisterContext;
 import com.github.unidbg.hook.ReplaceCallback;
 import com.github.unidbg.hook.xhook.IxHook;
-import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.linux.android.XHookImpl;
-import com.github.unidbg.memory.Memory;
 import com.github.unidbg.pointer.UnidbgPointer;
 import com.github.unidbg.utils.Inspector;
 import com.sun.jna.Pointer;
 import unicorn.ArmConst;
 
 import java.io.File;
-import java.io.IOException;
 
 public class CrackMe {
 
-    public static void main(String[] args) throws IOException {
-        new CrackMe().crack();
+    public static void main(String[] args) {
+        CrackMe crackMe = new CrackMe();
+        crackMe.crack();
+        crackMe.app.close();
     }
 
-    private final Emulator<?> emulator;
-    private final Module module;
-    private final File executable;
+    private final AndroidApp app;
 
     public CrackMe() {
-        executable = new File("unidbg-android/src/test/resources/example_binaries/crackme1");
-        emulator = AndroidEmulatorBuilder.for32Bit()
-                .setProcessName(executable.getName())
-                .setRootDir(new File("target/rootfs"))
+        app = AndroidApp.builder(new File("unidbg-android/src/test/resources/example_binaries/crackme1"))
+                .setSdk(19)
                 .addBackendFactory(new DynarmicFactory(true))
-                .build();
-        Memory memory = emulator.getMemory();
-        LibraryResolver resolver = new AndroidResolver(19);
-        memory.setLibraryResolver(resolver);
-
-        module = emulator.loadLibrary(executable);
+                .open();
     }
 
-    private boolean canStop;
-
     private void crack() {
-        IxHook ixHook = XHookImpl.getInstance(emulator);
-        ixHook.register(executable.getName(), "strlen", new ReplaceCallback() {
+        Module module = app.load();
+        IxHook ixHook = XHookImpl.getInstance(app.getEmulator());
+        ixHook.register(module.name, "strlen", new ReplaceCallback() {
             @Override
             public HookStatus onCall(Emulator<?> emulator, long originFunction) {
                 String str = emulator.getContext().getPointerArg(0).getString(0);
@@ -56,18 +44,15 @@ public class CrackMe {
                 return HookStatus.RET(emulator, originFunction);
             }
         });
-        ixHook.register(executable.getName(), "puts", new ReplaceCallback() {
+        ixHook.register(module.name, "puts", new ReplaceCallback() {
             @Override
             public HookStatus onCall(Emulator<?> emulator, long originFunction) {
                 String str = emulator.getContext().getPointerArg(0).getString(0);
                 System.err.printf("puts[\"%s\"] called from %s%n", str, UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_LR));
-                if (str.startsWith("yes")) {
-                    canStop = true;
-                }
                 return HookStatus.RET(emulator, originFunction);
             }
         });
-        ixHook.register(executable.getName(), "memcpy", new ReplaceCallback() {
+        ixHook.register(module.name, "memcpy", new ReplaceCallback() {
             @Override
             public HookStatus onCall(Emulator<?> emulator, long originFunction) {
                 RegisterContext context = emulator.getContext();
@@ -80,12 +65,9 @@ public class CrackMe {
         });
         ixHook.refresh();
 
-        while (!canStop) {
-            long start = System.currentTimeMillis();
-            String pwd = "password";
-            System.err.println("exit code: " + module.callEntry(emulator, pwd) + ", offset=" + (System.currentTimeMillis() - start) + "ms" + ", pwd=" + pwd);
-            canStop = true;
-        }
+        long start = System.currentTimeMillis();
+        String pwd = "password";
+        System.err.println("exit code: " + app.run(pwd) + ", offset=" + (System.currentTimeMillis() - start) + "ms" + ", pwd=" + pwd);
     }
 
 }

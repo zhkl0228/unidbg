@@ -551,7 +551,9 @@ public func fileUrls() -> Int32 {
     try expect(URL.cachesDirectory == URL.libraryDirectory.appending(path: "Caches/"))
     try expect(URL.applicationSupportDirectory.absoluteString.hasSuffix("/Library/Application%20Support/"))
     try expect(URL.currentDirectory().path() == URL(filePath: "").path() && URL.applicationDirectory.path() == "/Applications/")
-    try expect(try URL(for: .documentDirectory, in: .userDomainMask) == .documentsDirectory && URL.homeDirectory(forUser: "nobody knows") == nil)
+    try expect(try URL(for: .documentDirectory, in: .userDomainMask) == .documentsDirectory)
+    // The variable is the home directory of every user.
+    try expect(URL.homeDirectory(forUser: "nobody knows")?.path == ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"])
   }
 }
 

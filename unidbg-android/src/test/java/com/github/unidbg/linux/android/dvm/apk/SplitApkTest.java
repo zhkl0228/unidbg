@@ -1,12 +1,11 @@
 package com.github.unidbg.linux.android.dvm.apk;
 
 import com.github.unidbg.AndroidEmulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
 import com.github.unidbg.linux.android.dvm.VM;
 import com.github.unidbg.spi.LibraryFile;
 import org.apache.commons.io.FileUtils;
@@ -99,11 +98,9 @@ public class SplitApkTest {
             }
             File apk = createApk("app" + (is64Bit ? "64" : "32") + ".apk", "no_resources", files);
             for (BackendFactory factory : TestBackends.of(is64Bit)) {
-                AndroidEmulatorBuilder builder = is64Bit ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
-                try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
-                    emulator.getMemory().setLibraryResolver(new AndroidResolver(23));
-                    Module module = emulator.createDalvikVM(apk).loadLibrary("dynamic_libraries", true).getModule();
-                    assertEquals(11111, module.callFunction(emulator, "of_app").intValue());
+                try (AndroidApp app = AndroidApp.builder(apk).addBackendFactory(factory).open()) {
+                    app.loadLibrary("dynamic_libraries");
+                    assertEquals(11111, app.call("of_app").intValue());
                 }
             }
         }

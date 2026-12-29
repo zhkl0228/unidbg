@@ -1,21 +1,17 @@
 package com.github.unidbg.linux;
 
-import com.github.unidbg.AndroidEmulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
-import com.github.unidbg.memory.Memory;
+import com.github.unidbg.linux.android.AndroidApp;
 import org.junit.Test;
 
-import java.io.File;
 import java.io.IOException;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -107,37 +103,34 @@ public class FaultsTest extends NativeLibraryTest {
 
     /** What ends the process on a device ends the call, as without any signals. */
     @Test
-    public void withoutHandler() throws IOException {
+    public void withoutHandler() {
         for (BackendFactory factory : TestBackends.of(true)) {
-            withoutHandler(AndroidEmulatorBuilder.for64Bit(), factory, "arm64-v8a");
+            withoutHandler(factory, "arm64-v8a");
         }
         for (BackendFactory factory : TestBackends.of(false)) {
-            withoutHandler(AndroidEmulatorBuilder.for32Bit(), factory, "armeabi-v7a");
+            withoutHandler(factory, "armeabi-v7a");
         }
     }
 
-    private static void withoutHandler(AndroidEmulatorBuilder builder, BackendFactory factory, String abi) throws IOException {
-        try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
-            Memory memory = emulator.getMemory();
-            memory.setLibraryResolver(new AndroidResolver(23));
-            Module module = memory.load(new File("src/test/native/android/libs/" + abi + "/libfaults.so"));
-
-            fails(emulator, module, "without_handler", "address=0x8,");
-            fails(emulator, module, "handled_once", "address=0x18,");
-            assertEquals("faults_handled", 1, module.callFunction(emulator, "faults_handled").intValue());
-            fails(emulator, module, "no_space", "The stack has no space for the handler of signal 11");
-            assertEquals("faults_handled", 0, module.callFunction(emulator, "faults_handled").intValue());
-            assertNull(emulator.getFailure());
-            fails(emulator, module, "while_blocked", "address=0x8,");
-            assertEquals("faults_handled", 0, module.callFunction(emulator, "faults_handled").intValue());
-            assertNull(emulator.getFailure());
+    private static void withoutHandler(BackendFactory factory, String abi) {
+        try (AndroidApp app = builder("faults", abi, factory).open()) {
+            app.load();
+            fails(app, "without_handler", "address=0x8,");
+            fails(app, "handled_once", "address=0x18,");
+            assertEquals("faults_handled", 1, app.call("faults_handled").intValue());
+            fails(app, "no_space", "The stack has no space for the handler of signal 11");
+            assertEquals("faults_handled", 0, app.call("faults_handled").intValue());
+            assertNull(app.getEmulator().getFailure());
+            fails(app, "while_blocked", "address=0x8,");
+            assertEquals("faults_handled", 0, app.call("faults_handled").intValue());
+            assertNull(app.getEmulator().getFailure());
         }
     }
 
-    private static void fails(AndroidEmulator emulator, Module module, String function, String message) {
-        assertEquals(function, -1, module.callFunction(emulator, function).intValue());
-        assertNotNull(function, emulator.getFailure());
-        assertTrue(emulator.getFailure().getMessage(), emulator.getFailure().getMessage().contains(message));
+    private static void fails(AndroidApp app, String function, String message) {
+        IllegalStateException e = assertThrows(function, IllegalStateException.class, () -> app.call(function));
+        assertSame(app.getEmulator().getFailure(), e.getCause());
+        assertTrue(e.getMessage(), e.getMessage().contains(message));
     }
 
 }

@@ -1,13 +1,10 @@
 package com.github.unidbg.linux;
 
-import com.github.unidbg.AndroidEmulator;
-import com.github.unidbg.Module;
-import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
-import com.github.unidbg.memory.Memory;
+import com.github.unidbg.arm.backend.Unicorn2Factory;
+import com.github.unidbg.linux.android.AndroidApp;
+import com.github.unidbg.thread.ThreadDispatcher;
 import org.junit.Test;
 
-import java.io.File;
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
@@ -50,17 +47,15 @@ public class ThreadStacksTest extends NativeLibraryTest {
 
     /** Also when no thread is left. */
     @Test
-    public void runThreads() throws IOException {
-        try (AndroidEmulator emulator = AndroidEmulatorBuilder.for64Bit().build()) {
-            Memory memory = emulator.getMemory();
-            memory.setLibraryResolver(new AndroidResolver(23));
-            emulator.getSyscallHandler().setEnableThreadDispatcher(true);
-            Module module = memory.load(new File("src/test/native/android/libs/arm64-v8a/libthread_stacks.so"));
-            assertEquals(60, module.callFunction(emulator, "detached").intValue());
+    public void runThreads() {
+        try (AndroidApp app = builder("thread_stacks", "arm64-v8a", new Unicorn2Factory(false)).open()) {
+            app.load();
+            assertEquals(60, app.call("detached").intValue());
+            ThreadDispatcher dispatcher = app.getEmulator().getThreadDispatcher();
             for (int i = 0; i < 3; i++) {
-                emulator.getThreadDispatcher().runThreads(100, TimeUnit.MILLISECONDS);
+                dispatcher.runThreads(100, TimeUnit.MILLISECONDS);
             }
-            assertEquals(0, emulator.getThreadDispatcher().getTaskCount());
+            assertEquals(0, dispatcher.getTaskCount());
         }
     }
 

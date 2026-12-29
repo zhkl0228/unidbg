@@ -1,8 +1,6 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.file.ios.DarwinFileIO;
 import org.apache.commons.io.FileUtils;
 import org.junit.Rule;
 import org.junit.Test;
@@ -27,8 +25,8 @@ public class MappedFilesTest extends AbstractNativeTest {
     }
 
     @Override
-    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        return DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).setRootDir(folder.getRoot()).build();
+    void configure(DarwinApp.Builder builder, BackendFactory factory) {
+        builder.setRootDir(folder.getRoot());
     }
 
     @Test

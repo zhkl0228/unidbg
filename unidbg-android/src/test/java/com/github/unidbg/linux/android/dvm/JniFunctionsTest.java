@@ -4,8 +4,7 @@ import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.arm.NestedRun;
 import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.linux.android.dvm.jni.ProxyClassFactory;
 import com.github.unidbg.linux.android.dvm.jni.ProxyDvmObject;
 import com.test.JniFunctions;
@@ -44,28 +43,29 @@ public class JniFunctionsTest {
     private void run(Check check) throws Exception {
         for (boolean proxy : new boolean[]{false, true}) {
             for (BackendFactory factory : TestBackends.of(true)) {
-                run(check, AndroidEmulatorBuilder.for64Bit(), factory, 23, "arm64-v8a", proxy);
-                run(check, AndroidEmulatorBuilder.for64Bit(), factory, 36, "arm64-v8a", proxy);
+                run(check, factory, 23, "arm64-v8a", proxy);
+                run(check, factory, 36, "arm64-v8a", proxy);
             }
             for (BackendFactory factory : TestBackends.of(false)) {
-                run(check, AndroidEmulatorBuilder.for32Bit(), factory, 23, "armeabi-v7a", proxy);
-                run(check, AndroidEmulatorBuilder.for32Bit(), factory, 19, "armeabi-v7a", proxy);
+                run(check, factory, 23, "armeabi-v7a", proxy);
+                run(check, factory, 19, "armeabi-v7a", proxy);
             }
         }
     }
 
-    private void run(Check check, AndroidEmulatorBuilder builder, BackendFactory factory, int sdk, String abi, boolean proxy) throws Exception {
-        try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
-            emulator.getMemory().setLibraryResolver(new AndroidResolver(sdk));
-            VM vm = emulator.createDalvikVM();
+    private void run(Check check, BackendFactory factory, int sdk, String abi, boolean proxy) throws Exception {
+        File library = new File("src/test/native/android/libs/" + abi + "/libjni_functions.so");
+        try (AndroidApp app = AndroidApp.builder(library).setSdk(sdk).addBackendFactory(factory).open()) {
+            AndroidEmulator emulator = app.getEmulator();
+            VM vm = app.getVM();
             List<String> calls = new ArrayList<>();
             if (proxy) {
                 JniFunctions.reset();
                 vm.setDvmClassFactory(new ProxyClassFactory());
             } else {
-                vm.setJni((Jni) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Jni.class}, new Members(emulator, calls)));
+                app.setJni((Jni) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{Jni.class}, new Members(emulator, calls)));
             }
-            vm.loadLibrary(new File("src/test/native/android/libs/" + abi + "/libjni_functions.so"), false);
+            app.load();
             DvmClass dvmClass = vm.resolveClass("com/test/JniFunctions");
             DvmObject<?> object = proxy ? ProxyDvmObject.createObject(vm, new JniFunctions()) : dvmClass.newObject(null);
             check.run(emulator, dvmClass, object, calls);

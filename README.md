@@ -102,7 +102,7 @@ What is found out can be given as well, and a faster [backend](#trace-limits-by-
 
 ```java
 AndroidApp app = AndroidApp.builder(new File("app.apk"))
-        .setSdk(36)                                 // the system libraries of Android 16, 23 by default
+        .setSdk(23)                                 // the system libraries of Android 6.0, by default those of Android 16 for 64-bit code
         .set64Bit(true)
         .setProcessName("com.example.app:remote")
         .setRootDir(new File("target/rootfs/example"))

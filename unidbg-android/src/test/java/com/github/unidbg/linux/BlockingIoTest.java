@@ -1,19 +1,13 @@
 package com.github.unidbg.linux;
 
-import com.github.unidbg.AndroidEmulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
-import com.github.unidbg.memory.Memory;
+import com.github.unidbg.linux.android.AndroidApp;
 import com.github.unidbg.unix.UnixEmulator;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.Timeout;
 
-import java.io.File;
-import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
@@ -28,38 +22,34 @@ public class BlockingIoTest {
     @Rule
     public final Timeout timeout = new Timeout(2, TimeUnit.MINUTES);
 
-    private AndroidEmulator emulator;
-    private Module module;
+    private AndroidApp app;
     private String environment;
 
-    private void check(Runnable check) throws IOException {
+    private void check(Runnable check) {
         for (BackendFactory factory : TestBackends.of(true)) {
-            check(AndroidEmulatorBuilder.for64Bit(), factory, 23, "arm64-v8a", check);
+            check(factory, 23, "arm64-v8a", check);
         }
         for (BackendFactory factory : TestBackends.of(false)) {
-            check(AndroidEmulatorBuilder.for32Bit(), factory, 23, "armeabi-v7a", check);
-            check(AndroidEmulatorBuilder.for32Bit(), factory, 19, "armeabi-v7a", check);
+            check(factory, 23, "armeabi-v7a", check);
+            check(factory, 19, "armeabi-v7a", check);
         }
     }
 
-    private void check(AndroidEmulatorBuilder builder, BackendFactory factory, int sdk, String abi, Runnable check) throws IOException {
+    private void check(BackendFactory factory, int sdk, String abi, Runnable check) {
         environment = factory.getClass().getSimpleName() + ", sdk " + sdk + ", " + abi + ": ";
-        try (AndroidEmulator emulator = builder.addBackendFactory(factory).build()) {
-            this.emulator = emulator;
-            Memory memory = emulator.getMemory();
-            memory.setLibraryResolver(new AndroidResolver(sdk));
-            emulator.getSyscallHandler().setEnableThreadDispatcher(true);
-            module = memory.load(new File("src/test/native/android/libs/" + abi + "/libblocking_io.so"));
+        try (AndroidApp app = NativeLibraryTest.builder("blocking_io", abi, factory).setSdk(sdk).open()) {
+            this.app = app;
+            app.load();
             check.run();
         }
     }
 
     private void assertCall(int expected, String function) {
-        assertEquals(environment + function, expected, module.callFunction(emulator, function).intValue());
+        assertEquals(environment + function, expected, app.call(function).intValue());
     }
 
     @Test
-    public void sockets() throws IOException {
+    public void sockets() {
         check(() -> {
             assertCall(5, "pair_recv");
             assertCall(6, "pair_read");
@@ -71,7 +61,7 @@ public class BlockingIoTest {
     }
 
     @Test
-    public void pipes() throws IOException {
+    public void pipes() {
         check(() -> {
             assertCall(12, "pipe_until_closed");
             assertCall(300000, "pipe_large");
@@ -81,7 +71,7 @@ public class BlockingIoTest {
     }
 
     @Test
-    public void nonBlocking() throws IOException {
+    public void nonBlocking() {
         check(() -> {
             assertCall(-UnixEmulator.EAGAIN, "pipe_nonblocking");
             assertCall(-UnixEmulator.EAGAIN, "pair_nonblocking");
@@ -90,7 +80,7 @@ public class BlockingIoTest {
     }
 
     @Test
-    public void pollAndSelect() throws IOException {
+    public void pollAndSelect() {
         check(() -> {
             assertCall(113, "pair_poll");
             assertCall(1415, "pair_poll_both");
@@ -101,7 +91,7 @@ public class BlockingIoTest {
 
     /** The handler runs while the call waits. */
     @Test
-    public void signals() throws IOException {
+    public void signals() {
         check(() -> {
             assertCall(10030996, "read_signal");
             assertCall(104, "read_slow_handler");
@@ -112,7 +102,7 @@ public class BlockingIoTest {
     }
 
     @Test
-    public void errno() throws IOException {
+    public void errno() {
         check(() -> {
             assertCall(-1000 - UnixEmulator.ECONNREFUSED, "refused");
             assertCall(90909, "bad_fd"); // EBADF of read, close and fcntl
@@ -121,7 +111,7 @@ public class BlockingIoTest {
     }
 
     @Test
-    public void addresses() throws IOException {
+    public void addresses() {
         check(() -> {
             assertCall(2, "udp_peer");
             assertCall(1271616, "tcp_addresses");
@@ -130,12 +120,12 @@ public class BlockingIoTest {
     }
 
     @Test
-    public void shutdown() throws IOException {
+    public void shutdown() {
         check(() -> assertCall(10732507, "tcp_half_close")); // ENOTCONN and EPIPE, then the reply
     }
 
     @Test
-    public void epoll() throws IOException {
+    public void epoll() {
         check(() -> {
             assertCall(110110110, "epoll_level");
             assertCall(101040505, "epoll_edge");

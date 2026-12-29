@@ -1,11 +1,8 @@
 package com.github.unidbg.linux;
 
-import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
-import com.github.unidbg.linux.android.AndroidEmulatorBuilder;
-import com.github.unidbg.linux.android.AndroidResolver;
-import com.github.unidbg.memory.Memory;
+import com.github.unidbg.linux.android.AndroidApp;
 import org.junit.Test;
 
 import java.io.File;
@@ -22,12 +19,9 @@ public class ImportedSymbolTest {
     private static final File LIBRARY = new File("src/test/resources/example_binaries/armeabi-v7a/libnative-lib.so");
 
     @Test
-    public void relocatedImportsAreRecorded() throws Exception {
-        try (AndroidEmulator emulator = AndroidEmulatorBuilder.for32Bit().addBackendFactory(new Unicorn2Factory(true)).build()) {
-            Memory memory = emulator.getMemory();
-            memory.setLibraryResolver(new AndroidResolver(23));
-
-            Module module = emulator.loadLibrary(LIBRARY);
+    public void relocatedImportsAreRecorded() {
+        try (AndroidApp app = AndroidApp.open(LIBRARY)) {
+            Module module = app.load();
 
             Set<String> names = new HashSet<>();
             for (Module.ImportedSymbol symbol : module.getImportedSymbols()) {
@@ -42,13 +36,11 @@ public class ImportedSymbolTest {
 
     /** src/test/native/android/plt_only.c, whose dynamic section does not tell the size of a relocation. */
     @Test
-    public void relocationsOfThePltOnly() throws Exception {
+    public void relocationsOfThePltOnly() {
         for (String abi : new String[]{"arm64-v8a", "armeabi-v7a"}) {
-            AndroidEmulatorBuilder builder = abi.startsWith("arm64") ? AndroidEmulatorBuilder.for64Bit() : AndroidEmulatorBuilder.for32Bit();
-            try (AndroidEmulator emulator = builder.addBackendFactory(new Unicorn2Factory(true)).build()) {
-                emulator.getMemory().setLibraryResolver(new AndroidResolver(23));
-                Module module = emulator.loadLibrary(new File("src/test/native/android/libs/" + abi + "/libplt_only.so"));
-                assertEquals(abi, 5, module.callFunction(emulator, "call_abs", -4).intValue());
+            try (AndroidApp app = NativeLibraryTest.builder("plt_only", abi, new Unicorn2Factory(false)).open()) {
+                app.load();
+                assertEquals(abi, 5, app.call("call_abs", -4).intValue());
             }
         }
     }

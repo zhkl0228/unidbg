@@ -303,7 +303,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
      */
     final ProgramArguments createMainArguments(Module executable, String... args) {
         ProgramArguments arguments = createArguments(args);
-        if (!(isPayloadModule(executable) && loader.isApp())) {
+        if (!isPayloadModule(executable)) {
             setArguments(arguments);
         }
         return arguments;
@@ -602,7 +602,7 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
 
         MachOModule module = createModule(machO, layout, image, layout.size, isExecutable, neededLibraries, lazyLoadNeededList, upwardLibraries, exportModules);
         module.runPaths = runPaths;
-        addModule(module, layout.dylibPath, isExecutable, layout.subModule);
+        addModule(module, layout, isExecutable);
         loadingPaths.remove(layout.installPath);
         processRebase(log, module);
         onSystemModuleLoaded(module);
@@ -1237,17 +1237,20 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
     /**
      * Makes the module known to the loader, to the modules loaded before it and to the module it is a sub client of.
      */
-    final void addModule(MachOModule module, String dylibPath, boolean isExecutable, MachOModule subModule) {
+    final void addModule(MachOModule module, ImageLayout layout, boolean isExecutable) {
         if (isExecutable) {
             setExecuteModule(module);
         }
         modules.put(module.name, module);
-        path_modules.put(dylibPath, module);
+        path_modules.put(layout.dylibPath, module);
+        if (layout.installPath != null) { // what the libraries that need it name, wherever it was loaded from
+            path_modules.put(layout.installPath, module);
+        }
         for (MachOModule mm : modules.values()) {
             mm.onLoadNewModule(module);
         }
-        if (subModule != null) {
-            subModule.exportModules.put(FilenameUtils.getBaseName(module.name), module);
+        if (layout.subModule != null) {
+            layout.subModule.exportModules.put(FilenameUtils.getBaseName(module.name), module);
         }
 
         if (maxDylibName == null || module.name.length() > maxDylibName.length()) {

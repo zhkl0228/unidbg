@@ -77,8 +77,8 @@ public class ClassDump64Test extends EmulatorTest<ARMEmulator<DarwinFileIO>> {
         assertTrue(oClassDump.getMeta().isMetaClass());
         System.out.println("[" + emulator.getBackend() + "]className=" + oClassDump.getName() + ", metaClassName=" + oClassDump.getMeta().getName());
 
-        ObjcObject str = oClassDump.callObjc("my_dump_class:", "NSTimeZone");
-        System.out.println(str.getDescription());
+        String str = oClassDump.invoke("my_dump_class:", "NSTimeZone");
+        System.out.println(str);
 
         classDumper.searchClass("ClassD");
     }

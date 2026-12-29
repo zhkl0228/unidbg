@@ -101,4 +101,4 @@ A handler that calls `emulator.getMemory().setErrno(errno)` and returns -1 works
 
 ## What is shorter now
 
-`AndroidApp.open(file)` and `DarwinApp.open(file)` do what the first lines of a harness were for, and `app.call`, `app.callJni` and `app.callObjc` take and return values of Java. The [README](README.md#quick-start) shows them. The classes that they put together stay, so a harness does not have to be rewritten.
+`AndroidApp.open(file)` and `DarwinApp.open(file)` do what the first lines of a harness were for, and `app.call`, `app.callJni` and `app.callObjc` take and return values of Java. The [README](README.md#quick-start) shows them. For 64-bit code `AndroidApp` takes the system libraries of Android 16: `setSdk(23)` of its builder has those of `new AndroidResolver(23)`. The classes that they put together stay, so a harness does not have to be rewritten.

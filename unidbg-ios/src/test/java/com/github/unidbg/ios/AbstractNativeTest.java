@@ -1,7 +1,5 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.Emulator;
-import com.github.unidbg.Module;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.HypervisorFactory;
@@ -9,7 +7,6 @@ import com.github.unidbg.arm.backend.KvmFactory;
 import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.file.IOResolver;
 import com.github.unidbg.file.ios.DarwinFileIO;
-import com.github.unidbg.memory.Memory;
 
 import java.io.File;
 import java.io.IOException;
@@ -24,6 +21,8 @@ import static org.junit.Assert.assertEquals;
  * Tests that are written in C, in src/test/native: functions of a library that return 0 or the line of what was wrong.
  */
 abstract class AbstractNativeTest {
+
+    static final File BINARIES = new File("src/test/resources/example_binaries");
 
     static {
         Locale.setDefault(Locale.US); // the guest has the language and the region of the host, and the texts of errors go by them
@@ -57,8 +56,30 @@ abstract class AbstractNativeTest {
         return factories.toArray(new BackendFactory[0]);
     }
 
-    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        return DarwinEmulatorBuilder.for64Bit().addBackendFactory(factory).build();
+    /**
+     * What the test wants of the emulator.
+     */
+    void configure(DarwinApp.Builder builder, BackendFactory factory) {
+    }
+
+    /**
+     * Before anything is loaded.
+     */
+    void prepare(DarwinApp app) {
+    }
+
+    final DarwinApp open(String fileName, BackendFactory factory) {
+        DarwinApp.Builder builder = DarwinApp.builder(new File(BINARIES, fileName)).addBackendFactory(factory);
+        configure(builder, factory);
+        DarwinApp app = builder.open();
+        app.getEmulator().getMemory().setLibraryResolver(libraryResolver);
+        app.getEmulator().getSyscallHandler().setEnableThreadDispatcher(threads);
+        app.setSystemVersion(systemVersion);
+        if (files != null) {
+            app.addIOResolver(files);
+        }
+        prepare(app);
+        return app;
     }
 
     final void check(String... symbolNames) throws IOException {
@@ -66,20 +87,13 @@ abstract class AbstractNativeTest {
             if (factory.getClass() == skipped) {
                 continue;
             }
-            try (Emulator<DarwinFileIO> emulator = createEmulator(factory)) {
-                Memory memory = emulator.getMemory();
-                memory.setLibraryResolver(libraryResolver);
-                ((MachOLoader) memory).setSystemVersion(systemVersion);
-                emulator.getSyscallHandler().setEnableThreadDispatcher(threads);
-                if (files != null) {
-                    emulator.getSyscallHandler().addIOResolver(files);
-                }
+            try (DarwinApp app = open(libraryName, factory)) {
                 if (loadedBefore != null) {
-                    memory.load(new File("src/test/resources/example_binaries", loadedBefore));
+                    app.getEmulator().getMemory().load(new File(BINARIES, loadedBefore));
                 }
-                Module module = memory.load(new File("src/test/resources/example_binaries", libraryName));
+                app.load();
                 for (String symbolName : symbolNames) {
-                    assertEquals(symbolName + " on " + emulator.getBackend().getClass().getSimpleName(), 0, module.callFunction(emulator, "_" + symbolName, arguments).intValue());
+                    assertEquals(symbolName + " on " + app.getEmulator().getBackend().getClass().getSimpleName(), 0, app.call(symbolName, arguments).intValue());
                 }
             }
         }

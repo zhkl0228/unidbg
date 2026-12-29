@@ -1,8 +1,5 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.Emulator;
-import com.github.unidbg.arm.backend.BackendFactory;
-import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.ipa.SymbolResolver;
 import org.junit.Test;
 
@@ -18,10 +15,8 @@ public class SwiftFunctionsTest extends AbstractNativeTest {
     }
 
     @Override
-    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        Emulator<DarwinFileIO> emulator = super.createEmulator(factory);
-        emulator.getMemory().addHookListener(new SymbolResolver(emulator));
-        return emulator;
+    void prepare(DarwinApp app) {
+        app.getEmulator().getMemory().addHookListener(new SymbolResolver(app.getEmulator()));
     }
 
     @Test

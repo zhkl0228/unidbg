@@ -2281,6 +2281,7 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
             return;
         }
         getSignals(emulator).getTimers().clear();
+        ((AndroidElfLoader) emulator.getMemory()).onExit();
         if (log.isDebugEnabled()) {
             log.debug("exit with code: {}", status, new Exception("exit_group status=" + status));
         } else {

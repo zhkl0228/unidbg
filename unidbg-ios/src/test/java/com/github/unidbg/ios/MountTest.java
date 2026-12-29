@@ -1,37 +1,15 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.LibraryResolver;
-import com.github.unidbg.Module;
-import com.github.unidbg.arm.ARMEmulator;
-import com.github.unidbg.file.ios.DarwinFileIO;
+public class MountTest {
 
-import java.io.File;
+    public static void main(String[] args) {
+        try (DarwinApp app = DarwinApp.open("unidbg-ios/src/test/resources/example_binaries/mount")) {
+            app.setVerbose(true);
 
-public class MountTest extends EmulatorTest<ARMEmulator<DarwinFileIO>> {
-
-    @Override
-    protected LibraryResolver createLibraryResolver() {
-        return new DarwinResolver();
-    }
-
-    @Override
-    protected ARMEmulator<DarwinFileIO> createARMEmulator() {
-        return DarwinEmulatorBuilder.for64Bit().build();
-    }
-
-    private void processMount() {
-        Module module = emulator.loadLibrary(new File("unidbg-ios/src/test/resources/example_binaries/mount"));
-
-        long start = System.currentTimeMillis();
-        int ret = module.callEntry(emulator);
-        System.err.println("processMount ret=0x" + Integer.toHexString(ret) + ", offset=" + (System.currentTimeMillis() - start) + "ms");
-    }
-
-    public static void main(String[] args) throws Exception {
-        MountTest test = new MountTest();
-        test.setUp();
-        test.processMount();
-        test.tearDown();
+            long start = System.currentTimeMillis();
+            int ret = app.run();
+            System.err.println("processMount ret=0x" + Integer.toHexString(ret) + ", offset=" + (System.currentTimeMillis() - start) + "ms");
+        }
     }
 
 }

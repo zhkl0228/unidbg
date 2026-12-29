@@ -6,12 +6,10 @@ import com.github.unidbg.Emulator;
 import com.github.unidbg.arm.backend.BackendException;
 import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.debugger.Breaker;
-import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.firmware.Firmware;
 import com.github.unidbg.ios.mach.Telephony;
 import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.pointer.UnidbgPointer;
-import com.github.unidbg.unix.UnixSyscallHandler;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -20,7 +18,6 @@ import org.junit.rules.TemporaryFolder;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.Collections;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -65,26 +62,25 @@ public class FirmwareTest extends AbstractNativeTest {
     }
 
     @Override
-    Emulator<DarwinFileIO> createEmulator(BackendFactory factory) {
-        return new DarwinARM64Emulator(processName, null, Collections.singletonList(factory), DarwinARM64Emulator.FIRMWARE_ENV + directory) {
+    void configure(DarwinApp.Builder builder, BackendFactory factory) {
+        builder.setFirmware(directory).setProcessName(processName).setSyscallHandler(this::createSyscallHandler);
+    }
+
+    private ARM64SyscallHandler createSyscallHandler(SvcMemory svcMemory) {
+        ARM64SyscallHandler handler = new ARM64SyscallHandler(svcMemory) {
             @Override
-            protected UnixSyscallHandler<DarwinFileIO> createSyscallHandler(SvcMemory svcMemory) {
-                ARM64SyscallHandler handler = new ARM64SyscallHandler(svcMemory) {
-                    @Override
-                    protected byte[] getEntitlements(Emulator<?> emulator) {
-                        return entitled ? "<plist version=\"1.0\"><dict><key>com.apple.developer.networking.wifi-info</key><true/><key>com.apple.captive.private</key><true/></dict></plist>".getBytes(StandardCharsets.UTF_8) : null;
-                    }
-                };
-                handler.getIdentifiers().setIdentifierForVendor(UUID.fromString("01234567-89ab-cdef-0123-456789abcdef"));
-                handler.getIdentifiers().setAdvertisingIdentifier(UUID.fromString("fedcba98-7654-3210-fedc-ba9876543210"));
-                Telephony telephony = handler.getTelephony();
-                telephony.setCarrierName("unidbg");
-                telephony.setMobileCountryCode("001");
-                telephony.setMobileNetworkCode("01");
-                telephony.setIsoCountryCode("xx");
-                return handler;
+            protected byte[] getEntitlements(Emulator<?> emulator) {
+                return entitled ? "<plist version=\"1.0\"><dict><key>com.apple.developer.networking.wifi-info</key><true/><key>com.apple.captive.private</key><true/></dict></plist>".getBytes(StandardCharsets.UTF_8) : null;
             }
         };
+        handler.getIdentifiers().setIdentifierForVendor(UUID.fromString("01234567-89ab-cdef-0123-456789abcdef"));
+        handler.getIdentifiers().setAdvertisingIdentifier(UUID.fromString("fedcba98-7654-3210-fedc-ba9876543210"));
+        Telephony telephony = handler.getTelephony();
+        telephony.setCarrierName("unidbg");
+        telephony.setMobileCountryCode("001");
+        telephony.setMobileNetworkCode("01");
+        telephony.setIsoCountryCode("xx");
+        return handler;
     }
 
     @Test

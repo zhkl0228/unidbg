@@ -197,36 +197,15 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
     private Module loadFile(Consumer<MachOModule> mapped) {
         MachOLoader loader = (MachOLoader) emulator.getMemory();
         LibraryFile libraryFile = new MachOLibraryFile(file);
-        loader.setLoader(new FileLoader(libraryFile.getPath()));
+        // The initializers of the file, and of the libraries that are beside it, wait for onExecutableLoaded, as those of an app.
+        loader.setLoader(path -> path.startsWith(MachOLibraryFile.DIRECTORY));
         Module module = loader.load(libraryFile);
         if (mapped != null) {
             mapped.accept((MachOModule) module);
         }
         loader.onExecutableLoaded(libraryFile.getPath());
+        loader.setLoader(null);
         return module;
-    }
-
-    /**
-     * Has the initializers of the file wait for {@link MachOLoader#onExecutableLoaded}, as those of an app.
-     */
-    private static final class FileLoader implements Loader {
-
-        private final String path;
-
-        FileLoader(String path) {
-            this.path = path;
-        }
-
-        @Override
-        public boolean isPayloadModule(String path) {
-            return path.equals(this.path);
-        }
-
-        @Override
-        public boolean isApp() {
-            return false;
-        }
-
     }
 
     /**
