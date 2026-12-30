@@ -35,6 +35,8 @@ Tested on:
 - Raspberry Pi 4B with [CentOS-7-aarch64](https://mirrors.bfsu.edu.cn/centos-altarch/7.9.2009/isos/aarch64/images/CentOS-Userland-7-aarch64-RaspberryPI-Minimal-4-2009-sda.raw.xz) and the kernel it comes with (5.4.72, which has KVM built in), 64-bit and 32-bit code.
 - Ubuntu 26.10, kernel 7.3, in a [Lima](https://lima-vm.io/) VM with nested virtualization on Apple M5, 64-bit code.
 
+In a VM of nested virtualization everything that leaves the guest costs more: about 32 us each time and 44 us for the first use of a page on that M5, against 10 us and 7 us on the Raspberry Pi. Plain code runs at full speed in both. So a program with many system calls and much memory, such as an app in `ArtApp`, starts 7 times slower in the VM than with the hypervisor backend on the same machine.
+
 The guest has the CPU of the host, and so its instructions. The one of a Raspberry Pi 4 is an ARMv8.0 without the crypto extension, which is enough for Android. The libraries of iOS take the instructions of a phone: AES and SHA, LSE atomics, pointer authentication, half precision. The backend runs those that the host lacks, most in the guest itself, about 0.5 us each on the Raspberry Pi, and half precision outside, about 20 us each. [TODO.md](TODO.md) lists those that it does not run.
 
 For the Raspberry Pi 4B:

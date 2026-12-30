@@ -40,6 +40,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.TreeMap;
 import java.util.function.IntSupplier;
 import java.util.function.UnaryOperator;
@@ -54,8 +55,11 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
 
     protected long sp;
     protected long mmapBaseAddress;
-    protected final Map<Long, MemoryMap> memoryMap = new TreeMap<>();
-    private final Map<Long, MemoryMap> stackMaps = new TreeMap<>();
+    /**
+     * By their addresses, no two of them with memory in common.
+     */
+    protected final NavigableMap<Long, MemoryMap> memoryMap = new TreeMap<>();
+    private final NavigableMap<Long, MemoryMap> stackMaps = new TreeMap<>();
 
     protected Boolean[] threadStackMap = new Boolean[Memory.MAX_THREADS];
 
@@ -235,12 +239,27 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
      * @return whether anything is mapped in the range, or in part of it
      */
     protected final boolean isMapped(long start, long size) {
-        for (MemoryMap map : memoryMap.values()) {
-            if (overlaps(start, size, map.base, map.size)) {
-                return true;
+        return !findMaps(memoryMap, start, start + size).isEmpty();
+    }
+
+    /**
+     * Looks only at the mappings from the last one that begins before the range on: programs that change the protection of their
+     * memory do so thousands of times, with a thousand mappings.
+     *
+     * @return those that have memory in the range, sorted by address
+     */
+    private static List<MemoryMap> findMaps(NavigableMap<Long, MemoryMap> maps, long begin, long end) {
+        List<MemoryMap> found = new ArrayList<>();
+        Long first = maps.floorKey(begin);
+        for (MemoryMap map : maps.tailMap(first == null ? begin : first, true).values()) {
+            if (map.base >= end) {
+                break;
+            }
+            if (begin < Math.min(end, map.base + map.size)) {
+                found.add(map);
             }
         }
-        return false;
+        return found;
     }
 
     /**
@@ -308,13 +327,10 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
         int prot = 0;
         boolean unmapped = false;
         // The range may lie over several mappings, as mprotect splits them, and over holes between them
-        for (MemoryMap map : new ArrayList<>(memoryMap.values())) {
+        for (MemoryMap map : findMaps(memoryMap, start, end)) {
             long mapEnd = map.base + map.size;
             long from = Math.max(start, map.base);
             long to = Math.min(end, mapEnd);
-            if (from >= to) {
-                continue;
-            }
             syscallHandler.getSharedMappings().unmap(from, to, () -> {
                 if (!map.reserved) {
                     beforeChange(from, to);
@@ -365,16 +381,10 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
         }
 
         long protEnd = address + aligned;
-        List<MemoryMap> affected = new ArrayList<>();
-        for (MemoryMap m : memoryMap.values()) {
-            if (address < m.base + m.size && protEnd > m.base) {
-                affected.add(m);
-            }
-        }
         if ((prot & UnicornConst.UC_PROT_WRITE) != 0) {
             beforeChange(address, protEnd);
         }
-        protectMemory(address, protEnd, prot, affected);
+        protectMemory(address, protEnd, prot);
         final int protection = prot;
         UnaryOperator<MemoryMap> change = map -> map.part(map.base, map.size, protection);
         changeMaps(address, protEnd, change);
@@ -392,14 +402,11 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
         return changeMaps(memoryMap, begin, end, change);
     }
 
-    private static long changeMaps(Map<Long, MemoryMap> maps, long begin, long end, UnaryOperator<MemoryMap> change) {
+    private static long changeMaps(NavigableMap<Long, MemoryMap> maps, long begin, long end, UnaryOperator<MemoryMap> change) {
         long size = 0;
-        for (MemoryMap map : new ArrayList<>(maps.values())) {
+        for (MemoryMap map : findMaps(maps, begin, end)) {
             long mapEnd = map.base + map.size;
             long from = Math.max(begin, map.base), to = Math.min(end, mapEnd);
-            if (from >= to) {
-                continue;
-            }
             if (map.base < from) {
                 maps.put(map.base, map.part(map.base, from - map.base, map.prot));
             }
@@ -412,11 +419,8 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
         return size;
     }
 
-    /**
-     * @param affected the mappings that the range is on
-     */
-    private void protectMemory(long address, long end, int prot, List<MemoryMap> affected) {
-        for (MemoryMap map : affected) {
+    private void protectMemory(long address, long end, int prot) {
+        for (MemoryMap map : findMaps(memoryMap, address, end)) {
             if (!map.reserved) {
                 continue;
             }
