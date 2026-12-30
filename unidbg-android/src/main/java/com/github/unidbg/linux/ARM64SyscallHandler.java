@@ -449,7 +449,7 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, brk(backend, emulator));
                     return;
                 case 215:
-                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, munmap(backend, emulator));
+                    backend.reg_write(Arm64Const.UC_ARM64_REG_X0, munmap(emulator));
                     return;
                 case 216:
                     backend.reg_write(Arm64Const.UC_ARM64_REG_X0, mremap(emulator));
@@ -632,15 +632,9 @@ public class ARM64SyscallHandler extends AndroidSyscallHandler {
         return setsockopt(context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getIntArg(4));
     }
 
-    private int munmap(Backend backend, Emulator<?> emulator) {
-        long timeInMillis = System.currentTimeMillis();
-        long start = backend.reg_read(Arm64Const.UC_ARM64_REG_X0).longValue();
-        long length = backend.reg_read(Arm64Const.UC_ARM64_REG_X1).longValue();
-        emulator.getMemory().munmap(start, length);
-        if (log.isDebugEnabled()) {
-            log.debug("munmap start=0x{}, length={}, offset={}", Long.toHexString(start), length, System.currentTimeMillis() - timeInMillis);
-        }
-        return 0;
+    private int munmap(Emulator<?> emulator) {
+        RegisterContext context = emulator.getContext();
+        return munmap(emulator, context.getLongArg(0), context.getLongArg(1));
     }
 
     private long mremap(Emulator<?> emulator) {

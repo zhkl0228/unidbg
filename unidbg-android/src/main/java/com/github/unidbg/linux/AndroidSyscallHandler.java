@@ -3592,18 +3592,28 @@ public abstract class AndroidSyscallHandler extends BlockingSyscallHandler<Andro
     }
 
     protected final int mprotect(Emulator<?> emulator, long address, long length, int prot) {
-        long pageSize = emulator.getPageSize();
-        long alignedAddress = address / pageSize * pageSize;
-        long offset = address - alignedAddress;
-
-        long alignedLength = ARM.alignSize(length + offset, pageSize);
         if (log.isDebugEnabled()) {
-            log.debug("mprotect address=0x{}, alignedAddress=0x{}, offset={}, length={}, alignedLength={}, prot=0x{}", Long.toHexString(address), Long.toHexString(alignedAddress), offset, length, alignedLength, Integer.toHexString(prot));
+            log.debug("mprotect address=0x{}, length=0x{}, prot=0x{}", Long.toHexString(address), Long.toHexString(length), Integer.toHexString(prot));
         }
-        if ((prot & UnicornConst.UC_PROT_WRITE) != 0 && getSharedMappings().isReadOnly(alignedAddress, alignedAddress + alignedLength)) {
+        int pageSize = emulator.getPageSize();
+        if (address % pageSize != 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        if ((prot & UnicornConst.UC_PROT_WRITE) != 0 && length != 0 && getSharedMappings().isReadOnly(address, address + ARM.alignSize(length, pageSize))) {
             return -UnixEmulator.EACCES;
         }
-        return emulator.getMemory().mprotect(alignedAddress, alignedLength, prot);
+        return emulator.getMemory().mprotect(address, length, prot);
+    }
+
+    protected final int munmap(Emulator<?> emulator, long start, long length) {
+        if (log.isDebugEnabled()) {
+            log.debug("munmap start=0x{}, length=0x{}, LR={}", Long.toHexString(start), Long.toHexString(length), emulator.getContext().getLRPointer());
+        }
+        if (start % emulator.getPageSize() != 0 || length == 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        emulator.getMemory().munmap(start, length);
+        return 0;
     }
 
     protected int ftruncate(Emulator<?> emulator) {

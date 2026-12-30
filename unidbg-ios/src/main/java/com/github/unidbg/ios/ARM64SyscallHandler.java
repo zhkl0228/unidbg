@@ -2023,13 +2023,15 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
 
     private int munmap(Emulator<?> emulator) {
         RegisterContext context = emulator.getContext();
-        long timeInMillis = System.currentTimeMillis();
         long start = context.getLongArg(0);
-        int length = context.getIntArg(1);
-        emulator.getMemory().munmap(start, length);
+        long length = context.getLongArg(1);
         if (log.isDebugEnabled()) {
-            log.debug("munmap start=0x{}, length={}, offset={}", Long.toHexString(start), length, System.currentTimeMillis() - timeInMillis);
+            log.debug("munmap start=0x{}, length=0x{}", Long.toHexString(start), Long.toHexString(length));
         }
+        if (start % emulator.getPageSize() != 0 || length == 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        emulator.getMemory().munmap(start, length);
         return 0;
     }
 
@@ -2280,7 +2282,7 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
             log.debug("_kernelrpc_mach_vm_protect_trap target={}, address=0x{}, size=0x{}, set_maximum={}, new_protection=0x{}", target, Long.toHexString(address), Long.toHexString(size), set_maximum, Integer.toHexString(new_protection));
         }
         long offset = address % emulator.getPageSize(); // unlike mprotect it takes any range, and does all pages with a part of it
-        return emulator.getMemory().mprotect(address - offset, offset + size, new_protection);
+        return size == 0 ? 0 : emulator.getMemory().mprotect(address - offset, offset + size, new_protection);
     }
 
     private static boolean isTooLarge(long size) {
@@ -3605,22 +3607,21 @@ public class ARM64SyscallHandler extends DarwinSyscallHandler {
     }
 
     private int mprotect(Emulator<?> emulator) {
-        Backend backend = emulator.getBackend();
-        long address = backend.reg_read(Arm64Const.UC_ARM64_REG_X0).longValue();
-        long length = backend.reg_read(Arm64Const.UC_ARM64_REG_X1).longValue();
-        int prot = backend.reg_read(Arm64Const.UC_ARM64_REG_X2).intValue();
-        long pageSize = emulator.getPageSize();
-        long alignedAddress = address / pageSize * pageSize;
-        long offset = address - alignedAddress;
-
-        long alignedLength = ARM.alignSize(length + offset, pageSize);
+        RegisterContext context = emulator.getContext();
+        long address = context.getLongArg(0);
+        long length = context.getLongArg(1);
+        int prot = context.getIntArg(2);
         if (log.isDebugEnabled()) {
-            log.debug("mprotect address=0x{}, alignedAddress=0x{}, offset={}, length={}, alignedLength={}, prot=0x{}", Long.toHexString(address), Long.toHexString(alignedAddress), offset, length, alignedLength, Integer.toHexString(prot));
+            log.debug("mprotect address=0x{}, length=0x{}, prot=0x{}", Long.toHexString(address), Long.toHexString(length), Integer.toHexString(prot));
         }
-        if ((prot & UnicornConst.UC_PROT_WRITE) != 0 && getSharedMappings().isReadOnly(alignedAddress, alignedAddress + alignedLength)) {
+        int pageSize = emulator.getPageSize();
+        if (address % pageSize != 0) {
+            return -UnixEmulator.EINVAL;
+        }
+        if ((prot & UnicornConst.UC_PROT_WRITE) != 0 && length != 0 && getSharedMappings().isReadOnly(address, address + ARM.alignSize(length, pageSize))) {
             return -UnixEmulator.EACCES;
         }
-        return emulator.getMemory().mprotect(alignedAddress, alignedLength, prot);
+        return emulator.getMemory().mprotect(address, length, prot);
     }
 
     @Override

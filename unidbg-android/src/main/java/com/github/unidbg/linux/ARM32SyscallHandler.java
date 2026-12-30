@@ -242,7 +242,7 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, withPath(emulator, path -> readlink(emulator, path, emulator.getContext().getPointerArg(1), emulator.getContext().getIntArg(2))));
                     return;
                 case 91:
-                    backend.reg_write(ArmConst.UC_ARM_REG_R0, munmap(backend, emulator));
+                    backend.reg_write(ArmConst.UC_ARM_REG_R0, munmap(emulator));
                     return;
                 case 92:
                     backend.reg_write(ArmConst.UC_ARM_REG_R0, withPath(emulator, path -> truncate(emulator, path, emulator.getContext().getIntArg(1))));
@@ -854,19 +854,9 @@ public class ARM32SyscallHandler extends AndroidSyscallHandler {
         return setsockopt(context.getIntArg(0), context.getIntArg(1), context.getIntArg(2), context.getPointerArg(3), context.getR4Int());
     }
 
-    private int munmap(Backend backend, Emulator<?> emulator) {
-        long timeInMillis = System.currentTimeMillis();
-        long start = backend.reg_read(ArmConst.UC_ARM_REG_R0).intValue() & 0xffffffffL;
-        long length = backend.reg_read(ArmConst.UC_ARM_REG_R1).intValue() & 0xffffffffL;
-        if (start % emulator.getPageSize() != 0) {
-            emulator.getMemory().setErrno(UnixEmulator.EINVAL);
-            return -1;
-        }
-        emulator.getMemory().munmap(start, length);
-        if (log.isDebugEnabled()) {
-            log.debug("munmap start=0x{}, length={}, offset={}, from={}", Long.toHexString(start), length, System.currentTimeMillis() - timeInMillis, UnidbgPointer.register(emulator, ArmConst.UC_ARM_REG_LR));
-        }
-        return 0;
+    private int munmap(Emulator<?> emulator) {
+        Arm32RegisterContext context = emulator.getContext();
+        return munmap(emulator, context.getR0Long(), context.getR1Long());
     }
 
     private int prctl(Emulator<?> emulator) {

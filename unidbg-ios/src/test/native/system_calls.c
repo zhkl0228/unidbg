@@ -185,6 +185,14 @@ int memory_calls(void) {
   FAILS(ENOMEM, msync(end, size, MS_SYNC));
   FAILS(EINVAL, msync(memory + 1, size, MS_SYNC));
   FAILS(EINVAL, msync(memory, size, MS_SYNC | MS_ASYNC));
+  // A length of 0 is of no page, and an address has to be that of one, but for vm_protect
+  char *used = memory + size;
+  FAILS(EINVAL, munmap(used, 0));
+  FAILS(EINVAL, munmap(used + 1, size));
+  CHECK(mprotect(used, 0, PROT_NONE) == 0 && used[0] == 1);
+  FAILS(EINVAL, mprotect(used + 1, size, PROT_NONE));
+  CHECK(vm_protect(mach_task_self(), (vm_address_t) used + 1, 0, 0, VM_PROT_NONE) == KERN_SUCCESS && used[0] == 1);
+  CHECK(mincore(used, 0, pages) == 0);
   return munmap(memory, 3 * size);
 }
 

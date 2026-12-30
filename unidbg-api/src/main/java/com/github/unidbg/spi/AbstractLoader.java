@@ -355,6 +355,9 @@ public abstract class AbstractLoader<T extends NewFileIO> implements Memory, Loa
             setErrno(UnixEmulator.EINVAL);
             return -1;
         }
+        if (length == 0) {
+            return 0;
+        }
 
         long aligned = ARM.alignSize(length, emulator.getPageSize());
         if (mMapListener != null) {

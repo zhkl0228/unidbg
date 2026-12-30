@@ -63,7 +63,7 @@ public final class MemoryCalls {
         if (address % pageSize != 0) {
             return -UnixEmulator.EINVAL;
         }
-        long size = ARM.alignSize(arguments.getLong(1), pageSize);
+        long size = (arguments.getLong(1) + pageSize - 1) & -pageSize;
         if (!MappedMemory.isMapped(emulator, address, size)) {
             return -UnixEmulator.ENOMEM;
         }
