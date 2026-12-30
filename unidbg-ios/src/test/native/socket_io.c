@@ -608,9 +608,11 @@ API int tcp_waits() {
 
   CHECK(new_connection(fds));
   set_nonblock(fds[0]);
-  while (write(fds[0], data, MAX_SIZE) > 0 || poll_for(fds[0], POLLOUT, 20) == POLLOUT) {
+  // The kernel may move some of it to the other end late: too little for POLLOUT, but room for a byte
+  int last;
+  while (write(fds[0], data, MAX_SIZE) > 0 || poll_for(fds[0], POLLOUT, 20) == POLLOUT || (last = CALL(write(fds[0], data, 1))) > 0) {
   }
-  EXPECT(-EAGAIN, write(fds[0], data, 1));
+  CHECK(last == -EAGAIN);
   close_both(fds);
   return 0;
 }

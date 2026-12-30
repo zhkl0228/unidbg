@@ -68,11 +68,14 @@ API long pair_read(void) {
   return ret;
 }
 
+static volatile int timed_out;
+
 static void *polls(void *arg) {
   struct pollfd pfd = {.fd = (int) (long) arg, .events = POLLIN};
   char buf[16];
   long none = poll(&pfd, 1, 0);
   long timeout = poll(&pfd, 1, 5);
+  timed_out = 1;
   long ready = poll(&pfd, 1, 2000);
   return (void *) (none * 10000 + timeout * 1000 + ready * 100 + pfd.revents * 10 + recv(pfd.fd, buf, sizeof(buf), 0));
 }
@@ -82,8 +85,12 @@ API long pair_poll(void) {
   int fds[2];
   pthread_t id;
   socketpair(AF_UNIX, SOCK_STREAM, 0, fds);
+  timed_out = 0;
   run(polls, (void *) (long) fds[0], &id);
-  usleep(20000);
+  while (!timed_out) {
+    usleep(1000);
+  }
+  usleep(2000); // the thread waits again by now
   send(fds[1], "abc", 3, 0);
   long ret = join(id);
   close(fds[0]);
