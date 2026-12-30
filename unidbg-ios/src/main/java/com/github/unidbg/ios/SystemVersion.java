@@ -1,7 +1,7 @@
 package com.github.unidbg.ios;
 
 /**
- * A version of iOS, such as 16.6, which is 16.6.0.
+ * A version of iOS or macOS, such as 16.6, which is 16.6.0.
  */
 class SystemVersion {
 
@@ -30,6 +30,13 @@ class SystemVersion {
      */
     int packed() {
         return major << 16 | minor << 8 | patch;
+    }
+
+    /**
+     * @return the version of iOS that came with this one of macOS: 14 with 11, the first for this CPU, and the same one since 26
+     */
+    SystemVersion ofMacToIos() {
+        return major >= 26 ? this : new SystemVersion(major + 3 + "." + minor + "." + patch);
     }
 
     @Override

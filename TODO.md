@@ -475,8 +475,9 @@ newer system, or expect what iOS 7.1 has.
 
 ### Programs of macOS
 
-`DarwinApp` runs them with the libraries of the Mac that it runs on, from its dyld shared cache.
+`DarwinApp` runs them with the libraries of the Mac that it runs on, from its dyld shared cache, and apps elsewhere with those of iOS.
 
+- With the libraries of iOS AppKit is a stub.
 - A disk image that is encrypted, has a volume with files that HFS+ compressed or that have more than 8 extents, or has not
   exactly one app at its top is refused with an exception, as there was no such one to try.
 - There is no window server, and none of the services that AppKit asks to launch an app, so `NSApplicationMain` does not get to

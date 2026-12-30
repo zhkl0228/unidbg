@@ -1,6 +1,7 @@
 package com.github.unidbg.ios;
 
 import com.github.unidbg.Emulator;
+import com.github.unidbg.arm.backend.DynarmicFactory;
 import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.debugger.DebugRunnable;
 import com.github.unidbg.ios.classdump.ClassDumper;
@@ -19,7 +20,7 @@ public class MacAppTest {
     public static void main(String[] args) throws Exception {
         long start = System.currentTimeMillis();
         File file = new File(args.length == 0 ? "/System/Applications/Calculator.app" : args[0]);
-        try (DarwinApp app = DarwinApp.builder(file).addBackendFactory(new HypervisorFactory(false)).open()) {
+        try (DarwinApp app = DarwinApp.builder(file).addBackendFactory(new HypervisorFactory(true)).addBackendFactory(new DynarmicFactory(true)).open()) {
             Emulator<?> emulator = app.getEmulator();
             app.load();
             System.err.println("load backend=" + emulator.getBackend() + ", offset=" + (System.currentTimeMillis() - start) + "ms");

@@ -265,4 +265,17 @@ public class FirmwareTest extends AbstractNativeTest {
         check("blocked_signals", "handler_masks", "threads_of_signals", "handled_abort");
     }
 
+    /** An app that is made for macOS 14, which calls a function that came with iOS 16. */
+    @Test
+    public void macApp() {
+        assumeTrue(getMajorVersion() >= 16);
+        File file = new File("src/test/resources/example_binaries/macos/Greeting.app");
+        for (BackendFactory factory : backendFactories()) {
+            try (DarwinApp app = DarwinApp.builder(file).setFirmware(directory).addBackendFactory(factory).setRootDir(folder.getRoot()).open()) {
+                app.load();
+                assertEquals("Hello, firmware!", app.callObjc("Greeter", "greet:", "firmware"));
+            }
+        }
+    }
+
 }

@@ -835,6 +835,11 @@ public class MachOLoader extends AbstractLoader<DarwinFileIO> implements Memory,
         return getVersion(machO, MachO.VersionMinCommand::version, MachO.BuildVersionCommand::minos);
     }
 
+    static boolean isForMac(MachO machO) {
+        return machO.loadCommands().stream().anyMatch(command -> command.type() == MachO.LoadCommandType.BUILD_VERSION &&
+                ((MachO.BuildVersionCommand) command.body()).platform() == MachO.BuildVersionCommand.BuildPlatform.MACOS);
+    }
+
     private static int getVersion(MachO machO, Function<MachO.VersionMinCommand, MachO.Version> older, Function<MachO.BuildVersionCommand, MachO.Version> newer) {
         for (MachO.LoadCommand command : machO.loadCommands()) {
             switch (command.type()) {

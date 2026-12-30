@@ -45,8 +45,6 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO> {
 
@@ -68,7 +66,16 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
         Collections.addAll(this.excludeLibs, excludeLibs);
     }
 
-    private static final Pattern SYSTEM_LIBRARY_FRAMEWORK_PATTERN = Pattern.compile("/System/Library/Frameworks/(\\w+).framework/Versions/[A-C]/(\\w+)");
+    private static final String FRAMEWORK = ".framework", VERSIONS = FRAMEWORK + "/Versions/";
+
+    /**
+     * @param path such as /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation, which programs of macOS need
+     * @return the one that iOS has, whose frameworks are without versions
+     */
+    static String removeVersion(String path) {
+        int versions = path.startsWith("/System/Library/") ? path.indexOf(VERSIONS) : -1;
+        return versions == -1 ? path : path.substring(0, versions) + FRAMEWORK + path.substring(path.lastIndexOf('/'));
+    }
 
     @Override
     public LibraryFile resolveLibrary(Emulator<?> emulator, String libraryName) {
@@ -84,15 +91,7 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
             return null;
         }
 
-        Matcher systemLibraryFrameworkMatcher = SYSTEM_LIBRARY_FRAMEWORK_PATTERN.matcher(libraryName);
-        if (systemLibraryFrameworkMatcher.find()) {
-            String f1 = systemLibraryFrameworkMatcher.group(1);
-            String f2 = systemLibraryFrameworkMatcher.group(2);
-            if (f1.equals(f2)) {
-                libraryName = "/System/Library/Frameworks/" + f1 + ".framework/" + f1;
-            }
-        }
-
+        libraryName = removeVersion(libraryName);
         String name = libraryName.replace('+', 'p');
         URL url = null;
         if (emulator.is64Bit()) { // these have no code for armv7
@@ -160,9 +159,13 @@ public class DarwinResolver implements LibraryResolver, IOResolver<DarwinFileIO>
     private static DarwinFileIO createHostFileIO(String program, String path, int oflags) {
         String app = HostSystem.getApp(program);
         File file = app != null && (path + "/").startsWith(app + "/") ? new File(path) : HostSystem.findFile(path);
-        if (file == null || !file.exists()) {
-            return null;
-        }
+        return file == null || !file.exists() ? null : copyFile(file, path, oflags);
+    }
+
+    /**
+     * @return a directory, or a copy of what the file has
+     */
+    static DarwinFileIO copyFile(File file, String path, int oflags) {
         if (file.isDirectory()) {
             return new DirectoryFileIO(oflags, path, file);
         }

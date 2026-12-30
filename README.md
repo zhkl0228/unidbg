@@ -18,7 +18,7 @@ Use it at your own risk !
 - Support ARM32 and ARM64.
 - The system libraries of Android 4.4 (32-bit), 6.0 (32-bit and 64-bit) and 16 (64-bit).
 - The system libraries of iOS 7.1.2 with a newer Objective-C runtime and Swift, or the real ones of iOS 7.1.2, 8.4.1, 9.3.5, 10.3.3, 11.4.1, 12.5.8, 13.7, 14.8, 15.8.8, 16.7.16, 17.7, 18.7.13, 26.6.2 or 27.3.1, which `setFirmware(Firmware.IOS_12_5_8)` downloads from Apple once ([more](.claude/skills/unidbg-harness/ios.md)).
-- Programs and apps of macOS with the libraries of the [Mac that this runs on](#macos).
+- Programs and apps of macOS with the libraries of the [Mac that this runs on](#macos), or with those of iOS on any system.
 - Inline hook, thanks to [Dobby](https://github.com/jmpews/Dobby).
 - Android import hook, thanks to [xHook](https://github.com/iqiyi/xHook).
 - iOS [fishhook](https://github.com/facebook/fishhook) and substrate and [whale](https://github.com/asLody/whale) hook.
@@ -156,7 +156,7 @@ app.close();
 
 ### macOS
 
-On a Mac with Apple silicon and macOS 26 or later a program of macOS runs with the libraries of that system:
+An app of macOS opens as an IPA does. On a Mac with Apple silicon and macOS 26 or later it runs with the libraries of that system, and so does a program or a dylib after `setHostSystem()`:
 
 ```java
 DarwinApp app = DarwinApp.builder(new File("/Applications/Example.app"))   // or its .dmg; for a program or a dylib add setHostSystem()
@@ -168,6 +168,8 @@ int status = app.run("--version");                                         // ma
 ```
 
 No system files have to be downloaded or copied, and what the program writes stays in the root directory of unidbg. Foundation, Swift, Security, the network and drawing work; there are no windows. [TODO.md](TODO.md#programs-of-macos) has what is missing.
+
+On Linux, Windows and any other Mac the app has the libraries of iOS, those of unidbg or of `setFirmware`. That is enough for code that needs Foundation, the runtimes of Objective-C and Swift and the C library, but AppKit is only a stub there. The app sees itself in `/Applications`. `setHostSystem()` changes nothing there, and `setHostSystem(false)` has it so on every Mac too, for a program that is to do the same on a server.
 
 ### Calls
 

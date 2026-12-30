@@ -1,6 +1,6 @@
 package com.github.unidbg.ios;
 
-import com.github.unidbg.arm.backend.HypervisorFactory;
+import com.github.unidbg.arm.backend.BackendFactory;
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
@@ -9,6 +9,8 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
+import org.junit.runners.Parameterized;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -31,7 +33,16 @@ import static org.junit.Assume.assumeTrue;
  * Programs of macOS with the libraries of the Mac that this runs on: they print what they print without unidbg. Their sources are
  * in src/test/native/macos.
  */
+@RunWith(Parameterized.class)
 public class HostSystemTest {
+
+    @Parameterized.Parameters
+    public static BackendFactory[] factories() {
+        return AbstractNativeTest.backendFactories();
+    }
+
+    @Parameterized.Parameter
+    public BackendFactory factory;
 
     private static final File BINARIES = new File("src/test/resources/example_binaries/macos");
 
@@ -40,7 +51,7 @@ public class HostSystemTest {
 
     @Before
     public void mac() {
-        assumeTrue("needs the hypervisor of a Mac", Boolean.getBoolean("test.hypervisor"));
+        assumeTrue("needs a Mac", Boolean.getBoolean("test.hypervisor"));
     }
 
     private static final class Output {
@@ -54,7 +65,7 @@ public class HostSystemTest {
     }
 
     private DarwinApp.Builder builder(File file) throws IOException {
-        return DarwinApp.builder(file).addBackendFactory(new HypervisorFactory(false)).setRootDir(folder.newFolder());
+        return DarwinApp.builder(file).addBackendFactory(factory).setRootDir(folder.newFolder());
     }
 
     /**

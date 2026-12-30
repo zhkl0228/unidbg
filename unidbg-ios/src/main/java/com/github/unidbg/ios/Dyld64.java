@@ -345,11 +345,13 @@ public class Dyld64 extends Dyld {
                 int count = ctx.getIntArg(0);
                 Pointer versions = ctx.getPointerArg(1); // struct dyld_build_version_t { platform, version }
                 for (int i = 0; i < count; i++) {
-                    if (versions.getInt(i * 8L) == loader.getPlatform()) { // the first one decides
+                    int platform = versions.getInt(i * 8L);
+                    boolean mac = platform == PLATFORM_MACOS && !loader.isHostSystem();
+                    if (platform == loader.getPlatform() || mac) { // the first one decides
                         SystemVersion systemVersion = new SystemVersion(loader.getSystemVersion());
-                        int version = versions.getInt(i * 8L + 4);
-                        log.debug("_availability_version_check version=0x{}, systemVersion={}", Integer.toHexString(version), systemVersion);
-                        return systemVersion.packed() >= version ? 1 : 0;
+                        SystemVersion version = new SystemVersion(versions.getInt(i * 8L + 4));
+                        log.debug("_availability_version_check platform={}, version={}, systemVersion={}", platform, version, systemVersion);
+                        return systemVersion.packed() >= (mac ? version.ofMacToIos() : version).packed() ? 1 : 0;
                     }
                 }
                 return 1;

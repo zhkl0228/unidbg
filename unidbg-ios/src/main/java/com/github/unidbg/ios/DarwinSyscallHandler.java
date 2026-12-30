@@ -2044,14 +2044,15 @@ public abstract class DarwinSyscallHandler extends BlockingSyscallHandler<Darwin
      */
     private String getApp(Emulator<DarwinFileIO> emulator) {
         String program = emulator.getProcessName(), folder = program.substring(0, program.lastIndexOf('/') + 1);
-        if (isHostSystem(emulator)) {
-            return HostSystem.getApp(program);
+        String app = HostSystem.getApp(program);
+        if (app != null || isHostSystem(emulator)) {
+            return app;
         }
         return folder.endsWith(".app/") && lookup(emulator, folder + "Info.plist").isSuccess() ? folder.substring(0, folder.length() - 1) : null;
     }
 
     private byte[] readInfo(Emulator<DarwinFileIO> emulator, String bundle) {
-        return readFile(emulator, bundle + (isHostSystem(emulator) ? "/Contents/Info.plist" : "/Info.plist"));
+        return readFile(emulator, bundle + (HostSystem.getApp(emulator.getProcessName()) == null ? "/Info.plist" : "/Contents/Info.plist"));
     }
 
     /**

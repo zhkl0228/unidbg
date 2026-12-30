@@ -8,6 +8,7 @@ import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.file.FileResult;
 import com.github.unidbg.file.ios.DarwinFileIO;
 import com.github.unidbg.ios.file.ByteArrayFileIO;
+import com.github.unidbg.ios.firmware.AppImage;
 import com.github.unidbg.ios.struct.objc.ObjcClass;
 import com.github.unidbg.ios.struct.objc.ObjcObject;
 import com.github.unidbg.memory.SvcMemory;
@@ -17,8 +18,10 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.zip.ZipEntry;
@@ -32,6 +35,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeFalse;
 
 /**
  * What {@link DarwinApp} finds out and sets up. The functions are in src/test/native/app.m
@@ -266,6 +270,69 @@ public class DarwinAppTest {
             assertEquals("/vendor/lib/libsubstrate.dylib", module.getPath());
             assertSame(module, app.getEmulator().getMemory().load(copy));
         });
+    }
+
+    /**
+     * An app of macOS has the libraries of iOS where there are none of a Mac, or when it is not to have those. What it writes into
+     * its bundle is for itself only.
+     */
+    @Test
+    public void macApp() throws IOException {
+        File macos = new File(BINARIES.getParentFile(), "macos"), bundle = new File(macos, "Greeting.app"), note = new File(bundle, "Contents/Resources/note.txt");
+        File image = new File(macos, "images/hfs_lzfse.dmg");
+        byte[] before = FileUtils.readFileToByteArray(note);
+        AppImage.getApp(image); // which tells on the console that it unpacks it
+        for (File file : new File[]{bundle, image}) {
+            for (BackendFactory factory : AbstractNativeTest.backendFactories()) {
+                PrintStream out = System.out;
+                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                System.setOut(new PrintStream(buffer, true, "UTF-8"));
+                try (DarwinApp app = DarwinApp.builder(file).setHostSystem(false).addBackendFactory(factory).setRootDir(folder.newFolder()).open()) {
+                    assertEquals(0, app.run("changed"));
+                    assertEquals("/Applications/Greeting.app/Contents/MacOS/Greeting", app.getModule().getPath());
+                    assertEquals("Hello, disk!", app.callObjc("Greeter", "greet:", "disk"));
+                } finally {
+                    System.setOut(out);
+                }
+                assertEquals("com.github.unidbg.greeting 1.2\n/Applications/Greeting.app\n/Applications/Greeting.app/Contents/Frameworks\n" +
+                        "com.github.unidbg.greeter\nHello, unidbg!\na note\nchanged\n", new String(buffer.toByteArray(), StandardCharsets.UTF_8));
+            }
+        }
+        assertArrayEquals(before, FileUtils.readFileToByteArray(note));
+    }
+
+    /**
+     * What asks for the libraries of the Mac runs on any other machine too.
+     */
+    @Test
+    public void hostSystemElsewhere() throws IOException {
+        assumeFalse("the libraries of the Mac are there", HostSystem.isUsable());
+        File app = new File(BINARIES.getParentFile(), "macos/Greeting.app");
+        try (DarwinApp greeting = DarwinApp.builder(app).setHostSystem().setRootDir(folder.newFolder()).open()) {
+            greeting.load();
+            assertEquals("Hello, server!", greeting.callObjc("Greeter", "greet:", "server"));
+        }
+        try (DarwinApp library = DarwinApp.builder(new File(BINARIES.getParentFile(), "libarguments_pointers.dylib")).setHostSystem().setRootDir(folder.newFolder()).open()) {
+            assertEquals("libarguments_pointers.dylib", new File(library.load().getPath()).getName());
+        }
+    }
+
+    /**
+     * What an app of macOS asks for with <code>@available</code> is there when the version of iOS that came with that macOS has it.
+     */
+    @Test
+    public void versionsOfMac() throws IOException {
+        for (String version : new String[]{"7.1", "17.4"}) {
+            try (DarwinApp app = DarwinApp.builder(new File(BINARIES.getParentFile(), "macos/Greeting.app")).setHostSystem(false).setRootDir(folder.newFolder()).open()) {
+                app.setSystemVersion(version);
+                app.load();
+                long check = app.call("dlsym", (long) Dyld.RTLD_DEFAULT, "_availability_version_check").longValue();
+                int newer = version.equals("17.4") ? 1 : 0;
+                assertEquals(newer, Module.emulateFunction(app.getEmulator(), check, 1, new byte[]{Dyld64.PLATFORM_MACOS, 0, 0, 0, 0, 4, 14, 0}).intValue());
+                assertEquals(0, Module.emulateFunction(app.getEmulator(), check, 1, new byte[]{Dyld64.PLATFORM_MACOS, 0, 0, 0, 0, 5, 14, 0}).intValue());
+                assertEquals(newer, Module.emulateFunction(app.getEmulator(), check, 1, new byte[]{Dyld64.PLATFORM_IOS, 0, 0, 0, 0, 0, 17, 0}).intValue());
+            }
+        }
     }
 
 }

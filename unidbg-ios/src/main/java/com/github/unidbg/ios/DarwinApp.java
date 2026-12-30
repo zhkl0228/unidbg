@@ -18,6 +18,8 @@ import com.github.unidbg.memory.SvcMemory;
 import com.github.unidbg.spi.LibraryFile;
 import com.github.unidbg.unix.UnixSyscallHandler;
 import org.apache.commons.io.FileUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
@@ -37,6 +39,8 @@ import java.util.function.Consumer;
  * Opening it runs nothing yet. What the target is to find goes in front of loading it: the version of iOS, files, hooks.
  */
 public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFileIO>> {
+
+    private static final Logger log = LoggerFactory.getLogger(DarwinApp.class);
 
     private static final int ZIP_MAGIC = 0x504b0304;
     private static final String HOME = "/var/mobile";
@@ -61,13 +65,15 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
     /**
      * The process has the path of the executable of the IPA or the name of the Mach-O file. The root directory, in
      * <code>~/.unidbg/rootfs</code>, has the bundle identifier or the name of the file. The home directory is that of the app, for
-     * a Mach-O file <code>/var/mobile</code>. An app of macOS runs with the libraries of the Mac, as after {@link #setHostSystem()}.
-     * One in a disk image is unpacked to <code>~/.unidbg/apps</code> once.
+     * a Mach-O file <code>/var/mobile</code>. An app of macOS runs with the libraries of the Mac, where {@link #setHostSystem} can
+     * have them. Elsewhere it has those of iOS, as any other target, and the guest sees it in <code>/Applications</code>. One in a disk
+     * image is unpacked to <code>~/.unidbg/apps</code> once.
      */
     public static final class Builder extends AppBuilder<DarwinFileIO, Builder> {
 
         private final List<String> envs = new ArrayList<>();
-        private boolean hostSystem;
+        private Boolean hostSystem; // null when the target decides
+        private boolean firmware;
 
         private Builder(File file) {
             super(file);
@@ -85,23 +91,36 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
          * @see DarwinEmulatorBuilder#setFirmware(Firmware)
          */
         public Builder setFirmware(Firmware firmware) {
-            return addEnv(DarwinARM64Emulator.FIRMWARE_ENV + firmware.getFiles());
+            return setFirmwareFiles(firmware.getFiles());
         }
 
         /**
          * @see DarwinEmulatorBuilder#setFirmware(File)
          */
         public Builder setFirmware(File file) {
-            return addEnv(DarwinARM64Emulator.FIRMWARE_ENV + Firmware.getFiles(file));
+            return setFirmwareFiles(Firmware.getFiles(file));
+        }
+
+        private Builder setFirmwareFiles(File files) {
+            firmware = true;
+            return addEnv(DarwinARM64Emulator.FIRMWARE_ENV + files);
         }
 
         /**
          * The libraries of the macOS that this runs on, from its dyld shared cache, for a program of macOS. The process has the
          * path of the program, and finds the files next to it, and those of the system. What it writes is in the root directory, as
-         * always. This needs macOS 26 or later on Apple silicon, and is made for the hypervisor backend.
+         * always. Every backend can do it. Without macOS 26 or later on Apple silicon the program gets the libraries of iOS.
          */
         public Builder setHostSystem() {
-            hostSystem = true;
+            return setHostSystem(true);
+        }
+
+        /**
+         * @param hostSystem false for an app of macOS that is to run on a Mac as it does elsewhere, with the libraries of iOS
+         * @see #setHostSystem()
+         */
+        public Builder setHostSystem(boolean hostSystem) {
+            this.hostSystem = hostSystem;
             return this;
         }
 
@@ -112,15 +131,29 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
             if (readHeader(4).getInt() == ZIP_MAGIC) {
                 return openIpa();
             }
-            return AppImage.isImage(file) ? openApp(AppImage.getApp(file)) : openFile(file);
+            return AppImage.isImage(file) ? openApp(AppImage.getApp(file)) : openFile(file, hostSystem != null && isHostSystem());
         }
 
         /**
          * @param app the directory of its bundle, which only macOS has
          */
         private DarwinApp openApp(File app) {
-            hostSystem = true;
-            return openFile(app);
+            boolean host = isHostSystem();
+            if (!host) {
+                log.info("{} runs with the libraries of iOS, which lack much of what macOS has", app);
+            }
+            return openFile(app, host);
+        }
+
+        private boolean isHostSystem() {
+            if (hostSystem == null) {
+                return !firmware && HostSystem.isUsable();
+            }
+            if (hostSystem && !HostSystem.isUsable()) {
+                log.warn("setHostSystem() needs macOS 26 or later on Apple silicon: {} gets the libraries of iOS", file);
+                return false;
+            }
+            return hostSystem;
         }
 
         private DarwinApp openIpa() {
@@ -137,15 +170,22 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
         }
 
         /**
-         * A program of macOS gets the path that it has here, as the bundle of an app is found by it.
+         * With the libraries of the Mac a program gets the path that it has here, as the bundle of an app is found by it.
          */
-        private DarwinApp openFile(File target) {
+        private DarwinApp openFile(File target, boolean hostSystem) {
             LibraryFile libraryFile;
+            MacApp app = null;
             if (hostSystem) {
                 File program = (target.isDirectory() ? HostSystem.findExecutable(target) : target).toPath().toAbsolutePath().normalize().toFile();
                 libraryFile = new HostLibraryFile(program);
                 if (processName == null) {
                     processName = program.getPath();
+                }
+            } else if (target.isDirectory()) {
+                app = new MacApp(target);
+                libraryFile = app.getProgram();
+                if (processName == null) {
+                    processName = libraryFile.getPath();
                 }
             } else {
                 libraryFile = new MachOLibraryFile(target);
@@ -160,8 +200,10 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
             try {
                 File home = new File(rootDir, HOME);
                 FileUtils.forceMkdir(home);
-                if (hostSystem) {
+                if (target.isDirectory() || hostSystem) {
                     HostSystem.createHome(home);
+                }
+                if (hostSystem) {
                     defaults.add("HOME=" + HOME);
                     defaults.add(DarwinARM64Emulator.FIRMWARE_ENV + HostSystem.ROOT);
                 }
@@ -172,6 +214,9 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
             defaults.add("CFFIXED_USER_HOME=" + HOME);
             Emulator<DarwinFileIO> emulator = createEmulator(processName, rootDir, defaults.toArray(new String[0]));
             emulator.getMemory().setLibraryResolver(new DarwinResolver());
+            if (app != null) {
+                emulator.getSyscallHandler().addIOResolver(app);
+            }
             return new DarwinApp(libraryFile, emulator, null);
         }
 
@@ -243,7 +288,7 @@ public final class DarwinApp extends AbstractApp<DarwinFileIO, Emulator<DarwinFi
     private Module loadFile(Consumer<MachOModule> mapped) {
         MachOLoader loader = (MachOLoader) emulator.getMemory();
         // The initializers of the file, and of the libraries that come with it, wait for onExecutableLoaded, as those of an app.
-        loader.setLoader(path -> loader.isHostSystem() ? HostSystem.findFile(path) == null : path.startsWith(MachOLibraryFile.DIRECTORY));
+        loader.setLoader(path -> loader.isHostSystem() ? HostSystem.findFile(path) == null : path.startsWith(MachOLibraryFile.DIRECTORY) || path.startsWith(MacApp.APPLICATIONS));
         Module module = loader.load(libraryFile);
         if (mapped != null) {
             mapped.accept((MachOModule) module);

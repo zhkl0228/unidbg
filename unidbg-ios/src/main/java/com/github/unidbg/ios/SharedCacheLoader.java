@@ -48,7 +48,7 @@ final class SharedCacheLoader extends MachOLoader {
         super(emulator, syscallHandler, addDefaults(envs, new SystemVersion(systemVersion)), firmware);
         this.cache = DyldSharedCache.find(firmware);
         this.version = new SystemVersion(systemVersion);
-        if (isHostSystem() && version.major < 26) { // where the numbers of iOS and macOS began to agree
+        if (isHostSystem() && !HostSystem.isSupported(version)) {
             throw new UnsupportedOperationException("The libraries of macOS " + systemVersion);
         }
         setSystemVersion(systemVersion);
@@ -234,7 +234,7 @@ final class SharedCacheLoader extends MachOLoader {
         return all;
     }
 
-    private static String readSystemVersion(File firmware) throws IOException {
+    static String readSystemVersion(File firmware) throws IOException {
         try {
             NSDictionary plist = (NSDictionary) PropertyListParser.parse(new File(firmware, DarwinResolver.SYSTEM_VERSION));
             return plist.get("ProductVersion").toString();
@@ -265,6 +265,12 @@ final class SharedCacheLoader extends MachOLoader {
 
     @Override
     LibraryFile findSystemLibrary(String path) {
+        LibraryFile library = findLibrary(path);
+        // iOS 10 and 11 have a version in the path of IOKit
+        return library != null || isHostSystem() ? library : findLibrary(DarwinResolver.removeVersion(path));
+    }
+
+    private LibraryFile findLibrary(String path) {
         LibraryFile image = cache.getImage(path);
         if (image != null) {
             return image;
@@ -309,9 +315,12 @@ final class SharedCacheLoader extends MachOLoader {
     @Override
     void checkHeader(LibraryFile libraryFile, MachO machO) {
         super.checkHeader(libraryFile, machO);
-        int minimum = getMinimumVersion(machO);
-        if (minimum > version.packed()) {
-            log.warn("{} is made for iOS {} and newer, but the libraries are those of iOS {}: a function or a class that came later is missing", libraryFile.getName(), new SystemVersion(minimum), version);
+        SystemVersion minimum = new SystemVersion(getMinimumVersion(machO));
+        boolean mac = isForMac(machO);
+        SystemVersion needed = mac && !isHostSystem() ? minimum.ofMacToIos() : minimum;
+        if (needed.packed() > version.packed()) {
+            log.warn("{} is made for {} {} and newer, but the libraries are those of {} {}: a function or a class that came later is missing",
+                    libraryFile.getName(), mac ? "macOS" : "iOS", minimum, isHostSystem() ? "macOS" : "iOS", version);
         }
     }
 

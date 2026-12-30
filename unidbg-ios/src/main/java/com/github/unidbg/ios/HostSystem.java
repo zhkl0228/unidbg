@@ -2,11 +2,13 @@ package com.github.unidbg.ios;
 
 import com.dd.plist.NSDictionary;
 import com.dd.plist.PropertyListParser;
+import com.sun.jna.Platform;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.List;
 
@@ -25,6 +27,23 @@ final class HostSystem {
 
     static final Sysctls SYSCTLS = new HostSysctls();
 
+    private static final int FIRST_VERSION = 26; // where the numbers of iOS and macOS began to agree
+
+    static boolean isSupported(SystemVersion version) {
+        return version.major >= FIRST_VERSION;
+    }
+
+    /**
+     * @return whether there is a macOS here whose libraries a program can have
+     */
+    static boolean isUsable() {
+        try {
+            return Platform.isMac() && Platform.isARM() && isSupported(new SystemVersion(SharedCacheLoader.readSystemVersion(ROOT)));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     private static final List<String> DIRECTORIES = Arrays.asList("/System/", "/usr/", "/bin/", "/sbin/");
     /** These have what belongs to the user of the Mac, or to other systems. */
     private static final List<String> OTHERS = Arrays.asList("/System/Volumes/", "/usr/local/");
@@ -39,7 +58,7 @@ final class HostSystem {
     }
 
     private static final String CONTENTS = "/Contents/";
-    private static final String EXECUTABLES = CONTENTS + "MacOS/";
+    static final String EXECUTABLES = CONTENTS + "MacOS/";
 
     /**
      * @return the bundle of an app, null for a program that has none
