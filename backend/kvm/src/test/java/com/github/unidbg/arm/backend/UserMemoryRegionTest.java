@@ -62,14 +62,14 @@ public class UserMemoryRegionTest extends TestCase {
         List<UserMemoryRegion> list = new ArrayList<>(memoryRegionMap.values());
 
         UserMemoryRegion region = list.get(1);
-        assertEquals(0x2000, region.guest_phys_addr);
-        assertEquals(0x2000, region.userspace_addr);
-        assertEquals(0x1000, region.memory_size);
+        assertEquals(0x2000, region.address);
+        assertEquals(0x2000, region.hostAddress);
+        assertEquals(0x1000, region.size);
 
         region = list.get(2);
-        assertEquals(0x9000, region.guest_phys_addr);
-        assertEquals(0x9000, region.userspace_addr);
-        assertEquals(0x2000, region.memory_size);
+        assertEquals(0x9000, region.address);
+        assertEquals(0x9000, region.hostAddress);
+        assertEquals(0x2000, region.size);
     }
 
     public void testMMap05() {
@@ -78,9 +78,9 @@ public class UserMemoryRegionTest extends TestCase {
         List<UserMemoryRegion> list = new ArrayList<>(memoryRegionMap.values());
 
         UserMemoryRegion region = list.get(1);
-        assertEquals(0x8000, region.guest_phys_addr);
-        assertEquals(0x8000, region.userspace_addr);
-        assertEquals(0x3000, region.memory_size);
+        assertEquals(0x8000, region.address);
+        assertEquals(0x8000, region.hostAddress);
+        assertEquals(0x3000, region.size);
     }
 
     public void testMMap04() {
@@ -89,14 +89,14 @@ public class UserMemoryRegionTest extends TestCase {
         List<UserMemoryRegion> list = new ArrayList<>(memoryRegionMap.values());
 
         UserMemoryRegion region = list.get(3);
-        assertEquals(0x7000, region.guest_phys_addr);
-        assertEquals(0x7000, region.userspace_addr);
-        assertEquals(0x1000, region.memory_size);
+        assertEquals(0x7000, region.address);
+        assertEquals(0x7000, region.hostAddress);
+        assertEquals(0x1000, region.size);
 
         region = list.get(4);
-        assertEquals(0xa000, region.guest_phys_addr);
-        assertEquals(0xa000, region.userspace_addr);
-        assertEquals(0x1000, region.memory_size);
+        assertEquals(0xa000, region.address);
+        assertEquals(0xa000, region.hostAddress);
+        assertEquals(0x1000, region.size);
     }
 
     public void testMMap03() {
@@ -104,9 +104,9 @@ public class UserMemoryRegionTest extends TestCase {
         assertEquals(4, memoryRegionMap.size());
         List<UserMemoryRegion> list = new ArrayList<>(memoryRegionMap.values());
         UserMemoryRegion region = list.get(2);
-        assertEquals(0x4000, region.guest_phys_addr);
-        assertEquals(0x4000, region.userspace_addr);
-        assertEquals(0x1000, region.memory_size);
+        assertEquals(0x4000, region.address);
+        assertEquals(0x4000, region.hostAddress);
+        assertEquals(0x1000, region.size);
     }
 
     public void testMMap02() {
@@ -114,9 +114,9 @@ public class UserMemoryRegionTest extends TestCase {
         assertEquals(4, memoryRegionMap.size());
         List<UserMemoryRegion> list = new ArrayList<>(memoryRegionMap.values());
         UserMemoryRegion region = list.get(2);
-        assertEquals(0x5000, region.guest_phys_addr);
-        assertEquals(0x5000, region.userspace_addr);
-        assertEquals(0x2000, region.memory_size);
+        assertEquals(0x5000, region.address);
+        assertEquals(0x5000, region.hostAddress);
+        assertEquals(0x2000, region.size);
     }
 
     public void testMMap01() {
@@ -124,7 +124,7 @@ public class UserMemoryRegionTest extends TestCase {
         assertEquals(3, memoryRegionMap.size());
         List<UserMemoryRegion> list = new ArrayList<>(memoryRegionMap.values());
         UserMemoryRegion region = list.get(0);
-        assertEquals(0x2000, region.guest_phys_addr);
+        assertEquals(0x2000, region.address);
         assertEquals(0, slotIndex);
         assertNull(slots[0]);
 
@@ -142,65 +142,65 @@ public class UserMemoryRegionTest extends TestCase {
 
         int slot = allocateSlot();
         long userspace_addr = kvm.set_user_memory_region(slot, address, size, 0L);
-        UserMemoryRegion region = new UserMemoryRegion(slot, address, size, userspace_addr);
-        memoryRegionMap.put(region.guest_phys_addr, region);
+        UserMemoryRegion region = new UserMemoryRegion(slot, address, size, userspace_addr, false);
+        memoryRegionMap.put(region.address, region);
         slots[slot++] = region;
         slotIndex = slot;
     }
 
     private void mem_unmap_page(long address, UserMemoryRegion region) {
-        if (pageSize == region.memory_size) { // page size region
-            if (address != region.guest_phys_addr) {
-                throw new IllegalStateException("address=0x" + Long.toHexString(address) + ", guest_phys_addr=0x" + Long.toHexString(region.guest_phys_addr));
+        if (pageSize == region.size) { // page size region
+            if (address != region.address) {
+                throw new IllegalStateException("address=0x" + Long.toHexString(address) + ", guest_phys_addr=0x" + Long.toHexString(region.address));
             }
 
-            kvm.remove_user_memory_region(region.slot, region.guest_phys_addr, region.memory_size, region.userspace_addr, 0x0);
+            kvm.remove_user_memory_region(region.slot, region.address, region.size, region.hostAddress, 0x0);
             slotIndex = region.slot;
             slots[slotIndex] = null;
-            memoryRegionMap.remove(region.guest_phys_addr);
+            memoryRegionMap.remove(region.address);
             return;
         }
-        if (address == region.guest_phys_addr && pageSize < region.memory_size) { // region first page
-            kvm.remove_user_memory_region(region.slot, region.guest_phys_addr, pageSize, region.userspace_addr, 0x0);
-            memoryRegionMap.remove(region.guest_phys_addr);
+        if (address == region.address && pageSize < region.size) { // region first page
+            kvm.remove_user_memory_region(region.slot, region.address, pageSize, region.hostAddress, 0x0);
+            memoryRegionMap.remove(region.address);
 
-            long userspace_addr = kvm.set_user_memory_region(region.slot, region.guest_phys_addr + pageSize, region.memory_size - pageSize, region.userspace_addr + pageSize);
-            UserMemoryRegion newRegion = new UserMemoryRegion(region.slot, region.guest_phys_addr + pageSize, region.memory_size - pageSize, userspace_addr);
-            memoryRegionMap.put(newRegion.guest_phys_addr, newRegion);
+            long userspace_addr = kvm.set_user_memory_region(region.slot, region.address + pageSize, region.size - pageSize, region.hostAddress + pageSize);
+            UserMemoryRegion newRegion = new UserMemoryRegion(region.slot, region.address + pageSize, region.size - pageSize, userspace_addr, false);
+            memoryRegionMap.put(newRegion.address, newRegion);
             slots[newRegion.slot] = newRegion;
             return;
         }
-        if (address > region.guest_phys_addr && address + pageSize == region.guest_phys_addr + region.memory_size) { // region last page
-            long off = address - region.guest_phys_addr;
-            kvm.remove_user_memory_region(region.slot, region.guest_phys_addr, pageSize, region.userspace_addr, off);
-            memoryRegionMap.remove(region.guest_phys_addr);
+        if (address > region.address && address + pageSize == region.address + region.size) { // region last page
+            long off = address - region.address;
+            kvm.remove_user_memory_region(region.slot, region.address, pageSize, region.hostAddress, off);
+            memoryRegionMap.remove(region.address);
 
-            long userspace_addr = kvm.set_user_memory_region(region.slot, region.guest_phys_addr, region.memory_size - pageSize, region.userspace_addr);
-            UserMemoryRegion newRegion = new UserMemoryRegion(region.slot, region.guest_phys_addr, region.memory_size - pageSize, userspace_addr);
-            memoryRegionMap.put(newRegion.guest_phys_addr, newRegion);
+            long userspace_addr = kvm.set_user_memory_region(region.slot, region.address, region.size - pageSize, region.hostAddress);
+            UserMemoryRegion newRegion = new UserMemoryRegion(region.slot, region.address, region.size - pageSize, userspace_addr, false);
+            memoryRegionMap.put(newRegion.address, newRegion);
             slots[newRegion.slot] = newRegion;
             return;
         }
 
         // region middle page
-        if (address > region.guest_phys_addr && address + pageSize < region.guest_phys_addr + region.memory_size) { // split region
-            kvm.remove_user_memory_region(region.slot, region.guest_phys_addr, 0, region.userspace_addr, 0);
-            memoryRegionMap.remove(region.guest_phys_addr);
+        if (address > region.address && address + pageSize < region.address + region.size) { // split region
+            kvm.remove_user_memory_region(region.slot, region.address, 0, region.hostAddress, 0);
+            memoryRegionMap.remove(region.address);
 
-            long first_memory_size = address - region.guest_phys_addr;
-            long second_memory_size = region.memory_size - first_memory_size;
-            long first_guest_phys_addr = region.guest_phys_addr;
+            long first_memory_size = address - region.address;
+            long second_memory_size = region.size - first_memory_size;
+            long first_guest_phys_addr = region.address;
 
-            long first_userspace_addr = kvm.set_user_memory_region(region.slot, first_guest_phys_addr, first_memory_size, region.userspace_addr);
+            long first_userspace_addr = kvm.set_user_memory_region(region.slot, first_guest_phys_addr, first_memory_size, region.hostAddress);
 
-            UserMemoryRegion first = new UserMemoryRegion(region.slot, first_guest_phys_addr, first_memory_size, first_userspace_addr);
-            memoryRegionMap.put(first.guest_phys_addr, first);
+            UserMemoryRegion first = new UserMemoryRegion(region.slot, first_guest_phys_addr, first_memory_size, first_userspace_addr, false);
+            memoryRegionMap.put(first.address, first);
             slots[first.slot] = first;
 
             int slot = allocateSlot();
             long second_userspace_addr = kvm.set_user_memory_region(slot, address, second_memory_size, first_userspace_addr + first_memory_size);
-            UserMemoryRegion second = new UserMemoryRegion(slot, address, second_memory_size, second_userspace_addr);
-            memoryRegionMap.put(second.guest_phys_addr, second);
+            UserMemoryRegion second = new UserMemoryRegion(slot, address, second_memory_size, second_userspace_addr, false);
+            memoryRegionMap.put(second.address, second);
             slots[slot++] = second;
             slotIndex = slot;
 
@@ -222,8 +222,8 @@ public class UserMemoryRegionTest extends TestCase {
         for (long i = address; i < address + size; i += pageSize) {
             UserMemoryRegion userMemoryRegion = null;
             for (UserMemoryRegion region : memoryRegionMap.values()) {
-                long min = Math.max(i, region.guest_phys_addr);
-                long max = Math.min(i + pageSize, region.guest_phys_addr + region.memory_size);
+                long min = Math.max(i, region.address);
+                long max = Math.min(i + pageSize, region.address + region.size);
                 if (min < max) {
                     userMemoryRegion = region;
                     break;
