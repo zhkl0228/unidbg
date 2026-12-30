@@ -1,14 +1,13 @@
 package com.github.unidbg.linux.android.dvm;
 
 import com.github.unidbg.Module;
+import com.github.unidbg.arm.TestBackends;
 import com.github.unidbg.arm.backend.Backend;
+import com.github.unidbg.arm.backend.BackendFactory;
 import com.github.unidbg.arm.backend.CodeHook;
-import com.github.unidbg.arm.backend.DynarmicFactory;
-import com.github.unidbg.arm.backend.HypervisorFactory;
 import com.github.unidbg.arm.backend.ReadHook;
 import com.github.unidbg.arm.backend.ReplayableCodeHook;
 import com.github.unidbg.arm.backend.UnHook;
-import com.github.unidbg.arm.backend.Unicorn2Factory;
 import com.github.unidbg.arm.backend.WriteHook;
 import com.github.unidbg.debugger.Debugger;
 import com.github.unidbg.linux.android.dvm.array.ArrayObject;
@@ -22,32 +21,37 @@ import unicorn.UnicornConst;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.function.IntUnaryOperator;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assume.assumeTrue;
 
 /**
- * Java code that native code calls calls native code again, as on a device. -Dtest.hypervisor=true tests that backend too,
- * see {@link com.github.unidbg.arm.TestBackends}, while KVM cannot do it.
+ * Java code that native code calls calls native code again, as on a device, on the backends that {@link TestBackends} has.
  */
 @RunWith(Parameterized.class)
 public class JniNestedCallTest extends JniGuestCode {
 
     @Parameterized.Parameters(name = "{0}")
-    public static Object[] backends() {
-        return Boolean.getBoolean("test.hypervisor") ? new Object[]{"Unicorn2", "Dynarmic", "Hypervisor"} : new Object[]{"Unicorn2", "Dynarmic"};
+    public static List<String> backends() {
+        return Stream.of(true, false).flatMap(is64Bit -> TestBackends.of(is64Bit).stream()).map(JniNestedCallTest::getName).distinct().collect(Collectors.toList());
+    }
+
+    private static String getName(BackendFactory factory) {
+        return factory.getClass().getSimpleName();
     }
 
     @Parameterized.Parameter
     public String backendName;
 
     private void create(boolean is64Bit) {
-        boolean hypervisor = backendName.equals("Hypervisor");
-        assumeTrue("Hypervisor runs 64-bit code only", is64Bit || !hypervisor);
-        create(is64Bit, 23, hypervisor ? new HypervisorFactory(false) :
-                backendName.equals("Dynarmic") ? new DynarmicFactory(false) : new Unicorn2Factory(false));
+        Optional<BackendFactory> factory = TestBackends.of(is64Bit).stream().filter(backend -> getName(backend).equals(backendName)).findFirst();
+        assumeTrue("runs no such code here", factory.isPresent());
+        create(is64Bit, 23, factory.get());
     }
 
     /** What the Java method that native code calls does. */
@@ -244,6 +248,56 @@ public class JniNestedCallTest extends JniGuestCode {
                 assertEquals("each instruction once", k * 4L, (long) trace.get(k));
             }
             trace.clear();
+        }
+    }
+
+    private UnidbgPointer count(Slot counter) {
+        Code code = new Code();
+        code.set(2, counter.pointer);
+        if (code.is64Bit) {
+            code.line("retry: ldxr w0, [x2]\nadd w0, w0, #1\nstxr w1, w0, [x2]\ncbnz w1, retry");
+        } else {
+            code.line("retry: ldrex r0, [r2]\nadd r0, r0, #1\nstrex r1, r0, [r2]\ncmp r1, #0\nbne retry");
+        }
+        return code.end();
+    }
+
+    /** The hooks of a counter that exclusive loads and stores change have another one counted by such code. */
+    private void checkExclusive(boolean is64Bit) {
+        createWithJavaMethod(is64Bit);
+        Slot counter = new Slot(), other = new Slot();
+        UnidbgPointer count = count(counter), countOther = count(other);
+        int[] calls = new int[1];
+        Runnable call = () -> assertEquals(++calls[0], Module.emulateFunction(emulator, countOther.peer, 0, 0, 0).intValue());
+        Backend backend = emulator.getBackend();
+        backend.hook_add_new(new ReadHook() {
+            @Override
+            public void hook(Backend backend, long address, int size, Object user) {
+                call.run();
+            }
+            @Override
+            public void onAttach(UnHook unHook) {
+            }
+            @Override
+            public void detach() {
+            }
+        }, counter.pointer.peer, counter.pointer.peer, null);
+        backend.hook_add_new(new WriteHook() {
+            @Override
+            public void hook(Backend backend, long address, int size, long value, Object user) {
+                call.run();
+            }
+            @Override
+            public void onAttach(UnHook unHook) {
+            }
+            @Override
+            public void detach() {
+            }
+        }, counter.pointer.peer, counter.pointer.peer, null);
+        for (int i = 1; i <= 3; i++) {
+            assertEquals(i, Module.emulateFunction(emulator, count.peer, 0, 0, 0).intValue());
+            assertEquals(i, counter.get());
+            assertEquals("the exclusive store reads and writes", i * 3, other.get());
         }
     }
 
@@ -515,6 +569,16 @@ public class JniNestedCallTest extends JniGuestCode {
     @Test
     public void mainThread64() {
         checkThreads(true, false);
+    }
+
+    @Test
+    public void exclusive32() {
+        checkExclusive(false);
+    }
+
+    @Test
+    public void exclusive64() {
+        checkExclusive(true);
     }
 
     @Test

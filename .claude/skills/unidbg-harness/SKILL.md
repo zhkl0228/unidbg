@@ -37,7 +37,7 @@ Unicorn2 is the default. Another one is added to the builder, `AndroidApp.builde
 | Hypervisor | `HypervisorFactory` | macOS on Apple Silicon | 64-bit only, one per process. Fastest on a Mac. Everything but block hooks, within the limits below. |
 | KVM | `KvmFactory` | Linux on arm64 with `/dev/kvm` | Everything but block hooks, within the limits below. 32-bit needs a host CPU that still runs AArch32. |
 
-Java code that the native code called, a JNI patch or a hook callback, can call native code again, up to 64 calls within each other; on KVM it cannot.
+Java code that the native code called, a JNI patch or a hook callback, can call native code again, up to 64 calls within each other.
 
 Hypervisor and KVM trace with the CPU's own debug hardware:
 
@@ -85,7 +85,6 @@ After changing only the harness, rerun the `mvn` line (it recompiles what change
 | `Invalid memory read/write (UC_ERR_READ_UNMAPPED ...)` | usually a null or fake value returned earlier, now dereferenced | find which earlier answer was wrong: PC and LR in the log name the module and offset |
 | `The guest handles signal 11 with RX@0x...[libfoo.so]...: ...` | the target has a handler for faults (a crash reporter, a virtual machine that uses them, an anti-debug check), which runs instead of the call failing | when it was not on purpose, the rest of the line has the invalid access to follow; a crash reporter then goes on into its report |
 | `Read memory failed: address=0x... (mirror::Class of com/x/Y+0x0)`, or a name like it in the parentheses | the native code reads the Java runtime's own structures, through a `jmethodID`, a `jfieldID` or a `jobject` | [android.md](android.md), "Structures of the Java runtime" |
-| `The guest called Java, which cannot call the guest again on this backend: ...` | a JNI patch or a hook callback calls native code | another backend than KVM |
 | `Dynarmic cannot decode the instruction at pc=...` | an instruction this backend does not run | another backend: Unicorn2 |
 | runs to the end, output differs from the sample | an answer that was plausible but not the device's: an invented value, the time, a random number | compare every value the target read with the device's (Frida), and pin time and randomness |
 

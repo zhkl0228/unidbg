@@ -93,6 +93,17 @@ final class KvmWatchpoints {
     }
 
     /**
+     * The hook being called starts runs, which it is not called for.
+     *
+     * @return what has {@link #reporting()} be as it was
+     */
+    Runnable suspendReport() {
+        boolean reporting = this.reporting;
+        this.reporting = false;
+        return () -> this.reporting = reporting;
+    }
+
+    /**
      * Whether no write hook is on, for the data aborts to report nothing.
      */
     boolean noWriteHooks() {

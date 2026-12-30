@@ -508,11 +508,6 @@ class Unicorn2Backend extends AbstractBackend implements Backend {
     private static final String INVALID_INSTRUCTION = "Invalid instruction (UC_ERR_INSN_INVALID)";
 
     @Override
-    public boolean isReentrant() {
-        return true;
-    }
-
-    @Override
     public void emu_stop() throws BackendException {
         try {
             unicorn.emu_stop();

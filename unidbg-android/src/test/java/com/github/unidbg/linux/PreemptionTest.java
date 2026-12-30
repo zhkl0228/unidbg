@@ -428,9 +428,6 @@ public class PreemptionTest extends NativeLibraryTest {
         for (BackendFactory factory : TestBackends.of(true)) {
             try (AndroidApp app = builder("preemption", "arm64-v8a", factory).open()) {
                 AndroidEmulator emulator = app.getEmulator();
-                if (!emulator.getBackend().isReentrant()) {
-                    continue;
-                }
                 configure(emulator);
                 app.load();
                 UnidbgPointer function = emulator.getSvcMemory().registerSvc(new Arm64Svc() {

@@ -89,7 +89,6 @@ public final class ArtClass extends ArtObject {
      * What the code throws, the guest gets: the object of an {@link ArtException}, or else a <code>java.lang.RuntimeException</code>,
      * and the cause of the {@link ArtException} that a call of the host then ends with is what the code has thrown.
      * This initializes the class. The library with the function of a native method has to be loaded before, as that registers it anew.
-     * The backend has to run code of the guest during a callback, which that of KVM does not.
      *
      * @param method such as <code>sign([B)[B</code>, also of a superclass, which has it replaced then. Not one that runs just now
      * @param code   returns a value as for an argument of {@link #call}, null for a method without a result
@@ -103,8 +102,7 @@ public final class ArtClass extends ArtObject {
      * <pre>
      * ArtObject reversed = app.findClass("java/util/Comparator").implement(call -&gt; call.&lt;String&gt;getArg(1).compareTo(call.getArg(0)));
      * </pre>
-     * For an interface with several methods, {@link ArtCall#getMethod()} tells which is called. The backend of KVM cannot do this, see
-     * {@link #replace}.
+     * For an interface with several methods, {@link ArtCall#getMethod()} tells which is called.
      *
      * @param code returns a value as for an argument of {@link #call}, null for a method without a result
      */

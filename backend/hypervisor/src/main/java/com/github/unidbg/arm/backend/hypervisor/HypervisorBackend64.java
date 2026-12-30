@@ -1297,11 +1297,6 @@ public class HypervisorBackend64 extends HypervisorBackend {
         super.emu_stop();
     }
 
-    @Override
-    public boolean isReentrant() {
-        return true;
-    }
-
     /**
      * The others run on the vCPU as the guest left it for the callback. What the run was in the middle of is taken back
      * for them, to find the hooks and the breakpoints as any run does, and done again after them, unless a hook or a

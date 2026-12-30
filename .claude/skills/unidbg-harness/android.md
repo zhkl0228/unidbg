@@ -101,7 +101,7 @@ String text = app.call(module, "foo_version").getString();  // of another librar
 
 **A failed run throws at the call.** When a JNI method nobody handles or an invalid memory access ends it, `callJni` and `call` throw an `IllegalStateException` with the reason as its cause, and so does one in which the target calls `exit`. `app.loadLibrary` throws `Illegal JNI version: 0xffffffff, because JNI_OnLoad of libfoo.so failed: ...`, with a cause as well. The older calls, `callStaticJniMethodObject` and the others with the emulator as an argument, `module.callFunction` and `symbol.call`, only log a WARN and return -1 or `null`; `emulator.getFailure()` then has the exception, and is null when the call succeeded.
 
-On every backend but KVM these calls also work inside a JNI patch or a hook callback, while native code runs: when the Java method the target calls is itself backed by a native method, call that one from the patch and return its result. The function that called keeps its registers and stack.
+These calls also work inside a JNI patch or a hook callback, while native code runs: when the Java method the target calls is itself backed by a native method, call that one from the patch and return its result. The function that called keeps its registers and stack.
 
 ## JNI
 
@@ -189,7 +189,7 @@ vm.setDvmClassFactory(factory);
 
 With a factory, `vm.setJni` is not asked for the classes it creates, so pass your JNI as the fallback. For the classes of Java it asks the **PC**, also for what a phone has values of its own for: `System.getProperty`, `Locale`, `TimeZone`. Without one of your classes in it, the built-in answers are the better ones.
 
-**The real classes of the app.** When the target calls so many methods of the app that writing each one is hopeless, or when the algorithm is in Java, `ArtApp` of the module `unidbg-art` runs the dex files of the APK with the real runtime of Android 16. 64-bit libraries only, not with KVM, and the first use downloads 444 MB after the user agreed to that. The README has its API under "Android, with the Java code of the app". Patches are other ones there: `Nobody answers for the system, see ArtApp.answer: <interface>-><method> with [...]` in the log names what `app.answer` has to give, from a sample of the device like any other patch, and `app.replace` takes the place of a method, as a script of Frida does with `Java.use` ([below](#the-same-script-of-frida-on-the-device-and-here)). When the user has a module for Xposed or LSPosed that does it already, `app.loadXposedModule(file)` before `app.getApplication()` runs that.
+**The real classes of the app.** When the target calls so many methods of the app that writing each one is hopeless, or when the algorithm is in Java, `ArtApp` of the module `unidbg-art` runs the dex files of the APK with the real runtime of Android 16. 64-bit libraries only, and the first use downloads 444 MB after the user agreed to that. The README has its API under "Android, with the Java code of the app". Patches are other ones there: `Nobody answers for the system, see ArtApp.answer: <interface>-><method> with [...]` in the log names what `app.answer` has to give, from a sample of the device like any other patch, and `app.replace` takes the place of a method, as a script of Frida does with `Java.use` ([below](#the-same-script-of-frida-on-the-device-and-here)). When the user has a module for Xposed or LSPosed that does it already, `app.loadXposedModule(file)` before `app.getApplication()` runs that.
 
 ### Structures of the Java runtime
 

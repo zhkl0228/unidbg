@@ -463,7 +463,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             hookedPc = null;
             updateControl();
         }
-        if (stepping && windowBegin == windowEnd && singleStep == 0 && !rearming && !exclusive) { // nothing to step any more
+        if (stepping && windowBegin == windowEnd && singleStep == 0 && !rearming && exclusiveSteps == 0) { // nothing to step any more
             stepOff();
         }
         ranStepping = stepping;
@@ -477,6 +477,72 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             clearExclusive();
         }
     }
+
+    /**
+     * The callbacks run after the vCPU has left the guest, so the runs that they start take the same one. They find the hooks
+     * and breakpoints as any run does, and nothing of what the run suspended was in the middle of: a breakpoint lifted for its
+     * instruction, the steps to a store-exclusive, the pc that a hook wrote, the software step of the code it is in. It goes on
+     * with these, and by steps when it did or when a hook set meanwhile has it do so. A single step counts the instructions of
+     * all of them.
+     */
+    @Override
+    public Runnable suspendRun() {
+        checkNotReplaying("suspend_run");
+        Runnable report = suspendReport();
+        Runnable lift = suspendLift();
+        boolean rearming = this.rearming;
+        boolean stepping = this.stepping;
+        boolean exclusiveLost = this.exclusiveLost;
+        long exclusiveAddress = this.exclusiveAddress;
+        int exclusiveSize = this.exclusiveSize;
+        byte[] exclusiveValue = this.exclusiveValue;
+        int exclusiveSteps = this.exclusiveSteps;
+        Number hookedPc = this.hookedPc;
+        boolean pcWritten = this.pcWritten;
+        long until = this.until;
+        long deferredStep = this.deferredStep;
+        int deferredSize = this.deferredSize;
+        long deferredAdded = this.deferredAdded;
+        long run = kvm.suspend_run();
+
+        this.rearming = false;
+        clearExclusive();
+        this.exclusiveSteps = 0;
+        this.hookedPc = null;
+        this.deferredStep = -1;
+        updateControl();
+        return () -> {
+            if (this.rearming) { // the last run stopped at a breakpoint, whose instruction it does not go on with
+                rearmBreakPoint();
+            }
+            lift.run();
+            report.run();
+            this.rearming = rearming;
+            this.exclusiveLost = exclusiveLost;
+            this.exclusiveAddress = exclusiveAddress;
+            this.exclusiveSize = exclusiveSize;
+            this.exclusiveValue = exclusiveValue;
+            this.exclusiveSteps = exclusiveSteps;
+            this.hookedPc = hookedPc;
+            this.pcWritten = pcWritten;
+            this.until = until;
+            this.deferredStep = deferredStep;
+            this.deferredSize = deferredSize;
+            this.deferredAdded = deferredAdded;
+            kvm.resume_run(run);
+            if (stepping) {
+                stepOn();
+            }
+            updateControl();
+        };
+    }
+
+    /**
+     * For the runs that a read or write hook starts, whose callbacks write the pc as any other does.
+     *
+     * @return what has the hooks go on being called for the access
+     */
+    protected abstract Runnable suspendReport();
 
     private boolean interrupted;
 
@@ -497,9 +563,58 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     protected boolean exclusiveLost;
 
     /**
-     * Clears the exclusive monitor kept here, as other code may run now.
+     * The exclusive monitor, which the step exceptions clear, as the last load-exclusive set it: its address, -1 for
+     * none, size and the bytes it read.
      */
-    protected abstract void clearExclusive();
+    protected long exclusiveAddress = -1;
+    protected int exclusiveSize;
+    protected byte[] exclusiveValue;
+
+    /**
+     * The steps left of those after a load-exclusive a watchpoint stopped, 0 for none.
+     */
+    private int exclusiveSteps;
+
+    protected final void clearExclusive() {
+        exclusiveAddress = -1;
+    }
+
+    /**
+     * A load-exclusive runs: it sets the monitor to its address, its size and the bytes there, unless it faults.
+     */
+    protected final void loadExclusive(long address, int size) {
+        clearExclusive();
+        if ((address & (size - 1)) == 0 && !tables.denies(address, false)) {
+            exclusiveAddress = address;
+            exclusiveSize = size;
+            exclusiveValue = kvm.mem_read(address, size);
+        }
+    }
+
+    /**
+     * A watchpoint stopped a load-exclusive: every instruction runs by a step up to the store-exclusive, which runs here, or
+     * for this many. The step exceptions clear the exclusive monitor, which the guest steps over a watchpoint by, so the
+     * store-exclusive would always fail, and the loop retry forever.
+     */
+    protected final void stepExclusive(int steps) {
+        exclusiveSteps = steps;
+        updateControl();
+    }
+
+    /**
+     * One of the instructions after that load-exclusive is about to run by a step.
+     */
+    protected final void countExclusiveStep() {
+        if (exclusiveSteps > 0 && --exclusiveSteps == 0) {
+            updateControl();
+        }
+    }
+
+    protected final void endExclusiveSteps() {
+        if (exclusiveSteps > 0) {
+            stepExclusive(0);
+        }
+    }
 
     @Override
     public final void emu_stop() throws BackendException {
@@ -679,11 +794,6 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
      */
     private boolean rearming;
     /**
-     * After a load-exclusive a watchpoint stopped, every instruction runs by a step up to the store-exclusive, which
-     * runs here: see {@link #stepExclusive(boolean)}.
-     */
-    private boolean exclusive;
-    /**
      * The pc a read or write hook wrote, null for none: as on unicorn2, the instruction whose access it saw makes its
      * other accesses and writes its registers first. It runs by a step, unless the backend runs it, and the code goes on
      * at the pc written after it.
@@ -769,16 +879,6 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     }
 
     /**
-     * Every instruction runs by a step, or no longer: the step exceptions clear the exclusive monitor, which the guest
-     * steps over a watchpoint by, so a store-exclusive after a load-exclusive a watchpoint stopped would always fail,
-     * and the loop retry forever. Stepped, it runs here, see {@link #stepInstruction(long)}.
-     */
-    protected final void stepExclusive(boolean on) {
-        exclusive = on;
-        updateControl();
-    }
-
-    /**
      * A read or write hook wrote the pc: see {@link #hookedPc}.
      */
     protected final void accessPcWritten(Number pc) {
@@ -859,7 +959,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
      * saw would come back by the instruction abort of its page and be seen again.
      */
     private void updateControl() {
-        boolean everyStep = singleStep > 0 || rearming || exclusive || hookedPc != null;
+        boolean everyStep = singleStep > 0 || rearming || exclusiveSteps > 0 || hookedPc != null;
         boolean replayable = !everyStep && codeHooks.length > 0 && (fastDebug || debugHook == null);
         for (HookedCode hooked : codeHooks) {
             replayable &= hooked.replayable;
@@ -914,7 +1014,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
             kvm.set_spsr_ss(false);
             return;
         }
-        if (stepping && (singleStep > 0 || rearming || exclusive || everywhere || inWindow || control.getLong(CONTROL_STEPS_OUTSIDE) > 0)) {
+        if (stepping && (singleStep > 0 || rearming || exclusiveSteps > 0 || everywhere || inWindow || control.getLong(CONTROL_STEPS_OUTSIDE) > 0)) {
             stepInstruction(pc);
         } else if (stepping) {
             stepOff();

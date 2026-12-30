@@ -34,7 +34,7 @@ public class KvmBackend64 extends KvmBackend {
 
     /**
      * A load-exclusive a watchpoint stopped has this many instructions after it run by a step, unless a store-exclusive
-     * or a CLREX comes first: see {@link KvmBackend#stepExclusive(boolean)}. They are the 128 bytes the two may be apart
+     * or a CLREX comes first: see {@link KvmBackend#stepExclusive(int)}. They are the 128 bytes the two may be apart
      * for the architecture to have their loop end.
      */
     private static final int EXCLUSIVE_MAX_STEPS = 32;
@@ -138,9 +138,8 @@ public class KvmBackend64 extends KvmBackend {
                 break;
             case A64LoadStore.LOAD_EXCLUSIVE:
                 watchpoints.report(false, address(ldst), new byte[16], ldst.size * ldst.count);
-                loadExclusive(ldst);
-                exclusiveSteps = EXCLUSIVE_MAX_STEPS;
-                stepExclusive(true);
+                loadExclusive(address(ldst), ldst.size * ldst.count);
+                stepExclusive(EXCLUSIVE_MAX_STEPS);
                 break;
             case A64LoadStore.STORE_EXCLUSIVE:
                 // Where reads are watched too, a load-exclusive from the address stopped and set the monitor; else one
@@ -365,17 +364,9 @@ public class KvmBackend64 extends KvmBackend {
         return 4;
     }
 
-    /**
-     * The exclusive monitor, which the step exceptions clear, as the last load-exclusive set it: its address, -1 for
-     * none, size and the bytes it read.
-     */
-    private long exclusiveAddress = -1;
-    private int exclusiveSize;
-    private byte[] exclusiveValue;
-
     @Override
-    protected void clearExclusive() {
-        exclusiveAddress = -1;
+    protected Runnable suspendReport() {
+        return watchpoints.suspendReport();
     }
 
     /**
@@ -387,52 +378,24 @@ public class KvmBackend64 extends KvmBackend {
      */
     @Override
     protected void stepInstruction(long pc) {
-        if (exclusiveSteps > 0 && --exclusiveSteps == 0) {
-            stepExclusive(false);
-        }
+        countExclusiveStep();
         if (!tables.isMapped(pc)) { // the fetch faults
             kvm.set_spsr_ss(true);
             return;
         }
         A64LoadStore ldst = A64LoadStore.decode(instruction(pc));
         if (ldst.kind == A64LoadStore.LOAD_EXCLUSIVE) {
-            loadExclusive(ldst);
+            loadExclusive(address(ldst), ldst.size * ldst.count);
         } else if (ldst.kind == A64LoadStore.STORE_EXCLUSIVE) {
             endExclusiveSteps();
             if (storeExclusive(ldst, pc, false)) {
                 return;
             }
         } else if ((ldst.insn & 0xfffff0ff) == 0xd503305f) { // CLREX
-            exclusiveAddress = -1;
+            clearExclusive();
             endExclusiveSteps();
         }
         kvm.set_spsr_ss(true);
-    }
-
-    /**
-     * The steps left of those after a load-exclusive a watchpoint stopped, 0 for none.
-     */
-    private int exclusiveSteps;
-
-    private void endExclusiveSteps() {
-        if (exclusiveSteps > 0) {
-            exclusiveSteps = 0;
-            stepExclusive(false);
-        }
-    }
-
-    /**
-     * A load-exclusive runs: it sets the monitor to its address, its size and the bytes there, unless it faults.
-     */
-    private void loadExclusive(A64LoadStore ldst) {
-        long address = address(ldst);
-        int size = ldst.size * ldst.count;
-        exclusiveAddress = -1;
-        if ((address & (size - 1)) == 0 && !tables.denies(address, false)) {
-            exclusiveAddress = address;
-            exclusiveSize = size;
-            exclusiveValue = kvm.mem_read(address, size);
-        }
     }
 
     /**
@@ -445,11 +408,11 @@ public class KvmBackend64 extends KvmBackend {
         long address = address(ldst);
         int size = ldst.size * ldst.count;
         if ((address & (size - 1)) != 0 || tables.denies(address, true)) {
-            exclusiveAddress = -1;
+            clearExclusive();
             return false;
         }
         boolean success = assumeMonitor && !exclusiveLost || address == exclusiveAddress && size == exclusiveSize && Arrays.equals(kvm.mem_read(address, size), exclusiveValue);
-        exclusiveAddress = -1;
+        clearExclusive();
         exclusiveLost = false;
         if (success) {
             byte[] bytes = generalBytes(ldst, ldst.regs[0], ldst.regs[1]);

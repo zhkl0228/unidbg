@@ -254,17 +254,9 @@ public class KvmBackend32 extends KvmBackend {
         return null;
     }
 
-    /**
-     * The exclusive monitor, which the step exceptions clear, as the last load-exclusive set it: its address, -1 for
-     * none, size and the bytes it read.
-     */
-    private long exclusiveAddress = -1;
-    private int exclusiveSize;
-    private byte[] exclusiveValue;
-
     @Override
-    protected void clearExclusive() {
-        exclusiveAddress = -1;
+    protected Runnable suspendReport() {
+        return watchpoints.suspendReport();
     }
 
     /**
@@ -273,9 +265,7 @@ public class KvmBackend32 extends KvmBackend {
      */
     @Override
     protected void stepInstruction(long pc) {
-        if (exclusiveSteps > 0 && --exclusiveSteps == 0) {
-            stepExclusive(false);
-        }
+        countExclusiveStep();
         if (!tables.isMapped(pc)) { // the fetch faults
             kvm.set_spsr_ss(true);
             return;
@@ -309,38 +299,14 @@ public class KvmBackend32 extends KvmBackend {
                 }
             }
         } else if (passes && (insn == A32_CLREX || insn == T32_CLREX)) {
-            exclusiveAddress = -1;
+            clearExclusive();
             endExclusiveSteps();
         }
         kvm.set_spsr_ss(true);
     }
 
-    /**
-     * The steps left of those after a load-exclusive a watchpoint stopped, 0 for none.
-     */
-    private int exclusiveSteps;
-
-    private void endExclusiveSteps() {
-        if (exclusiveSteps > 0) {
-            exclusiveSteps = 0;
-            stepExclusive(false);
-        }
-    }
-
     private long exclusiveAddress(Exclusive exclusive) {
         return (kvm.reg_read64(exclusive.rn) + exclusive.offset) & MASK;
-    }
-
-    /**
-     * A load-exclusive runs: it sets the monitor to its address, its size and the bytes there, unless it faults.
-     */
-    private void loadExclusive(long address, int size) {
-        exclusiveAddress = -1;
-        if ((address & (size - 1)) == 0 && !tables.denies(address, false)) {
-            exclusiveAddress = address;
-            exclusiveSize = size;
-            exclusiveValue = kvm.mem_read(address, size);
-        }
     }
 
     /**
@@ -351,11 +317,11 @@ public class KvmBackend32 extends KvmBackend {
      */
     private boolean storeExclusive(Exclusive exclusive, long address, long pc, long cpsr, boolean assumeMonitor) {
         if ((address & (exclusive.size - 1)) != 0 || tables.denies(address, true)) {
-            exclusiveAddress = -1;
+            clearExclusive();
             return false;
         }
         boolean success = assumeMonitor && !exclusiveLost || address == exclusiveAddress && exclusive.size == exclusiveSize && Arrays.equals(kvm.mem_read(address, exclusive.size), exclusiveValue);
-        exclusiveAddress = -1;
+        clearExclusive();
         exclusiveLost = false;
         if (success) {
             ByteBuffer data = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
@@ -405,8 +371,7 @@ public class KvmBackend32 extends KvmBackend {
                 long address = exclusiveAddress(exclusive);
                 watchpoints.report(false, address, new byte[8], exclusive.size);
                 loadExclusive(address, exclusive.size);
-                exclusiveSteps = EXCLUSIVE_MAX_STEPS;
-                stepExclusive(true);
+                stepExclusive(EXCLUSIVE_MAX_STEPS);
                 break;
             }
             case A32LoadStore.STORE_EXCLUSIVE: {

@@ -429,7 +429,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
         if (caller != thread) {
             throw new IllegalStateException(thread + " calls the emulator while " + caller + " does. An emulator takes one call at a time: synchronize the calls, or give each thread an emulator, as with WorkerPoolFactory");
         }
-        if (!running || !backend.isReentrant()) { // emulate names the reason when the backend cannot
+        if (!running) {
             return call.get();
         }
 
@@ -468,8 +468,7 @@ public abstract class AbstractEmulator<T extends NewFileIO> implements Emulator<
      */
     public final Number emulate(long begin, long until) throws PopContextException {
         if (running) {
-            backend.emu_stop();
-            throw new UnsupportedOperationException("The guest called Java, which cannot call the guest again on this backend: " + backend.getClass().getSimpleName());
+            throw new IllegalStateException("The guest runs already: what it calls has to use callGuest for others to run");
         }
         if (is32Bit()) {
             begin &= 0xffffffffL;

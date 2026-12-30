@@ -75,6 +75,8 @@ public class Kvm implements Closeable {
     private static native long context_alloc(long handle);
     private static native void context_save(long handle, long context);
     private static native void context_restore(long handle, long context);
+    private static native long suspend_run(long handle);
+    private static native void resume_run(long handle, long run);
 
     private static native long mem_allocated_size(long handle);
     private static native long mem_resident_size(long handle);
@@ -469,5 +471,18 @@ public class Kvm implements Closeable {
 
     public void context_restore(long context) {
         context_restore(nativeHandle, context);
+    }
+
+    /**
+     * Keeps the registers of the run whose callback is being called, and what was asked of it, for others to run meanwhile.
+     *
+     * @return for {@link #resume_run(long)}, which has to be called once
+     */
+    public long suspend_run() {
+        return suspend_run(nativeHandle);
+    }
+
+    public void resume_run(long run) {
+        resume_run(nativeHandle, run);
     }
 }

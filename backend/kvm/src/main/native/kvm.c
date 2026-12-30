@@ -1456,6 +1456,9 @@ static void sync_el1(t_kvm kvm, t_kvm_cpu cpu) {
   }
   uint64_t pstate = 0;
   HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_CPSR, &pstate));
+  if((pstate & PSR_MODE_MASK) != PSR_MODE_EL0t) { // in a trap that suspend_run has completed
+    return;
+  }
   uint64_t pc = 0;
   HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_PC, &pc));
   HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, pc));
@@ -1771,29 +1774,67 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_context_1allo
 }
 
 /*
+ * The general registers, the pc and the pstate of EL0 come from the last trap while it holds them, see snapshot.
+ */
+static void save_context(t_kvm kvm, t_context ctx) {
+  t_kvm_cpu cpu = kvm->cpu;
+  const uint64_t *saved = snapshot(kvm);
+  if(saved) {
+    memcpy(ctx->registers, saved + CONTROL_SNAPSHOT, sizeof(ctx->registers));
+    ctx->sp = saved[CONTROL_SNAPSHOT_SP];
+    ctx->elr_el1 = saved[CONTROL_ELR];
+    ctx->spsr_el1 = saved[CONTROL_SPSR];
+  } else {
+    for(int i = 0; i < 31; i++) {
+      HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, gprs[i], &ctx->registers[i]));
+    }
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_SP_EL0, &ctx->sp));
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_ELR_EL1, &ctx->elr_el1));
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, &ctx->spsr_el1));
+  }
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_PC, &ctx->pc));
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_CPSR, &ctx->cpsr));
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_TPIDR_EL0, &ctx->tpidr_el0));
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_TPIDRRO_EL0, &ctx->tpidrro_el0));
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(cpu, HV_SYS_REG_CPACR_EL1, &ctx->cpacr_el1));
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_FPCR, &ctx->fpcr));
+  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(cpu, HV_REG_FPSR, &ctx->fpsr));
+  for(int i = 0; i < 32; i++) {
+    HYP_ASSERT_SUCCESS(hv_vcpu_get_simd_fp_reg(cpu, fgprs[i], &ctx->fp_registers[i]));
+  }
+}
+
+static void restore_context(t_kvm kvm, const struct context *ctx) {
+  t_kvm_cpu cpu = kvm->cpu;
+  uint64_t *saved = snapshot(kvm);
+  if(saved) { // the registers read with an ioctl each again, up to the next trap
+    saved[CONTROL_SNAPSHOT_VALID] = 0;
+  }
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SP_EL0, ctx->sp));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_PC, ctx->pc));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_CPSR, ctx->cpsr));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_ELR_EL1, ctx->elr_el1));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_SPSR_EL1, ctx->spsr_el1));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_TPIDR_EL0, ctx->tpidr_el0));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_TPIDRRO_EL0, ctx->tpidrro_el0));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(cpu, HV_SYS_REG_CPACR_EL1, ctx->cpacr_el1));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_FPCR, ctx->fpcr));
+  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, HV_REG_FPSR, ctx->fpsr));
+  for(int i = 0; i < 31; i++) {
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(cpu, gprs[i], ctx->registers[i]));
+  }
+  for(int i = 0; i < 32; i++) {
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_simd_fp_reg(cpu, fgprs[i], ctx->fp_registers[i]));
+  }
+}
+
+/*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
  * Method:    context_save
  * Signature: (JJ)V
  */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_context_1save(JNIEnv *env, jclass clazz, jlong handle, jlong context){
-  t_kvm kvm = (t_kvm) handle;
-  t_context ctx = (t_context) context;
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(kvm->cpu, HV_SYS_REG_SP_EL0, &ctx->sp));
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(kvm->cpu, HV_REG_PC, &ctx->pc));
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(kvm->cpu, HV_SYS_REG_ELR_EL1, &ctx->elr_el1));
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_sys_reg(kvm->cpu, HV_SYS_REG_SPSR_EL1, &ctx->spsr_el1));
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(kvm->cpu, HV_SYS_REG_TPIDR_EL0, &ctx->tpidr_el0));
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(kvm->cpu, HV_SYS_REG_TPIDRRO_EL0, &ctx->tpidrro_el0));
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(kvm->cpu, HV_SYS_REG_CPACR_EL1, &ctx->cpacr_el1));
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(kvm->cpu, HV_REG_FPCR, &ctx->fpcr));
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(kvm->cpu, HV_REG_FPSR, &ctx->fpsr));
-  HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(kvm->cpu, HV_REG_CPSR, &ctx->cpsr));
-  for(int i = 0; i < 31; i++){
-    HYP_ASSERT_SUCCESS(hv_vcpu_get_reg(kvm->cpu, gprs[i], &ctx->registers[i]));
-  }
-  for(int i = 0; i < 32; i++){
-    HYP_ASSERT_SUCCESS(hv_vcpu_get_simd_fp_reg(kvm->cpu, fgprs[i], &ctx->fp_registers[i]));
-  }
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_context_1save(JNIEnv *env, jclass clazz, jlong handle, jlong context) {
+  save_context((t_kvm) handle, (t_context) context);
 }
 
 /*
@@ -1801,33 +1842,58 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_context_1save(
  * Method:    context_restore
  * Signature: (JJ)V
  */
-JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_context_1restore(JNIEnv *env, jclass clazz, jlong handle, jlong context){
-  t_kvm kvm = (t_kvm) handle;
-  t_context ctx = (t_context) context;
-  uint64_t *saved = snapshot(kvm);
-  if(saved) { // the registers read with an ioctl each again, up to the next trap
-    saved[CONTROL_SNAPSHOT_VALID] = 0;
-  }
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, HV_SYS_REG_SP_EL0, ctx->sp));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, HV_REG_PC, ctx->pc));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(kvm->cpu, HV_SYS_REG_ELR_EL1, ctx->elr_el1));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(kvm->cpu, HV_SYS_REG_SPSR_EL1, ctx->spsr_el1));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, HV_SYS_REG_TPIDR_EL0, ctx->tpidr_el0));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, HV_SYS_REG_TPIDRRO_EL0, ctx->tpidrro_el0));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, HV_SYS_REG_CPACR_EL1, ctx->cpacr_el1));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, HV_REG_FPCR, ctx->fpcr));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, HV_REG_FPSR, ctx->fpsr));
-  HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, HV_REG_CPSR, ctx->cpsr));
-  for(int i = 0; i < 31; i++){
-    HYP_ASSERT_SUCCESS(hv_vcpu_set_reg(kvm->cpu, gprs[i], ctx->registers[i]));
-  }
-  for(int i = 0; i < 32; i++){
-    HYP_ASSERT_SUCCESS(hv_vcpu_set_simd_fp_reg(kvm->cpu, fgprs[i], ctx->fp_registers[i]));
-  }
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_context_1restore(JNIEnv *env, jclass clazz, jlong handle, jlong context) {
+  restore_context((t_kvm) handle, (t_context) context);
 }
 
+/*
+ * A run whose callback runs others, all of them on the one vCPU. Its trap is completed first, which leaves the vCPU at the
+ * instruction of EL1 after the store: the context has that pc and pstate, and those of EL0 in ELR_EL1 and SPSR_EL1.
+ */
+typedef struct suspended_run {
+  struct context context;
+  bool stop_request;
+  uint64_t stepped_over;
+} *t_suspended_run;
 
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    suspend_run
+ * Signature: (J)J
+ */
+JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_suspend_1run
+  (JNIEnv *env, jclass clazz, jlong handle) {
+  t_kvm kvm = (t_kvm) handle;
+  t_suspended_run run = (t_suspended_run) calloc(1, sizeof(struct suspended_run));
+  if(kvm->cpu->mmio_pending) {
+    complete_mmio(kvm->cpu);
+  }
+  save_context(kvm, &run->context);
+  run->stop_request = kvm->stop_request;
+  run->stepped_over = ((uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS))[CONTROL_STEPPED_OVER];
+  return (jlong) run;
+}
 
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    resume_run
+ * Signature: (JJ)V
+ */
+JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_resume_1run
+  (JNIEnv *env, jclass clazz, jlong handle, jlong suspended) {
+  t_kvm kvm = (t_kvm) handle;
+  t_suspended_run run = (t_suspended_run) suspended;
+  uint64_t *control = (uint64_t *) get_memory_page(kvm, CONTROL_ADDRESS);
+  if(control[CONTROL_STEP_OVER]) { // a hook stopped the last run at its access
+    control[CONTROL_STEP_OVER] = 0;
+    HYP_ASSERT_SUCCESS(hv_vcpu_set_sys_reg(kvm->cpu, HV_SYS_REG_MDSCR_EL1, kvm->mdscr));
+  }
+  control[CONTROL_STEPPED_OVER] = run->stepped_over;
+  restore_context(kvm, &run->context);
+  kvm->stop_request = run->stop_request;
+  clear_interrupt(kvm); // one that came too late for the last run
+  free(run);
+}
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
