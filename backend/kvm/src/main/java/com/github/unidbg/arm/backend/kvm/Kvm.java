@@ -24,7 +24,9 @@ public class Kvm implements Closeable {
     private static native void nativeDestroy(long handle);
 
     private static native long set_user_memory_region(long handle, int slot, long guest_phys_addr, long memory_size, long userspace_addr);
-    private static native int remove_user_memory_region(long handle, int slot, long guest_phys_addr, long memory_size, long userspace_addr, long vaddr_off);
+    private static native boolean remove_user_memory_region(long handle, int slot, long guest_phys_addr);
+    private static native boolean map_pages(long handle, long address, long size, long hostAddress);
+    private static native boolean unmap_pages(long handle, long address, long size, boolean drop);
 
     private static native long reg_read_cpacr_el1(long handle);
     private static native int reg_set_cpacr_el1(long handle, long value);
@@ -99,18 +101,34 @@ public class Kvm implements Closeable {
         }
     }
 
-    public long set_user_memory_region(int slot, long guest_phys_addr, long memory_size, long old_addr) {
-        long userspace_addr = set_user_memory_region(nativeHandle, slot, guest_phys_addr, memory_size, old_addr);
-        if (userspace_addr == 0L) {
-            throw new KvmException("set_user_memory_region failed: slot=" + slot + ", guest_phys_addr=0x" + Long.toHexString(guest_phys_addr) + ", memory_size=0x" + Long.toHexString(memory_size) + ", old_addr=0x" + Long.toHexString(old_addr));
-        }
-        return userspace_addr;
+    /**
+     * Gives the guest memory, of which no page is mapped yet.
+     *
+     * @param hostAddress where it is, or 0 for new memory, which is zero
+     * @return where it is
+     */
+    public long set_user_memory_region(int slot, long address, long size, long hostAddress) {
+        return set_user_memory_region(nativeHandle, slot, address, size, hostAddress);
     }
 
-    public void remove_user_memory_region(int slot, long guest_phys_addr, long memory_size, long userspace_addr, long vaddr_off) {
-        int ret = remove_user_memory_region(nativeHandle, slot, guest_phys_addr, memory_size, userspace_addr, vaddr_off);
-        if (ret != 0) {
-            throw new KvmException("remove_user_memory_region failed: slot=" + slot + ", guest_phys_addr=0x" + Long.toHexString(guest_phys_addr) + ", memory_size=0x" + Long.toHexString(memory_size) + ", userspace_addr=0x" + Long.toHexString(userspace_addr) + ", vaddr_off=0x" + Long.toHexString(vaddr_off));
+    public void remove_user_memory_region(int slot, long address) {
+        if (!remove_user_memory_region(nativeHandle, slot, address)) {
+            throw new KvmException("remove_user_memory_region failed: slot=" + slot + ", address=0x" + Long.toHexString(address));
+        }
+    }
+
+    public void map_pages(long address, long size, long hostAddress) {
+        if (!map_pages(nativeHandle, address, size, hostAddress)) {
+            throw new KvmException("A page is mapped or past the page table: address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size));
+        }
+    }
+
+    /**
+     * @param drop whether the host takes back what the pages have, which are zero when they are mapped again
+     */
+    public void unmap_pages(long address, long size, boolean drop) {
+        if (!unmap_pages(nativeHandle, address, size, drop)) {
+            throw new KvmException("A page is not mapped, or the host keeps it: address=0x" + Long.toHexString(address) + ", size=0x" + Long.toHexString(size));
         }
     }
 

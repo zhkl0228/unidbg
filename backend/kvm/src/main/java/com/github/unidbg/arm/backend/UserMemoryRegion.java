@@ -1,28 +1,30 @@
 package com.github.unidbg.arm.backend;
 
-public final class UserMemoryRegion {
+/**
+ * The memory of a slot of KVM.
+ */
+final class UserMemoryRegion {
 
     final int slot;
-//    int flags;
-    final long guest_phys_addr;
-    final long memory_size; /* bytes */
-    final long userspace_addr; /* start of the userspace allocated memory */
+    final long address;
+    final long size;
+    final long hostAddress;
+    final boolean pool; // whether it is for new pages, of which any can be mapped, or for just those that the host has
 
-    UserMemoryRegion(int slot, long guest_phys_addr, long memory_size, long userspace_addr) {
+    UserMemoryRegion(int slot, long address, long size, long hostAddress, boolean pool) {
         this.slot = slot;
-        this.guest_phys_addr = guest_phys_addr;
-        this.memory_size = memory_size;
-        this.userspace_addr = userspace_addr;
+        this.address = address;
+        this.size = size;
+        this.hostAddress = hostAddress;
+        this.pool = pool;
     }
 
-    @Override
-    public String toString() {
-        return "UserMemoryRegion{" +
-                "slot=" + slot +
-                ", guest_phys_addr=0x" + Long.toHexString(guest_phys_addr) +
-                ", memory_size=0x" + Long.toHexString(memory_size) +
-                ", userspace_addr=0x" + Long.toHexString(userspace_addr) +
-                '}';
+    long end() {
+        return address + size;
+    }
+
+    long toHost(long address) {
+        return hostAddress + address - this.address;
     }
 
 }

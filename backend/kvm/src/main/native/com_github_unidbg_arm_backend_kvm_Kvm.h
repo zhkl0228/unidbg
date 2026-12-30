@@ -60,10 +60,26 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1user_1me
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm
  * Method:    remove_user_memory_region
- * Signature: (JIJJJJ)I
+ * Signature: (JIJ)Z
  */
-JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_remove_1user_1memory_1region
-  (JNIEnv *, jclass, jlong, jint, jlong, jlong, jlong, jlong);
+JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_remove_1user_1memory_1region
+  (JNIEnv *, jclass, jlong, jint, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    map_pages
+ * Signature: (JJJJ)Z
+ */
+JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_map_1pages
+  (JNIEnv *, jclass, jlong, jlong, jlong, jlong);
+
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    unmap_pages
+ * Signature: (JJJZ)Z
+ */
+JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_unmap_1pages
+  (JNIEnv *, jclass, jlong, jlong, jlong, jboolean);
 
 /*
  * Class:     com_github_unidbg_arm_backend_kvm_Kvm

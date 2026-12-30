@@ -59,7 +59,7 @@ extern const char __stop_kvm_el1[] __attribute__((visibility("hidden")));
 // The trap's store, 16 bytes below SP_EL1, to a page stage 1 maps for EL1 and no region does
 #define MMIO_TRAP_ADDRESS (CONTROL_ADDRESS - 0x10)
 // The stage 1 tables KvmBackend writes, the level 1 table first
-#define STAGE1_TABLE_ADDRESS (REG_VBAR_EL1 + 0x800000)
+#define STAGE1_TABLE_ADDRESS (REG_VBAR_EL1 + 0x2000000)
 // Past the vector table: does what the control page asks of EL1, then ERET, see vectors.S
 #define SYNC_STUB_ADDRESS (REG_VBAR_EL1 + 0x800)
 

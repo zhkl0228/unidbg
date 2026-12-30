@@ -43,9 +43,9 @@ typedef struct kvm {
   // By page number: this xor the number of its physical page, which is 0 but for the few pages that set_physical_address was
   // called for
   uint32_t *page_aliases;
-  // The memory in page_table that Java keeps, see end_of_owner
-  t_host_range borrowed;
-  size_t num_borrowed;
+  // The memory of the slots that is not Java's, which stays until the end
+  t_host_range owned;
+  size_t num_owned;
   t_kvm_cpu cpu;
   jobject callback;
   volatile bool stop_request;
@@ -233,66 +233,6 @@ static bool pages_mapped(t_kvm kvm, uint64_t first, uint64_t count, bool mapped)
     }
   }
   return true;
-}
-
-/*
- * Up to where the host memory from start on belongs to the same one: Java, if borrowed is set, or else this library.
- */
-static char *end_of_owner(t_kvm kvm, char *start, bool *borrowed) {
-  char *end = (char *) UINTPTR_MAX;
-  char *borrowed_end = NULL; // Java may have given the same memory more than once
-  size_t i;
-  for(i = 0; i < kvm->num_borrowed; i++) {
-    t_host_range memory = &kvm->borrowed[i];
-    if(start >= memory->begin && start < memory->end) {
-      borrowed_end = memory->end > borrowed_end ? memory->end : borrowed_end;
-    } else if(memory->begin > start && memory->begin < end) {
-      end = memory->begin;
-    }
-  }
-  *borrowed = borrowed_end != NULL;
-  return *borrowed ? borrowed_end : end;
-}
-
-/*
- * Java may free memory that the guest has no more, and this library get it then. Of what the guest had a part only, the
- * rest is still there.
- */
-static void drop_borrowed(t_kvm kvm, char *begin, char *end) {
-  size_t i;
-  for(i = 0; i < kvm->num_borrowed; i++) {
-    t_host_range memory = &kvm->borrowed[i];
-    if(memory->begin == begin && memory->end == end) {
-      *memory = kvm->borrowed[--kvm->num_borrowed];
-      return;
-    }
-  }
-}
-
-/*
- * Takes mapped pages [first, first + count) out of the page table, and frees their host memory, but for that which Java
- * keeps: one munmap for each run of pages that are contiguous in the host too, which a host page larger than a guest page
- * needs.
- */
-static void remove_pages(t_kvm kvm, uint64_t first, uint64_t count) {
-  uint64_t idx = first;
-  while(idx < first + count) {
-    char *start = (char *) kvm->page_table[idx];
-    bool borrowed;
-    char *owner_end = end_of_owner(kvm, start, &borrowed);
-    uint64_t run = 1;
-    while(idx + run < first + count && kvm->page_table[idx + run] == start + run * KVM_PAGE_SIZE && start + run * KVM_PAGE_SIZE < owner_end) {
-      run++;
-    }
-    if(borrowed) {
-      drop_borrowed(kvm, start, start + run * KVM_PAGE_SIZE);
-    } else if(munmap(start, run * KVM_PAGE_SIZE) != 0) {
-      fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, size=0x%llx, errno=%d\n", __FILE__, __func__, __LINE__, start, (unsigned long long) (run * KVM_PAGE_SIZE), errno);
-    }
-    memset(&kvm->page_table[idx], 0, run * sizeof(void *));
-    idx += run;
-  }
-  kvm->mapped_pages -= count;
 }
 
 /*
@@ -520,14 +460,12 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_nativeDestroy
   close(kvm->cpu->fd);
   free(kvm->cpu);
 
-  uint64_t idx;
-  for(idx = next_page(kvm, 0); idx < kvm->num_page_table_entries; idx = next_page(kvm, idx)) {
-    uint64_t run = 1;
-    while(idx + run < kvm->num_page_table_entries && kvm->page_table[idx + run] != NULL) {
-      run++;
+  size_t i;
+  for(i = 0; i < kvm->num_owned; i++) {
+    t_host_range memory = &kvm->owned[i];
+    if(munmap(memory->begin, memory->end - memory->begin) != 0) {
+      fprintf(stderr, "munmap failed[%s->%s:%d]: addr=%p, errno=%d\n", __FILE__, __func__, __LINE__, memory->begin, errno);
     }
-    remove_pages(kvm, idx, run);
-    idx += run;
   }
   if(kvm->callback) {
     (*env)->DeleteGlobalRef(env, kvm->callback);
@@ -539,41 +477,20 @@ JNIEXPORT void JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_nativeDestroy
     fprintf(stderr, "munmap failed[%s->%s:%d]: page_aliases=%p, errno=%d\n", __FILE__, __func__, __LINE__, kvm->page_aliases, errno);
   }
   int kvmFd = kvm->gKvmFd;
-  free(kvm->borrowed);
+  free(kvm->owned);
   free(kvm);
   close(kvmFd);
 }
 
-/*
- * Class:     com_github_unidbg_arm_backend_kvm_Kvm
- * Method:    remove_user_memory_region
- * Signature: (JIJJJ)I
- */
-JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_remove_1user_1memory_1region
-  (JNIEnv *env, jclass clazz, jlong handle, jint slot, jlong guest_phys_addr, jlong memory_size, jlong userspace_addr, jlong vaddr_off) {
-
-  t_kvm kvm = (t_kvm) handle;
-  uint64_t first = (guest_phys_addr + vaddr_off) >> PAGE_BITS;
-  uint64_t count = memory_size >> PAGE_BITS;
-  if(!pages_mapped(kvm, first, count, true)) {
-    fprintf(stderr, "mem_unmap failed[%s->%s:%d]: address=0x%llx, size=0x%llx, a page is not mapped\n", __FILE__, __func__, __LINE__, (unsigned long long) (guest_phys_addr + vaddr_off), (unsigned long long) memory_size);
-    return 3;
-  }
-
+static int set_slot(t_kvm kvm, jint slot, jlong guest_phys_addr, jlong memory_size, void *userspace_addr) {
   struct kvm_userspace_memory_region region = {
     .slot = slot,
     .flags = 0,
     .guest_phys_addr = guest_phys_addr,
-    .memory_size = 0,
-    .userspace_addr = userspace_addr,
+    .memory_size = memory_size,
+    .userspace_addr = (uint64_t) userspace_addr,
   };
-  if (ioctl(kvm->gKvmFd, KVM_SET_USER_MEMORY_REGION, &region) == -1) {
-    fprintf(stderr, "set_user_memory_region failed userspace_addr=0x%llx, guest_phys_addr=0x%lx\n", userspace_addr, guest_phys_addr);
-    return 2;
-  }
-
-  remove_pages(kvm, first, count);
-  return 0;
+  return ioctl(kvm->gKvmFd, KVM_SET_USER_MEMORY_REGION, &region);
 }
 
 /*
@@ -581,77 +498,93 @@ JNIEXPORT jint JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_remove_1user_1
  * Method:    set_user_memory_region
  * Signature: (JIJJJ)J
  *
- * userspace_addr is 0 for new memory, or where the host has it: a part of what a region had before, whose pages are in the
- * page table already, or memory that Java keeps.
+ * userspace_addr is 0 for new memory, of which the host has none until it is used, or where the memory is already.
  */
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_set_1user_1memory_1region
   (JNIEnv *env, jclass clazz, jlong handle, jint slot, jlong guest_phys_addr, jlong memory_size, jlong userspace_addr) {
   t_kvm kvm = (t_kvm) handle;
-  uint64_t first = guest_phys_addr >> PAGE_BITS;
-  uint64_t count = memory_size >> PAGE_BITS;
-  bool known = userspace_addr != 0 && get_physical_page(kvm, guest_phys_addr) == (char *) userspace_addr;
-  if(!known && !pages_mapped(kvm, first, count, false)) {
-    fprintf(stderr, "set_user_memory_region failed[%s->%s:%d]: guest_phys_addr=0x%llx, memory_size=0x%llx, a page is mapped or past the page table\n", __FILE__, __func__, __LINE__, (unsigned long long) guest_phys_addr, (unsigned long long) memory_size);
+  char msg[256];
+  if(guest_phys_addr <= MMIO_TRAP_ADDRESS && guest_phys_addr + memory_size > MMIO_TRAP_ADDRESS) {
+    snprintf(msg, sizeof(msg), "set_user_memory_region MMIO conflict: slot=%d, guest_phys_addr=0x%lx, memory_size=0x%lx", slot, (unsigned long)guest_phys_addr, (unsigned long)memory_size);
+    (*env)->ThrowNew(env, cKvmException, msg);
     return 0L;
   }
 
   char *start_addr = (char *) userspace_addr;
   if(start_addr == NULL) {
-    start_addr = (char *) mmap(NULL, memory_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    start_addr = (char *) mmap(NULL, memory_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if(start_addr == MAP_FAILED) {
-      char msg[256];
       snprintf(msg, sizeof(msg), "mmap failed[%s->%s:%d]: memory_size=0x%llx, errno=%d, msg=%s", __FILE__, __func__, __LINE__, (unsigned long long)memory_size, errno, strerror(errno));
       (*env)->ThrowNew(env, cKvmException, msg);
       return 0L;
     }
+    kvm->owned = (t_host_range) realloc(kvm->owned, (kvm->num_owned + 1) * sizeof(struct host_range));
+    kvm->owned[kvm->num_owned++] = (struct host_range) {start_addr, start_addr + memory_size};
   }
-
-//  printf("set_user_memory_region slot=%d, guest_phys_addr=0x%lx, memory_size=0x%lx, userspace_addr=0x%lx, addr=%p\n", slot, guest_phys_addr, memory_size, userspace_addr, start_addr);
-
-  if(guest_phys_addr <= MMIO_TRAP_ADDRESS && guest_phys_addr + memory_size > MMIO_TRAP_ADDRESS) {
-    char msg[256];
-    snprintf(msg, sizeof(msg), "set_user_memory_region MMIO conflict: slot=%d, guest_phys_addr=0x%lx, memory_size=0x%lx", slot, (unsigned long)guest_phys_addr, (unsigned long)memory_size);
-    if(userspace_addr == 0) {
-      munmap(start_addr, memory_size);
-    }
+  if(set_slot(kvm, slot, guest_phys_addr, memory_size, start_addr) == -1) {
+    snprintf(msg, sizeof(msg), "set_user_memory_region ioctl failed: slot=%d, start_addr=%p, guest_phys_addr=0x%lx, memory_size=0x%lx, errno=%d, msg=%s", slot, start_addr, (unsigned long)guest_phys_addr, (unsigned long)memory_size, errno, strerror(errno));
     (*env)->ThrowNew(env, cKvmException, msg);
     return 0L;
   }
+  return (jlong) start_addr;
+}
 
-  struct kvm_userspace_memory_region region = {
-    .slot = slot,
-    .flags = 0,
-    .guest_phys_addr = guest_phys_addr,
-    .memory_size = memory_size,
-    .userspace_addr = (uint64_t)start_addr,
-  };
-  if (ioctl(kvm->gKvmFd, KVM_SET_USER_MEMORY_REGION, &region) == -1) {
-    char msg[256];
-    snprintf(msg, sizeof(msg), "set_user_memory_region ioctl failed: start_addr=%p, guest_phys_addr=0x%lx, errno=%d, msg=%s", start_addr, (unsigned long)guest_phys_addr, errno, strerror(errno));
-    if(userspace_addr == 0) {
-      munmap(start_addr, memory_size);
-    }
-    (*env)->ThrowNew(env, cKvmException, msg);
-    return 0L;
-  }
-//  printf("set_user_memory_region slot=0x%x, guest_phys_addr=0x%llx, memory_size=0x%llx, userspace_addr=%p\n", slot, guest_phys_addr, memory_size, start_addr);
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    remove_user_memory_region
+ * Signature: (JIJ)Z
+ *
+ * The memory stays, for another slot to have parts of it.
+ */
+JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_remove_1user_1memory_1region
+  (JNIEnv *env, jclass clazz, jlong handle, jint slot, jlong guest_phys_addr) {
+  return set_slot((t_kvm) handle, slot, guest_phys_addr, 0, NULL) == 0;
+}
 
-  if(known) {
-    return userspace_addr;
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    map_pages
+ * Signature: (JJJJ)Z
+ */
+JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_map_1pages
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jlong size, jlong host_address) {
+  t_kvm kvm = (t_kvm) handle;
+  uint64_t first = address >> PAGE_BITS;
+  uint64_t count = size >> PAGE_BITS;
+  if(!pages_mapped(kvm, first, count, false)) {
+    return JNI_FALSE;
   }
-  if(userspace_addr != 0) {
-    kvm->borrowed = (t_host_range) realloc(kvm->borrowed, (kvm->num_borrowed + 1) * sizeof(struct host_range));
-    kvm->borrowed[kvm->num_borrowed++] = (struct host_range) {start_addr, start_addr + memory_size};
-  }
-
   uint64_t i;
   for(i = 0; i < count; i++) {
-    kvm->page_table[first + i] = &start_addr[i * KVM_PAGE_SIZE];
+    kvm->page_table[first + i] = (char *) host_address + i * KVM_PAGE_SIZE;
     kvm->table_used[(first + i) >> TABLE_PART_BITS] = true;
   }
   kvm->mapped_pages += count;
+  return JNI_TRUE;
+}
 
-  return (jlong) start_addr;
+/*
+ * Class:     com_github_unidbg_arm_backend_kvm_Kvm
+ * Method:    unmap_pages
+ * Signature: (JJJZ)Z
+ *
+ * All of them are in the memory of one slot. With drop the host takes back what they have, and they are zero when they are
+ * mapped again.
+ */
+JNIEXPORT jboolean JNICALL Java_com_github_unidbg_arm_backend_kvm_Kvm_unmap_1pages
+  (JNIEnv *env, jclass clazz, jlong handle, jlong address, jlong size, jboolean drop) {
+  t_kvm kvm = (t_kvm) handle;
+  uint64_t first = address >> PAGE_BITS;
+  uint64_t count = size >> PAGE_BITS;
+  if(!pages_mapped(kvm, first, count, true)) {
+    return JNI_FALSE;
+  }
+  if(drop && madvise(kvm->page_table[first], size, MADV_DONTNEED) != 0) {
+    return JNI_FALSE;
+  }
+  memset(&kvm->page_table[first], 0, count * sizeof(void *));
+  kvm->mapped_pages -= count;
+  return JNI_TRUE;
 }
 
 /*

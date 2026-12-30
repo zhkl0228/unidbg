@@ -16,10 +16,12 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 public abstract class KvmBackend extends FastBackend implements Backend, KvmCallback {
 
@@ -59,7 +61,11 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     private static final long RECORD_STEP = 0;
     private static final long RECORD_WATCH = 1;
     private static final long RECORD_POST = 2;
-    private static final long STAGE1_TABLES = REG_VBAR_EL1 + 0x800000;
+    /**
+     * What the borders of the memory for new pages are multiples of: see {@link #addPool(long, long)}.
+     */
+    private static final long POOL_ALIGNMENT = 0x2000000;
+    private static final long STAGE1_TABLES = REG_VBAR_EL1 + POOL_ALIGNMENT;
     /**
      * The steps outside the window before the host turns the software step off: those of a call out of it, most of the
      * time, which cost less than the exits of turning it off and on again.
@@ -79,7 +85,7 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
 
     private int slotIndex; // the slots below are in use
     private final UserMemoryRegion[] slots;
-    protected final Map<Long, UserMemoryRegion> memoryRegionMap; // key is guest_phys_addr
+    private final NavigableMap<Long, UserMemoryRegion> regions = new TreeMap<>(); // by their addresses
     protected final Stage1PageTables tables;
     private KernelPages kernelPages = KernelPages.NONE;
 
@@ -94,23 +100,22 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         }
 
         this.slots = new UserMemoryRegion[maxSlots];
-        this.memoryRegionMap = new TreeMap<>();
         try {
             this.kvm.setKvmCallback(this);
         } catch (KvmException e) {
             throw new BackendException(e);
         }
 
-        // The stage 1 tables of the vCPU, see create_kvm_cpu: 8 MB past the vector table, beyond EL1's other pages, and
-        // from the first mem_map on, which comes before onInitialize
+        // The stage 1 tables of the vCPU, see create_kvm_cpu: past EL1's other pages, whose regions onInitialize adds after the
+        // first mem_map, so that the pool with the tables does not reach them
         this.tables = new Stage1PageTables(new Stage1PageTables.HostMemory() {
             @Override
             public void map(long address, long size, long hostAddress) {
-                addRegion(address, size, hostAddress);
+                mapPages(address, size, hostAddress);
             }
             @Override
             public void unmap(long address, long size) {
-                unmapRegion(address, size);
+                unmapPages(address, size);
             }
             @Override
             public void setPhysicalAddress(long address, long size, long physicalAddress) {
@@ -289,25 +294,83 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
     }
 
     /**
-     * The memory region alone, of pages of the host, which stage 1 does not map.
+     * The pages alone, of a region of their own, which stage 1 does not map.
      */
     private void mapRegion(long address, long size) {
-        addRegion(address, size, 0L);
+        kvm.map_pages(address, size, addRegion(address, size, 0, false).hostAddress);
     }
 
     /**
-     * @param hostAddress of memory that a region had before or that the host has, or 0 for new memory
+     * @param hostAddress of memory that the host has, or 0 for new memory, which a pool has
      */
-    private void addRegion(long address, long size, long hostAddress) {
-        int slot = allocateSlot();
-        long userspace_addr = kvm.set_user_memory_region(slot, address, size, hostAddress);
-        if (log.isDebugEnabled()) {
-            log.debug("mem_map slot={}, address=0x{}, size=0x{}, userspace_addr=0x{}", slot, Long.toHexString(address), Long.toHexString(size), Long.toHexString(userspace_addr));
+    private void mapPages(long address, long size, long hostAddress) {
+        long end = address + size;
+        if (hostAddress != 0) {
+            for (UserMemoryRegion region : getRegions(address, end)) {
+                if (region.pool) {
+                    removeRegion(region, address, end);
+                }
+            }
+            addRegion(address, size, hostAddress, false);
+            kvm.map_pages(address, size, hostAddress);
+            return;
         }
-        UserMemoryRegion region = new UserMemoryRegion(slot, address, size, userspace_addr);
-        memoryRegionMap.put(region.guest_phys_addr, region);
+        for (long begin = address; begin < end; ) {
+            List<UserMemoryRegion> regions = getRegions(begin, begin + 1);
+            UserMemoryRegion region = regions.isEmpty() ? addPool(begin, end) : regions.get(0);
+            long regionEnd = Math.min(end, region.end());
+            kvm.map_pages(begin, regionEnd - begin, region.toHost(begin));
+            begin = regionEnd;
+        }
+    }
+
+    /**
+     * A region for new pages up to the end, or to the next region, and for those that come around them later. KVM has 512 slots
+     * before Linux 5.12, which are few when each mapping takes one, and each change of a slot costs some 0.1 ms.
+     */
+    private UserMemoryRegion addPool(long address, long end) {
+        Map.Entry<Long, UserMemoryRegion> before = regions.lowerEntry(address);
+        Long after = regions.higherKey(address);
+        long begin = Math.max(address & -POOL_ALIGNMENT, before == null ? 0 : before.getValue().end());
+        long poolEnd = Math.min((end + POOL_ALIGNMENT - 1) & -POOL_ALIGNMENT, after == null ? Long.MAX_VALUE : after);
+        return addRegion(begin, poolEnd - begin, 0, true);
+    }
+
+    private UserMemoryRegion addRegion(long address, long size, long hostAddress, boolean pool) {
+        int slot = allocateSlot();
+        UserMemoryRegion region = new UserMemoryRegion(slot, address, size, kvm.set_user_memory_region(slot, address, size, hostAddress), pool);
+        if (log.isDebugEnabled()) {
+            log.debug("addRegion slot={}, address=0x{}, size=0x{}, hostAddress=0x{}, pool={}", slot, Long.toHexString(address), Long.toHexString(size), Long.toHexString(region.hostAddress), pool);
+        }
+        regions.put(address, region);
         slots[slot] = region;
         slotIndex = slot + 1;
+        return region;
+    }
+
+    /**
+     * Takes the range out of a region, whose memory before and after it becomes regions of their own. Not page by page: all
+     * pages of the slot lose their stage 2 mappings.
+     */
+    private void removeRegion(UserMemoryRegion region, long begin, long end) {
+        kvm.remove_user_memory_region(region.slot, region.address);
+        regions.remove(region.address);
+        slots[region.slot] = null;
+        slotIndex = Math.min(slotIndex, region.slot);
+        if (region.address < begin) {
+            addRegion(region.address, begin - region.address, region.hostAddress, region.pool);
+        }
+        if (end < region.end()) {
+            addRegion(end, region.end() - end, region.toHost(end), region.pool);
+        }
+    }
+
+    /**
+     * @return those that have memory in the range
+     */
+    private List<UserMemoryRegion> getRegions(long begin, long end) {
+        Long first = regions.floorKey(begin);
+        return regions.subMap(first == null ? begin : first, end).values().stream().filter(region -> region.end() > begin).collect(Collectors.toList());
     }
 
     @Override
@@ -315,28 +378,13 @@ public abstract class KvmBackend extends FastBackend implements Backend, KvmCall
         tables.unmap(address, size);
     }
 
-    /**
-     * Takes the range out of each region it is in, whose pages before and after it become regions of their own. Not page by
-     * page: a change of a slot costs KVM some 0.1 ms, and all pages of the slot their stage 2 mappings.
-     */
-    private void unmapRegion(long address, long size) {
-        for (UserMemoryRegion region : new ArrayList<>(memoryRegionMap.values())) {
-            long begin = Math.max(address, region.guest_phys_addr);
-            long regionEnd = region.guest_phys_addr + region.memory_size;
-            long end = Math.min(address + size, regionEnd);
-            if (begin >= end) {
-                continue;
-            }
-
-            kvm.remove_user_memory_region(region.slot, region.guest_phys_addr, end - begin, region.userspace_addr, begin - region.guest_phys_addr);
-            memoryRegionMap.remove(region.guest_phys_addr);
-            slots[region.slot] = null;
-            slotIndex = Math.min(slotIndex, region.slot);
-            if (region.guest_phys_addr < begin) {
-                addRegion(region.guest_phys_addr, begin - region.guest_phys_addr, region.userspace_addr);
-            }
-            if (end < regionEnd) {
-                addRegion(end, regionEnd - end, region.userspace_addr + end - region.guest_phys_addr);
+    private void unmapPages(long address, long size) {
+        for (UserMemoryRegion region : getRegions(address, address + size)) {
+            long begin = Math.max(address, region.address);
+            long end = Math.min(address + size, region.end());
+            kvm.unmap_pages(begin, end - begin, region.pool);
+            if (!region.pool) {
+                removeRegion(region, begin, end);
             }
         }
     }
