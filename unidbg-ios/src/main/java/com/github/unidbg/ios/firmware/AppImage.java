@@ -12,7 +12,10 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
@@ -62,15 +65,33 @@ public final class AppImage {
 
     private static void copy(DiskImage image, String name, Path directory, String action) throws IOException {
         FileCopies copies = new FileCopies(image);
-        addFiles(Volume.open(image).getRoot().getEntry(name), directory.resolve(name), copies);
+        Map<Path, Path> links = new TreeMap<>();
+        addFiles(Volume.open(image).getRoot().getEntry(name), directory.resolve(name), copies, links);
         copies.run(action);
+        createLinks(links);
     }
 
-    private static void addFiles(VolumeFile file, Path target, FileCopies copies) throws IOException {
-        if (file.isLink()) {
-            if (!Files.isSymbolicLink(target)) {
-                Files.createSymbolicLink(target, Paths.get(file.readLink()));
+    /**
+     * Windows has links to files and links to directories, and Java makes the one that fits what is there: so each link comes
+     * after what it leads to, which may go through other links.
+     *
+     * @param links what each of them leads to
+     */
+    private static void createLinks(Map<Path, Path> links) throws IOException {
+        while (!links.isEmpty()) {
+            List<Path> ready = links.keySet().stream().filter(link -> Files.exists(link.resolveSibling(links.get(link)))).collect(Collectors.toList());
+            for (Path link : ready.isEmpty() ? new ArrayList<>(links.keySet()) : ready) { // the last ones lead nowhere
+                Path target = links.remove(link);
+                if (!Files.isSymbolicLink(link)) {
+                    Files.createSymbolicLink(link, target);
+                }
             }
+        }
+    }
+
+    private static void addFiles(VolumeFile file, Path target, FileCopies copies, Map<Path, Path> links) throws IOException {
+        if (file.isLink()) {
+            links.put(target, Paths.get(file.readLink()));
             return;
         }
         if (!file.isDirectory()) {
@@ -83,7 +104,7 @@ public final class AppImage {
             if (!target.equals(entry.getParent())) { // nothing goes outside of the app
                 throw new IOException("A file with the name " + name + " in " + target);
             }
-            addFiles(file.getEntry(name), entry, copies);
+            addFiles(file.getEntry(name), entry, copies, links);
         }
     }
 
