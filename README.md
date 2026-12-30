@@ -126,7 +126,7 @@ app.loadXposedModule(new File("module.apk"));
 ArtObject application = app.getApplication();
 ```
 
-What the app of a module gives it on a device, `getRemotePreferences` and `openRemoteFile` read from the root directory of the emulator: `data/adb/xposed/<package of the module>/shared_prefs/<group>.xml` and `files/<name>`.
+What the app of a module gives it on a device, `getRemotePreferences` and `openRemoteFile` read from the root directory of the emulator: `data/adb/xposed/<package of the module>/shared_prefs/<group>.xml` and `files/<name>`. The libraries in its `native_init.list` get the functions of LSPosed to hook native code.
 
 The guest cannot call code of the host with the backend kvm, so replaced methods, interfaces, a `Context` and modules need another one.
 

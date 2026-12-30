@@ -199,6 +199,7 @@ final class AppProcess {
         if (xposed == null) {
             xposed = new XposedFramework(runtime, emulator);
         }
+        xposed.addLibraries(module.libraries);
         String processName = thread.call("getProcessName()Ljava/lang/String;");
         if (module.targetApi == 0) {
             startCode();

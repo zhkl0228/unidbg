@@ -301,6 +301,10 @@ abstract class AndroidLD extends Dlfcn {
         clearError();
         addNotifier(emulator, calls);
         addNext(emulator, module.takeInitCalls(emulator), calls);
+        long listener = ((AndroidElfLoader) emulator.getMemory()).getOpenListener();
+        if (listener != 0) {
+            calls.add(listener, UnidbgPointer.nativeValue(path), module.base);
+        }
         return module.base;
     }
 

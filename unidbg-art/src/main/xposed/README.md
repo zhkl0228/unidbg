@@ -11,7 +11,7 @@
   made to them. They are in `app/src/main/apacheCommonsLang` there. Apache License 2.0.
 - `java/io`: the [API of LSPosed](https://github.com/libxposed/api), tag `102.0.0`, commit
   `45e7c5cfe54725b6d828d8b7be65e22ce60c67e4`, as it is there. Apache License 2.0.
-- `java/com/github/unidbg` and `hook.c` are not from there. They are what the frameworks have on a device: how a method is hooked,
+- `java/com/github/unidbg`, `hook.c` and `native.c` are not from there. They are what the frameworks have on a device: how a method is hooked,
   and what a module for LSPosed gets.
 
 `NOTICE.txt` is that of XposedBridge.
@@ -34,5 +34,14 @@ The runtime calls a function of JNI for a `HookedMethod`. `ArtRuntime.setFunctio
 takes it out of the compiled code of the system that has it inlined. The function runs the hooks for the API of LSPosed, the one with
 the highest priority first, the last of them those for the API of XposedBridge, and the last of these a copy of the method with the
 code that it had, which `ArtRuntime.copyMethod` makes.
+
+A module can call `deoptimize` for a method whose compiled code has others inlined that it hooks: `ArtMethod.interpret`.
+
+## How native code is hooked
+
+`AndroidElfLoader.setOpenListener` has the linker call `library_opened` of `native.c` for each library that native code has opened, as
+LSPosed hooks `do_dlopen`. It calls `native_init` of those in the list of a module. The functions that this gets use the Dobby of
+unidbg, which cannot take a hook back. So `native.c` keeps the instructions that Dobby has changed, as they were and as they are now,
+and writes the ones or the others.
 
 `stubs` has the hidden classes of Android that the code is compiled against, and the annotations of the API of LSPosed.

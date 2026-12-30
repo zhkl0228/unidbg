@@ -10,9 +10,9 @@ cd "$(dirname "$0")"
 work=$(mktemp -d)
 xposed=../../../main/xposed
 "$NDK_HOME/ndk-build" NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=./Android.mk NDK_APPLICATION_MK=../guest/Application.mk NDK_OUT="$work/obj" NDK_LIBS_OUT="$work/app/lib"
-javac --release 11 -cp "$ANDROID_JAR" -d "$work/stubs" $(find $xposed/stubs -name '*.java')
-javac --release 11 -Xlint:-options -cp "$work/stubs:$ANDROID_JAR" -d "$work/api" $(find $xposed/java -name '*.java')
-javac --release 11 -cp "$work/api:$ANDROID_JAR" -d "$work/classes" Module.java Other.java
+javac --release 17 -cp "$ANDROID_JAR" -d "$work/stubs" $(find $xposed/stubs -name '*.java')
+javac --release 17 -Xlint:-options -cp "$work/stubs:$ANDROID_JAR" -d "$work/api" $(find $xposed/java -name '*.java')
+javac --release 17 -cp "$work/api:$ANDROID_JAR" -d "$work/classes" Module.java Other.java
 java -cp "$R8" com.android.tools.r8.D8 --release --min-api 26 --lib "$ANDROID_JAR" --classpath "$work/api" --output "$work/app" "$work"/classes/com/example/module/*.class
 "$AAPT2" compile --dir res -o "$work/res.zip"
 "$AAPT2" link --manifest AndroidManifest.xml -I "$ANDROID_JAR" -A assets -o "$work/module.apk" "$work/res.zip"

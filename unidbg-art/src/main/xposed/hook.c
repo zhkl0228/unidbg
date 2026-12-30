@@ -7,8 +7,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <unistd.h>
+
+#include "code.h"
 
 struct hook {
   jobject method; /* the HookedMethod */
@@ -94,15 +94,7 @@ uint64_t call_hook(const struct hook *hook, const uint64_t *registers, const uin
 
 /* One thread at a time makes a HookedMethod */
 JNIEXPORT jlong JNICALL Java_com_github_unidbg_xposed_HookedMethod_createFunction(JNIEnv *env, jobject this, jstring types, jboolean is_static) {
-  static struct function *functions;
-  static size_t left;
-  if (left == 0) {
-    size_t size = (size_t) sysconf(_SC_PAGESIZE);
-    functions = mmap(NULL, size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (functions == MAP_FAILED) {
-      abort();
-    }
-    left = size / sizeof(struct function);
+  if (call == NULL) {
     call = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, this), "call", "(Ljava/lang/Object;[Ljava/lang/Object;[J)Ljava/lang/Object;");
   }
 
@@ -113,8 +105,7 @@ JNIEXPORT jlong JNICALL Java_com_github_unidbg_xposed_HookedMethod_createFunctio
   (*env)->GetStringUTFRegion(env, types, 0, (*env)->GetStringLength(env, types), hook->types);
   hook->types[length] = 0;
 
-  struct function *function = functions++;
-  left--;
+  struct function *function = allocate_code(sizeof(struct function));
   *function = (struct function) {
     .code = {
       0x58000091, /* ldr x17, hook */

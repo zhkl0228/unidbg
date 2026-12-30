@@ -69,6 +69,13 @@ public final class Dobby extends BaseHook implements IHookZz {
         switch_to_file_log = module.findSymbolByName(isIOS ? "_switch_to_file_log" : "switch_to_file_log", false);
     }
 
+    /**
+     * @return where the guest has <code>int DobbyHook(void *target, void *replacement, void **original)</code>
+     */
+    public long getHookFunction() {
+        return dobbyHook.getAddress();
+    }
+
     @Override
     public void switch_to_file_log(String path) {
         if (switch_to_file_log == null) {

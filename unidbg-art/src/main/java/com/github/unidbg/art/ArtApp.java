@@ -217,7 +217,8 @@ public final class ArtApp extends AbstractApp<AndroidFileIO, AndroidEmulator> {
      * </pre>
      * The module has the API of LSPosed, <code>io.github.libxposed.api</code> 102, or that of XposedBridge 90 without resources. It hooks
      * a method for the calls of the host too. What it throws while it loads ends this, where a device only logs it. As on a device, what
-     * a hook throws is logged, and the method goes on without it. The backend of KVM cannot do this, see {@link ArtClass#replace}.
+     * a hook throws is logged, and the method goes on without it. The backend of KVM cannot do this, see {@link ArtClass#replace}. The
+     * libraries that the module names in <code>native_init.list</code> can hook native code.
      * <p>
      * What the app of a module for LSPosed gives it is in the root directory, below <code>/data/adb/xposed/PACKAGE</code>:
      * <code>shared_prefs/GROUP.xml</code> for <code>getRemotePreferences</code> and <code>files</code> for <code>openRemoteFile</code>.

@@ -2,6 +2,8 @@ package com.github.unidbg.art;
 
 import com.github.unidbg.AndroidEmulator;
 import com.github.unidbg.file.FileResult;
+import com.github.unidbg.hook.hookzz.Dobby;
+import com.github.unidbg.linux.AndroidElfLoader;
 import com.github.unidbg.linux.android.dvm.InstalledApp;
 import com.github.unidbg.linux.file.ByteArrayFileIO;
 
@@ -12,9 +14,11 @@ final class XposedFramework {
 
     private static final String LIBRARY = "/data/adb/xposed/libxposed.so"; // below a directory that an app may load libraries from
 
+    private final AndroidEmulator emulator;
     private final ArtObject classLoader;
 
     XposedFramework(ArtRuntime runtime, AndroidEmulator emulator) {
+        this.emulator = emulator;
         byte[] library = ArtRuntime.readResource("libxposed.so");
         emulator.getSyscallHandler().addIOResolver((_emulator, pathname, oflags) -> pathname.equals(LIBRARY) ? FileResult.fallback(new ByteArrayFileIO(oflags, pathname, library)) : null);
 
@@ -36,6 +40,22 @@ final class XposedFramework {
 
     private ArtClass loadClass(String name) {
         return classLoader.call("loadClass(Ljava/lang/String;)Ljava/lang/Class;", name);
+    }
+
+    private ArtClass nativeLibraries;
+
+    /**
+     * Lets libraries of a module hook native code. To be called before the module runs, as it loads them itself.
+     */
+    void addLibraries(String[] names) {
+        if (names.length > 0 && nativeLibraries == null) {
+            nativeLibraries = loadClass("com.github.unidbg.xposed.NativeLibraries");
+            long hook = Dobby.getInstance(emulator).getHookFunction();
+            ((AndroidElfLoader) emulator.getMemory()).setOpenListener(nativeLibraries.<Long>callStatic("start(J)J", hook));
+        }
+        for (String name : names) {
+            nativeLibraries.callStatic("add(Ljava/lang/String;)V", name);
+        }
     }
 
     /**

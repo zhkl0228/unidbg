@@ -167,9 +167,12 @@ What it takes, about in this order:
 - There are no activities, windows or views on a display.
 - The app has one process. A content provider that the manifest puts into another one cannot be used.
 - `ArtApp.loadXposedModule` has the APIs of LSPosed (`io.github.libxposed.api` 102) and XposedBridge 90, without the hooks for
-  resources and layouts. The libraries in `META-INF/xposed/native_init.list` load like any other, but nobody calls their
-  `native_init`, which would get functions to hook native code. That needs an inline hook that can be taken back, which the
-  Dobby here cannot. A module is not reloaded, as its app does not run.
+  resources and layouts. A module is not reloaded, as its app does not run.
+- The dex files cannot be debugged as Java: no breakpoints, steps or local variables of methods for `jdb` or the debugger of an IDE.
+  Those of `emulator.attach()` see native code alone. ART has what it takes, which was not tried yet: `libjdwp.so` as an agent,
+  with `libopenjdkjvmti.so` and `libdt_socket.so`, all three in the image, would listen on a port of the host. The runtime has to
+  be debuggable for that, which has the compiled code of the system go back to the interpreter for a method with a breakpoint. The
+  threads of the agent only run while the host calls the guest, so a debugger gets no answer in between.
 - A replaced or hooked method of the system is missed where compiled code has it inlined without a trace, which is one that calls
   nothing and cannot fail, such as a getter, and where it has instructions of its own for the method, such as those for
   `String.length`. LSPosed misses these too, a module for it calls `deoptimize` for the caller.

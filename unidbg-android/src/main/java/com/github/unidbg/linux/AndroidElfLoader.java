@@ -481,6 +481,20 @@ public class AndroidElfLoader extends AbstractLoader<AndroidFileIO> implements M
         return linker == null ? 0 : linker.getNotifier();
     }
 
+    private long openListener;
+
+    /**
+     * @param function gets the name and the handle of each library that native code has opened by dlopen, once the init functions have
+     *                 run and before dlopen returns, 0 for none
+     */
+    public void setOpenListener(long function) {
+        openListener = function;
+    }
+
+    public long getOpenListener() {
+        return openListener;
+    }
+
     private int loads, unloads;
 
     /**

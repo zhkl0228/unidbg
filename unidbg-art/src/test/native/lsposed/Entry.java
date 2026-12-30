@@ -34,6 +34,7 @@ public class Entry extends XposedModule {
     @Override
     public void onModuleLoaded(ModuleLoadedParam param) {
         LOG.add(String.join(" ", "loaded", param.getProcessName(), String.valueOf(param.isSystemServer()), getFrameworkName(), String.valueOf(getApiVersion())));
+        System.loadLibrary("hooks"); // before the app has its own
     }
 
     /** The component factory does not exist yet. */
@@ -145,6 +146,9 @@ public class Entry extends XposedModule {
     }
 
     private String answer(String question) throws Exception {
+        if (question.startsWith("native ")) {
+            return Hooks.run(question.substring("native ".length()));
+        }
         switch (question) {
             case "log":
                 String log = String.join("\n", LOG);

@@ -128,6 +128,23 @@ public class LsposedModuleTest {
         assertEquals("", check("module log"));
     }
 
+    /**
+     * The library of the module hooks one of the app before the app calls it, and tells of each library that is opened. The code of a
+     * function is the old one once it has no hook.
+     */
+    @Test
+    public void nativeHooks() {
+        app.loadXposedModule(MODULE);
+        assertEquals("2 init libhooks.so JNI_OnLoad libguest.so hooked", check("module native events"));
+        assertEquals(1042, (int) app.callStatic(GUEST, "answer()I"));
+        assertEquals("0 -1 as before", check("module native unhook"));
+        assertEquals(42, (int) app.callStatic(GUEST, "answer()I"));
+        assertEquals("0 -1 same", check("module native hook"));
+        assertEquals(84, (int) app.callStatic(GUEST, "answer()I"));
+        assertEquals("0 1 0 1", check("module native getppid"));
+        assertEquals("libc.so null", check("module native open"));
+    }
+
     /** What the app of the module gives it. */
     @Test
     public void files() throws IOException {
